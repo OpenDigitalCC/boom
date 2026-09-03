@@ -1,0 +1,231 @@
+package Odoo::Client;
+
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+
+use Scalar::Util qw(blessed looks_like_number);
+
+use Odoo::Error;
+use Odoo::Model;
+
+our $VERSION = '0.01';
+
+=head1 NAME
+
+Odoo::Client - session and RPC plumbing for the Odoo mapper
+
+=head1 SYNOPSIS
+
+    my $odoo = Odoo::Client->new(
+        url          => 'https://example.odoohost.net',
+        db           => 'example-db',
+        login        => 'integration-user',
+        api_key_file => '/path/to/key',      # or api_key => '...'
+        transport    => 'xmlrpc',            # default 'jsonrpc'
+        context      => { lang => 'en_GB' },
+    );
+
+    say $odoo->version->{server_version};
+    my $partners = $odoo->model('res.partner');
+    my $rows = $partners->search_read([['is_company', '=', 1]], ['name'],
+                                      limit => 10);
+
+=head1 DESCRIPTION
+
+Holds the connection details, authenticates lazily on first use, and
+funnels every call through C<execute_kw> with the default context
+merged in. Transport-kind errors are retried on a ladder (default
+0/2/5/15 seconds); server faults are raised immediately.
+
+The API key is read once and never appears in error messages or logs.
+In Odoo an API key is simply used in place of the password, so
+C<password> is accepted as a synonym for C<api_key>.
+
+=head1 METHODS
+
+=head2 new(%args)
+
+Required: C<url>, C<db>, C<login>, and one of C<api_key>,
+C<password>, C<api_key_file>. Optional: C<transport> ('jsonrpc',
+'xmlrpc', or an object with a C<call> method), C<context> (hashref
+merged into every call, call-site context winning), C<timeout>
+(seconds, default 120), C<retries> (arrayref of pre-attempt sleeps,
+default [0, 2, 5, 15]).
+
+=head2 version / uid / whoami
+
+C<version> asks the server (no auth needed). C<uid> authenticates on
+first call and caches the numeric user id. C<whoami> reads back the
+login and display name of the authenticated user.
+
+=head2 execute_kw($model, $method, \@args, \%kwargs)
+
+The raw escape hatch every higher layer uses.
+
+=head2 model($name)
+
+Returns a cached L<Odoo::Model> handle; no pre-declared class needed.
+
+=head2 models(%opts)
+
+Model discovery via C<ir.model>: returns a sorted arrayref of model
+names, or with C<< detail => 1 >> an arrayref of
+C<{model, name}> rows. C<< match => qr/.../ >> filters by model name.
+
+Note that many Odoo deployments restrict reading C<ir.model> records
+to administrative groups, in which case this faults with an access
+error even though C<< model($name)->fields >> works fine - per-model
+introspection needs no special rights.
+
+=cut
+
+sub new ($class, %args) {
+    for my $req (qw(url db login)) {
+        Odoo::Error->throw(kind => 'config', message => "$req required")
+            if !defined $args{$req};
+    }
+    my $key = $args{api_key} // $args{password};
+    if (!defined $key && defined $args{api_key_file}) {
+        $key = _read_key_file($args{api_key_file});
+    }
+    Odoo::Error->throw(
+        kind    => 'config',
+        message => 'one of api_key, password, api_key_file required',
+    ) if !defined $key || $key eq '';
+
+    my $self = bless {
+        url     => $args{url},
+        db      => $args{db},
+        login   => $args{login},
+        key     => $key,
+        context => $args{context} // {},
+        retries => $args{retries} // [0, 2, 5, 15],
+        models  => {},
+    }, $class;
+
+    my $transport = $args{transport} // 'jsonrpc';
+    if (blessed($transport) || (ref $transport && ref($transport) ne '')) {
+        Odoo::Error->throw(
+            kind    => 'config',
+            message => 'transport object must provide a call method',
+        ) if !eval { $transport->can('call') };
+        $self->{transport} = $transport;
+    }
+    else {
+        my %backend = (
+            jsonrpc => 'Odoo::Transport::JSONRPC',
+            xmlrpc  => 'Odoo::Transport::XMLRPC',
+        );
+        my $pkg = $backend{$transport}
+            or Odoo::Error->throw(
+                kind    => 'config',
+                message => "unknown transport '$transport'",
+            );
+        my $file = $pkg =~ s{::}{/}gr . '.pm';
+        require $file;
+        $self->{transport} = $pkg->new(
+            url     => $args{url},
+            timeout => $args{timeout} // 120,
+        );
+    }
+    return $self;
+}
+
+sub _read_key_file ($path) {
+    open my $fh, '<', $path
+        or Odoo::Error->throw(
+            kind    => 'config',
+            message => "cannot read api_key_file $path: $!",
+        );
+    my $key = <$fh>;
+    close $fh;
+    chomp $key if defined $key;
+    return $key;
+}
+
+sub url       ($self) { $self->{url} }
+sub db        ($self) { $self->{db} }
+sub login     ($self) { $self->{login} }
+sub transport ($self) { $self->{transport} }
+
+sub version ($self) {
+    return $self->_call('common', 'version');
+}
+
+sub uid ($self) {
+    return $self->{uid} //= $self->_authenticate;
+}
+
+sub _authenticate ($self) {
+    my $uid = $self->_call(
+        'common', 'authenticate',
+        $self->{db}, $self->{login}, $self->{key}, {},
+    );
+    if (!defined $uid || !looks_like_number($uid) || !$uid) {
+        Odoo::Error->throw(
+            kind    => 'fault',
+            message => "authentication failed for '$self->{login}' on '$self->{db}'",
+        );
+    }
+    return $uid;
+}
+
+sub whoami ($self) {
+    my $rows = $self->execute_kw(
+        'res.users', 'read',
+        [ [ $self->uid ] ],
+        { fields => [qw(login name)] },
+    );
+    return $rows->[0];
+}
+
+sub execute_kw ($self, $model, $method, $args = [], $kwargs = {}) {
+    my %kw  = %$kwargs;
+    my %ctx = (%{ $self->{context} }, %{ delete($kw{context}) // {} });
+    $kw{context} = \%ctx if %ctx;
+    return $self->_call(
+        'object', 'execute_kw',
+        $self->{db}, $self->uid, $self->{key},
+        $model, $method, $args, \%kw,
+    );
+}
+
+sub model ($self, $name) {
+    return $self->{models}{$name} //=
+        Odoo::Model->new(client => $self, name => $name);
+}
+
+sub models ($self, %opts) {
+    my $rows = $self->execute_kw(
+        'ir.model', 'search_read',
+        [ [] ],
+        { fields => [qw(model name)], order => 'model' },
+    );
+    if (my $match = $opts{match}) {
+        $rows = [ grep { $_->{model} =~ $match } @$rows ];
+    }
+    return $rows if $opts{detail};
+    return [ map { $_->{model} } @$rows ];
+}
+
+# Retry ladder: each entry is a sleep before that attempt. Transport
+# errors walk the ladder; faults and anything else surface at once.
+sub _call ($self, $service, $method, @args) {
+    my @ladder = @{ $self->{retries} };
+    @ladder = (0) if !@ladder;
+    my $last;
+    for my $delay (@ladder) {
+        sleep $delay if $delay;
+        my $result;
+        my $ok = eval { $result = $self->{transport}->call($service, $method, @args); 1 };
+        return $result if $ok;
+        $last = $@;
+        die $last
+            if !(blessed($last) && $last->isa('Odoo::Error') && $last->is_transport);
+    }
+    die $last;
+}
+
+1;

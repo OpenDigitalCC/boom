@@ -1,0 +1,108 @@
+use strict;
+use warnings;
+use Test::More;
+
+# Live smoke test against a real Odoo server. Needs a config file -
+# key=value lines: url, db, login, api_key_file (or api_key),
+# transport (default xmlrpc), lang (default en_GB). Point to it with
+# ODOO_OOM_TEST_CONF, or create tmp/live-test.conf.
+
+my $conf_path = $ENV{ODOO_OOM_TEST_CONF} // 'tmp/live-test.conf';
+plan skip_all => "no live config at $conf_path" if !-r $conf_path;
+
+my %conf;
+{
+    open my $fh, '<', $conf_path or plan skip_all => "cannot read $conf_path: $!";
+    while (my $line = <$fh>) {
+        chomp $line;
+        next if $line =~ /^\s*(#|\z)/;
+        my ($k, $v) = split /\s*=\s*/, $line, 2;
+        $conf{$k} = $v;
+    }
+    close $fh;
+}
+for my $req (qw(url db login)) {
+    plan skip_all => "config missing $req" if !defined $conf{$req};
+}
+
+use Odoo::Client;
+
+my $odoo = Odoo::Client->new(
+    url          => $conf{url},
+    db           => $conf{db},
+    login        => $conf{login},
+    api_key      => $conf{api_key},
+    api_key_file => $conf{api_key_file},
+    transport    => $conf{transport} // 'xmlrpc',
+    context      => { lang => $conf{lang} // 'en_GB' },
+);
+
+# --- session -----------------------------------------------------------------
+
+my $version = $odoo->version;
+ok( $version->{server_version}, "server version $version->{server_version}" );
+
+my $uid = $odoo->uid;
+like( $uid, qr/^\d+$/, "authenticated, uid $uid" );
+
+my $me = $odoo->whoami;
+is( $me->{login}, $conf{login}, 'whoami login matches' );
+
+# --- discovery ---------------------------------------------------------------
+
+my $partner = $odoo->model('res.partner');
+my @names   = $partner->field_names;
+cmp_ok( scalar @names, '>', 20, 'res.partner has a real field list' );
+ok( ( grep { $_ eq 'name' } @names ), 'name field present' );
+
+my $d = $partner->describe('name');
+is( $d->{type}, 'char', 'name is a char field' );
+
+my $sel = $partner->selections('type');
+ok( ( grep { $_->[0] eq 'contact' } @$sel ),
+    'address type selection includes contact' );
+
+my $rels = $partner->relations;
+is( $rels->{parent_id}{relation}, 'res.partner', 'parent_id relation target' );
+
+SKIP: {
+    # ir.model records are often admin-only; discovery is best-effort.
+    my $models = eval { $odoo->models( match => qr/^res\.partner$/ ) };
+    if ( !$models && ref $@ && $@->is_fault && $@->message =~ /not allowed/i ) {
+        skip "$conf{login} has no ir.model read access", 1;
+    }
+    is_deeply( $models, ['res.partner'], 'ir.model discovery finds res.partner' );
+}
+
+# --- read path ---------------------------------------------------------------
+
+my $count = $partner->count( [] );
+cmp_ok( $count, '>', 0, "partner count $count" );
+
+my $ids = $partner->search( [], limit => 3, order => 'id asc' );
+cmp_ok( scalar @$ids, '<=', 3, 'search respects limit' );
+
+my $rows = $partner->search_read( [ [ 'id', 'in', $ids ] ],
+    [ 'name', 'parent_id' ] );
+is( scalar @$rows, scalar @$ids, 'search_read row count' );
+ok( defined $rows->[0]{name}, 'rows carry requested fields' );
+
+my $reread = $partner->read( [ reverse @$ids ], ['name'] );
+is_deeply(
+    [ map { $_->{id} } @$reread ],
+    [ reverse @$ids ],
+    'read preserves caller id order'
+);
+
+my $one = $partner->read_one( $ids->[0], ['name'] );
+is( $one->{id}, $ids->[0], 'read_one' );
+
+my $walked = $partner->all( [ [ 'id', 'in', $ids ] ], ['name'], page_size => 2 );
+is( scalar @$walked, scalar @$ids, 'all() pages over the same rows' );
+
+# a model the schema knows but we never declared anywhere
+my $stock = $odoo->model('stock.move');
+ok( $stock->describe('product_id')->{relation},
+    'stock.move introspects without any declared class' );
+
+done_testing;
