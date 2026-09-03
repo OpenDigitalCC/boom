@@ -1,0 +1,213 @@
+# OOM — configuration and usage guide
+
+How to install, configure and use the Odoo Object Mapper from a Perl
+application. The API reference lives in the module POD
+(`perldoc Odoo::Client`, `Odoo::Model`, `Odoo::Record`,
+`Odoo::RecordSet`, `Odoo::Commands`, `Odoo::Error`); this guide is
+the operational picture.
+
+## Install
+
+Preferred: the Debian package.
+
+```bash
+apt install ./libodoo-oom-perl_*.deb
+```
+
+Everything else it needs is core Perl (HTTP::Tiny, JSON::PP,
+Time::Piece) or a stock Debian package (libxml-libxml-perl,
+libio-socket-ssl-perl) — the package declares them. From a checkout
+instead: `PERL5LIB=/path/to/oom/lib`.
+
+## Odoo-side setup
+
+The application should own a dedicated Odoo user (a service account,
+e.g. `integration-user`), with the least group membership that
+covers the models it touches, and an **API key** created under
+Preferences → Account Security. Key handling rules:
+
+- store the key in its own file, mode 0600, outside any docroot and
+  outside version control (this project keeps live keys under `tmp/`,
+  which is gitignored);
+- point the client at the file (`api_key_file`) rather than pasting
+  the key into config that gets copied around;
+- the library never logs the key and never includes it in error
+  messages.
+
+A user's password also works on the wire for Odoo ≤ 18, but keys are
+the right default: revocable, per-integration, and 2FA-proof. From
+the 19 series Odoo expects keys for RPC.
+
+## Configuring the client
+
+```perl
+use Odoo::Client;
+
+my $odoo = Odoo::Client->new(
+    # required
+    url          => 'https://erp.example.net',
+    db           => 'example-db',
+    login        => 'my-service-user',
+    api_key_file => '/etc/myapp/odoo.key',   # or api_key => '...'
+
+    # optional (defaults shown)
+    transport => 'jsonrpc',        # or 'xmlrpc', or a transport object
+    timeout   => 120,              # seconds per HTTP request
+    retries   => [0, 2, 5, 15],    # sleep before each attempt
+    context   => {},               # merged into every call
+    overlay   => undef,            # behaviour-class namespace
+);
+```
+
+Guidance per option:
+
+- **transport** — both speak the same `execute_kw` surface; pick per
+  deployment. `jsonrpc` runs on core modules and matches Odoo's
+  direction of travel. Some proxied hosts gate
+  `/jsonrpc` while leaving `/xmlrpc/2/` open — if every call fails
+  with an HTML page in the transport error, switch to `xmlrpc`.
+- **context** — set `{ lang => 'en_GB' }` (or the site language) so
+  translated fields come back consistently; add `tz` if you read
+  datetimes for display. A call-site `context` merges over this,
+  call-site keys winning.
+- **retries** — each entry is a sleep before one attempt. Only
+  *transport* errors (connection refused, proxy page, 5xx) walk the
+  ladder; server faults surface immediately. `[0]` disables retries
+  for interactive use.
+- **overlay** — see "Behaviour overlay" below.
+
+Authentication is lazy: the first real call authenticates and caches
+the uid. `$odoo->version` works unauthenticated;
+`$odoo->server_series` gives the major series (16, 17, …) for the
+rare version-conditional.
+
+## Reading
+
+```perl
+my $partner = $odoo->model('res.partner');   # handle; no RPC yet
+
+# discovery - the schema comes from the server, live
+my @names = $partner->field_names;
+my $meta  = $partner->describe('type');      # type/string/help/required/...
+my $sel   = $partner->selections('type');    # [[value, label], ...]
+my $rels  = $partner->relations;             # field => {type, relation}
+
+# sets and rows
+my $ids  = $partner->search([['is_company', '=', 1]], limit => 10);
+my $n    = $partner->count([['customer_rank', '>', 0]]);
+my $rows = $partner->search_read([['is_company', '=', 1]],
+                                 ['name', 'city'], limit => 10);
+my $all  = $partner->all([['active', '=', 1]], ['name']);  # id-paged walk
+
+# records
+my $rec = $partner->browse($id);             # free; loads on first touch
+say $rec->name;
+say $rec->parent_id->name if $rec->parent_id;         # many2one
+say $_->name for $rec->child_ids->records;            # x2many, one read
+my $order = $odoo->model('sale.order')->find([['name', '=', 'S01603']]);
+say $order->dt('date_order')->ymd if $order;          # Time::Piece, UTC
+```
+
+What loads when: a record's first touch reads the model's
+`default_fields` — stored scalar and many2one fields. Binary,
+x2many and non-stored computed fields load individually the moment
+something asks for them. This keeps reads cheap and, just as
+important, keeps restricted users working: computing a gated field or
+resolving an x2many into a forbidden comodel raises an access error
+in Odoo, so those only ever happen for fields your code actually
+touched. Narrow further with `fields => [...]` on
+`browse`/`find`/`search_rs` when you know what you need.
+
+## Writing
+
+```perl
+use Odoo::Commands qw(:all);
+
+my $id = $partner->create({
+    name      => 'ACME Ltd',
+    child_ids => [ x2m_create({ name => 'Billing', type => 'invoice' }) ],
+});
+$partner->write($id, { comment => 'via OOM' });
+$partner->unlink($id);
+
+# or record-style, dirty-tracked
+my $rec = $partner->create_record({ name => 'ACME Ltd' });
+$rec->comment('via OOM');
+$rec->parent_id($other_record);          # Record or id
+$rec->child_ids([42, 43]);               # collapses to one x2m_set
+$rec->save;                              # writes only what changed
+```
+
+Rules of the road:
+
+- x2many values are command triplets; build them with
+  `Odoo::Commands` (`x2m_create`, `x2m_update`, `x2m_delete`,
+  `x2m_unlink`, `x2m_link`, `x2m_clear`, `x2m_set`). A record
+  accessor also takes a plain list of ids/Records and turns it into
+  one `x2m_set`; mixing ids with triplets is refused as ambiguous.
+- to empty a field, write `undef` — it reaches the server as
+  false/null, which is Odoo's empty value.
+- server actions (button methods, wizards) go through the escape
+  hatch: `$model->execute('action_confirm', [[$id]])`.
+
+## Authenticating end users
+
+```perl
+my $uid = $odoo->verify_credentials($login, $secret);  # uid or undef
+```
+
+For apps that let people log in with their Odoo credentials. Password
+or API key both verify on Odoo ≤ 18; users with 2FA enabled, and all
+users from the 19 series, need an API key. A transport failure still
+dies, so an unreachable server is never reported as a wrong password.
+
+## Behaviour overlay
+
+Keep business methods in hand-written classes, discovered by
+convention:
+
+```perl
+my $odoo = Odoo::Client->new(..., overlay => 'MyApp::Odoo');
+
+package MyApp::Odoo::SaleOrder;      # <- sale.order records find this
+sub outstanding_lines ($self) {
+    grep { $_->qty_delivered < $_->product_uom_qty }
+        $self->order_line->records;
+}
+```
+
+Model names camelize by dot and underscore (`sale.order.line` →
+`SaleOrderLine`). Overlay methods win over field accessors; a
+shadowed field stays reachable via `get`/`set`. Models without an
+overlay class behave exactly as before.
+
+## Error handling
+
+Every failure dies with an `Odoo::Error` that stringifies to its
+message:
+
+```perl
+my $ok = eval { $partner->write($id, \%vals); 1 };
+if (!$ok) {
+    my $err = $@;
+    if ($err->is_fault)     { ... }   # the server said no - do not retry
+    if ($err->is_transport) { ... }   # never got an answer - already retried
+}
+```
+
+`fault` covers access errors, validation errors, bad domains;
+`transport` covers everything where no usable answer arrived (these
+walked the retry ladder first); `usage`/`config` are raised before
+any network traffic for caller mistakes.
+
+## Operational notes
+
+- **Permissions**: per-model introspection (`fields_get`) needs no
+  special rights; whole-tree discovery (`$odoo->models`) reads
+  `ir.model`, which many deployments restrict to admin groups — treat
+  it as best-effort.
+- **Bulk work**: `all()` pages on `id >` so walks stay stable under
+  concurrent writes; `RecordSet` loads its rows in one read.
+- **Versions**: 16 is the proven baseline; the cross-series test
+  plan for 16 → 20 is `docs/TEST-PLAN.md`. Known handled delta:
+  `name_get` removal in 17 (transparent `display_name` fallback).

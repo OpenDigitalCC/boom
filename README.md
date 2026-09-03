@@ -34,6 +34,16 @@ traversal, dirty-tracked saves) and the per-model behaviour overlay.
 - `lib/Odoo/Error.pm` — typed exceptions; only `transport` errors
   are retried
 
+## Documentation
+
+- `docs/USAGE.md` — configuration and usage guide (install, Odoo-side
+  setup, client options, read/write patterns, auth, error handling)
+- `docs/TEST-PLAN.md` — the cross-version test plan (Odoo 16 → 20)
+  for the disposable test instance
+- `perldoc Odoo::Client` (and friends) — API reference
+- `ANALYSIS.md` — design rationale and assessment of the inherited
+  source
+
 ## Quick start
 
 ```perl
