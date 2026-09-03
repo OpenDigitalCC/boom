@@ -158,6 +158,27 @@ sub version ($self) {
     return $self->_call('common', 'version');
 }
 
+=head2 server_series
+
+The Odoo major series as a plain integer (16, 17, ...), parsed from
+the server's version string and cached. Use it for the rare
+version-conditional code path; prefer feature detection where the
+server can tell us directly.
+
+=cut
+
+sub server_series ($self) {
+    return $self->{server_series} //= do {
+        my $v = $self->version->{server_version} // '';
+        my ($major) = $v =~ /^(\d+)/;
+        Odoo::Error->throw(
+            kind    => 'fault',
+            message => "cannot parse server version '$v'",
+        ) if !$major;
+        0 + $major;
+    };
+}
+
 sub uid ($self) {
     return $self->{uid} //= $self->_authenticate;
 }

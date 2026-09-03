@@ -41,6 +41,8 @@ my $odoo = Odoo::Client->new(
 
 my $version = $odoo->version;
 ok( $version->{server_version}, "server version $version->{server_version}" );
+like( $odoo->server_series, qr/^\d+$/,
+    'series ' . $odoo->server_series . ' parsed' );
 
 my $uid = $odoo->uid;
 like( $uid, qr/^\d+$/, "authenticated, uid $uid" );
@@ -138,6 +140,15 @@ is_deeply(
 
 my $found = $partner->find( [ [ 'id', '=', $ids->[0] ] ] );
 is( $found->id, $ids->[0], 'find returns a loaded record' );
+
+# name labels: native name_get on <=16, display_name fallback on 17+;
+# either way the shape is [id, label] pairs
+my $labels = $partner->name_get( [ $ids->[0] ] );
+is( $labels->[0][0], $ids->[0], 'name_get pair id' );
+ok( length $labels->[0][1], 'name_get pair label' );
+
+my $defaults = $partner->defaults;
+is( ref $defaults, 'HASH', 'defaults returns a hashref' );
 
 # a model the schema knows but we never declared anywhere
 my $stock = $odoo->model('stock.move');

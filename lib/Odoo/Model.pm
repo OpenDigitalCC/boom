@@ -5,6 +5,8 @@ use warnings;
 use feature qw(signatures);
 no warnings 'experimental::signatures';
 
+use Scalar::Util qw(blessed);
+
 use Odoo::Error;
 use Odoo::Record;
 use Odoo::RecordSet;
@@ -204,12 +206,42 @@ sub all ($self, $domain = [], $fields = undef, %opts) {
     return \@rows;
 }
 
+=head2 name_get(\@ids, %opts)
+
+C<[id, label]> pairs for the given ids. Odoo removed the server-side
+C<name_get> method in the 17 series in favour of the C<display_name>
+field; this method detects that once per client and transparently
+reads C<display_name> instead, so callers get the same shape on every
+supported series.
+
+=cut
+
 sub name_get ($self, $ids, %opts) {
-    return $self->{client}->execute_kw(
-        $self->{name}, 'name_get',
-        [$ids],
-        _kwargs(\%opts),
-    );
+    return $self->_labels_via_read( $ids, %opts )
+        if $self->{client}{_no_name_get};
+    my $pairs;
+    my $ok = eval {
+        $pairs = $self->{client}->execute_kw(
+            $self->{name}, 'name_get',
+            [$ids],
+            _kwargs(\%opts),
+        );
+        1;
+    };
+    return $pairs if $ok;
+    my $err = $@;
+    if ( blessed($err) && $err->isa('Odoo::Error') && $err->is_fault
+        && $err->message =~ /name_get/ )
+    {
+        $self->{client}{_no_name_get} = 1;
+        return $self->_labels_via_read( $ids, %opts );
+    }
+    die $err;
+}
+
+sub _labels_via_read ($self, $ids, %opts) {
+    my $rows = $self->read( $ids, ['display_name'], %opts );
+    return [ map { [ $_->{id}, $_->{display_name} ] } @$rows ];
 }
 
 sub name_search ($self, $text, %opts) {
@@ -226,6 +258,19 @@ sub default_get ($self, $fields, %opts) {
         [$fields],
         _kwargs(\%opts),
     );
+}
+
+=head2 defaults(\@fields?, %opts)
+
+The server's suggested default values as a hashref - what a fresh
+form would be pre-filled with. Without an explicit field list it asks
+over C<default_fields>; pass C<context> to get context-dependent
+defaults (C<default_partner_id> and friends work here too).
+
+=cut
+
+sub defaults ($self, $fields = undef, %opts) {
+    return $self->default_get( $fields // $self->default_fields, %opts );
 }
 
 sub read_group ($self, $domain, $fields, $groupby, %opts) {
@@ -407,6 +452,17 @@ sub create ($self, $vals, %opts) {
         [$vals],
         _kwargs(\%opts),
     );
+}
+
+=head2 create_record(\%vals, %opts)
+
+C<create> followed by C<browse>: returns the new row as a lazy
+L<Odoo::Record> (or, for a batch, an L<Odoo::RecordSet>).
+
+=cut
+
+sub create_record ($self, $vals, %opts) {
+    return $self->browse( $self->create( $vals, %opts ) );
 }
 
 =head2 write($ids, \%vals, %opts)

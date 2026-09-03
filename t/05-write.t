@@ -97,6 +97,16 @@ sub last_args { last_call()->[7] }
 }
 
 {
+    my $rec = $m->create_record( { name => 'ACME' } );
+    isa_ok( $rec, 'Odoo::Record', 'create_record returns a record' );
+    is( $rec->id, 101, 'with the new id' );
+
+    my $rs = $m->create_record( [ { name => 'A' }, { name => 'B' } ] );
+    isa_ok( $rs, 'Odoo::RecordSet', 'batch create_record returns a set' );
+    is_deeply( $rs->ids, [ 101, 102 ], 'set ids' );
+}
+
+{
     is( $m->copy( 7, { name => 'Clone' } ), 202, 'copy returns new id' );
     is_deeply( last_args(), [ [7] ], 'copy targets one id' );
     is_deeply( last_call()->[8]{default}, { name => 'Clone' },
