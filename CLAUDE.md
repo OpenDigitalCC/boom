@@ -1,6 +1,6 @@
 # oom — Odoo Object Mapper (Perl)
 
-**Applies:** rules/bash.md, rules/git.md, rules/perl.md, rules/tests.md
+**Applies:** rules/bash.md, rules/git.md, rules/perl.md, rules/tests.md, rules/packaging-debian.md
 
 Perl library giving apps runtime, introspection-first access to Odoo
 models over JSON-RPC or XML-RPC. See `README.md` for the API and

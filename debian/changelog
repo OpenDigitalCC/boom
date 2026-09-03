@@ -1,0 +1,10 @@
+libodoo-oom-perl (0.01) trixie; urgency=medium
+
+  * Initial release: client (JSON-RPC and XML-RPC transports, retry
+    ladder, lazy API-key auth), model handles (introspection, read and
+    write paths), record/recordset objects with dirty-tracked saves,
+    x2many command grammar, behaviour overlay, credential verification.
+  * Cross-series compatibility layer: server_series, name_get fallback
+    via display_name for Odoo 17+.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 03 Sep 2026 08:00:00 +0000

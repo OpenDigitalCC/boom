@@ -1,0 +1,27 @@
+Source: libodoo-oom-perl
+Section: perl
+Priority: optional
+Maintainer: Stuart Mackintosh <sjm@opendigital.cc>
+Build-Depends:
+ debhelper-compat (= 13),
+ perl,
+ libxml-libxml-perl,
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: libodoo-oom-perl
+Architecture: all
+Depends:
+ ${misc:Depends},
+ ${perl:Depends},
+ libxml-libxml-perl,
+ libio-socket-ssl-perl,
+Description: introspection-first Odoo object mapper for Perl
+ Runtime access to the whole Odoo object tree with no generated
+ classes and no pre-knowledge of the schema: field metadata comes
+ from the server's own fields_get. Provides a client (lazy API-key
+ auth, retrying transports over JSON-RPC or XML-RPC), per-model
+ handles for discovery and the read/write paths, lazy record and
+ recordset objects with dirty-tracked saves, the named x2many
+ command grammar, per-model behaviour overlays, and Odoo credential
+ verification for consumer applications. Targets Odoo 16 through 20.

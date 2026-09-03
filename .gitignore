@@ -1,3 +1,8 @@
 tmp/
 inbox/
 *.swp
+debian/.debhelper/
+debian/files
+debian/debhelper-build-stamp
+debian/libodoo-oom-perl/
+debian/libodoo-oom-perl.substvars

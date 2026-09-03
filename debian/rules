@@ -1,0 +1,12 @@
+#!/usr/bin/make -f
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@
+
+# Offline unit suite only: the integration tests skip themselves
+# without a live config, and the belt-and-braces env var makes sure a
+# developer's tmp/live-test.conf can never leak network calls into a
+# package build.
+override_dh_auto_test:
+	ODOO_OOM_TEST_CONF=/nonexistent prove -l t/
