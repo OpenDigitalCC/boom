@@ -8,10 +8,9 @@ server at runtime via `fields_get`.
 
 ## Status
 
-Milestone 2 — client, model read path, write path
-(create/write/unlink/copy with the x2many command grammar), and
-credential verification for consumer apps. Record/RecordSet objects
-and the behaviour overlay are later milestones.
+Milestone 3 — client, model read and write paths, record objects
+(`Odoo::Record`/`Odoo::RecordSet` with lazy loading, relation
+traversal, dirty-tracked saves) and the per-model behaviour overlay.
 
 ## Layout
 
@@ -23,6 +22,12 @@ and the behaviour overlay are later milestones.
 - `lib/Odoo/Transport/JSONRPC.pm` — default backend, core modules only
 - `lib/Odoo/Transport/XMLRPC.pm` — alternative backend
   (XML::LibXML codec); use where a proxy gates `/jsonrpc`
+- `lib/Odoo/Record.pm` — one record: schema-driven field accessors,
+  lazy loading (lean default read, on-demand fetch for
+  binary/x2many/non-stored fields), relation traversal, dirty
+  tracking with save-only-what-changed
+- `lib/Odoo/RecordSet.pm` — an ordered set: free construction,
+  whole-set prefetch in one read (no N+1), iteration
 - `lib/Odoo/Commands.pm` — the x2many write-command grammar with
   names and validation (`x2m_create`, `x2m_set`, …) instead of bare
   `[0,0,{…}]` triplets
@@ -57,7 +62,27 @@ my $id = $partner->create({
 });
 $partner->write($id, { child_ids => [ x2m_set([42, 43]) ] });
 $partner->unlink($id);
+
+# records: lazy, traversable, dirty-tracked
+my $rec = $partner->browse($id);          # free - loads on first touch
+say $rec->name;
+say $rec->parent_id->name if $rec->parent_id;      # many2one -> Record
+say $_->name for $rec->child_ids->records;         # x2many -> RecordSet
+$rec->name('Renamed');
+$rec->save;                                        # writes only the dirty fields
+my $order = $odoo->model('sale.order')->find([['name', '=', 'S01603']]);
+say $order->dt('date_order')->ymd if $order;
 ```
+
+## Behaviour overlay
+
+Business methods live in hand-written classes, discovered by
+convention — field plumbing never does. With
+`Odoo::Client->new(..., overlay => 'MyApp::Odoo')`, records of
+`sale.order.line` bless into `MyApp::Odoo::SaleOrderLine` (if it
+exists) in front of `Odoo::Record`: its methods win over field
+accessors, shadowed fields stay reachable via `get`/`set`, and models
+without an overlay class work exactly as before.
 
 ## Authenticating end users
 

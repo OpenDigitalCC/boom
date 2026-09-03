@@ -112,6 +112,33 @@ is( $one->{id}, $ids->[0], 'read_one' );
 my $walked = $partner->all( [ [ 'id', 'in', $ids ] ], ['name'], page_size => 2 );
 is( scalar @$walked, scalar @$ids, 'all() pages over the same rows' );
 
+# --- record objects ----------------------------------------------------------
+
+my $rec = $partner->browse( $ids->[0] );
+is( $rec->id, $ids->[0], 'browse is free' );
+ok( defined $rec->name, 'field accessor loads the row' );
+my ($row0) = grep { $_->{id} == $ids->[0] } @$rows;
+is( $rec->name, $row0->{name}, 'accessor agrees with search_read' );
+ok( !defined $rec->dt('date') || $rec->dt('create_date'),
+    'dt inflates when a value is present' );
+isa_ok( $rec->dt('create_date'), 'Time::Piece', 'create_date inflates' );
+
+my $children = $rec->child_ids;
+isa_ok( $children, 'Odoo::RecordSet', 'x2many traversal' );
+is( $children->count, scalar @{ $rec->get('child_ids') },
+    'set count matches raw ids' );
+
+my $rs = $partner->browse($ids);
+is( $rs->count, scalar @$ids, 'recordset from ids' );
+is_deeply(
+    [ map { $_->id } $rs->records ],
+    $ids,
+    'records prefetch keeps order'
+);
+
+my $found = $partner->find( [ [ 'id', '=', $ids->[0] ] ] );
+is( $found->id, $ids->[0], 'find returns a loaded record' );
+
 # a model the schema knows but we never declared anywhere
 my $stock = $odoo->model('stock.move');
 ok( $stock->describe('product_id')->{relation},

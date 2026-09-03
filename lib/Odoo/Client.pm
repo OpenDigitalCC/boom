@@ -52,7 +52,9 @@ C<password>, C<api_key_file>. Optional: C<transport> ('jsonrpc',
 'xmlrpc', or an object with a C<call> method), C<context> (hashref
 merged into every call, call-site context winning), C<timeout>
 (seconds, default 120), C<retries> (arrayref of pre-attempt sleeps,
-default [0, 2, 5, 15]).
+default [0, 2, 5, 15]), C<overlay> (a namespace searched for
+per-model behaviour classes - see C<record_class> in
+L<Odoo::Model>).
 
 =head2 version / uid / whoami
 
@@ -102,6 +104,7 @@ sub new ($class, %args) {
         key     => $key,
         context => $args{context} // {},
         retries => $args{retries} // [0, 2, 5, 15],
+        overlay => $args{overlay},
         models  => {},
     }, $class;
 
@@ -149,6 +152,7 @@ sub url       ($self) { $self->{url} }
 sub db        ($self) { $self->{db} }
 sub login     ($self) { $self->{login} }
 sub transport ($self) { $self->{transport} }
+sub overlay   ($self) { $self->{overlay} }
 
 sub version ($self) {
     return $self->_call('common', 'version');

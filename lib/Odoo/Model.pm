@@ -6,6 +6,8 @@ use feature qw(signatures);
 no warnings 'experimental::signatures';
 
 use Odoo::Error;
+use Odoo::Record;
+use Odoo::RecordSet;
 
 =head1 NAME
 
@@ -232,6 +234,154 @@ sub read_group ($self, $domain, $fields, $groupby, %opts) {
         [ $domain, $fields, $groupby ],
         _kwargs(\%opts, qw(offset limit orderby lazy)),
     );
+}
+
+#--- records ------------------------------------------------------------------
+
+=head2 browse($id) / browse(\@ids)
+
+A lazy L<Odoo::Record> for one id (no RPC until a field is touched),
+or a lazy L<Odoo::RecordSet> for an arrayref of ids. C<< fields =>
+\@list >> narrows what loads; the default is every stored non-binary
+field.
+
+=cut
+
+sub browse ($self, $ids, %opts) {
+    if ( ref $ids eq 'ARRAY' ) {
+        return Odoo::RecordSet->new(
+            model  => $self,
+            ids    => $ids,
+            fields => $opts{fields},
+        );
+    }
+    Odoo::Error->throw(
+        kind    => 'usage',
+        message => 'browse takes a record id or an arrayref of ids',
+    ) if !defined $ids || ref $ids;
+    return $self->record_class->new(
+        model  => $self,
+        id     => $ids,
+        fields => $opts{fields},
+    );
+}
+
+=head2 find(\@domain, %opts)
+
+The first matching record, loaded in a single RPC, or undef.
+
+=cut
+
+sub find ($self, $domain = [], %opts) {
+    my $fields = delete $opts{fields};
+    my $rows   = $self->search_read( $domain, $fields // $self->default_fields,
+        limit => 1, %opts );
+    return undef if !@$rows;
+    return $self->record_from_row( $rows->[0], fields => $fields );
+}
+
+=head2 search_rs(\@domain, %opts)
+
+Like C<search>, but the ids come back as an L<Odoo::RecordSet>.
+
+=cut
+
+sub search_rs ($self, $domain = [], %opts) {
+    my $fields = delete $opts{fields};
+    my $ids    = $self->search( $domain, %opts );
+    return Odoo::RecordSet->new(
+        model  => $self,
+        ids    => $ids,
+        fields => $fields,
+    );
+}
+
+sub record_from_row ($self, $row, %opts) {
+    return $self->record_class->new(
+        model  => $self,
+        id     => $row->{id},
+        data   => $row,
+        fields => $opts{fields},
+    );
+}
+
+=head2 default_fields
+
+What records load unless narrowed: stored scalar and many2one
+fields. Three kinds stay out of the bulk read, all fetched on demand
+the moment something asks for them:
+
+    binary      - attachments and images are heavyweight
+    non-stored  - computing them can touch models the user has no
+                  rights to (the group-gated counters on res.partner)
+    x2many      - resolved by searching the comodel, which both costs
+                  a query per field and faults outright when the user
+                  cannot read that comodel (invoice_ids for a
+                  stock-only user, say)
+
+So a lean default read succeeds for restricted users, and an access
+error can only come from a field the caller actually touched.
+
+=cut
+
+my %ON_DEMAND_TYPE = map { $_ => 1 } qw(binary one2many many2many);
+
+sub default_fields ($self) {
+    return $self->{default_fields} //= do {
+        my $fields = $self->fields;
+        [   sort grep {
+                $fields->{$_}{store}
+                    && !$ON_DEMAND_TYPE{ $fields->{$_}{type} // '' }
+            } keys %$fields
+        ];
+    };
+}
+
+=head2 record_class
+
+The package records of this model bless into. Plain Odoo::Record
+unless the client was built with an C<overlay> namespace and
+C<< <overlay>::<CamelizedModel> >> exists (C<sale.order.line> looks
+for C<...::SaleOrderLine>), in which case that class is put in front
+of Odoo::Record in the ISA chain - its methods win over field
+accessors, and it may override the base methods deliberately.
+
+=cut
+
+sub record_class ($self) {
+    return $self->{record_class} //= do {
+        my $suffix = _camelize( $self->{name} );
+        # Distinct generated package per overlay namespace, so clients
+        # with different (or no) overlays never share an ISA chain.
+        my $ns  = ( $self->{client}->overlay // '_plain' ) =~ s/::/_/gr;
+        my $pkg = "Odoo::Record::_auto::${ns}::$suffix";
+        no strict 'refs';
+        if ( !@{"${pkg}::ISA"} ) {
+            my @isa = ('Odoo::Record');
+            if ( my $ns = $self->{client}->overlay ) {
+                my $overlay = "${ns}::$suffix";
+                unshift @isa, $overlay if _try_load($overlay);
+            }
+            @{"${pkg}::ISA"} = @isa;
+        }
+        $pkg;
+    };
+}
+
+sub _camelize ($model) {
+    return join '',
+        map { join '', map { ucfirst lc $_ } split /_/ } split /\./, $model;
+}
+
+# Missing overlay modules are fine; broken ones must not be silently
+# ignored.
+sub _try_load ($pkg) {
+    ( my $file = "$pkg.pm" ) =~ s{::}{/}g;
+    return 1 if $INC{$file};
+    my $ok = eval { require $file; 1 };
+    return 1 if $ok;
+    return 0 if $@ =~ /^Can't locate \Q$file\E/;
+    die $@;
 }
 
 #--- write path ---------------------------------------------------------------

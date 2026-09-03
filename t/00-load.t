@@ -9,6 +9,8 @@ use_ok($_) for qw(
     Odoo::Client
     Odoo::Model
     Odoo::Commands
+    Odoo::Record
+    Odoo::RecordSet
 );
 
 done_testing;
