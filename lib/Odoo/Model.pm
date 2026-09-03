@@ -28,6 +28,11 @@ Odoo::Model - a lazy, introspected handle on one Odoo model
     my $row  = $so->read_one($ids->[0], ['name', 'date_order']);
     my $all  = $so->all([['state', '=', 'sale']], ['name']);
 
+    # write path (x2many values via Odoo::Commands)
+    my $id = $so->create({ partner_id => 7, note => 'from Perl' });
+    $so->write($id, { note => 'updated' });
+    $so->unlink($id);
+
 =head1 DESCRIPTION
 
 Field metadata comes from the server's own C<fields_get> and is
@@ -229,10 +234,94 @@ sub read_group ($self, $domain, $fields, $groupby, %opts) {
     );
 }
 
+#--- write path ---------------------------------------------------------------
+
+=head2 create(\%vals, %opts) / create(\@vals_list, %opts)
+
+Creates a record and returns its id. With an arrayref of hashrefs,
+batch-creates and returns an arrayref of ids (Odoo's own semantics,
+passed through). Values for x2many fields take command triplets -
+build them with L<Odoo::Commands> rather than writing bare numbers.
+To clear a field, pass C<undef>: it goes to the server as false/null,
+which is Odoo's empty value.
+
+=cut
+
+sub create ($self, $vals, %opts) {
+    Odoo::Error->throw(
+        kind    => 'usage',
+        message => 'create takes a hashref of values, or an arrayref of them',
+    ) if ref $vals ne 'HASH' && ref $vals ne 'ARRAY';
+    return $self->{client}->execute_kw(
+        $self->{name}, 'create',
+        [$vals],
+        _kwargs(\%opts),
+    );
+}
+
+=head2 write($ids, \%vals, %opts)
+
+Writes the same values to one id or an arrayref of ids. Returns true
+on success (a failure is a fault, not a return value).
+
+=cut
+
+sub write ($self, $ids, $vals, %opts) {
+    Odoo::Error->throw(
+        kind    => 'usage',
+        message => 'write takes a hashref of values',
+    ) if ref $vals ne 'HASH';
+    return $self->{client}->execute_kw(
+        $self->{name}, 'write',
+        [ _ids($ids), $vals ],
+        _kwargs(\%opts),
+    );
+}
+
+=head2 unlink($ids, %opts)
+
+Deletes one id or an arrayref of ids. Named after the Odoo method.
+
+=cut
+
+sub unlink ($self, $ids, %opts) {
+    return $self->{client}->execute_kw(
+        $self->{name}, 'unlink',
+        [ _ids($ids) ],
+        _kwargs(\%opts),
+    );
+}
+
+=head2 copy($id, \%defaults, %opts)
+
+Duplicates one record, optionally overriding fields, and returns the
+new id.
+
+=cut
+
+sub copy ($self, $id, $defaults = undef, %opts) {
+    my $kw = _kwargs(\%opts);
+    $kw->{default} = $defaults if $defaults;
+    return $self->{client}->execute_kw(
+        $self->{name}, 'copy',
+        [ _ids($id) ],
+        $kw,
+    );
+}
+
+sub _ids ($ids) {
+    return $ids if ref $ids eq 'ARRAY';
+    Odoo::Error->throw(
+        kind    => 'usage',
+        message => 'expected a record id or an arrayref of ids',
+    ) if !defined $ids || ref $ids;
+    return [$ids];
+}
+
 =head2 execute($method, \@args, \%kwargs)
 
 Escape hatch for any other model method, pre-filled with the model
-name.
+name - button actions (C<action_confirm>), wizards, and the rest.
 
 =cut
 

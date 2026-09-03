@@ -8,6 +8,7 @@ use_ok($_) for qw(
     Odoo::Transport::JSONRPC
     Odoo::Client
     Odoo::Model
+    Odoo::Commands
 );
 
 done_testing;

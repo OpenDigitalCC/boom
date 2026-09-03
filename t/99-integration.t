@@ -48,6 +48,18 @@ like( $uid, qr/^\d+$/, "authenticated, uid $uid" );
 my $me = $odoo->whoami;
 is( $me->{login}, $conf{login}, 'whoami login matches' );
 
+# credential verification (read-only: it is just an authenticate call)
+if ( my $kf = $conf{api_key_file} ) {
+    open my $fh, '<', $kf or die "cannot read $kf: $!";
+    my $secret = <$fh>;
+    close $fh;
+    chomp $secret;
+    is( $odoo->verify_credentials( $conf{login}, $secret ),
+        $uid, 'verify_credentials accepts a valid secret' );
+}
+is( $odoo->verify_credentials( $conf{login}, 'definitely-wrong' ),
+    undef, 'verify_credentials refuses a bad secret without dying' );
+
 # --- discovery ---------------------------------------------------------------
 
 my $partner = $odoo->model('res.partner');

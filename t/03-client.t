@@ -133,6 +133,28 @@ sub client_with {
 }
 
 {
+    # verify_credentials: uid on success, undef on refusal, no session impact
+    my $mock = Odoo::Test::MockTransport->new;
+    $mock->expect( 42, 0 );
+    my $c = client_with($mock);
+    is( $c->verify_credentials( 'alice', 'her-password' ), 42,
+        'good credentials return uid' );
+    is( $c->verify_credentials( 'alice', 'wrong' ), undef,
+        'refusal returns undef, no exception' );
+    is_deeply(
+        $mock->calls->[0],
+        [ 'common', 'authenticate', 'testdb', 'alice', 'her-password', {} ],
+        'verification wire args'
+    );
+    ok( !exists $c->{uid}, 'client session uid untouched by verification' );
+
+    $mock->expect(7);
+    is( $c->verify_credentials( 'bob', 'pw', db => 'otherdb' ), 7,
+        'db override' );
+    is( $mock->calls->[-1][2], 'otherdb', 'override reaches the wire' );
+}
+
+{
     # model handle cache
     my $mock = Odoo::Test::MockTransport->new;
     my $c    = client_with($mock);

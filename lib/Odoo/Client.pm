@@ -172,6 +172,33 @@ sub _authenticate ($self) {
     return $uid;
 }
 
+=head2 verify_credentials($login, $secret, %opts)
+
+For applications that let people log in with their Odoo credentials:
+asks the server to authenticate C<$login> with C<$secret> and returns
+the numeric uid on success, undef on refusal. Transport problems
+still die, so "server unreachable" is never mistaken for "wrong
+password".
+
+C<$secret> may be the user's password or any of their Odoo API keys -
+the wire treats them identically. One caveat: a user with two-factor
+authentication enabled cannot RPC-authenticate by password; Odoo
+refuses it, and such users must use an API key.
+
+This does not touch the client's own session or cached uid, and needs
+no special rights - any client instance can verify third-party
+credentials. C<< db => >> overrides the database to check against.
+
+=cut
+
+sub verify_credentials ($self, $login, $secret, %opts) {
+    my $uid = $self->_call(
+        'common', 'authenticate',
+        $opts{db} // $self->{db}, $login, $secret, {},
+    );
+    return ( defined $uid && looks_like_number($uid) && $uid ) ? $uid : undef;
+}
+
 sub whoami ($self) {
     my $rows = $self->execute_kw(
         'res.users', 'read',

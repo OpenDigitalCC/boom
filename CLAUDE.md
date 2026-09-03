@@ -13,4 +13,7 @@ inherited OpusVL source (archived under `inbox/archive/`).
   (gitignored).
 - Live testing runs against the reference clone db with the
   `integration-user` user — read-only calls only unless the
-  user says otherwise.
+  user says otherwise. The write-path integration test
+  (`t/98-integration-write.t`) only runs when the live config sets
+  `allow_writes = 1`; never add that line to a config pointing at a
+  production or read-only instance.
