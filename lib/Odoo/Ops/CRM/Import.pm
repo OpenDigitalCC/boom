@@ -68,6 +68,8 @@ sub params ($class) {
         phone_cc       => { type => 'str',  help => 'country code for national phone numbers (e.g. 44)' },
         create_missing => { type => 'list', default => 'tag,source,medium,campaign',
             help => 'satellite models whose missing names may be created' },
+        notify => { type => 'bool', default => 0,
+            help => 'let Odoo email "you have been assigned" to the salesperson (off: the owner distributes)' },
         no_key => { type => 'str', default => 'hold',
             help => 'row with nothing to match on: hold (default) or create - a created one is re-created on every re-run' },
     };
@@ -146,7 +148,11 @@ sub plan ($self) {
         my $s = $self->{support}{$ref};
         $plan->add( %$s, support => 1, ref => $ref );
     }
-    $plan->add(%$_) for @decisions;
+    for my $d (@decisions) {
+        $d->{context} = { mail_auto_subscribe_no_notify => 1 }
+            if !$self->param('notify') && ( $d->{action} eq 'create' || $d->{action} eq 'write' );
+        $plan->add(%$d);
+    }
     return $plan;
 }
 
@@ -210,10 +216,15 @@ sub _decide ($self, $row, $match, $seen, $by_id) {
             $phys{ $p->field( lead => $lf ) } =
                 $type eq 'many2many' ? [ [ 6, 0, $resolved{$lf} ] ] : $resolved{$lf};
         }
+        # Re-checked at apply: a lead created with this email since planning
+        # (another plan, a person) is reused, not duplicated. Phone-only rows
+        # are protected at plan time only.
+        my $email_pf = $p->field( lead => 'email' );
         return {
             bucket => $keyed ? 'create' : 'create-no-key',
             action => 'create', model => $p->model_name('lead'),
             key    => "src:$row->{key}", vals => \%phys,
+            ( defined $phys{$email_pf} && !ref $phys{$email_pf} ? ( unique_by => $email_pf ) : () ),
         };
     }
 
@@ -308,7 +319,7 @@ sub _resolve ($self, $lf, $relation, $name) {
     my $ref = "$lm:$norm";
     $self->{support}{$ref} //= {
         bucket => "new-$lm", action => 'create', model => $relation,
-        vals   => { $name_pf => $name =~ s/^\s+|\s+\z//gr },
+        vals   => { $name_pf => $name =~ s/^\s+|\s+\z//gr }, unique_by => $name_pf,
     };
     return { '$ref' => $ref };
 }

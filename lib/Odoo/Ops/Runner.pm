@@ -111,10 +111,19 @@ sub apply ($class, $ctx, $plan, %opts) {
             }
             my $c = $plan_c;
             my %entry = map { $_ => $c->{$_} } grep { exists $c->{$_} }
-                qw(seq bucket action model id method before vals key ref support);
+                qw(seq bucket action model id method before vals key ref support context);
             my $outcome = 'done';
             if ( $c->{action} eq 'skip' || $c->{action} eq 'hold' ) {
                 $outcome = $c->{action} eq 'skip' ? 'skipped' : 'held';
+            }
+            elsif ( $c->{action} eq 'create' && $c->{unique_by}
+                && defined( my $have = $class->_existing( $client, $c ) ) )
+            {
+                # Another plan (or a person) created it since planning.
+                $entry{id}     = $have;
+                $entry{reason} = "already exists by $c->{unique_by}; reused";
+                $outcome       = 'skipped';
+                $refs{ $c->{ref} } = $have if defined $c->{ref};
             }
             else {
                 my $ok = eval {
@@ -157,6 +166,13 @@ sub apply ($class, $ctx, $plan, %opts) {
     } );
 }
 
+# The id of a record matching a create's unique_by field, if any.
+sub _existing ($class, $client, $c) {
+    my $f    = $c->{unique_by};
+    my $rows = $client->model( $c->{model} )->search_read( [ [ $f, '=ilike', $c->{vals}{$f} ] ], ['id'], limit => 1 );
+    return @$rows ? $rows->[0]{id} : undef;
+}
+
 # Replace { '$ref' => name } with the id an earlier change created.
 sub _resolve_refs ($v, $refs) {
     return $v if !ref $v;
@@ -177,13 +193,14 @@ sub _resolve_refs ($v, $refs) {
 sub _do_change ($class, $client, $c, $entry) {
     my $model = $client->model( $c->{model} );
     my $action = $c->{action};
+    my @ctx    = $c->{context} ? ( context => $c->{context} ) : ();
     if ( $action eq 'create' ) {
-        my $id = $model->create( $c->{vals} );
+        my $id = $model->create( $c->{vals}, @ctx );
         $entry->{id} = $id;
         return $entry->{after} = $class->_read_back( $model, $id, $c->{vals} );
     }
     if ( $action eq 'write' ) {
-        $model->write( $c->{id}, $c->{vals} );
+        $model->write( $c->{id}, $c->{vals}, @ctx );
         return $entry->{after} = $class->_read_back( $model, $c->{id}, $c->{vals} );
     }
     if ( $action eq 'unlink' ) {

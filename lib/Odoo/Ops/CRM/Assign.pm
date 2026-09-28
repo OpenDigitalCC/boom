@@ -38,6 +38,8 @@ sub params ($class) {
         source      => { type => 'str', help => 'source name (created if missing)' },
         medium      => { type => 'str', help => 'medium name (created if missing)' },
         campaign    => { type => 'str', help => 'campaign name (created if missing)' },
+        notify      => { type => 'bool', default => 0,
+            help => 'let Odoo email "you have been assigned" to a new salesperson' },
     };
 }
 sub read_scope ($class) {
@@ -64,7 +66,8 @@ sub plan ($self) {
         if ( !defined $v ) {
             my $ref = "$lf:" . lc $name;
             push @support, { bucket => "new-$lf", action => 'create', model => $p->model_name($lf),
-                vals => { $p->field( $lf => 'name' ) => $name }, ref => $ref, support => 1 };
+                vals => { $p->field( $lf => 'name' ) => $name }, ref => $ref, support => 1,
+                unique_by => $p->field( $lf => 'name' ) };
             $v = { '$ref' => $ref };
         }
         $set{ $p->field( lead => $lf ) } = $v;
@@ -82,7 +85,8 @@ sub plan ($self) {
         if (%vals) {
             $used ||= grep { ref $vals{$_} } keys %vals;
             push @rows, { bucket => 'assign', action => 'write', model => $p->model_name('lead'),
-                id => $lead->{id}, vals => \%vals, before => { map { $_ => $lead->{$_} } keys %vals } };
+                id => $lead->{id}, vals => \%vals, before => { map { $_ => $lead->{$_} } keys %vals },
+                ( $self->param('notify') ? () : ( context => { mail_auto_subscribe_no_notify => 1 } ) ) };
         }
         else {
             push @rows, { bucket => 'unchanged', action => 'skip', id => $lead->{id} };

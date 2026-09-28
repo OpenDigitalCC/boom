@@ -53,7 +53,7 @@ sub plan ($self) {
         next if $tag{ lc $name };
         my $ref = 'tag:' . lc $name;
         $plan->add( bucket => 'new-tag', action => 'create', model => $p->model_name('tag'),
-            vals => { $name_f => $name }, ref => $ref, support => 1 );
+            vals => { $name_f => $name }, ref => $ref, support => 1, unique_by => $name_f );
         $ref_for{ lc $name } = { '$ref' => $ref };
     }
     my @rm_ids = grep {defined} map { $tag{ lc $_ } } @remove;

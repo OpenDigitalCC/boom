@@ -317,6 +317,57 @@ YAML
     like( caught { Odoo::Ops::Source->load($m3)->rows }, qr/needs a why/, 'override without a reason refused' );
 }
 
+# --- assignment notification and side-by-side support creates -----------------------------
+
+{
+    # The live failure (2026-09-28): creating a lead with a salesperson made
+    # Odoo email "assigned to you" from a user with no email address.
+    my @ctx_seen;
+    my $f3;
+    $f3 = Odoo::Test::FakeOdoo->new(
+        fields  => crm_fields(),
+        records => { 'crm.tag' => [], 'utm.source' => [] },
+        methods => {
+            'crm.lead.create' => sub ($f, $args, $kw) {
+                push @ctx_seen, $kw->{context};
+                die Odoo::Error->new( kind => 'fault', fault_class => 'odoo.exceptions.UserError',
+                    message => "Unable to send message, please configure the sender's email address." )
+                    if $args->[0]{user_id} && !$kw->{context}{mail_auto_subscribe_no_notify};
+                return $f->insert( 'crm.lead', $args->[0] );
+            },
+        },
+    );
+    $f3->insert( 'res.users', { id => 2, login => 'owner', name => 'Owner Person' } );
+    my $fields = $f3->{fields};
+    $fields->{'res.users'} = { login => { type => 'char' }, name => { type => 'char' } };
+
+    my $m4 = "$tmp/source/assigned.yaml";
+    spew( $m4, "source: s4\ntarget: lead\nreader: {kind: json-dir, path: records, record: data, key: source.key, flags: flags}\n"
+            . "hold_flags: [self_test]\nfields:\n  title: {from: name}\n  email: {from: email, transform: [trim, lower]}\n"
+            . "  salesperson: {const: Owner Person}\n  tags: {const: [Shared Tag]}\n" );
+
+    my $pa = $reg->class_for('crm.import')->new( ctx => ctx_for($f3), params => { mapping => $m4 } )->run;
+    my $pb = $reg->class_for('crm.import')->new( ctx => ctx_for($f3), params => { mapping => $m4 } )->run;
+    my ($lead_c) = grep { $_->{action} eq 'create' && !$_->{support} } @{ $pa->changes };
+    is_deeply( $lead_c->{context}, { mail_auto_subscribe_no_notify => 1 }, 'creates carry the no-notify context by default' );
+    is( $lead_c->{vals}{user_id}, 2, 'salesperson resolved by name' );
+
+    my $wctx = ctx_for( $f3, allow_writes => 1 );
+    my $ra = Odoo::Ops::Runner->apply( $wctx, $pa, dir => tempdir( DIR => $tmp ) );
+    ok( $ra->ok, 'applied with a salesperson - no notification failure' );
+    ok( ( grep { $_ && $_->{mail_auto_subscribe_no_notify} } @ctx_seen ), 'context reached the server' );
+
+    # plan B was made before A was applied: its tag create must reuse A's tag
+    my $rb = Odoo::Ops::Runner->apply( $wctx, $pb, dir => tempdir( DIR => $tmp ) );
+    is( scalar @{ $f3->all_ids('crm.tag') }, 1, 'side-by-side plans created the shared tag once' );
+    my $leads_after_a = grep { $_->{action} eq 'create' && !$_->{support} } @{ $pa->changes };
+    is( scalar @{ $f3->all_ids('crm.lead') }, $leads_after_a, 'and created no lead twice' );
+    is( $rb->counts->{done}, 0, 'the second plan wrote nothing new' );
+
+    my $pn = $reg->class_for('crm.import')->new( ctx => ctx_for($f3), params => { mapping => $m4, notify => 1 } )->run;
+    ok( !grep( { $_->{context} } @{ $pn->changes } ), 'notify=1 sends no suppression context' );
+}
+
 # --- plan-level ref checks ------------------------------------------------------------
 
 {

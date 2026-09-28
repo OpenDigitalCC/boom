@@ -47,6 +47,16 @@ C<input_count>, when one is given: every input row is accounted for,
 in exactly one bucket. Changes marked C<< support => 1 >> - a tag or
 source the rows need created first - are outside that sum.
 
+A create may carry C<< unique_by => 'field' >>: at apply the runner
+first looks for a record whose field matches the planned value and, if
+one exists, reuses it (outcome C<skipped>, its id bound to the ref)
+instead of creating a duplicate - so two plans made side by side cannot
+both create the same tag.
+
+A create or write may carry C<context> (a hashref sent with the call,
+e.g. C<< { mail_auto_subscribe_no_notify => 1 } >>), which is part of
+what the fingerprint seals.
+
 A change may carry C<< ref => 'name' >>; once it has created its
 record, later changes can use C<< { '$ref' => 'name' } >> anywhere in
 their vals (a many2one value, or inside an x2many command) and the
