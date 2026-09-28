@@ -140,6 +140,30 @@ sub apply ($fake, $plan) {
         { unchanged => 5 }, 're-run finds the created source, unchanged' );
 }
 
+# --- crm.dossier ------------------------------------------------------------------------
+
+{
+    my $fake = make_fake();
+    $fake->{fields}{'crm.stage'}{is_won} = { type => 'boolean', store => 1 };
+    $fake->insert( 'crm.stage', { id => 9, name => 'Won', is_won => 1 } );
+    $fake->record( 'crm.lead', 6 )->{stage_id} = 9;
+    $fake->insert( 'mail.message', { model => 'crm.lead', res_id => 1, message_type => 'comment',
+        body => '<p>Next step: call &amp; demo</p>', subject => '' } );
+    $fake->{fields}{'ir.attachment'} = { map { $_ => { type => 'char', store => 1 } } qw(name res_model res_id) };
+    $fake->insert( 'ir.attachment', { name => 'card.jpg', res_model => 'crm.lead', res_id => 1 } );
+    my $dir = "$tmp/dossier";
+    my $r = run_op( $fake, 'crm.dossier', out => $dir );
+    is( $r->{leads}, 5, 'open leads only - the won one is left out' );
+    ok( !-e "$dir/6.json", 'no dossier for the won lead' );
+    my $d = do { open my $fh, '<:raw', "$dir/1.json" or die; local $/; Odoo::Ops::json()->decode(<$fh>) };
+    is( $d->{lead}{contact_name}, 'Ann', 'lead fields by logical name' );
+    is_deeply( $d->{lead}{tags}, ['Odoo Expo 2026'], 'tags by name' );
+    my ($note) = grep { ( $_->{type} // '' ) eq 'comment' } @{ $d->{chatter} };
+    is( $note->{text}, 'Next step: call & demo', 'chatter note as plain text' );
+    is_deeply( $d->{attachments}, ['card.jpg'], 'attachment names' );
+    unlike( Odoo::Ops::json()->encode($r), qr/Ann|one\.example/, 'report carries no lead data' );
+}
+
 # --- crm.set ----------------------------------------------------------------------------
 
 {

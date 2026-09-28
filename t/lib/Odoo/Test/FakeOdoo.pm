@@ -234,6 +234,7 @@ sub _match ($r, $field, $op, $want) {
             ? scalar( grep { $w{$_} } @{ $r->{$field} } )
             : $w{ $s };
     }
+    return !_match( $r, $field, 'in', $want ) if $op eq 'not in';
     die "fake: unsupported domain operator $op\n";
 }
 
