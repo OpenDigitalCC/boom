@@ -24,8 +24,8 @@ Odoo::Ops::CRM::Dossier - everything recorded about each selected lead, one file
 C<crm.dossier>: for each selected lead writes C<< <out>/<id>.json >>
 holding the lead under logical names (many2one as C<{id, name}>, tags
 by name, notes as HTML and as plain text), its chatter - notes and
-messages with date, author, subtype and plain-text body; tracking-only
-entries are summarised as field changes - and the names of its
+messages with date, author, subtype and plain-text body (tracking-only
+entries, which need admin rights to read, are left out) - and the names of its
 attachments. It is the input for research and for drafting follow-ups,
 and it is read-only.
 
@@ -49,7 +49,6 @@ sub read_scope ($class) {
         tag                      => [qw(search_read read)],
         stage                    => ['search_read'],
         'mail.message'           => ['search_read'],
-        'mail.tracking.value'    => ['read'],
         'ir.attachment'          => ['search_read'],
     };
 }
@@ -85,25 +84,21 @@ sub report ($self) {
     }
     my %msgs;
     if (@ids) {
+        # tracking_value_ids is Settings-only in Odoo 16 (field-level rule),
+        # so field-change history is not read; tracking-only entries, which
+        # have no body, are skipped.
         my $m = $self->model('mail.message')->search_read(
             [ [ 'model', '=', $model ], [ 'res_id', 'in', \@ids ] ],
-            [qw(res_id date author_id message_type subtype_id body tracking_value_ids)], order => 'id asc' );
-        my @tv = map { @{ $_->{tracking_value_ids} // [] } } @$m;
-        my %tv = @tv ? map { $_->{id} => $_ } @{ $self->model('mail.tracking.value')->read( \@tv,
-                [qw(field_desc old_value_char new_value_char old_value_integer new_value_integer old_value_float new_value_float)] ) } : ();
+            [qw(res_id date author_id message_type subtype_id body)], order => 'id asc' );
         for my $x (@$m) {
-            my @changes = map {
-                my $t = $tv{$_};
-                $t ? sprintf( '%s: %s -> %s', $t->{field_desc},
-                    _tv_value( $t, 'old' ), _tv_value( $t, 'new' ) ) : ()
-            } @{ $x->{tracking_value_ids} // [] };
+            my $text = _text( $x->{body} );
+            next if !defined $text || $text eq '';
             push @{ $msgs{ $x->{res_id} } }, {
                 date    => $x->{date},
                 author  => ref $x->{author_id} ? $x->{author_id}[1] : undef,
                 type    => $x->{message_type},
                 subtype => ref $x->{subtype_id} ? $x->{subtype_id}[1] : undef,
-                text    => _text( $x->{body} ),
-                ( @changes ? ( changes => \@changes ) : () ),
+                text    => $text,
             };
         }
     }
@@ -135,13 +130,6 @@ sub report ($self) {
         close $fh;
     }
     return { leads => scalar @$leads, by_stage => \%by_stage, dir => $dir };
-}
-
-sub _tv_value ($t, $side) {
-    for my $k ( "${side}_value_char", "${side}_value_integer", "${side}_value_float" ) {
-        return $t->{$k} if defined $t->{$k} && $t->{$k} ne '' && $t->{$k} ne '0';
-    }
-    return '-';
 }
 
 sub _text ($html) {
