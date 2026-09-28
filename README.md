@@ -8,9 +8,11 @@ server at runtime via `fields_get`.
 
 ## Status
 
-Milestone 3 — client, model read and write paths, record objects
+Mapper: client, model read and write paths, record objects
 (`Odoo::Record`/`Odoo::RecordSet` with lazy loading, relation
-traversal, dirty-tracked saves) and the per-model behaviour overlay.
+traversal, dirty-tracked saves), the per-model behaviour overlay,
+fault classes and HTTP policy. Operations layer and CRM/messages packs:
+built and tested offline; live verification on Odoo 16 pending.
 
 ## Layout
 
@@ -34,8 +36,21 @@ traversal, dirty-tracked saves) and the per-model behaviour overlay.
 - `lib/Odoo/Error.pm` — typed exceptions; only `transport` errors
   are retried
 
+## Operations layer (`Odoo::Ops`, `bin/oom-ops`)
+
+Above the mapper: named operations that plan before they write, apply
+once through a journal, read their writes back, and can plan their own
+revert; a transport guard that refuses calls outside an operation's
+declared scope; per-series logical profiles (`profiles/`). First
+function packs: CRM (`crm.inspect`, `crm.export`, `crm.import`,
+`crm.tag`, `crm.assign`) and messages (`comms.render`, `comms.send`).
+Guide: `docs/OPS.md`.
+
 ## Documentation
 
+- `docs/OPS.md` — the operations layer and `oom-ops`
+- `docs/MAPPER-SPEC.md` — draft specification for the lazysite Odoo
+  extension (SM747's mapper seam)
 - `docs/USAGE.md` — configuration and usage guide (install, Odoo-side
   setup, client options, read/write patterns, auth, error handling)
 - `docs/TEST-PLAN.md` — the cross-version test plan (Odoo 16 → 20)
@@ -113,7 +128,7 @@ reported as a wrong password.
 ## Tests
 
 ```bash
-prove -l t/          # unit tests, offline
+./scripts/run-tests.sh          # unit tests, offline, from any cwd
 ```
 
 The integration tests auto-skip unless `tmp/live-test.conf` exists

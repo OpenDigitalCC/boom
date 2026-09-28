@@ -1,0 +1,109 @@
+# Odoo::Ops — operating guide
+
+Named, previewable, journalled operations over Odoo, run from
+`bin/oom-ops`. The mapper (`Odoo::Client` and friends, `docs/USAGE.md`)
+is how the tools talk to Odoo; this layer is how a person changes live
+business data safely: **every write is planned, reviewed, applied once,
+journalled, read back, and — where Odoo allows — revertible.**
+
+## The cycle
+
+```
+oom-ops run <op> --conf C [--set k=v ...]   read op  -> report.json
+                                            write op -> plan.json (nothing written)
+oom-ops apply --conf C --plan P             writes; journal.jsonl + result.json
+oom-ops revert --conf C --journal J         plans the undo (apply it like any plan)
+```
+
+- A plan says `applied: 0`, a result `applied: 1`. Never report a write
+  from a plan, and verify a result against Odoo itself.
+- `apply` refuses: a config without `allow_writes = 1`; a plan made
+  against another instance; a plan edited after planning (fingerprint);
+  a second apply from the same run folder; a plan whose before-images no
+  longer match live data (stale — re-plan).
+- The first failed change stops the run; the rest are `not_attempted`
+  (`--continue-on-error` to override).
+- Every plan puts each input row in exactly one bucket; bucket counts
+  sum to the input. Held rows (`hold`) wait for a person.
+- `revert` undoes creates (unlink) and writes (write back the
+  before-image); deletes and sends are held as irreversible. Unlinking
+  a lead needs Sales Manager rights in Odoo.
+
+## Configuration
+
+`key = value` file (`perldoc Odoo::Ops::Config`); unknown keys are
+refused, so a typo cannot silently change behaviour. The API key lives
+in its own file, mode 600, referenced by `api_key_file`. `runs_dir`
+is where each run gets its folder (`<UTC stamp>-<op>/`), holding the
+plan, journal, result and `audit.jsonl` — one line per RPC call,
+never payload, never key.
+
+## Operations
+
+| Op | Kind | What |
+|---|---|---|
+| `core.check` | read | version, identity; `--set pack=crm` validates the profile |
+| `crm.inspect` | read | profile check, modules, lead counts by stage/tag/source/team/type — aggregates only |
+| `crm.export` | read | leads as JSON lines under logical names (take one before writing) |
+| `crm.import` | write | a mapped source → create / update (fill-only) / hold, by exact email/phone match |
+| `crm.tag` | write | add/remove tags on selected leads |
+| `crm.assign` | write | set stage / team / salesperson on selected leads |
+| `comms.render` | read | a message per selected lead to files + `preview.html` |
+| `comms.send` | write | send the rendered files through Odoo's composer (`test=1` first) |
+
+`oom-ops describe <op>` prints params and the exact models/methods the
+op may touch; the guard refuses anything else before it leaves.
+
+Selecting leads (`crm.tag`, `crm.assign`, `comms.render`): `tag=NAME`,
+`domain=JSON`, `run=path/journal.jsonl` (the leads a run created or
+wrote), `ids=1,2,3` — at least one, combined with AND.
+
+## Sources and mappings (`crm.import`)
+
+A mapping file per source says where rows are (`json-dir`, `jsonl`,
+`csv`), how they are keyed, which source flags hold a row, and how each
+logical lead field is built (`from`, `const`, `template`; transforms
+`trim lower upper collapse split:SEP digits blank_undef`; `map`, `add`;
+per-field `on_match: fill|add|append|overwrite|ignore`). See
+`perldoc Odoo::Ops::Source` and `perldoc Odoo::Ops::CRM::Import` for
+the buckets. Matching is exact on normalised keys only; archived
+matches, ambiguous matches, in-source duplicates, unknown stages and
+rows with no key are held. Missing tags/sources are created as support
+changes; a re-plan after apply is all `unchanged`.
+
+## Messages (`comms.*`)
+
+Template: YAML with `campaign`, `subject`, `body` (Template Toolkit;
+variables `lead.*` in logical names, `sender.name/email`). Render,
+read `preview.html`, edit any single message file if needed, then:
+
+```
+oom-ops run comms.send --conf C --set messages=runs/<render>/messages.jsonl --set test=1
+oom-ops apply ...        # arrives in YOUR inbox
+oom-ops run comms.send --conf C --set messages=runs/<render>/messages.jsonl
+oom-ops apply ...
+```
+
+Leads without email, blacklisted, or already holding an email with the
+same subject are set aside; a campaign cannot be sent twice. Sending
+uses Odoo's own mail composer on each lead (series 16 implemented;
+others refuse until probed), so Odoo addresses, blacklists, queues and
+keeps a copy in the lead's history. One-to-one follow-up only — bulk
+marketing belongs in Odoo mass mailing with its unsubscribe handling.
+
+## Series
+
+Operations speak logical names; `profiles/<pack>/<series>.yaml` maps
+them per Odoo series and is validated against the live `fields_get`.
+A new series: add a profile, run `core.check --set pack=crm`, fix what
+it names, and add probes to `docs/TEST-PLAN.md`. Behaviour that
+differs beyond field names (sending) is dispatched per series and
+refuses on a series nobody has probed.
+
+## Adding a function pack
+
+A namespace of `Odoo::Ops::Operation` subclasses (registered by
+`Odoo::Ops::Registry`; add it to `ODOO_OPS_NAMESPACES` if outside the
+defaults), a profile under `profiles/<pack>/`, tests against
+`t/lib/Odoo/Test/FakeOdoo.pm`. Declare `read_scope`/`write_scope`
+honestly — the guard enforces them.

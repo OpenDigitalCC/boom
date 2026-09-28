@@ -85,6 +85,10 @@ parse both (V10 covers this).
 | V10 | `common.version` string parse | all + Enterprise | `server_series` parses CE and EE strings for the series |
 | V11 | fault shape for access errors | all | `Odoo::Error` fault kind, message carries the server's group hint; restricted user's lean default read still succeeds (the two milestone-3 findings hold on every series) |
 | V12 | `copy` semantics | 18+ | single-id copy returns one id; if multi-copy semantics change, `copy()` stays single-record by contract |
+| V13 | crm profile (`core.check --set pack=crm`) | all | zero missing fields, or a new `profiles/crm/<n>.yaml` naming the renames (e.g. `mobile`, `is_blacklisted`) |
+| V14 | `read_group` row count key | 17+ | `<field>_count` on 16, `__count` later — `crm.inspect` reads both; confirm |
+| V15 | composer send on one crm.lead (`comms.send`, test first) | all | 16: mass_mail composer, lead history keeps a copy; 17+: composer fields changed (`res_ids`) — implement a sender per series only after probing |
+| V16 | `mail.message` search by model/res_id/subject for a restricted user | all | readable for leads the user can read (used to refuse a second send) |
 
 ## 4. Expected deltas by series (write results against these)
 

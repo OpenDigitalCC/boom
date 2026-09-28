@@ -1,0 +1,112 @@
+# Object-mapper specification (for SM747)
+
+Status: **DRAFT, growing with use** (started 2026-09-28). SM747 — the
+lazysite Odoo extension filing — holds open a seam for "the
+object-mapper specification ... to be merged into this spec". This is
+that document, written from what has been built and exercised against
+Odoo, not in advance of it. Not filed; the owner decides when.
+
+Every claim below says what it rests on: **tested** (offline suite,
+fake Odoo), **source** (read from the Odoo 16.0 source), **live**
+(verified against a named instance and series), or **design**
+(decided, not yet exercised).
+
+## 1. Layers
+
+| Layer | Modules | Responsibility |
+|---|---|---|
+| Mapper | `Odoo::Client`, `Model`, `Record(Set)`, `Commands`, `Transport::*`, `Error` | RPC, introspection, read/write, x2many grammar, fault classes |
+| Operations | `Odoo::Ops::*` | named operations, scope guard, profiles, plan/apply/journal/revert, audit |
+| Function packs | `Odoo::Ops::CRM::*`, `Odoo::Ops::Comms::*` | the business operations |
+
+The extension would consume the mapper and the operations layer as the
+`libodoo-oom-perl` package (OB7), never a copy.
+
+## 2. Transport discipline (OB6) — tested
+
+- No redirect is followed; a 3xx dies as kind `refused` (code
+  `redirect`) naming the target. (HTTP::Tiny follows a 303 even on
+  POST by default; switched off.)
+- `max_response_bytes` caps an answer; over it dies `refused`
+  (`oversize`), not retried.
+- TLS verification on. Only kind `transport` is retried.
+
+## 3. Fault kinds (OB5) — tested (wire shapes from source)
+
+`Odoo::Error->fault_category`: `access` (AccessError), `credential`
+(AccessDenied), `session` (SessionExpiredException), `validation`
+(ValidationError, UserError), `missing` (MissingError), `other`.
+JSON-RPC carries the class in `error.data.name`; XML-RPC only in the
+traceback, from which it is recovered. Plus kinds `transport`,
+`refused`, `config`, `usage`.
+
+## 4. Named operations and scope (OB2, OM2) — tested
+
+An operation declares `op_name`, `params` (typed, validated, unknown
+names refused), `read_scope` and `write_scope` as `{model => [methods]}`.
+`Odoo::Ops::Guard` wraps the transport and refuses any `execute_kw`
+outside the running operation's scope **before it leaves**; base scope
+is `common.*`, `fields_get` on any model, `res.users.read`. This is
+SM747's scoped mode: a named query is an operation with a declared
+scope and bound params. General mode (OB3) is the absence of the guard,
+and applies only with the user's own credential.
+
+## 5. Plan / apply (the UI's preview-then-confirm) — tested
+
+Write operations only plan. A plan is JSON: changes (create, write,
+unlink, call, custom, skip, hold) each in a named bucket with the
+before-image it saw; buckets sum to the input; sealed by fingerprint;
+bound to an instance; `applied: 0`. Apply refuses read-only configs,
+other instances, edited plans, re-applies and stale before-images;
+reads every write back; journals each change as it happens;
+`applied: 1`. Revert is itself a plan. A lazysite app would present the
+plan's buckets as the preview and call apply on confirm.
+
+## 6. Audit (OB8) — tested
+
+One record per RPC call, fixed fields only: `ts actor login service
+model method op outcome fault_category ms`. The sink refuses any other
+key, so payload or credential cannot be added by accident.
+
+## 7. Credential strategies (OA1) — design
+
+`Odoo::Ops::Credential->resolve($config)` returns what the client needs;
+`file` (API key file, mode 600 enforced) ships. `session` and `cookie`
+are reserved names that refuse, for the extension to implement. Note
+(SM747 engine notes): OOM speaks `common.authenticate` + `execute_kw`;
+the session strategy needs `/web/session/authenticate` +
+`/web/dataset/call_kw`, a transport OOM does not yet have.
+
+## 8. Field descriptors — tested (shape), live pending
+
+`Profile->descriptor($model, $field)` returns the server's metadata
+under the logical name: `type string help required readonly store
+relation relation_field selection`, plus `name` (physical). Comparison
+with lazysite's data-extension table descriptors (SM747 seam) is still
+to be done.
+
+## 9. Series — tested (mechanism), live pending
+
+Logical→physical profiles per pack and series, validated against live
+`fields_get`; nearest-lower fallback with a warning. Behaviour beyond
+names (e.g. sending mail) dispatches per series and refuses on an
+unprobed one.
+
+| Behaviour | 16 | 17 | 18 | 19 | 20 |
+|---|---|---|---|---|---|
+| crm profile | tested vs fake; live pending | — | — | — | — |
+| send via composer (mass_mail on one lead) | source | — | — | — | — |
+
+## 10. Onchange and x2many (SM747 seam)
+
+Writes never invoke onchange (mapper decision, `docs/USAGE.md`): the
+tools set only stored fields they name, and a created lead is what the
+API creates, not what a form would. x2many values go through
+`Odoo::Commands`; operations add tags by `(4, id)` and never replace a
+set unless told to (`on_match: overwrite`).
+
+## Open
+
+- Live verification on the v16 CRM account (pending).
+- Session transport for OA2.
+- Descriptor comparison with the data extension.
