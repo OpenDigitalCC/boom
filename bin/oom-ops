@@ -1,0 +1,176 @@
+#!/usr/bin/perl
+use strict;
+use warnings;
+use feature qw(signatures say);
+no warnings 'experimental::signatures';
+
+use FindBin ();
+use lib "$FindBin::RealBin/../lib";
+
+use File::Basename qw(dirname);
+use File::Spec;
+use Getopt::Long::Descriptive;
+use JSON::PP ();
+use Scalar::Util qw(blessed);
+
+use Odoo::Ops;
+use Odoo::Ops::Config;
+use Odoo::Ops::Context;
+use Odoo::Ops::Plan;
+use Odoo::Ops::Registry;
+use Odoo::Ops::Runner;
+
+# Thin front door: parse, dispatch, print. All logic lives in Odoo::Ops.
+#
+#   oom-ops list
+#   oom-ops describe <op>
+#   oom-ops run <op> --conf F [--set k=v ...]      report, or plan only
+#   oom-ops apply --conf F --plan P                 writes; needs allow_writes = 1
+#   oom-ops revert --conf F --journal J             plans an undo (not applied)
+#
+# Exit: 0 ok, 1 refused/failed, 2 usage, 3 apply stopped before the end.
+
+my $PRETTY = JSON::PP->new->utf8->canonical->pretty;
+
+my %COMMAND = (
+    list     => \&cmd_list,
+    describe => \&cmd_describe,
+    run      => \&cmd_run,
+    apply    => \&cmd_apply,
+    revert   => \&cmd_revert,
+);
+
+my $cmd = shift @ARGV // '';
+if ( $cmd eq '--version' ) { say "oom-ops $Odoo::Ops::VERSION"; exit 0 }
+my $impl = $COMMAND{$cmd};
+if ( !$impl ) {
+    print STDERR "usage: oom-ops {list|describe|run|apply|revert} ...  (oom-ops <command> --help)\n";
+    exit( $cmd eq '--help' || $cmd eq 'help' ? 0 : 2 );
+}
+
+my $rc = eval { $impl->(); } // do {
+    my $err = $@;
+    if ( blessed($err) && $err->isa('Odoo::Error') ) {
+        print STDERR 'oom-ops: ', $err->kind, ( $err->code ? '/' . $err->code : '' ), ': ', $err->message, "\n";
+        exit( $err->kind eq 'usage' ? 2 : 1 );
+    }
+    print STDERR "oom-ops: $err";
+    exit 1;
+};
+exit $rc;
+
+sub options ($usage_line, @spec) {
+    my ( $opt, $usage ) = describe_options( "oom-ops $usage_line", @spec, [], [ 'help|h', 'this help' ] );
+    if ( $opt->help ) { print $usage->text; exit 0 }
+    return $opt;
+}
+
+sub context ($conf_path) {
+    return Odoo::Ops::Context->new( config => Odoo::Ops::Config->load($conf_path) );
+}
+
+sub cmd_list () {
+    options('list');
+    my $reg = Odoo::Ops::Registry->new;
+    for my $name ( $reg->names ) {
+        my $class = $reg->class_for($name);
+        printf "%-20s %-5s %s\n", $name, ( $class->writes ? 'write' : 'read' ), $class->summary;
+    }
+    return 0;
+}
+
+sub cmd_describe () {
+    options('describe <op>');
+    my $name  = shift @ARGV // die Odoo::Error->new( kind => 'usage', message => 'describe needs an operation name' );
+    my $class = Odoo::Ops::Registry->new->class_for($name);
+    print $PRETTY->encode( {
+        op          => $name,
+        summary     => $class->summary,
+        pack        => $class->pack,
+        writes      => $class->writes ? 1 : 0,
+        params      => $class->params,
+        read_scope  => $class->read_scope,
+        write_scope => $class->write_scope,
+    } );
+    return 0;
+}
+
+sub cmd_run () {
+    my $name = shift @ARGV // '';
+    my $opt  = options(
+        'run <op> %o',
+        [ 'conf|c=s', 'connection config', { required => 1 } ],
+        [ 'set|s=s@', 'parameter as name=value (repeatable)' ],
+    );
+    die Odoo::Error->new( kind => 'usage', message => 'run needs an operation name' ) if !$name;
+    my %params;
+    for my $kv ( @{ $opt->set // [] } ) {
+        my ( $k, $v ) = $kv =~ /^([\w.-]+)=(.*)\z/s
+            or die Odoo::Error->new( kind => 'usage', message => "--set expects name=value, got '$kv'" );
+        $params{$k} = $v;
+    }
+    my $class = Odoo::Ops::Registry->new->class_for($name);
+    my $params = $class->check_params( \%params );    # refuse before connecting
+    my $ctx    = context( $opt->conf );
+    my $dir    = $ctx->run_dir($name);
+    my $op     = $class->new( ctx => $ctx, params => $params );
+    my $out    = $op->run;
+
+    if ( blessed($out) && $out->isa('Odoo::Ops::Plan') ) {
+        my $path = $out->save( File::Spec->catfile( $dir, 'plan.json' ) );
+        print $PRETTY->encode( {
+            applied     => 0,
+            op          => $name,
+            plan        => $path,
+            fingerprint => $out->fingerprint,
+            buckets     => $out->buckets,
+            changes     => scalar @{ $out->changes },
+        } );
+        say STDERR "PLAN ONLY - nothing was written. Review $path, then:";
+        say STDERR "  oom-ops apply --conf ", $opt->conf, " --plan $path";
+        return 0;
+    }
+    my $path = File::Spec->catfile( $dir, 'report.json' );
+    open my $fh, '>', $path or die "cannot write $path: $!\n";
+    print {$fh} $PRETTY->encode($out);
+    close $fh;
+    print $PRETTY->encode($out);
+    say STDERR "report: $path";
+    return 0;
+}
+
+sub cmd_apply () {
+    my $opt = options(
+        'apply %o',
+        [ 'conf|c=s', 'connection config', { required => 1 } ],
+        [ 'plan|p=s', 'plan.json from a run', { required => 1 } ],
+        [ 'continue-on-error', 'keep going past a failed change' ],
+    );
+    my $plan = Odoo::Ops::Plan->load( $opt->plan );
+    my $ctx  = context( $opt->conf );
+    my $dir  = dirname( File::Spec->rel2abs( $opt->plan ) );
+    $ctx->use_run_dir($dir);
+    my $result = Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir,
+        continue_on_error => $opt->continue_on_error );
+    my $path = $result->save( File::Spec->catfile( $dir, 'result.json' ) );
+    print $PRETTY->encode( { %{ $result->to_hash }, result => $path } );
+    say STDERR "applied. Verify against Odoo itself; journal: ", $result->to_hash->{journal};
+    return $result->ok ? 0 : 3;
+}
+
+sub cmd_revert () {
+    my $opt = options(
+        'revert %o',
+        [ 'conf|c=s',    'connection config', { required => 1 } ],
+        [ 'journal|j=s', 'journal.jsonl of the run to undo', { required => 1 } ],
+    );
+    my $ctx  = context( $opt->conf );
+    my $plan = $ctx->guard->with_scope( {}, 'revert', sub {
+        Odoo::Ops::Runner->revert_plan( $ctx, File::Spec->rel2abs( $opt->journal ) );
+    } );
+    my $dir  = $ctx->run_dir('revert');
+    my $path = $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
+    print $PRETTY->encode( { applied => 0, op => 'revert', plan => $path, buckets => $plan->buckets } );
+    say STDERR "PLAN ONLY - nothing was written. Apply with: oom-ops apply --conf ", $opt->conf, " --plan $path";
+    return 0;
+}

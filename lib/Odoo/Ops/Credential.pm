@@ -1,0 +1,75 @@
+package Odoo::Ops::Credential;
+
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+
+use Odoo::Error;
+
+=head1 NAME
+
+Odoo::Ops::Credential - credential strategies
+
+=head1 DESCRIPTION
+
+One contract for every strategy: C<< resolve($config) >> returns the
+arguments L<Odoo::Client> needs to authenticate (C<login> plus
+C<api_key>). Everything downstream is strategy-independent - the same
+shape SM747 OA1 asks the lazysite extension to keep.
+
+Strategies:
+
+    file     an API key in its own file, readable by the owner only.
+             Shipped.
+    session  Odoo's /web/session/authenticate, carried as a session id.
+             Reserved for the lazysite extension (SM747 OA2).
+    cookie   a per-user credential replayed from an httpOnly cookie.
+             Reserved for the lazysite extension (SM747 OA3/OA4).
+
+A reserved strategy dies as kind C<config>, by name, rather than
+falling back to anything.
+
+=cut
+
+my %STRATEGY = (
+    file    => \&_file,
+    session => sub ($c) { _reserved('session') },
+    cookie  => sub ($c) { _reserved('cookie') },
+);
+
+sub resolve ($class, $config) {
+    my $name = $config->get('credential') // 'file';
+    my $impl = $STRATEGY{$name}
+        or Odoo::Error->throw( kind => 'config', message => "unknown credential strategy '$name'" );
+    return $impl->($config);
+}
+
+sub _file ($config) {
+    my $path = $config->get('api_key_file')
+        or Odoo::Error->throw( kind => 'config', message => 'file credential needs api_key_file' );
+    my @st = stat $path
+        or Odoo::Error->throw( kind => 'config', message => "cannot stat api_key_file $path: $!" );
+    Odoo::Error->throw(
+        kind    => 'config',
+        message => sprintf( 'api_key_file %s is mode %04o; it must deny group and other (chmod 600)',
+            $path, $st[2] & 07777 ),
+    ) if $st[2] & 077;
+    open my $fh, '<', $path
+        or Odoo::Error->throw( kind => 'config', message => "cannot read api_key_file $path: $!" );
+    my $key = <$fh>;
+    close $fh;
+    chomp $key if defined $key;
+    Odoo::Error->throw( kind => 'config', message => "api_key_file $path is empty" )
+        if !defined $key || $key eq '';
+    return ( login => $config->get('login'), api_key => $key );
+}
+
+sub _reserved ($name) {
+    Odoo::Error->throw(
+        kind    => 'config',
+        message => "credential strategy '$name' is reserved for the lazysite extension (SM747) and not implemented here",
+    );
+}
+
+1;

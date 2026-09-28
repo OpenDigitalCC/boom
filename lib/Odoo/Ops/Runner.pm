@@ -1,0 +1,304 @@
+package Odoo::Ops::Runner;
+
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+
+use File::Spec;
+use Scalar::Util qw(blessed);
+
+use Odoo::Error;
+use Odoo::Ops;
+use Odoo::Ops::Journal;
+use Odoo::Ops::Plan;
+use Odoo::Ops::Result;
+
+=head1 NAME
+
+Odoo::Ops::Runner - apply a plan through a journal; plan a revert
+
+=head1 SYNOPSIS
+
+    my $result = Odoo::Ops::Runner->apply($ctx, $plan, dir => $run_dir);
+    my $undo   = Odoo::Ops::Runner->revert_plan($ctx, "$run_dir/journal.jsonl");
+
+=head1 DESCRIPTION
+
+C<apply> is the only code path that writes. Before sending anything
+it refuses when:
+
+=over
+
+=item * the config does not say C<allow_writes = 1>;
+
+=item * the plan was made against a different instance (url, db,
+login);
+
+=item * the run directory already holds a journal - a plan is applied
+once;
+
+=item * any write or unlink's before-image no longer matches the live
+record (stale plan): nothing is sent, and the refusal lists the
+change numbers.
+
+=back
+
+Changes then run in order under the plan's declared scope. Every
+change's outcome goes to the journal as it happens; each create and
+write is read back from the server and the after-image journalled
+(C<verified>). The first failure stops the run - the rest are
+C<not_attempted> - unless C<< continue_on_error => 1 >>.
+
+C<revert_plan> reads a journal and returns a new plan (not applied)
+that undoes its creates (unlink) and writes (write the before-image
+back). Deletes and method calls are held as irreversible. Each undo
+carries the journalled after-image as its before-image, so a record
+edited since the run makes the revert stale rather than clobbering the
+edit.
+
+=cut
+
+sub apply ($class, $ctx, $plan, %opts) {
+    Odoo::Error->throw(
+        kind    => 'refused',
+        code    => 'read-only',
+        message => 'this config does not allow writes (allow_writes = 1 is required)',
+    ) if !$ctx->allow_writes;
+
+    Odoo::Error->throw(
+        kind    => 'refused',
+        code    => 'instance',
+        message => 'plan was made against a different instance than this config',
+    ) if Odoo::Ops::json()->encode( $plan->instance ) ne Odoo::Ops::json()->encode( $ctx->instance );
+
+    my $dir = $opts{dir}
+        or Odoo::Error->throw( kind => 'usage', message => 'apply needs a dir for its journal' );
+    my $journal_path = File::Spec->catfile( $dir, 'journal.jsonl' );
+    Odoo::Error->throw(
+        kind    => 'refused',
+        code    => 'applied',
+        message => "$journal_path exists: this plan has already been applied from here",
+    ) if -e $journal_path;
+
+    my $client  = $ctx->client;
+    my $started = $ctx->now;
+
+    return $ctx->guard->with_scope( $plan->scope, $plan->op, sub {
+        my @stale = $class->_stale_changes( $client, $plan->changes );
+        Odoo::Error->throw(
+            kind    => 'refused',
+            code    => 'stale',
+            message => 'plan is stale: live data differs from the before-image of change(s) '
+                . join( ', ', @stale ) . ' - re-plan',
+        ) if @stale;
+
+        my $journal = Odoo::Ops::Journal->create($journal_path);
+        $journal->header(
+            op               => $plan->op,
+            plan_fingerprint => $plan->fingerprint,
+            instance         => $plan->instance,
+            actor            => $ctx->actor,
+            started          => Odoo::Ops::iso_time($started),
+        );
+
+        my ( %counts, %by_bucket, $verified, $stopped );
+        for my $c ( @{ $plan->changes } ) {
+            if ($stopped) {
+                $counts{not_attempted}++;
+                next;
+            }
+            my %entry = map { $_ => $c->{$_} } grep { exists $c->{$_} }
+                qw(seq bucket action model id method before vals key);
+            my $outcome = 'done';
+            if ( $c->{action} eq 'skip' || $c->{action} eq 'hold' ) {
+                $outcome = $c->{action} eq 'skip' ? 'skipped' : 'held';
+            }
+            else {
+                my $ok = eval {
+                    my $after = $class->_do_change( $client, $c, \%entry );
+                    $verified++ if $after;
+                    1;
+                };
+                if ( !$ok ) {
+                    my $err = $@;
+                    $outcome = 'failed';
+                    $entry{error} = blessed($err) && $err->isa('Odoo::Error')
+                        ? { kind => $err->kind, category => $err->fault_category, message => $err->message }
+                        : { kind => 'perl', message => "$err" };
+                    $stopped = $c->{seq} if !$opts{continue_on_error};
+                }
+            }
+            $entry{outcome} = $outcome;
+            $journal->change(%entry);
+            $counts{$outcome}++;
+            $by_bucket{ $c->{bucket} }{$outcome}++;
+        }
+
+        my $finished = $ctx->now;
+        $journal->footer( finished => Odoo::Ops::iso_time($finished), counts => \%counts );
+        return Odoo::Ops::Result->new(
+            op               => $plan->op,
+            plan_fingerprint => $plan->fingerprint,
+            total            => scalar @{ $plan->changes },
+            counts           => \%counts,
+            by_bucket        => \%by_bucket,
+            verified         => $verified // 0,
+            journal          => $journal_path,
+            started          => Odoo::Ops::iso_time($started),
+            finished         => Odoo::Ops::iso_time($finished),
+            stopped_by       => $stopped,
+        );
+    } );
+}
+
+# Returns the after-image when the change was read back.
+sub _do_change ($class, $client, $c, $entry) {
+    my $model = $client->model( $c->{model} );
+    my $action = $c->{action};
+    if ( $action eq 'create' ) {
+        my $id = $model->create( $c->{vals} );
+        $entry->{id} = $id;
+        return $entry->{after} = $class->_read_back( $model, $id, $c->{vals} );
+    }
+    if ( $action eq 'write' ) {
+        $model->write( $c->{id}, $c->{vals} );
+        return $entry->{after} = $class->_read_back( $model, $c->{id}, $c->{vals} );
+    }
+    if ( $action eq 'unlink' ) {
+        $model->unlink( $c->{id} );
+        return undef;
+    }
+    if ( $action eq 'call' ) {
+        my $ids = $c->{ids} // ( $c->{id} ? [ $c->{id} ] : [] );
+        my $ret = $client->execute_kw( $c->{model}, $c->{method},
+            [ $ids, @{ $c->{args} // [] } ], $c->{kwargs} // {} );
+        $entry->{returned} = $ret if !ref $ret || ( ref $ret eq 'ARRAY' && !grep { ref } @$ret );
+        return undef;
+    }
+    Odoo::Error->throw( kind => 'usage', message => "cannot apply action '$action'" );
+}
+
+sub _read_back ($class, $model, $id, $vals) {
+    my @f   = sort keys %$vals;
+    my $row = $model->read_one( $id, @f ? \@f : ['id'] );
+    Odoo::Error->throw(
+        kind    => 'fault',
+        message => "read-back found no record $id on " . $model->name,
+    ) if !$row;
+    return $row;
+}
+
+sub _stale_changes ($class, $client, $changes) {
+    my %by_model;
+    for my $c (@$changes) {
+        next if $c->{action} ne 'write' && $c->{action} ne 'unlink';
+        next if ref $c->{before} ne 'HASH';
+        push @{ $by_model{ $c->{model} } }, $c;
+    }
+    my @stale;
+    for my $m ( sort keys %by_model ) {
+        my @cs = @{ $by_model{$m} };
+        my %fields;
+        for my $c (@cs) { $fields{$_} = 1 for grep { $_ ne 'id' } keys %{ $c->{before} } }
+        my @ids  = map { $_->{id} } @cs;
+        my $rows = $client->model($m)->read( \@ids, [ sort keys %fields ] );
+        my %live = map { $_->{id} => $_ } @$rows;
+        for my $c (@cs) {
+            my $now = $live{ $c->{id} };
+            if ( !$now ) { push @stale, $c->{seq}; next }
+            for my $f ( grep { $_ ne 'id' } keys %{ $c->{before} } ) {
+                if ( _norm( $c->{before}{$f} ) ne _norm( $now->{$f} ) ) {
+                    push @stale, $c->{seq};
+                    last;
+                }
+            }
+        }
+    }
+    return sort { $a <=> $b } @stale;
+}
+
+# Comparable form of a read value: many2one [id, label] -> id (labels
+# drift without the record changing); id lists sorted; empties equal.
+sub _norm ($v) {
+    return '' if !defined $v || ( !ref $v && ( $v eq '0' || $v eq '' ) );
+    if ( ref $v eq 'ARRAY' ) {
+        return "m2o:$v->[0]" if @$v == 2 && !ref $v->[0] && defined $v->[1] && $v->[1] !~ /^-?\d+\z/;
+        return 'ids:' . join ',', sort { $a <=> $b } grep { !ref } @$v;
+    }
+    return Odoo::Ops::json()->encode($v) if ref $v;
+    return "$v";
+}
+
+=head2 revert_plan($ctx, $journal_path)
+
+A new, unapplied plan undoing the journal's done changes, newest
+first.
+
+=cut
+
+sub revert_plan ($class, $ctx, $journal_path) {
+    my ( $header, $changes ) = Odoo::Ops::Journal->read($journal_path);
+    Odoo::Error->throw(
+        kind    => 'refused',
+        code    => 'instance',
+        message => 'journal was written against a different instance than this config',
+    ) if Odoo::Ops::json()->encode( $header->{instance} ) ne Odoo::Ops::json()->encode( $ctx->instance );
+
+    my @done = reverse grep { $_->{outcome} eq 'done' } @$changes;
+    my $plan = Odoo::Ops::Plan->new(
+        op          => 'revert',
+        params      => { journal => $journal_path, of => $header->{plan_fingerprint}, of_op => $header->{op} },
+        instance    => $ctx->instance,
+        input_count => scalar @done,
+        created     => Odoo::Ops::iso_time( $ctx->now ),
+        actor       => $ctx->actor,
+    );
+    my %scope;
+    for my $c (@done) {
+        if ( $c->{action} eq 'create' ) {
+            $plan->add(
+                bucket => 'undo-create', action => 'unlink', model => $c->{model},
+                id => $c->{id}, before => $c->{after}, of_seq => $c->{seq},
+            );
+            $scope{ $c->{model} }{$_} = 1 for qw(read unlink);
+        }
+        elsif ( $c->{action} eq 'write' ) {
+            my $types = $ctx->client->model( $c->{model} )->fields;
+            my %back;
+            for my $f ( keys %{ $c->{vals} } ) {
+                $back{$f} = _writable( $c->{before}{$f}, $types->{$f}{type} // '' );
+            }
+            $plan->add(
+                bucket => 'undo-write', action => 'write', model => $c->{model},
+                id => $c->{id}, vals => \%back, before => $c->{after}, of_seq => $c->{seq},
+            );
+            $scope{ $c->{model} }{$_} = 1 for qw(read write);
+        }
+        else {
+            $plan->add(
+                bucket => 'irreversible', action => 'hold', model => $c->{model},
+                of_seq => $c->{seq},
+                reason => $c->{action} eq 'unlink'
+                    ? 'a deleted record cannot be recreated faithfully'
+                    : "method $c->{method} has no inverse",
+            );
+        }
+    }
+    $plan->set_scope( { map { $_ => [ sort keys %{ $scope{$_} } ] } keys %scope } );
+    return $plan->finalize;
+}
+
+# A read value turned back into something write accepts.
+sub _writable ($v, $type) {
+    return undef if !defined $v;
+    if ( $type eq 'many2one' ) {
+        return ref $v eq 'ARRAY' ? $v->[0] : ( $v ? $v : undef );
+    }
+    if ( $type eq 'many2many' || $type eq 'one2many' ) {
+        return [ [ 6, 0, ref $v eq 'ARRAY' ? $v : [] ] ];
+    }
+    return $v;
+}
+
+1;

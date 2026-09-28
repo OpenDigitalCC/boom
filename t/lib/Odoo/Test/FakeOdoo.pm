@@ -1,0 +1,195 @@
+package Odoo::Test::FakeOdoo;
+
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+
+use Odoo::Error;
+
+# A small in-memory Odoo behind the transport interface: enough ORM
+# (fields_get, search/search_read/search_count/read, create, write,
+# unlink, x2many commands, many2one [id, name] reads, simple domains)
+# to exercise the ops layer end to end without a server. Every call is
+# recorded in ->calls, like MockTransport.
+#
+#   my $fake = Odoo::Test::FakeOdoo->new(
+#       series => 16,
+#       fields => { 'crm.lead' => { name => { type => 'char', store => 1 }, ... } },
+#       records => { 'crm.lead' => [ { name => 'x' }, ... ] },
+#   );
+
+sub new ($class, %args) {
+    my $self = bless {
+        series  => $args{series} // 16,
+        fields  => $args{fields} // {},
+        data    => {},
+        next_id => {},
+        calls   => [],
+        fail    => $args{fail} // {},     # "model.method" => Odoo::Error
+        methods => $args{methods} // {},  # "model.method" => sub ($fake, $ids, @args)
+    }, $class;
+    for my $m ( keys %{ $args{records} // {} } ) {
+        $self->insert( $m, $_ ) for @{ $args{records}{$m} };
+    }
+    return $self;
+}
+
+sub name  ($self) { 'fake' }
+sub calls ($self) { $self->{calls} }
+
+sub object_calls ($self, $method = undef) {
+    return [ grep { $_->[1] eq 'execute_kw' && ( !defined $method || $_->[6] eq $method ) }
+            @{ $self->{calls} } ];
+}
+
+sub insert ($self, $model, $vals) {
+    my $id = $vals->{id} // ++$self->{next_id}{$model};
+    $self->{next_id}{$model} = $id if $id > ( $self->{next_id}{$model} // 0 );
+    $self->{data}{$model}{$id} = { active => 1, %$vals, id => $id };
+    return $id;
+}
+
+sub record ($self, $model, $id) { $self->{data}{$model}{$id} }
+sub all_ids ($self, $model) { [ sort { $a <=> $b } keys %{ $self->{data}{$model} // {} } ] }
+
+sub _fault ($class, $msg) {
+    Odoo::Error->throw( kind => 'fault', message => $msg, fault_class => "odoo.exceptions.$class" );
+}
+
+sub call ($self, $service, $method, @args) {
+    push @{ $self->{calls} }, [ $service, $method, @args ];
+    if ( $service eq 'common' ) {
+        return { server_version => "$self->{series}.0", server_serie => "$self->{series}.0" }
+            if $method eq 'version';
+        return 2 if $method eq 'authenticate';
+    }
+    my ( $db, $uid, $key, $model, $m, $margs, $kw ) = @args;
+    $margs //= [];
+    $kw    //= {};
+    if ( my $e = $self->{fail}{"$model.$m"} ) { die $e }
+    if ( my $impl = $self->{methods}{"$model.$m"} ) { return $impl->( $self, @$margs ) }
+    if ( $model eq 'res.users' && $m eq 'read' ) {
+        return [ { id => 2, login => 'tester', name => 'Test User' } ];
+    }
+    my $f = $self->{fields}{$model} or _fault( 'AccessError', "unknown model $model" );
+    return {%$f} if $m eq 'fields_get';
+
+    if ( $m eq 'search_read' || $m eq 'search' || $m eq 'search_count' ) {
+        my @ids = $self->_search( $model, $margs->[0] // [] );
+        @ids = @ids[ ( $kw->{offset} // 0 ) .. $#ids ] if $kw->{offset};
+        @ids = @ids[ 0 .. $kw->{limit} - 1 ] if $kw->{limit} && @ids > $kw->{limit};
+        return scalar @ids if $m eq 'search_count';
+        return \@ids if $m eq 'search';
+        return [ map { $self->_read_row( $model, $_, $kw->{fields} ) } @ids ];
+    }
+    if ( $m eq 'read' ) {
+        return [ map { $self->_read_row( $model, $_, $kw->{fields} ) }
+                grep { $self->{data}{$model}{$_} } @{ $margs->[0] } ];
+    }
+    if ( $m eq 'create' ) {
+        my $v = $margs->[0];
+        return [ map { $self->_create( $model, $_ ) } @$v ] if ref $v eq 'ARRAY';
+        return $self->_create( $model, $v );
+    }
+    if ( $m eq 'write' ) {
+        my ( $ids, $vals ) = @$margs;
+        for my $id (@$ids) {
+            my $r = $self->{data}{$model}{$id} or _fault( 'MissingError', "record $id gone" );
+            $self->_assign( $model, $r, $vals );
+        }
+        return 1;
+    }
+    if ( $m eq 'unlink' ) {
+        delete $self->{data}{$model}{$_} for @{ $margs->[0] };
+        return 1;
+    }
+    _fault( 'UserError', "fake has no method $model.$m" );
+}
+
+sub _create ($self, $model, $vals) {
+    my $id = ++$self->{next_id}{$model};
+    my $r  = { id => $id, active => 1 };
+    $self->{data}{$model}{$id} = $r;
+    $self->_assign( $model, $r, $vals );
+    return $id;
+}
+
+sub _assign ($self, $model, $r, $vals) {
+    my $f = $self->{fields}{$model};
+    for my $k ( keys %$vals ) {
+        my $type = $f->{$k}{type} // _fault( 'ValidationError', "no field $k on $model" );
+        my $v    = $vals->{$k};
+        if ( $type eq 'many2many' || $type eq 'one2many' ) {
+            my %set = map { $_ => 1 } @{ $r->{$k} // [] };
+            for my $cmd (@$v) {
+                my ( $op, $id, $arg ) = @$cmd;
+                if    ( $op == 6 ) { %set = map { $_ => 1 } @$arg }
+                elsif ( $op == 4 ) { $set{$id} = 1 }
+                elsif ( $op == 3 ) { delete $set{$id} }
+                elsif ( $op == 5 ) { %set = () }
+                elsif ( $op == 0 ) { $set{ $self->_create( $f->{$k}{relation}, $arg ) } = 1 }
+            }
+            $r->{$k} = [ sort { $a <=> $b } keys %set ];
+        }
+        else {
+            $r->{$k} = $v;
+        }
+    }
+}
+
+sub _read_row ($self, $model, $id, $fields) {
+    my $r = $self->{data}{$model}{$id};
+    my $f = $self->{fields}{$model};
+    my @want = $fields && @$fields ? @$fields : keys %$f;
+    my %row = ( id => $id );
+    for my $k (@want) {
+        next if $k eq 'id';
+        my $type = $f->{$k}{type} // next;
+        my $v    = $r->{$k};
+        if ( $type eq 'many2one' ) {
+            my $rel = $v ? $self->{data}{ $f->{$k}{relation} }{$v} : undef;
+            $row{$k} = $rel ? [ $v, $rel->{name} // "#$v" ] : 0;
+        }
+        elsif ( $type eq 'many2many' || $type eq 'one2many' ) {
+            $row{$k} = [ @{ $v // [] } ];
+        }
+        else {
+            $row{$k} = defined $v && $v ne '' ? $v : 0;
+        }
+    }
+    return \%row;
+}
+
+sub _search ($self, $model, $domain) {
+    my @ids = @{ $self->all_ids($model) };
+    my @terms = grep { ref $_ eq 'ARRAY' } @$domain;
+    my $has_active = grep { $_->[0] eq 'active' } @terms;
+    push @terms, [ 'active', '=', 1 ] if !$has_active && exists $self->{fields}{$model}{active};
+    return grep {
+        my $r = $self->{data}{$model}{$_};
+        !grep { !_match( $r, @$_ ) } @terms;
+    } @ids;
+}
+
+sub _match ($r, $field, $op, $want) {
+    my $v = $r->{$field};
+    $v = $v->[0] if ref $v eq 'ARRAY' && $op ne 'in';
+    my $s = defined $v ? "$v" : '';
+    return $s eq ( $want // '' ) if $op eq '=' && !ref $want && ( $want // '' ) !~ /^[01]\z/;
+    return ( $v ? 1 : 0 ) == ( $want ? 1 : 0 ) if $op eq '=';
+    return $s ne ( $want // '' ) if $op eq '!=';
+    return lc $s eq lc( $want // '' ) if $op eq '=ilike';
+    return index( lc $s, lc $want ) >= 0 if $op eq 'ilike';
+    return ( $v // 0 ) > $want if $op eq '>';
+    return ( $v // 0 ) < $want if $op eq '<';
+    if ( $op eq 'in' ) {
+        my %w = map { $_ => 1 } @$want;
+        return ref $r->{$field} eq 'ARRAY'
+            ? scalar( grep { $w{$_} } @{ $r->{$field} } )
+            : $w{ $s };
+    }
+    die "fake: unsupported domain operator $op\n";
+}
+
+1;

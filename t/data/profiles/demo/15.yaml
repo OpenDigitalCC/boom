@@ -1,0 +1,18 @@
+# Test fixture: a pack mapped for series 15, used to prove
+# nearest-lower selection, validation, and field absence.
+pack: demo
+series: 15
+models:
+  item:
+    model: x.item
+    fields:
+      title: name
+      email: email_from
+      note: description
+      tags: tag_ids
+      owner: user_id
+      legacy: ~
+  tag:
+    model: x.tag
+    fields:
+      name: name

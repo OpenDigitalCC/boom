@@ -6,6 +6,8 @@ Build-Depends:
  debhelper-compat (= 13),
  perl,
  libxml-libxml-perl,
+ libyaml-pp-perl,
+ libgetopt-long-descriptive-perl,
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 
@@ -16,6 +18,8 @@ Depends:
  ${perl:Depends},
  libxml-libxml-perl,
  libio-socket-ssl-perl,
+ libyaml-pp-perl,
+ libgetopt-long-descriptive-perl,
 Description: introspection-first Odoo object mapper for Perl
  Runtime access to the whole Odoo object tree with no generated
  classes and no pre-knowledge of the schema: field metadata comes

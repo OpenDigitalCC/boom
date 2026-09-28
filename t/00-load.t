@@ -12,6 +12,25 @@ use_ok($_) for qw(
     Odoo::Commands
     Odoo::Record
     Odoo::RecordSet
+    Odoo::Ops
+    Odoo::Ops::Audit
+    Odoo::Ops::Config
+    Odoo::Ops::Context
+    Odoo::Ops::Credential
+    Odoo::Ops::Guard
+    Odoo::Ops::Journal
+    Odoo::Ops::Operation
+    Odoo::Ops::Plan
+    Odoo::Ops::Profile
+    Odoo::Ops::Registry
+    Odoo::Ops::Result
+    Odoo::Ops::Runner
+    Odoo::Ops::Core::Check
 );
+
+# CLI smoke: --version and list run without a config or network.
+my $out = `$^X -Ilib bin/oom-ops --version`;
+like( $out, qr/^oom-ops \d/, 'oom-ops --version' );
+like( `$^X -Ilib bin/oom-ops list`, qr/^core\.check\s+read/m, 'oom-ops list shows core.check' );
 
 done_testing;

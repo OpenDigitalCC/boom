@@ -1,0 +1,186 @@
+package Odoo::Ops::Operation;
+
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+
+use Odoo::Error;
+use Odoo::Ops;
+use Odoo::Ops::Plan;
+
+=head1 NAME
+
+Odoo::Ops::Operation - base class for named operations
+
+=head1 SYNOPSIS
+
+    package Odoo::Ops::CRM::Export;
+    use parent 'Odoo::Ops::Operation';
+
+    sub op_name    { 'crm.export' }
+    sub summary    { 'Snapshot leads as JSON lines' }
+    sub pack       { 'crm' }
+    sub params     { { domain => { type => 'json', default => '[]' } } }
+    sub read_scope { { lead => ['search_read'] } }
+
+    sub report ($self) { ... return \%report }
+
+=head1 DESCRIPTION
+
+An operation declares, as class methods:
+
+    op_name      dotted name, the handle the CLI, MCP and a lazysite
+                 app use (SM747 OB2's named operation)
+    summary      one line
+    pack         the profile pack it speaks (crm, comms, ...), or undef
+    params       { name => { type, required, default, help } }
+                 types: str int bool json list path
+    read_scope   { model => [methods] } used while reporting/planning
+    write_scope  { model => [methods] } added while applying; declaring
+                 one makes the operation a write operation
+
+Scope keys are logical profile models (C<lead>) or, where a key
+contains a dot, physical Odoo models (C<ir.module.module>). The guard
+enforces them: a call outside the declared scope is refused before it
+leaves.
+
+A read operation implements C<report> and returns a hashref. A write
+operation implements C<plan>, filling C<< $self->new_plan >> - running
+it never writes; L<Odoo::Ops::Runner> applies the saved plan later.
+
+=cut
+
+sub op_name     ($class) { Odoo::Error->throw( kind => 'usage', message => "$class has no op_name" ) }
+sub summary     ($class) { '' }
+sub pack        ($class) { undef }
+sub params      ($class) { {} }
+sub read_scope  ($class) { {} }
+sub write_scope ($class) { {} }
+sub writes      ($class) { !!%{ $class->write_scope } }
+
+sub new ($class, %args) {
+    my $ctx = $args{ctx} or Odoo::Error->throw( kind => 'usage', message => 'operation needs ctx' );
+    my $self = bless { ctx => $ctx, params => $class->check_params( $args{params} // {} ) }, $class;
+    return $self;
+}
+
+sub ctx    ($self) { $self->{ctx} }
+sub client ($self) { $self->{ctx}->client }
+sub param  ($self, $name) { $self->{params}{$name} }
+sub all_params ($self) { $self->{params} }
+
+sub profile ($self) {
+    my $pack = $self->pack
+        or Odoo::Error->throw( kind => 'usage', message => $self->op_name . ' has no profile pack' );
+    return $self->{ctx}->profile($pack);
+}
+
+# Odoo::Model for a logical (profile) or physical (dotted) model name.
+sub model ($self, $name) {
+    return $self->client->model( $self->physical_model($name) );
+}
+
+sub physical_model ($self, $name) {
+    return $name if $name =~ /\./;
+    return $self->profile->model_name($name);
+}
+
+=head2 check_params(\%raw)
+
+Class method: validated, defaulted, typed params. Unknown names and
+missing required ones are refused by name.
+
+=cut
+
+sub check_params ($class, $raw) {
+    my $spec = $class->params;
+    my %out;
+    for my $k ( keys %$raw ) {
+        Odoo::Error->throw(
+            kind    => 'usage',
+            message => $class->op_name . ": unknown parameter '$k' (known: "
+                . join( ', ', sort keys %$spec ) . ')',
+        ) if !$spec->{$k};
+    }
+    for my $k ( sort keys %$spec ) {
+        my $s = $spec->{$k};
+        my $v = exists $raw->{$k} ? $raw->{$k} : $s->{default};
+        if ( !defined $v ) {
+            Odoo::Error->throw( kind => 'usage', message => $class->op_name . ": parameter '$k' is required" )
+                if $s->{required};
+            next;
+        }
+        $out{$k} = _typed( $class->op_name, $k, $s->{type} // 'str', $v );
+    }
+    return \%out;
+}
+
+sub _typed ($op, $k, $type, $v) {
+    my $bad = sub { Odoo::Error->throw( kind => 'usage', message => "$op: parameter '$k' must be $type" ) };
+    return $v if ref $v && $type =~ /^(json|list)\z/;
+    if ( $type eq 'int' )  { $v =~ /^-?\d+\z/ or $bad->(); return 0 + $v }
+    if ( $type eq 'bool' ) { $v =~ /^(1|0|yes|no|true|false)\z/i or $bad->(); return $v =~ /^(1|yes|true)\z/i ? 1 : 0 }
+    if ( $type eq 'json' ) { my $d = eval { Odoo::Ops::json()->decode($v) }; defined $d or $bad->(); return $d }
+    if ( $type eq 'list' ) { return [ grep { length } split /\s*,\s*/, $v ] }
+    if ( $type eq 'path' || $type eq 'str' ) { return "$v" }
+    Odoo::Error->throw( kind => 'usage', message => "$op: parameter '$k' has unknown type '$type'" );
+}
+
+=head2 scope_for($phase)
+
+The physical scope for C<read> (reporting/planning) or C<apply> (read
+plus write scope, plus C<read> on every written model so the runner
+can check before-images and read results back).
+
+=cut
+
+sub scope_for ($self, $phase) {
+    my %s;
+    my $add = sub ($decl) {
+        for my $m ( keys %$decl ) {
+            $s{ $self->physical_model($m) }{$_} = 1 for @{ $decl->{$m} };
+        }
+    };
+    $add->( $self->read_scope );
+    if ( $phase eq 'apply' ) {
+        $add->( $self->write_scope );
+        $s{ $self->physical_model($_) }{read} = 1 for keys %{ $self->write_scope };
+    }
+    return { map { $_ => [ sort keys %{ $s{$_} } ] } keys %s };
+}
+
+=head2 run
+
+Runs C<report> or C<plan> under the read scope. Returns the report
+hashref, or the finalized L<Odoo::Ops::Plan> carrying its apply scope.
+
+=cut
+
+sub run ($self) {
+    my $scope = $self->scope_for('read');
+    return $self->{ctx}->guard->with_scope( $scope, $self->op_name, sub {
+        return $self->report if !$self->writes;
+        my $plan = $self->plan;    # unfinalized; sealed here with its scope
+        $plan->set_scope( $self->scope_for('apply') );
+        return $plan->finalize;
+    } );
+}
+
+sub report ($self) { Odoo::Error->throw( kind => 'usage', message => $self->op_name . ' has no report' ) }
+sub plan   ($self) { Odoo::Error->throw( kind => 'usage', message => $self->op_name . ' has no plan' ) }
+
+sub new_plan ($self, %args) {
+    my $profile = $self->pack ? $self->profile : undef;
+    return Odoo::Ops::Plan->new(
+        op       => $self->op_name,
+        params   => $self->{params},
+        instance => $self->{ctx}->instance,
+        profile  => $profile ? { pack => $profile->pack, series => $profile->series } : undef,
+        created  => Odoo::Ops::iso_time( $self->{ctx}->now ),
+        actor    => $self->{ctx}->actor,
+        %args,
+    );
+}
+
+1;
