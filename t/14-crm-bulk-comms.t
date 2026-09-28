@@ -194,6 +194,37 @@ sub apply ($fake, $plan) {
     like( caught { run_op( $fake, 'crm.update', file => $file ) }, qr/country 'Atlantis' matches 0/, 'unknown country refused' );
 }
 
+# --- crm.lost ---------------------------------------------------------------------------
+
+{
+    my $fake = make_fake();
+    $fake->{fields}{'crm.lost.reason'} = { name => { type => 'char', store => 1 } };
+    $fake->{fields}{'crm.lead'}{lost_reason_id} = { type => 'many2one', relation => 'crm.lost.reason', store => 1 };
+    $fake->insert( 'crm.lost.reason', { id => 1, name => 'Too expensive' } );
+    $fake->{methods}{'crm.lead.action_set_lost'} = sub ($f, $args, $kw) {
+        for my $id ( @{ $args->[0] } ) {
+            my $r = $f->record( 'crm.lead', $id );
+            @$r{qw(active probability)} = ( 0, 0 );
+            $r->{lost_reason_id} = $kw->{lost_reason_id} if $kw->{lost_reason_id};
+        }
+        return undef;
+    };
+    $fake->record( 'crm.lead', 3 )->{active} = 0;
+    like( caught { run_op( $fake, 'crm.lost', ids => '1', reason => 'Dead' ) }, qr/lost reason 'Dead' matches 0/,
+        'a reason must exist' );
+    my $plan = run_op( $fake, 'crm.lost', ids => '1,2,3' );
+    is_deeply( $plan->buckets, { lost => 2, unchanged => 1 }, 'already-archived lead unchanged' );
+    my $stale = run_op( $fake, 'crm.lost', ids => '1' );
+    $fake->record( 'crm.lead', 1 )->{stage_id} = 2;
+    my $err = caught { apply( $fake, $stale ) };
+    ok( $err && $err->code eq 'stale', 'stage moved since planning: stale' );
+    $fake->record( 'crm.lead', 1 )->{stage_id} = undef;
+    my $r = apply( $fake, run_op( $fake, 'crm.lost', ids => '1,2', reason => 'too expensive' ) );
+    ok( $r->ok, 'applied' );
+    is( $fake->record( 'crm.lead', 1 )->{active}, 0, 'archived on the server' );
+    is( $fake->record( 'crm.lead', 2 )->{lost_reason_id}, 1, 'reason recorded' );
+}
+
 # --- crm.set ----------------------------------------------------------------------------
 
 {

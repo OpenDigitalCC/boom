@@ -240,7 +240,7 @@ sub _read_back ($class, $model, $id, $vals) {
 sub _stale_changes ($class, $client, $changes) {
     my %by_model;
     for my $c (@$changes) {
-        next if $c->{action} !~ /^(write|unlink|custom)\z/;
+        next if $c->{action} !~ /^(write|unlink|custom|call)\z/;
         next if ref $c->{before} ne 'HASH' || !$c->{id};
         push @{ $by_model{ $c->{model} } }, $c;
     }

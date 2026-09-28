@@ -39,6 +39,7 @@ use_ok($_) for qw(
     Odoo::Ops::CRM::Set
     Odoo::Ops::CRM::Dossier
     Odoo::Ops::CRM::Update
+    Odoo::Ops::CRM::Lost
     Odoo::Ops::Comms::Render
     Odoo::Ops::Comms::Send
 );
