@@ -118,6 +118,7 @@ my $pdir = 't/data/profiles';
     my $v = $p->validate($client);
     ok( !$v->{ok}, 'validation fails when the server lacks a field' );
     is_deeply( $v->{missing}, ['item.note -> x.item.description'], 'and names exactly what is missing' );
+    is( $v->{models}, 2, 'model count reported' );
     is( $p->descriptor( item => 'title' )->{string}, 'Title', 'descriptor under logical name' );
     is( $p->descriptor( item => 'title' )->{name}, 'name', 'descriptor carries physical name' );
 }

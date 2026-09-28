@@ -94,7 +94,9 @@ unprobed one.
 
 | Behaviour | 16 | 17 | 18 | 19 | 20 |
 |---|---|---|---|---|---|
-| crm profile | tested vs fake; live pending | — | — | — | — |
+| crm profile | live 2026-09-28 (16.0-20250909): 42/42 fields, restricted CRM user | — | — | — | — |
+| read_group row count key `<field>_count` | live (crm.inspect) | — | — | — | — |
+| API key minted over the web session (make_key → identitycheck → run_check), then password spent | live 2026-09-28 | — | — | — | — |
 | send via composer (mass_mail on one lead) | source | — | — | — | — |
 
 ## 10. Onchange and x2many (SM747 seam)

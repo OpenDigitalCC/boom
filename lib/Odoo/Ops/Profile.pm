@@ -203,7 +203,7 @@ sub validate ($self, $client) {
     return {
         ok      => @missing ? 0 : 1,
         missing => \@missing,
-        models  => scalar( $self->models ),
+        models  => scalar( my @m = $self->models ),
         fields  => $nf // 0,
     };
 }
