@@ -40,6 +40,7 @@ models:
       deadline: date_deadline
       active: active
       created: create_date
+      creator: create_uid          # who saved the record
       updated: write_date
       blacklisted: is_blacklisted  # mail.thread.blacklist, computed
   tag:

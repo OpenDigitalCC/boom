@@ -44,6 +44,7 @@ sub crm_fields () {
             date_deadline    => $s->('date'),
             active           => $s->('boolean'),
             create_date      => $s->('datetime'),
+            create_uid       => $s->( 'many2one', relation => 'res.users' ),
             write_date       => $s->('datetime'),
             is_blacklisted   => { type => 'boolean', store => 0 },
         },
