@@ -1,0 +1,195 @@
+package Odoo::Ops::Comms::Send;
+
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+
+use Digest::SHA qw(sha256_hex);
+use Encode ();
+use JSON::PP ();
+
+use Odoo::Error;
+use Odoo::Ops;
+use Odoo::Ops::Comms::Render;
+
+use parent 'Odoo::Ops::Operation';
+
+=head1 NAME
+
+Odoo::Ops::Comms::Send - plan sending rendered messages through Odoo
+
+=head1 DESCRIPTION
+
+C<comms.send>: reads a C<comms.render> run's C<messages.jsonl> and
+plans one send per message, carrying the message files' content as it
+is now (so an owner's edit to a single file is what goes out). Apply
+sends each one through Odoo's own mail composer, so Odoo addresses it
+(the lead's email), drops blacklisted addresses, queues and sends it
+with its configured mail server, and keeps a copy in the lead's
+history.
+
+Planning re-checks each lead: already sent with this subject since
+rendering - C<already-sent>; the lead's email changed - C<email-changed>
+(held). At apply, a lead whose email changed after planning makes the
+plan stale.
+
+C<< test => 1 >> plans a single send of the first message to the
+configured user's own address (through the same composer, against
+their own contact record) - no lead is touched and nothing enters a
+lead's history. Do this before every campaign.
+
+C<max> (default 50) refuses a plan of more sends than that; raise it
+deliberately.
+
+This is for one-to-one follow-up to people with a relationship. Bulk
+marketing belongs in Odoo's mass mailing, with its unsubscribe
+handling.
+
+=head2 Series
+
+How one message is handed to Odoo differs by series; each is written
+after probing that series. Implemented: 16. Others refuse by name.
+
+=cut
+
+my %SENDER = ( 16 => \&_send_v16 );
+
+sub op_name ($class) { 'comms.send' }
+sub summary ($class) { 'Plan sending rendered messages via Odoo mail (test first)' }
+sub pack    ($class) { 'crm' }
+sub params ($class) {
+    {   messages => { type => 'path', required => 1, help => 'messages.jsonl from comms.render' },
+        test     => { type => 'bool', default => 0, help => 'send only the first message, to yourself' },
+        max      => { type => 'int',  default => 50, help => 'refuse a plan with more sends than this' },
+    };
+}
+sub read_scope ($class) {
+    {   lead           => [qw(search_read read)],
+        'mail.message' => ['search_read'],
+        'res.partner'  => ['read'],
+    };
+}
+sub write_scope ($class) { { 'mail.compose.message' => [qw(create action_send_mail)] } }
+
+sub plan ($self) {
+    my $series = $self->client->server_series;
+    Odoo::Error->throw( kind => 'refused', code => 'series',
+        message => "comms.send is not implemented for Odoo $series (probed: " . join( ', ', sort keys %SENDER ) . ')' )
+        if !$SENDER{$series};
+
+    my @msgs = $self->_read_index( $self->param('messages') );
+    my $p    = $self->profile;
+    my $email_f = $p->field( lead => 'email' );
+
+    if ( $self->param('test') ) {
+        Odoo::Error->throw( kind => 'usage', message => 'no messages to test with' ) if !@msgs;
+        my $me = $self->client->execute_kw( 'res.users', 'read', [ [ $self->client->uid ] ],
+            { fields => [qw(partner_id email)] } )->[0];
+        Odoo::Error->throw( kind => 'usage', message => 'the configured user has no email address to test with' )
+            if !$me->{email};
+        my $m    = $msgs[0];
+        my $plan = $self->new_plan( input_count => 1 );
+        $plan->note("TEST: first message, to the configured user's own address, not to the lead");
+        $plan->add(
+            bucket  => 'test-send', action => 'custom', handler => $self->op_name,
+            model   => 'res.partner', id => $me->{partner_id}[0],
+            subject => "[TEST] $m->{subject}", body => $self->_body($m), series => $series,
+            key     => "test:lead $m->{lead_id}",
+        );
+        return $plan;
+    }
+
+    Odoo::Error->throw( kind => 'refused', code => 'max',
+        message => scalar(@msgs) . ' messages exceed max=' . $self->param('max') . '; raise max deliberately' )
+        if @msgs > $self->param('max');
+
+    my %lead = map { $_->{id} => $_ } @{ $self->model('lead')->read( [ map { $_->{lead_id} } @msgs ], [$email_f] ) };
+    my $plan   = $self->new_plan( input_count => scalar @msgs );
+    my $edited = 0;
+    for my $m (@msgs) {
+        my $l = $lead{ $m->{lead_id} };
+        if ( !$l ) {
+            $plan->add( bucket => 'lead-gone', action => 'hold', key => "lead:$m->{lead_id}",
+                reason => 'lead no longer readable' );
+            next;
+        }
+        if ( lc( $l->{$email_f} || '' ) ne lc $m->{email} ) {
+            $plan->add( bucket => 'email-changed', action => 'hold', key => "lead:$m->{lead_id}",
+                reason => 'lead email changed since rendering - re-render' );
+            next;
+        }
+        if ( Odoo::Ops::Comms::Render::sent_before( $self->client, $p->model_name('lead'), $m->{lead_id}, $m->{subject} ) ) {
+            $plan->add( bucket => 'already-sent', action => 'skip', key => "lead:$m->{lead_id}" );
+            next;
+        }
+        my $body = $self->_body($m);
+        $edited++ if sha256_hex( Encode::encode_utf8($body) ) ne $m->{body_sha256};
+        $plan->add(
+            bucket  => 'send', action => 'custom', handler => $self->op_name,
+            model   => $p->model_name('lead'), id => $m->{lead_id},
+            subject => $m->{subject}, body => $body, series => $series,
+            before  => { $email_f => $l->{$email_f} },
+            key     => "lead:$m->{lead_id}",
+        );
+    }
+    $plan->note("$edited message file(s) edited after rendering; the plan carries the edited text") if $edited;
+    return $plan;
+}
+
+sub _read_index ($self, $path) {
+    open my $fh, '<:raw', $path or Odoo::Error->throw( kind => 'config', message => "cannot read $path: $!" );
+    my @m = map { Odoo::Ops::json()->decode($_) } grep {/\S/} <$fh>;
+    close $fh;
+    return @m;
+}
+
+sub _body ($self, $m) {
+    open my $fh, '<:raw', $m->{file} or Odoo::Error->throw( kind => 'config', message => "cannot read $m->{file}: $!" );
+    my $raw = do { local $/; <$fh> };
+    close $fh;
+    return Encode::decode_utf8($raw);
+}
+
+=head2 apply_custom($client, $change)
+
+Called by the runner for each planned send.
+
+=cut
+
+sub apply_custom ($class, $client, $c) {
+    my $impl = $SENDER{ $c->{series} }
+        or Odoo::Error->throw( kind => 'refused', code => 'series', message => "no sender for series $c->{series}" );
+    return $impl->( $client, $c );
+}
+
+# Odoo 16: the composer in mass_mail mode on the one record. Recipients
+# come from the record (crm.lead -> email_from; res.partner -> email);
+# blacklisted addresses are cancelled by the composer itself; with
+# auto_delete_message off a copy stays in the record's history.
+sub _send_v16 ($client, $c) {
+    my $ctx = {
+        active_ids               => [ $c->{id} ],
+        active_id                => $c->{id},
+        active_model             => $c->{model},
+        default_composition_mode => 'mass_mail',
+        default_model            => $c->{model},
+    };
+    my $wid = $client->execute_kw( 'mail.compose.message', 'create', [ {
+        composition_mode    => 'mass_mail',
+        model               => $c->{model},
+        subject             => $c->{subject},
+        body                => $c->{body},
+        auto_delete_message => JSON::PP::false,
+    } ], { context => $ctx } );
+    $client->execute_kw( 'mail.compose.message', 'action_send_mail', [ [$wid] ], { context => $ctx } );
+    my $msg = $client->execute_kw( 'mail.message', 'search_read', [ [
+        [ 'model', '=', $c->{model} ], [ 'res_id', '=', $c->{id} ],
+        [ 'message_type', '=', 'email' ], [ 'subject', '=', $c->{subject} ] ] ],
+        { fields => ['id'], order => 'id desc', limit => 1 } );
+    Odoo::Error->throw( kind => 'fault', message => "no message recorded on $c->{model} $c->{id} after sending" )
+        if !@$msg;
+    return { returned => $msg->[0]{id}, after => { message_id => $msg->[0]{id} } };
+}
+
+1;

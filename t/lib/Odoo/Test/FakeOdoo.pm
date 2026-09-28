@@ -5,6 +5,8 @@ use warnings;
 use feature qw(signatures);
 no warnings 'experimental::signatures';
 
+use JSON::PP ();
+
 use Odoo::Error;
 
 # A small in-memory Odoo behind the transport interface: enough ORM
@@ -68,9 +70,10 @@ sub call ($self, $service, $method, @args) {
     $margs //= [];
     $kw    //= {};
     if ( my $e = $self->{fail}{"$model.$m"} ) { die $e }
-    if ( my $impl = $self->{methods}{"$model.$m"} ) { return $impl->( $self, @$margs ) }
+    if ( my $impl = $self->{methods}{"$model.$m"} ) { return $impl->( $self, $margs, $kw ) }
     if ( $model eq 'res.users' && $m eq 'read' ) {
-        return [ { id => 2, login => 'tester', name => 'Test User' } ];
+        return [ { id => 2, login => 'tester', name => 'Test User', email => 'tester@ours.example',
+                partner_id => [ 7, 'Test User' ] } ];
     }
     my $f = $self->{fields}{$model} or _fault( 'AccessError', "unknown model $model" );
     return {%$f} if $m eq 'fields_get';
@@ -181,14 +184,31 @@ sub _read_row ($self, $model, $id, $fields) {
 }
 
 sub _search ($self, $model, $domain) {
-    my @ids = @{ $self->all_ids($model) };
-    my @terms = grep { ref $_ eq 'ARRAY' } @$domain;
-    my $has_active = grep { $_->[0] eq 'active' } @terms;
-    push @terms, [ 'active', '=', 1 ] if !$has_active && exists $self->{fields}{$model}{active};
-    return grep {
-        my $r = $self->{data}{$model}{$_};
-        !grep { !_match( $r, @$_ ) } @terms;
-    } @ids;
+    my @ids  = @{ $self->all_ids($model) };
+    my @dom  = @$domain;
+    my $has_active = grep { ref $_ eq 'ARRAY' && $_->[0] eq 'active' } @dom;
+    @dom = ( '&', [ 'active', '=', JSON::PP::true ], @dom ) if !$has_active && exists $self->{fields}{$model}{active} && @dom;
+    @dom = ( [ 'active', '=', JSON::PP::true ] ) if !$has_active && exists $self->{fields}{$model}{active} && !@dom;
+    return grep { _eval_domain( $self->{data}{$model}{$_}, [@dom] ) } @ids;
+}
+
+# Odoo domains: prefix '|', '&', '!' over terms; implicit '&' between
+# consecutive top-level expressions.
+sub _eval_domain ($r, $dom) {
+    my $ok = 1;
+    while (@$dom) { $ok = _eval_expr( $r, $dom ) && $ok }
+    return $ok;
+}
+
+sub _eval_expr ($r, $dom) {
+    my $t = shift @$dom;
+    return !_eval_expr( $r, $dom ) if !ref $t && $t eq '!';
+    if ( !ref $t && ( $t eq '|' || $t eq '&' ) ) {
+        my $a = _eval_expr( $r, $dom );
+        my $b = _eval_expr( $r, $dom );
+        return $t eq '|' ? ( $a || $b ) : ( $a && $b );
+    }
+    return _match( $r, @$t );
 }
 
 sub _match ($r, $field, $op, $want) {

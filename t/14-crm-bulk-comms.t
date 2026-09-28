@@ -1,0 +1,222 @@
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+use Test::More;
+use File::Temp qw(tempdir);
+use lib 't/lib';
+
+use Odoo::Ops;
+use Odoo::Ops::Config;
+use Odoo::Ops::Context;
+use Odoo::Ops::Plan;
+use Odoo::Ops::Registry;
+use Odoo::Ops::Runner;
+use Odoo::Test::FakeOdoo;
+use Odoo::Test::CRMFixture qw(crm_fields);
+
+sub caught :prototype(&) { my $c = shift; local $@; eval { $c->(); 1 } ? undef : $@ }
+
+my $tmp = tempdir( CLEANUP => 1 );
+my $reg = Odoo::Ops::Registry->new;
+
+sub spew ($path, $text) { open my $fh, '>:raw', $path or die; print {$fh} $text; close $fh }
+
+# A fake that also has users, a mail composer and message history. The
+# composer honours the blacklist flag on the lead as Odoo's does.
+sub make_fake (%extra) {
+    my $fields = crm_fields();
+    $fields->{'res.users'}    = { login => { type => 'char' }, name => { type => 'char' } };
+    $fields->{'mail.message'} = { map { $_ => { type => 'char', store => 1 } } qw(model res_id subject message_type body) };
+    $fields->{'crm.lead'}{is_blacklisted}{store} = 1;    # so the fake keeps it; Odoo computes it
+    my %composer;
+    my $fake;
+    $fake = Odoo::Test::FakeOdoo->new(
+        series  => $extra{series} // 16,
+        fields  => $fields,
+        records => {
+            'crm.tag'   => [ { id => 1, name => 'Odoo Expo 2026' }, { id => 2, name => 'Old' } ],
+            'crm.stage' => [ { id => 1, name => 'New' }, { id => 2, name => 'Qualified' } ],
+            'res.users' => [ { id => 2, login => 'tester', name => 'Test User' }, { id => 5, login => 'sam', name => 'Sam Sales' } ],
+            'crm.lead'  => [
+                { id => 1, name => 'L1', contact_name => 'Ann', email_from => 'ann@one.example', tag_ids => [1] },
+                { id => 2, name => 'L2', contact_name => 'Bo',  email_from => 'bo@two.example', tag_ids => [ 1, 2 ] },
+                { id => 3, name => 'L3', contact_name => 'Cy',  tag_ids => [1] },
+                { id => 4, name => 'L4', contact_name => 'Di',  email_from => 'di@four.example', tag_ids => [1], is_blacklisted => 1 },
+                { id => 5, name => 'L5', contact_name => 'Ed',  email_from => 'ed@five.example', tag_ids => [1] },
+                { id => 6, name => 'L6', contact_name => 'Fay', email_from => 'fay@six.example', tag_ids => [2] },
+            ],
+            'mail.message' => [ { model => 'crm.lead', res_id => 5, subject => 'Hello Ed from Expo', message_type => 'email' } ],
+        },
+        methods => {
+            'mail.compose.message.create' => sub ($f, $args, $kw) {
+                my $id = 1 + keys %composer;
+                $composer{$id} = { %{ $args->[0] }, context => $kw->{context} };
+                return $id;
+            },
+            'mail.compose.message.action_send_mail' => sub ($f, $args, $kw) {
+                for my $wid ( @{ $args->[0] } ) {
+                    my $w = $composer{$wid};
+                    for my $rid ( @{ $kw->{context}{active_ids} } ) {
+                        $f->insert( 'mail.message', { model => $w->{model}, res_id => $rid,
+                            subject => $w->{subject}, body => $w->{body}, message_type => 'email' } );
+                    }
+                }
+                return { type => 'ir.actions.act_window_close' };
+            },
+        },
+    );
+    $fake->{composer} = \%composer;
+    return $fake;
+}
+
+sub ctx_for ($fake, %conf) {
+    return Odoo::Ops::Context->new(
+        config => Odoo::Ops::Config->new( url => 'https://odoo.example', db => 'd', login => 'tester',
+            runs_dir => "$tmp/runs", %conf ),
+        credential => { login => 'tester', api_key => 'k' },
+        transport  => $fake,
+        retries    => [0],
+        now        => sub { 1790000000 + int( rand 1e6 ) },
+    );
+}
+
+sub run_op ($fake, $name, %params) {
+    return $reg->class_for($name)->new( ctx => ctx_for($fake), params => \%params )->run;
+}
+
+sub apply ($fake, $plan) {
+    my $dir = tempdir( DIR => $tmp );
+    return Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1 ), $plan, dir => $dir );
+}
+
+# --- crm.tag ------------------------------------------------------------------------
+
+{
+    my $fake = make_fake();
+    like( caught { run_op( $fake, 'crm.tag', add => 'X' ) }, qr/needs a selector/, 'no selector, no action' );
+    like( caught { run_op( $fake, 'crm.tag', tag => 'Nope', add => 'X' ) }, qr/no tag named 'Nope'/,
+        'unknown selecting tag refused' );
+
+    my $plan = run_op( $fake, 'crm.tag', tag => 'odoo expo 2026', add => 'Followed up', remove => 'Old' );
+    is_deeply( $plan->buckets, { tag => 5, 'new-tag' => 1 }, 'five leads tagged, one tag created' );
+    my ($l2) = grep { ( $_->{id} // 0 ) == 2 && $_->{action} eq 'write' } @{ $plan->changes };
+    is_deeply( $l2->{vals}{tag_ids}, [ [ 4, { '$ref' => 'tag:followed up' }, 0 ], [ 3, 2, 0 ] ],
+        'add by ref and remove the old tag' );
+    my $r = apply( $fake, $plan );
+    ok( $r->ok, 'applied' );
+    is_deeply( $fake->record( 'crm.lead', 2 )->{tag_ids}, [ 1, 3 ], 'lead 2 on the server: old removed, new added' );
+
+    my $again = run_op( $fake, 'crm.tag', tag => 'Odoo Expo 2026', add => 'Followed up', remove => 'Old' );
+    is_deeply( $again->buckets, { unchanged => 5 }, 're-run is unchanged' );
+
+    my $by_ids = run_op( $fake, 'crm.tag', ids => '6', add => 'Odoo Expo 2026' );
+    is_deeply( $by_ids->buckets, { tag => 1 }, 'ids selector' );
+}
+
+# --- crm.assign -----------------------------------------------------------------------
+
+{
+    my $fake = make_fake();
+    my $plan = run_op( $fake, 'crm.assign', ids => '1,2', stage => 'qualified', salesperson => 'sam' );
+    is_deeply( $plan->buckets, { assign => 2 }, 'assign planned' );
+    apply( $fake, $plan );
+    is( $fake->record( 'crm.lead', 1 )->{stage_id}, 2, 'stage set on the server' );
+    is( $fake->record( 'crm.lead', 1 )->{user_id},  5, 'salesperson resolved by login' );
+    is_deeply( run_op( $fake, 'crm.assign', ids => '1,2', stage => 'Qualified' )->buckets, { unchanged => 2 },
+        're-run unchanged' );
+    like( caught { run_op( $fake, 'crm.assign', ids => '1', stage => 'Won Big' ) }, qr/stage 'Won Big' matches 0/,
+        'stages are never invented' );
+}
+
+# --- comms.render -------------------------------------------------------------------
+
+my $tpl = "$tmp/followup.yaml";
+spew( $tpl, <<'YAML' );
+campaign: expo-followup
+subject: "Hello [% lead.contact_name %] from Expo"
+body: |
+  <p>Dear [% lead.contact_name | html %],</p>
+  <p>Tags: [% lead.tags.join(', ') | html %]</p>
+  <p>[% sender.name | html %]</p>
+YAML
+
+my $fake = make_fake();
+my $rep  = run_op( $fake, 'comms.render', tag => 'Odoo Expo 2026', template => $tpl );
+is( $rep->{selected}, 5, 'five leads selected' );
+is_deeply( $rep->{counts}, { rendered => 2, 'no-email' => 1, blacklisted => 1, 'already-sent' => 1 },
+    'set-asides by bucket; the rest rendered' );
+unlike( Odoo::Ops::json()->encode($rep), qr/\@|Ann|Bo\b/, 'report carries no personal data' );
+ok( -s $rep->{preview}, 'preview written' );
+my @idx = do { open my $fh, '<', $rep->{messages} or die; map { Odoo::Ops::json()->decode($_) } <$fh> };
+is_deeply( [ map { $_->{lead_id} } @idx ], [ 1, 2 ], 'index lists the rendered leads' );
+is( $idx[0]{subject}, 'Hello Ann from Expo', 'subject rendered per lead' );
+my $body1 = do { open my $fh, '<:raw', $idx[0]{file} or die; local $/; <$fh> };
+like( $body1, qr{<p>Dear Ann,</p>\s*<p>Tags: Odoo Expo 2026</p>\s*<p>Test User</p>}, 'body rendered with lead and sender' );
+is( scalar @{ $fake->object_calls('create') }, 0, 'render created nothing' );
+
+# --- comms.send ------------------------------------------------------------------------
+
+{
+    my $test = run_op( $fake, 'comms.send', messages => $rep->{messages}, test => 1 );
+    is_deeply( $test->buckets, { 'test-send' => 1 }, 'test plan: one send' );
+    my ($c) = @{ $test->changes };
+    is( $c->{model}, 'res.partner', 'to the user\'s own contact' );
+    is( $c->{id}, 7, 'their partner' );
+    like( $c->{subject}, qr/^\[TEST\] Hello Ann/, 'marked as a test' );
+    my $r = apply( $fake, $test );
+    ok( $r->ok, 'test sent' );
+    is( scalar( grep { $_->{model} eq 'crm.lead' && $_->{subject} =~ /TEST/ }
+            map { $fake->record( 'mail.message', $_ ) } @{ $fake->all_ids('mail.message') } ), 0,
+        'no lead history touched by the test' );
+    is( $fake->{composer}{1}{composition_mode}, 'mass_mail', 'composer in mass_mail mode' );
+    is( $fake->{composer}{1}{auto_delete_message}, JSON::PP::false, 'history copy kept' );
+}
+
+{
+    like( caught { run_op( $fake, 'comms.send', messages => $rep->{messages}, max => 1 ) }, qr/exceed max=1/,
+        'max enforced' );
+
+    # the owner edits one message; one lead's email changes before planning
+    my $f2 = $idx[1]{file};
+    spew( $f2, "<p>Dear Bo, a personal note.</p>\n" );
+    my $plan = run_op( $fake, 'comms.send', messages => $rep->{messages} );
+    is_deeply( $plan->buckets, { send => 2 }, 'two sends planned' );
+    ok( grep( { /1 message file\(s\) edited/ } @{ $plan->{notes} } ), 'edited file noted' );
+    my ($bo) = grep { $_->{id} == 2 } @{ $plan->changes };
+    like( $bo->{body}, qr/a personal note/, 'plan carries the edited text' );
+
+    # lead 1's email changes after planning: stale, nothing sent
+    my $saved = $fake->record( 'crm.lead', 1 )->{email_from};
+    $fake->record( 'crm.lead', 1 )->{email_from} = 'ann@new.example';
+    my $err = caught { apply( $fake, $plan ) };
+    ok( $err && $err->code eq 'stale', 'email changed after planning: stale' );
+    $fake->record( 'crm.lead', 1 )->{email_from} = $saved;
+
+    my $r = apply( $fake, $plan );
+    ok( $r->ok, 'sent' );
+    is( $r->verified, 2, 'each send found in the lead history afterwards' );
+
+    my $wctx = ctx_for( $fake, allow_writes => 1 );
+    my $undo = $wctx->guard->with_scope( {}, 'revert',
+        sub { Odoo::Ops::Runner->revert_plan( $wctx, $r->to_hash->{journal} ) } );
+    is_deeply( $undo->buckets, { irreversible => 2 }, 'a sent email is held as irreversible, never "undone"' );
+    my @hist = grep { $_->{model} eq 'crm.lead' && $_->{res_id} == 2 }
+        map { $fake->record( 'mail.message', $_ ) } @{ $fake->all_ids('mail.message') };
+    like( $hist[0]{body}, qr/a personal note/, 'the edited body is what was sent' );
+
+    my $re = run_op( $fake, 'comms.render', tag => 'Odoo Expo 2026', template => $tpl );
+    is( $re->{counts}{'already-sent'}, 3, 're-render sets the sent leads aside' );
+    ok( !$re->{counts}{rendered}, 'nothing left to render' );
+
+    my $replan = run_op( $fake, 'comms.send', messages => $rep->{messages} );
+    is_deeply( $replan->buckets, { 'already-sent' => 2 }, 're-planning the old render sends nothing twice' );
+}
+
+{
+    my $f17 = make_fake( series => 17 );
+    my $err = caught { run_op( $f17, 'comms.send', messages => $rep->{messages} ) };
+    ok( $err && $err->code eq 'series', 'unprobed series refused by name' );
+}
+
+done_testing;

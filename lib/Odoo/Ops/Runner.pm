@@ -12,6 +12,7 @@ use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Journal;
 use Odoo::Ops::Plan;
+use Odoo::Ops::Registry;
 use Odoo::Ops::Result;
 
 =head1 NAME
@@ -189,6 +190,14 @@ sub _do_change ($class, $client, $c, $entry) {
         $model->unlink( $c->{id} );
         return undef;
     }
+    if ( $action eq 'custom' ) {
+        # The operation that planned it knows how to carry it out.
+        my $class = Odoo::Ops::Registry->new->class_for( $c->{handler} );
+        my $out = $class->apply_custom( $client, $c );
+        $entry->{id}       = $out->{id} if defined $out->{id};
+        $entry->{returned} = $out->{returned} if exists $out->{returned};
+        return $out->{after};
+    }
     if ( $action eq 'call' ) {
         my $ids = $c->{ids} // ( $c->{id} ? [ $c->{id} ] : [] );
         my $ret = $client->execute_kw( $c->{model}, $c->{method},
@@ -212,8 +221,8 @@ sub _read_back ($class, $model, $id, $vals) {
 sub _stale_changes ($class, $client, $changes) {
     my %by_model;
     for my $c (@$changes) {
-        next if $c->{action} ne 'write' && $c->{action} ne 'unlink';
-        next if ref $c->{before} ne 'HASH';
+        next if $c->{action} !~ /^(write|unlink|custom)\z/;
+        next if ref $c->{before} ne 'HASH' || !$c->{id};
         push @{ $by_model{ $c->{model} } }, $c;
     }
     my @stale;
@@ -299,9 +308,9 @@ sub revert_plan ($class, $ctx, $journal_path) {
             $plan->add(
                 bucket => 'irreversible', action => 'hold', model => $c->{model},
                 of_seq => $c->{seq},
-                reason => $c->{action} eq 'unlink'
-                    ? 'a deleted record cannot be recreated faithfully'
-                    : "method $c->{method} has no inverse",
+                reason => $c->{action} eq 'unlink' ? 'a deleted record cannot be recreated faithfully'
+                    : $c->{action} eq 'custom'     ? "$c->{handler} has no inverse (e.g. a sent email)"
+                    :                                "method $c->{method} has no inverse",
             );
         }
     }

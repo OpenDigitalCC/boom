@@ -36,9 +36,11 @@ C<< applied => 0 >> - a plan can never be mistaken for a result, which
 says C<< applied => 1 >>.
 
 Actions: C<create> (vals), C<write> (id, vals, before), C<unlink> (id,
-before), C<call> (a model method on ids: method, ids, args, kwargs -
-e.g. message_post), C<skip> and C<hold> (nothing is sent; C<hold> means
-it needs a person's decision).
+before), C<call> (a model method on ids: method, ids, args, kwargs),
+C<custom> (carried out by the named operation's C<apply_custom> - for a
+change that takes several calls, such as sending one email through the
+composer), C<skip> and C<hold> (nothing is sent; C<hold> means it needs
+a person's decision).
 
 C<finalize> refuses a plan whose bucket counts do not sum to
 C<input_count>, when one is given: every input row is accounted for,
@@ -55,7 +57,7 @@ not applied.
 
 =cut
 
-my %ACTION = map { $_ => 1 } qw(create write unlink call skip hold);
+my %ACTION = map { $_ => 1 } qw(create write unlink call custom skip hold);
 
 sub new ($class, %args) {
     for my $req (qw(op instance)) {
@@ -104,7 +106,7 @@ sub add ($self, %c) {
     Odoo::Error->throw( kind => 'usage', message => "unknown plan action '" . ( $c{action} // '' ) . "'" )
         if !$ACTION{ $c{action} // '' };
     Odoo::Error->throw( kind => 'usage', message => 'plan change needs a bucket' ) if !$c{bucket};
-    if ( $c{action} =~ /^(create|write|unlink|call)\z/ ) {
+    if ( $c{action} =~ /^(create|write|unlink|call|custom)\z/ ) {
         Odoo::Error->throw( kind => 'usage', message => "$c{action} needs a model" ) if !$c{model};
     }
     if ( $c{action} =~ /^(write|unlink)\z/ ) {
@@ -112,6 +114,8 @@ sub add ($self, %c) {
     }
     Odoo::Error->throw( kind => 'usage', message => 'call needs a method' )
         if $c{action} eq 'call' && !$c{method};
+    Odoo::Error->throw( kind => 'usage', message => 'custom needs a handler (the operation name)' )
+        if $c{action} eq 'custom' && !$c{handler};
     if ( defined $c{ref} ) {
         Odoo::Error->throw( kind => 'usage', message => 'only a create can carry a ref' )
             if $c{action} ne 'create';

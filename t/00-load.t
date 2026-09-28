@@ -31,6 +31,11 @@ use_ok($_) for qw(
     Odoo::Ops::CRM::Inspect
     Odoo::Ops::CRM::Export
     Odoo::Ops::CRM::Import
+    Odoo::Ops::CRM::Select
+    Odoo::Ops::CRM::Tag
+    Odoo::Ops::CRM::Assign
+    Odoo::Ops::Comms::Render
+    Odoo::Ops::Comms::Send
 );
 
 # CLI smoke: --version and list run without a config or network.
