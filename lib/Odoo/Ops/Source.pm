@@ -67,8 +67,26 @@ leading +), C<blank_undef> (empty string to undef). A template is
 rendered with the whole record as its variables (plus C<_key>), and
 its output trimmed.
 
+Two ways to hold rows, beside source flags:
+
+    hold_when:                         # rules, over the raw record (TT)
+      - if: "company == 'Contoso'"
+        reason: Contoso-only enquiry - belongs in the Contoso CRM
+    overrides: overrides.yaml          # a person's per-record decisions
+
+The overrides file is keyed by source key; each entry may C<set> raw
+record fields before mapping (C<~> blanks one) and/or C<hold> the row
+with a reason:
+
+    "0008": { set: { note: ~ }, why: "note is bookkeeping only" }
+    "2b2a2e041a6734b8": { hold: spam, why: "SEO solicitation" }
+
+An override for a key the source does not have is an error (a stale
+decision must not linger silently). C<held> is C<flag:NAME>,
+C<rule:REASON> or C<override:WHAT - WHY>.
+
 Every row comes back - a row that cannot be mapped carries C<error>,
-a flagged row carries C<held>; nothing is dropped.
+a held row carries C<held>; nothing is dropped.
 
 =cut
 
@@ -111,7 +129,31 @@ sub field_policy ($self, $lf) { $self->{mapping}{fields}{$lf}{on_match} }
 sub fields ($self) { sort keys %{ $self->{mapping}{fields} } }
 
 sub rows ($self) {
-    return $self->{rows} //= [ map { $self->_map_row($_) } $self->_read ];
+    return $self->{rows} //= do {
+        my @in  = $self->_read;
+        my $ovr = $self->_overrides;
+        my %have = map { ( "$_->{key}" => 1 ) } @in;
+        my @stale = grep { !$have{$_} } sort keys %$ovr;
+        Odoo::Error->throw( kind => 'config',
+            message => 'overrides name keys the source does not have: ' . join( ', ', @stale ) ) if @stale;
+        [ map { $self->_map_row( $_, $ovr->{ "$_->{key}" } ) } @in ];
+    };
+}
+
+sub _overrides ($self) {
+    my $file = $self->{mapping}{overrides} or return {};
+    my $path = $self->_abs($file);
+    my $o = eval { YAML::PP->new( schema => ['Core'] )->load_file($path) } // {};
+    Odoo::Error->throw( kind => 'config', message => "cannot load overrides $path: $@" ) if $@;
+    Odoo::Error->throw( kind => 'config', message => "overrides $path must map keys to entries" )
+        if ref $o ne 'HASH';
+    for my $k ( sort keys %$o ) {
+        my $e = $o->{$k};
+        Odoo::Error->throw( kind => 'config', message => "override '$k' needs set and/or hold" )
+            if ref $e ne 'HASH' || ( !$e->{set} && !$e->{hold} );
+        Odoo::Error->throw( kind => 'config', message => "override '$k' needs a why" ) if !$e->{why};
+    }
+    return $o;
 }
 
 #--- readers ---------------------------------------------------------------------
@@ -199,7 +241,7 @@ sub _dig ($doc, $path) {
 
 #--- mapping -----------------------------------------------------------------------
 
-sub _map_row ($self, $in) {
+sub _map_row ($self, $in, $ovr = undef) {
     my $m   = $self->{mapping};
     my %row = ( key => "$in->{key}", flags => $in->{flags}, ( $in->{file} ? ( file => $in->{file} ) : () ) );
     my %hold = map { $_ => 1 } @{ $m->{hold_flags} // [] };
@@ -210,6 +252,20 @@ sub _map_row ($self, $in) {
     if ( ref $rec ne 'HASH' ) {
         $row{error} = 'no record at ' . ( $m->{reader}{record} // 'top level' );
         return \%row;
+    }
+    if ($ovr) {
+        $rec = { %$rec, %{ $ovr->{set} // {} } };
+        $row{overridden} = $ovr->{why};
+        $row{held} //= "override:$ovr->{hold} - $ovr->{why}" if $ovr->{hold};
+    }
+    if ( !$row{held} ) {
+        for my $rule ( @{ $m->{hold_when} // [] } ) {
+            my $out = '';
+            my $tt  = $self->{tt} //= Template->new( { ENCODING => 'utf8' } );
+            $tt->process( \"[% IF ($rule->{if}) %]1[% END %]", {%$rec}, \$out )
+                or Odoo::Error->throw( kind => 'config', message => "hold_when '$rule->{if}': " . $tt->error );
+            if ( $out eq '1' ) { $row{held} = "rule:$rule->{reason}"; last }
+        }
     }
     my %values;
     for my $lf ( sort keys %{ $m->{fields} } ) {

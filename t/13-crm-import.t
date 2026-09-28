@@ -270,6 +270,53 @@ my %c = map { ( $_->{key} // $_->{ref} ) => $_ } @{ $plan->changes };
     like( $err, qr/mapping field 'shoe_size' is not a lead field/, 'unknown logical field refused' );
 }
 
+# --- overrides and hold_when ------------------------------------------------------------
+
+{
+    my $m3 = "$tmp/source/ruled.yaml";
+    spew( $m3, <<'YAML' );
+source: demo-ruled
+target: lead
+reader: {kind: json-dir, path: records, record: data, key: source.key, flags: flags}
+hold_flags: [self_test]
+overrides: overrides.yaml
+hold_when:
+  - if: "company == 'Contoso'"
+    reason: belongs in the Contoso CRM
+fields:
+  title: {from: name}
+  email: {from: email, transform: [trim, lower]}
+  notes: {template: "[% interest %]"}
+YAML
+    spew( "$tmp/source/overrides.yaml", <<'YAML' );
+"r1": { set: { interest: ~ }, why: "interest was bookkeeping" }
+"r6": { hold: spam, why: "solicitation" }
+YAML
+    # r4 is "Open Digital; Contoso" - not Contoso-only; make r2 Contoso-only
+    my $rec2 = Odoo::Ops::json()->encode( { source => { key => 'r2' }, flags => [],
+        data => { name => 'Bob Two', email => 'b@two.example', company => 'Contoso' } } );
+    spew( "$dir/r2.json", $rec2 );
+
+    my %by = map { $_->{key} => $_ } @{ Odoo::Ops::Source->load($m3)->rows };
+    is( $by{r1}{values}{notes}, undef, 'override set blanks a raw field before mapping' );
+    is( $by{r1}{overridden}, 'interest was bookkeeping', 'and says why' );
+    is( $by{r6}{held}, 'override:spam - solicitation', 'override hold with reason' );
+    is( $by{r2}{held}, 'rule:belongs in the Contoso CRM', 'hold_when rule on the raw record' );
+    ok( !$by{r4}{held}, 'rule is exact: a two-company enquiry stays' );
+    is( $by{r7}{held}, 'flag:self_test', 'flags still win' );
+
+    my $f2 = Odoo::Test::FakeOdoo->new( fields => crm_fields(), records => {} );
+    my $plan = $reg->class_for('crm.import')->new( ctx => ctx_for($f2), params => { mapping => $m3 } )->run;
+    is( $plan->buckets->{'held-rule'},     1, 'rule-held bucket' );
+    is( $plan->buckets->{'held-override'}, 1, 'override-held bucket' );
+
+    spew( "$tmp/source/overrides.yaml", qq("zz9": { hold: spam, why: "x" }\n) );
+    like( caught { Odoo::Ops::Source->load($m3)->rows }, qr/overrides name keys the source does not have: zz9/,
+        'stale override refused' );
+    spew( "$tmp/source/overrides.yaml", qq("r1": { hold: spam }\n) );
+    like( caught { Odoo::Ops::Source->load($m3)->rows }, qr/needs a why/, 'override without a reason refused' );
+}
+
 # --- plan-level ref checks ------------------------------------------------------------
 
 {

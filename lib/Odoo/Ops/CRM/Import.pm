@@ -41,6 +41,10 @@ Every source row lands in exactly one bucket:
     unresolved         a stage/team/salesperson/country name that does
                        not exist, and is not one this run may create
     held-flag          the source flagged it (e.g. self_test) - held
+    held-rule          a mapping hold_when rule matched (e.g. an enquiry
+                       that belongs in another company's CRM)
+    held-override      a person decided so in the source's overrides
+                       (e.g. spam), with the reason
     invalid            the mapping failed, or the lead title is empty
 
 Tags, sources, mediums and campaigns named by rows but missing in Odoo
@@ -153,7 +157,10 @@ sub _hold ($bucket, $row, $reason) {
 sub _decide ($self, $row, $match, $seen, $by_id) {
     my $p = $self->profile;
     return _hold( 'invalid', $row, $row->{error} ) if $row->{error};
-    return _hold( 'held-flag', $row, $row->{held} ) if $row->{held};
+    if ( my $h = $row->{held} ) {
+        my ($kind) = $h =~ /^(\w+):/;
+        return _hold( 'held-' . ( $kind // 'flag' ), $row, $h );
+    }
     my $vals = $row->{values};
     return _hold( 'invalid', $row, 'lead title is empty' )
         if !defined $vals->{title} || $vals->{title} !~ /\S/;
