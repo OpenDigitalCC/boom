@@ -111,7 +111,7 @@ sub apply ($class, $ctx, $plan, %opts) {
             }
             my $c = $plan_c;
             my %entry = map { $_ => $c->{$_} } grep { exists $c->{$_} }
-                qw(seq bucket action model id method before vals key ref support context);
+                qw(seq bucket action model id method handler before vals key ref support context);
             my $outcome = 'done';
             if ( $c->{action} eq 'skip' || $c->{action} eq 'hold' ) {
                 $outcome = $c->{action} eq 'skip' ? 'skipped' : 'held';

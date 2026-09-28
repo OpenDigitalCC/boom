@@ -164,6 +164,36 @@ sub apply ($fake, $plan) {
     unlike( Odoo::Ops::json()->encode($r), qr/Ann|one\.example/, 'report carries no lead data' );
 }
 
+# --- crm.update -------------------------------------------------------------------------
+
+{
+    my $fake = make_fake();
+    $fake->insert( 'res.country', { id => 2, name => 'United Arab Emirates', code => 'AE' } );
+    $fake->record( 'crm.lead', 1 )->{website} = 'kept.example';
+    my $file = "$tmp/updates.jsonl";
+    spew( $file, join "\n",
+        Odoo::Ops::json()->encode( { id => 1, fill => { website => 'new.example', country => 'ae', city => 'Dubai' },
+            correct => { contact_name => 'Anne' }, add_tags => [ 'Odoo Expo 2026', 'OCA member' ],
+            append_notes => '<p>Researched.</p>', why => 'test' } ),
+        Odoo::Ops::json()->encode( { id => 2, fill => { city => '' } } ),
+        Odoo::Ops::json()->encode( { id => 999, fill => { city => 'X' } } ),
+        '' );
+    my $plan = run_op( $fake, 'crm.update', file => $file );
+    is_deeply( $plan->buckets, { update => 1, unchanged => 1, 'lead-gone' => 1, 'new-tag' => 1 }, 'buckets' );
+    ok( grep( { /1 fill value\(s\) kept/ } @{ $plan->{notes} } ), 'a filled field is kept, and counted' );
+    my ($u) = grep { $_->{action} eq 'write' } @{ $plan->changes };
+    ok( !exists $u->{vals}{website}, 'fill does not overwrite' );
+    is( $u->{vals}{country_id}, 2, 'country resolved by code' );
+    is( $u->{vals}{contact_name}, 'Anne', 'correct overwrites' );
+    is_deeply( $u->{vals}{tag_ids}, [ [ 4, { '$ref' => 'tag:oca member' }, 0 ] ], 'only the missing tag added, created by ref' );
+    apply( $fake, $plan );
+    like( $fake->record( 'crm.lead', 1 )->{description}, qr/Researched/, 'notes appended on the server' );
+    is_deeply( run_op( $fake, 'crm.update', file => $file )->buckets, { unchanged => 2, 'lead-gone' => 1 },
+        're-run changes nothing' );
+    spew( $file, Odoo::Ops::json()->encode( { id => 1, fill => { country => 'Atlantis' } } ) . "\n" );
+    like( caught { run_op( $fake, 'crm.update', file => $file ) }, qr/country 'Atlantis' matches 0/, 'unknown country refused' );
+}
+
 # --- crm.set ----------------------------------------------------------------------------
 
 {
@@ -277,6 +307,7 @@ is( scalar @{ $fake->object_calls('create') }, 0, 'render created nothing' );
     my $undo = $wctx->guard->with_scope( {}, 'revert',
         sub { Odoo::Ops::Runner->revert_plan( $wctx, $r->to_hash->{journal} ) } );
     is_deeply( $undo->buckets, { irreversible => 2 }, 'a sent email is held as irreversible, never "undone"' );
+    like( $undo->changes->[0]{reason}, qr/^comms\.send has no inverse/, 'naming the operation that sent it' );
     my @hist = grep { $_->{model} eq 'crm.lead' && $_->{res_id} == 2 }
         map { $fake->record( 'mail.message', $_ ) } @{ $fake->all_ids('mail.message') };
     like( $hist[0]{body}, qr/a personal note/, 'the edited body is what was sent' );
