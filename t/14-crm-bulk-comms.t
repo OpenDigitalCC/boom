@@ -4,6 +4,7 @@ use feature qw(signatures);
 no warnings 'experimental::signatures';
 use Test::More;
 use File::Temp qw(tempdir);
+use MIME::Base64 ();
 use lib 't/lib';
 
 use Odoo::Ops;
@@ -29,6 +30,7 @@ sub make_fake (%extra) {
     $fields->{'res.users'}    = { login => { type => 'char' }, name => { type => 'char' } };
     $fields->{'mail.message'} = { map { $_ => { type => 'char', store => 1 } } qw(model res_id subject message_type body) };
     $fields->{'crm.lead'}{is_blacklisted}{store} = 1;    # so the fake keeps it; Odoo computes it
+    $fields->{'ir.attachment'} = { map { $_ => { type => 'char', store => 1 } } qw(name datas res_model res_id mimetype) };
     my %composer;
     my $fake;
     $fake = Odoo::Test::FakeOdoo->new(
@@ -136,6 +138,27 @@ sub apply ($fake, $plan) {
     is( $fake->record( 'crm.lead', 3 )->{source_id}, $sid, 'and set on the leads' );
     is_deeply( run_op( $fake, 'crm.assign', tag => 'Odoo Expo 2026', source => 'odoo expo25' )->buckets,
         { unchanged => 5 }, 're-run finds the created source, unchanged' );
+}
+
+# --- crm.attach -------------------------------------------------------------------------
+
+{
+    my $fake = make_fake();
+    spew( "$tmp/card-front.jpg", "JPEGBYTES" );
+    spew( "$tmp/card-back.jpg",  "MOREBYTES" );
+    my $files = "$tmp/card-front.jpg,$tmp/card-back.jpg";
+    like( caught { run_op( $fake, 'crm.attach', tag => 'Odoo Expo 2026', files => $files ) },
+        qr/exactly one lead; the selector matches 5/, 'more than one lead refused' );
+    my $plan = run_op( $fake, 'crm.attach', ids => '1', files => $files );
+    is_deeply( $plan->buckets, { attach => 2 }, 'two attachments planned' );
+    my $r = apply( $fake, $plan );
+    ok( $r->ok, 'attached' );
+    my @att = map { $fake->record( 'ir.attachment', $_ ) } @{ $fake->all_ids('ir.attachment') };
+    is_deeply( [ sort map { "$_->{name}:$_->{res_model}:$_->{res_id}:$_->{mimetype}" } @att ],
+        [ 'card-back.jpg:crm.lead:1:image/jpeg', 'card-front.jpg:crm.lead:1:image/jpeg' ], 'on the lead, typed' );
+    is( $att[0]{datas}, MIME::Base64::encode_base64( 'JPEGBYTES', '' ), 'content base64' );
+    is_deeply( run_op( $fake, 'crm.attach', ids => '1', files => $files )->buckets, { unchanged => 2 },
+        're-run attaches nothing twice' );
 }
 
 # --- comms.render -------------------------------------------------------------------

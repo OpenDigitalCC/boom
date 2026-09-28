@@ -64,7 +64,7 @@ Transforms, applied in order to a scalar or to each element of a
 list: C<trim>, C<lower>, C<upper>, C<collapse> (runs of whitespace to
 one space), C<split:SEP> (scalar to list), C<digits> (keep 0-9 and a
 leading +), C<blank_undef> (empty string to undef). A template is
-rendered with the whole record as its variables (plus C<_key>), and
+rendered with the whole record as its variables (plus C<source_key>, the row's source key - Template Toolkit hides names starting with an underscore), and
 its output trimmed.
 
 Two ways to hold rows, beside source flags:
@@ -288,7 +288,7 @@ sub _value ($self, $spec, $rec, $key) {
     else {
         my $out = '';
         my $tt  = $self->{tt} //= Template->new( { ENCODING => 'utf8' } );
-        $tt->process( \$spec->{template}, { %$rec, _key => $key }, \$out )
+        $tt->process( \$spec->{template}, { %$rec, source_key => $key }, \$out )
             or die $tt->error . "\n";
         $v = $out =~ s/^\s+|\s+\z//gr;
     }

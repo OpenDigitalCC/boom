@@ -197,7 +197,9 @@ sub _do_change ($class, $client, $c, $entry) {
     if ( $action eq 'create' ) {
         my $id = $model->create( $c->{vals}, @ctx );
         $entry->{id} = $id;
-        return $entry->{after} = $class->_read_back( $model, $id, $c->{vals} );
+        # readback narrows what is read back (e.g. not a file's content)
+        my $rb = $c->{readback} ? { map { $_ => 1 } @{ $c->{readback} } } : $c->{vals};
+        return $entry->{after} = $class->_read_back( $model, $id, $rb );
     }
     if ( $action eq 'write' ) {
         $model->write( $c->{id}, $c->{vals}, @ctx );

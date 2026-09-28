@@ -125,6 +125,12 @@ YAML
     is_deeply( $by{r2}{values}{tags}, ['Demo Expo'], 'empty checklist still gets the constant tag' );
     is( $by{r2}{values}{phone}, undef, 'missing value undef' );
     is( $by{r4}{values}{notes}, "line one\nline two & more", 'template rendered over the record' );
+    {
+        spew( "$tmp/key.yaml", "source: k\ntarget: lead\nreader: {kind: json-dir, path: source/records, record: data, key: source.key}\n"
+                . "fields:\n  title: {template: \"row [% source_key %]\"}\n" );
+        my ($r1) = grep { $_->{key} eq 'r1' } @{ Odoo::Ops::Source->load("$tmp/key.yaml")->rows };
+        is( $r1->{values}{title}, 'row r1', 'source_key reaches templates' );
+    }
 
     my $bad = "$tmp/bad.yaml";
     spew( $bad, "source: x\ntarget: lead\nreader: {kind: csv, path: x}\nfields:\n  a: {from: b, transform: [shout]}\n" );
