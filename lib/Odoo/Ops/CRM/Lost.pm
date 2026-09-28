@@ -25,8 +25,14 @@ already exist; creating one needs Sales Manager rights. Leads already
 archived are C<unchanged>. At apply, a lead whose stage or active flag
 changed since planning makes the plan stale.
 
-Lost is reversible in Odoo (Restore), but not by C<revert>: the calls
-are journalled as irreversible holds.
+C<< restore => 1 >> does the inverse through Odoo's C<action_unarchive>
+for selected archived leads (active ones are C<unchanged>). Odoo then
+clears the lost reason and re-scores the lead - with little scoring
+history that means ~99% - so set the probability again straight after
+(C<crm.set> or C<crm.update>).
+
+Neither direction is undone by C<revert>: the calls are journalled as
+irreversible holds; run the opposite direction instead.
 
 =cut
 
@@ -35,11 +41,12 @@ sub summary ($class) { 'Mark selected leads Lost (Odoo action_set_lost)' }
 sub pack    ($class) { 'crm' }
 sub params ($class) {
     +{  Odoo::Ops::CRM::Select->params,
-        reason => { type => 'str', help => 'existing lost reason name (optional)' },
+        reason  => { type => 'str', help => 'existing lost reason name (optional)' },
+        restore => { type => 'bool', default => 0, help => 'restore archived leads instead (action_unarchive)' },
     };
 }
 sub read_scope  ($class) { { lead => [qw(search_read read)], tag => ['search_read'], stage => ['search_read'], 'crm.lost.reason' => ['search_read'] } }
-sub write_scope ($class) { { lead => ['action_set_lost'] } }
+sub write_scope ($class) { { lead => [qw(action_set_lost action_unarchive)] } }
 
 sub plan ($self) {
     my $p = $self->profile;
@@ -54,15 +61,19 @@ sub plan ($self) {
     my $leads = $self->model('lead')->all(
         [ @{ Odoo::Ops::CRM::Select->domain_for($self) }, [ $act, 'in', [ JSON::PP::true, JSON::PP::false ] ] ],
         [ $act, $stage ] );
+    my $restore = $self->param('restore');
+    Odoo::Error->throw( kind => 'usage', message => 'restore takes no reason' ) if $restore && %kw;
     my $plan = $self->new_plan( input_count => scalar @$leads );
     for my $l (@$leads) {
-        if ( !$l->{$act} ) {
-            $plan->add( bucket => 'unchanged', action => 'skip', id => $l->{id}, reason => 'already archived' );
+        if ( $restore ? $l->{$act} : !$l->{$act} ) {
+            $plan->add( bucket => 'unchanged', action => 'skip', id => $l->{id},
+                reason => $restore ? 'already active' : 'already archived' );
             next;
         }
         $plan->add(
-            bucket => 'lost', action => 'call', model => $p->model_name('lead'), id => $l->{id}, ids => [ $l->{id} ],
-            method => 'action_set_lost', kwargs => \%kw,
+            bucket => $restore ? 'restore' : 'lost', action => 'call', model => $p->model_name('lead'),
+            id => $l->{id}, ids => [ $l->{id} ],
+            method => $restore ? 'action_unarchive' : 'action_set_lost', kwargs => $restore ? {} : \%kw,
             before => { $act => $l->{$act}, $stage => $l->{$stage} },
         );
     }

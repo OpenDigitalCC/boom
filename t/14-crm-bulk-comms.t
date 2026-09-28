@@ -223,6 +223,19 @@ sub apply ($fake, $plan) {
     ok( $r->ok, 'applied' );
     is( $fake->record( 'crm.lead', 1 )->{active}, 0, 'archived on the server' );
     is( $fake->record( 'crm.lead', 2 )->{lost_reason_id}, 1, 'reason recorded' );
+
+    $fake->{methods}{'crm.lead.action_unarchive'} = sub ($f, $args, $kw) {
+        for my $id ( @{ $args->[0] } ) {
+            my $r = $f->record( 'crm.lead', $id );
+            @$r{qw(active lost_reason_id probability)} = ( 1, undef, 99.3 );
+        }
+        return 1;
+    };
+    my $rp = run_op( $fake, 'crm.lost', ids => '1,4', restore => 1 );
+    is_deeply( $rp->buckets, { restore => 1, unchanged => 1 }, 'restore: archived one restored, active one unchanged' );
+    apply( $fake, $rp );
+    is( $fake->record( 'crm.lead', 1 )->{active}, 1, 'restored on the server' );
+    ok( caught { run_op( $fake, 'crm.lost', ids => '1', restore => 1, reason => 'too expensive' ) }, 'restore with a reason refused' );
 }
 
 # --- crm.set ----------------------------------------------------------------------------
