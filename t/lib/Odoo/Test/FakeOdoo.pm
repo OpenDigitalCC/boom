@@ -83,6 +83,25 @@ sub call ($self, $service, $method, @args) {
         return \@ids if $m eq 'search';
         return [ map { $self->_read_row( $model, $_, $kw->{fields} ) } @ids ];
     }
+    if ( $m eq 'read_group' ) {
+        # 16-series row shape: <field>_count; many2many groups per member.
+        my ( $domain, undef, $groupby ) = @$margs;
+        my $g    = ref $groupby ? $groupby->[0] : $groupby;
+        my $type = $f->{$g}{type} // '';
+        my %n;
+        for my $id ( $self->_search( $model, $domain ) ) {
+            my $v = $self->{data}{$model}{$id}{$g};
+            my @keys = $type eq 'many2many' ? ( @{ $v // [] } ? @$v : ('') ) : ( $v // '' );
+            $n{$_}++ for @keys;
+        }
+        return [ map {
+            my $k = $_;
+            my $val = $k eq '' ? 0
+                : $type =~ /^many2/ ? [ $k, $self->{data}{ $f->{$g}{relation} }{$k}{name} // "#$k" ]
+                : $k;
+            +{ $g => $val, "${g}_count" => $n{$k} }
+        } sort keys %n ];
+    }
     if ( $m eq 'read' ) {
         return [ map { $self->_read_row( $model, $_, $kw->{fields} ) }
                 grep { $self->{data}{$model}{$_} } @{ $margs->[0] } ];
@@ -176,8 +195,14 @@ sub _match ($r, $field, $op, $want) {
     my $v = $r->{$field};
     $v = $v->[0] if ref $v eq 'ARRAY' && $op ne 'in';
     my $s = defined $v ? "$v" : '';
-    return $s eq ( $want // '' ) if $op eq '=' && !ref $want && ( $want // '' ) !~ /^[01]\z/;
-    return ( $v ? 1 : 0 ) == ( $want ? 1 : 0 ) if $op eq '=';
+    # Like Odoo, only a real boolean means "empty/set"; a bare 0 is a
+    # value, so a domain written with 0 for false misbehaves here too.
+    my $is_bool = ref $want && eval { $want->isa('JSON::PP::Boolean') };
+    if ($is_bool) {
+        return !!$v == !!$want if $op eq '=';
+        return !!$v != !!$want if $op eq '!=';
+    }
+    return $s eq ( $want // '' ) if $op eq '=';
     return $s ne ( $want // '' ) if $op eq '!=';
     return lc $s eq lc( $want // '' ) if $op eq '=ilike';
     return index( lc $s, lc $want ) >= 0 if $op eq 'ilike';
