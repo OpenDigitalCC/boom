@@ -127,6 +127,15 @@ sub apply ($fake, $plan) {
         're-run unchanged' );
     like( caught { run_op( $fake, 'crm.assign', ids => '1', stage => 'Won Big' ) }, qr/stage 'Won Big' matches 0/,
         'stages are never invented' );
+
+    my $src = run_op( $fake, 'crm.assign', tag => 'Odoo Expo 2026', source => 'Odoo Expo25' );
+    is_deeply( $src->buckets, { assign => 5, 'new-source' => 1 }, 'missing source planned as a support create' );
+    apply( $fake, $src );
+    my ($sid) = @{ $fake->all_ids('utm.source') };
+    is( $fake->record( 'utm.source', $sid )->{name}, 'Odoo Expo25', 'source created once' );
+    is( $fake->record( 'crm.lead', 3 )->{source_id}, $sid, 'and set on the leads' );
+    is_deeply( run_op( $fake, 'crm.assign', tag => 'Odoo Expo 2026', source => 'odoo expo25' )->buckets,
+        { unchanged => 5 }, 're-run finds the created source, unchanged' );
 }
 
 # --- comms.render -------------------------------------------------------------------
