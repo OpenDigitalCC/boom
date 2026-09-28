@@ -42,7 +42,13 @@ it needs a person's decision).
 
 C<finalize> refuses a plan whose bucket counts do not sum to
 C<input_count>, when one is given: every input row is accounted for,
-in exactly one bucket. It then seals the plan with a fingerprint over
+in exactly one bucket. Changes marked C<< support => 1 >> - a tag or
+source the rows need created first - are outside that sum.
+
+A change may carry C<< ref => 'name' >>; once it has created its
+record, later changes can use C<< { '$ref' => 'name' } >> anywhere in
+their vals (a many2one value, or inside an x2many command) and the
+runner substitutes the new id. It then seals the plan with a fingerprint over
 its instance, op, params and changes; C<load> refuses a plan whose
 fingerprint no longer matches, so an edited plan must be re-planned,
 not applied.
@@ -106,9 +112,30 @@ sub add ($self, %c) {
     }
     Odoo::Error->throw( kind => 'usage', message => 'call needs a method' )
         if $c{action} eq 'call' && !$c{method};
+    if ( defined $c{ref} ) {
+        Odoo::Error->throw( kind => 'usage', message => 'only a create can carry a ref' )
+            if $c{action} ne 'create';
+        Odoo::Error->throw( kind => 'usage', message => "ref '$c{ref}' used twice" )
+            if grep { ( $_->{ref} // '' ) eq $c{ref} } @{ $self->{changes} };
+    }
+    my %known = map { defined $_->{ref} ? ( $_->{ref} => 1 ) : () } @{ $self->{changes} };
+    for my $r ( _refs_in( $c{vals} ) ) {
+        Odoo::Error->throw( kind => 'usage', message => "\$ref '$r' is not created by an earlier change" )
+            if !$known{$r};
+    }
     $c{seq} = @{ $self->{changes} } + 1;
     push @{ $self->{changes} }, \%c;
     return $c{seq};
+}
+
+sub _refs_in ($v) {
+    return () if !ref $v;
+    if ( ref $v eq 'HASH' ) {
+        return ( $v->{'$ref'} ) if keys %$v == 1 && exists $v->{'$ref'};
+        return map { _refs_in($_) } values %$v;
+    }
+    return map { _refs_in($_) } @$v if ref $v eq 'ARRAY';
+    return ();
 }
 
 sub buckets ($self) {
@@ -120,7 +147,7 @@ sub buckets ($self) {
 sub finalize ($self) {
     $self->_unsealed;
     if ( defined $self->{input_count} ) {
-        my $sum = @{ $self->{changes} };
+        my $sum = grep { !$_->{support} } @{ $self->{changes} };
         Odoo::Error->throw(
             kind    => 'usage',
             message => "plan buckets sum to $sum but input has $self->{input_count} rows",

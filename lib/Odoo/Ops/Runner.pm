@@ -102,21 +102,24 @@ sub apply ($class, $ctx, $plan, %opts) {
             started          => Odoo::Ops::iso_time($started),
         );
 
-        my ( %counts, %by_bucket, $verified, $stopped );
-        for my $c ( @{ $plan->changes } ) {
+        my ( %counts, %by_bucket, %refs, $verified, $stopped );
+        for my $plan_c ( @{ $plan->changes } ) {
             if ($stopped) {
                 $counts{not_attempted}++;
                 next;
             }
+            my $c = $plan_c;
             my %entry = map { $_ => $c->{$_} } grep { exists $c->{$_} }
-                qw(seq bucket action model id method before vals key);
+                qw(seq bucket action model id method before vals key ref support);
             my $outcome = 'done';
             if ( $c->{action} eq 'skip' || $c->{action} eq 'hold' ) {
                 $outcome = $c->{action} eq 'skip' ? 'skipped' : 'held';
             }
             else {
                 my $ok = eval {
-                    my $after = $class->_do_change( $client, $c, \%entry );
+                    my $resolved = { %$c, vals => _resolve_refs( $c->{vals}, \%refs ) };
+                    $entry{vals} = $resolved->{vals} if exists $c->{vals};
+                    my $after = $class->_do_change( $client, $resolved, \%entry );
                     $verified++ if $after;
                     1;
                 };
@@ -129,6 +132,7 @@ sub apply ($class, $ctx, $plan, %opts) {
                     $stopped = $c->{seq} if !$opts{continue_on_error};
                 }
             }
+            $refs{ $c->{ref} } = $entry{id} if $outcome eq 'done' && defined $c->{ref};
             $entry{outcome} = $outcome;
             $journal->change(%entry);
             $counts{$outcome}++;
@@ -150,6 +154,22 @@ sub apply ($class, $ctx, $plan, %opts) {
             stopped_by       => $stopped,
         );
     } );
+}
+
+# Replace { '$ref' => name } with the id an earlier change created.
+sub _resolve_refs ($v, $refs) {
+    return $v if !ref $v;
+    if ( ref $v eq 'HASH' ) {
+        if ( keys %$v == 1 && exists $v->{'$ref'} ) {
+            return $refs->{ $v->{'$ref'} } // Odoo::Error->throw(
+                kind    => 'usage',
+                message => "\$ref '$v->{'$ref'}' was not created before it was needed",
+            );
+        }
+        return { map { $_ => _resolve_refs( $v->{$_}, $refs ) } keys %$v };
+    }
+    return [ map { _resolve_refs( $_, $refs ) } @$v ] if ref $v eq 'ARRAY';
+    return $v;
 }
 
 # Returns the after-image when the change was read back.
