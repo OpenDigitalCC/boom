@@ -140,6 +140,26 @@ sub apply ($fake, $plan) {
         { unchanged => 5 }, 're-run finds the created source, unchanged' );
 }
 
+# --- crm.set ----------------------------------------------------------------------------
+
+{
+    my $fake = make_fake();
+    $fake->record( 'crm.lead', $_ )->{probability} = 93.4 for 1 .. 5;
+    $fake->record( 'crm.lead', 5 )->{probability} = 0;
+    my $plan = run_op( $fake, 'crm.set', tag => 'Odoo Expo 2026', values => '{"probability":0}' );
+    is_deeply( $plan->buckets, { set => 4, unchanged => 1 }, 'only leads not already at the value' );
+    my $r = apply( $fake, $plan );
+    is( $fake->record( 'crm.lead', 1 )->{probability}, 0, 'set on the server' );
+    like( caught { run_op( $fake, 'crm.set', ids => '1', values => '{"stage":"New"}' ) }, qr/use crm.assign/,
+        'relational fields refused' );
+    like( caught { run_op( $fake, 'crm.set', ids => '1', values => '{"shoe":1}' ) }, qr/not in the crm profile/,
+        'unknown field refused' );
+    my $wctx = ctx_for( $fake, allow_writes => 1 );
+    my $undo = $wctx->guard->with_scope( {}, 'revert', sub { Odoo::Ops::Runner->revert_plan( $wctx, $r->to_hash->{journal} ) } );
+    apply( $fake, $undo );
+    is( $fake->record( 'crm.lead', 1 )->{probability}, 93.4, 'revert restores the old value' );
+}
+
 # --- crm.attach -------------------------------------------------------------------------
 
 {

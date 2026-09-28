@@ -36,6 +36,7 @@ use_ok($_) for qw(
     Odoo::Ops::CRM::Tag
     Odoo::Ops::CRM::Assign
     Odoo::Ops::CRM::Attach
+    Odoo::Ops::CRM::Set
     Odoo::Ops::Comms::Render
     Odoo::Ops::Comms::Send
 );
