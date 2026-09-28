@@ -7,12 +7,12 @@ no warnings 'experimental::signatures';
 use builtin qw(is_bool created_as_number);
 no warnings 'experimental::builtin';
 
-use HTTP::Tiny;
 use XML::LibXML;
 use MIME::Base64 qw(decode_base64);
 use Scalar::Util qw(blessed);
 
 use Odoo::Error;
+use Odoo::Transport;
 
 =head1 NAME
 
@@ -44,10 +44,9 @@ sub new ($class, %args) {
     $url =~ s{/+\z}{};
     return bless {
         url  => $url,
-        http => HTTP::Tiny->new(
-            timeout    => $args{timeout} // 120,
-            verify_SSL => 1,
-            agent      => 'odoo-oom-perl/0.01',
+        http => Odoo::Transport::http_client(
+            timeout            => $args{timeout},
+            max_response_bytes => $args{max_response_bytes},
         ),
     }, $class;
 }
@@ -63,6 +62,7 @@ sub call ($self, $service, $method, @params) {
             headers => { 'content-type' => 'text/xml; charset=utf-8' },
         },
     );
+    Odoo::Transport::refuse_by_policy($res, "xmlrpc $service.$method");
     if (!$res->{success}) {
         my $detail =
             ($res->{status} // 0) == 599
@@ -175,7 +175,15 @@ sub decode_response ($xml) {
             ref $f eq 'HASH'
             ? ($f->{faultString} // 'unknown fault', $f->{faultCode})
             : ("$f", undef);
-        Odoo::Error->throw(kind => 'fault', message => $msg, code => $code);
+        # The wire has no exception-name slot; Odoo puts the traceback
+        # in faultString and the message in faultCode.
+        Odoo::Error->throw(
+            kind        => 'fault',
+            message     => $msg,
+            code        => $code,
+            fault_class => Odoo::Error::fault_class_from_text($msg)
+                // Odoo::Error::fault_class_from_text($code),
+        );
     }
     my ($value) = $doc->findnodes('/methodResponse/params/param/value');
     if (!$value) {

@@ -5,10 +5,10 @@ use warnings;
 use feature qw(signatures);
 no warnings 'experimental::signatures';
 
-use HTTP::Tiny;
 use JSON::PP ();
 
 use Odoo::Error;
+use Odoo::Transport;
 
 =head1 NAME
 
@@ -38,10 +38,9 @@ sub new ($class, %args) {
         url  => $url,
         id   => 0,
         json => JSON::PP->new->utf8->canonical->boolean_values(0, 1),
-        http => HTTP::Tiny->new(
-            timeout    => $args{timeout} // 120,
-            verify_SSL => 1,
-            agent      => 'odoo-oom-perl/0.01',
+        http => Odoo::Transport::http_client(
+            timeout            => $args{timeout},
+            max_response_bytes => $args{max_response_bytes},
         ),
     }, $class;
 }
@@ -57,6 +56,7 @@ sub call ($self, $service, $method, @params) {
             headers => { 'content-type' => 'application/json' },
         },
     );
+    Odoo::Transport::refuse_by_policy($res, "jsonrpc $service.$method");
     if (!$res->{success}) {
         my $detail =
             ($res->{status} // 0) == 599
@@ -95,10 +95,17 @@ sub decode_response ($self, $content) {
     }
     if (my $err = $data->{error}) {
         my $msg = $err->{message} // 'unknown fault';
-        if (ref $err->{data} eq 'HASH' && defined $err->{data}{message}) {
-            $msg .= ': ' . $err->{data}{message};
+        my $class;
+        if (ref $err->{data} eq 'HASH') {
+            $msg .= ': ' . $err->{data}{message} if defined $err->{data}{message};
+            $class = $err->{data}{name};
         }
-        Odoo::Error->throw(kind => 'fault', message => $msg, code => $err->{code});
+        Odoo::Error->throw(
+            kind        => 'fault',
+            message     => $msg,
+            code        => $err->{code},
+            fault_class => $class,
+        );
     }
     return $data->{result};
 }

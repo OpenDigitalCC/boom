@@ -51,7 +51,9 @@ Required: C<url>, C<db>, C<login>, and one of C<api_key>,
 C<password>, C<api_key_file>. Optional: C<transport> ('jsonrpc',
 'xmlrpc', or an object with a C<call> method), C<context> (hashref
 merged into every call, call-site context winning), C<timeout>
-(seconds, default 120), C<retries> (arrayref of pre-attempt sleeps,
+(seconds, default 120), C<max_response_bytes> (cap on one answer;
+over it the call dies as kind C<refused>; default none),
+C<retries> (arrayref of pre-attempt sleeps,
 default [0, 2, 5, 15]), C<overlay> (a namespace searched for
 per-model behaviour classes - see C<record_class> in
 L<Odoo::Model>).
@@ -129,8 +131,9 @@ sub new ($class, %args) {
         my $file = $pkg =~ s{::}{/}gr . '.pm';
         require $file;
         $self->{transport} = $pkg->new(
-            url     => $args{url},
-            timeout => $args{timeout} // 120,
+            url                => $args{url},
+            timeout            => $args{timeout} // 120,
+            max_response_bytes => $args{max_response_bytes},
         );
     }
     return $self;
