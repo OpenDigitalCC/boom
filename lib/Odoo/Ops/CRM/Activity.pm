@@ -40,8 +40,11 @@ Scheduling goes through the lead's own C<activity_schedule> (Odoo
 resolves the model and the To-Do type itself) with
 C<mail_activity_quick_update>, so Odoo does not email an "activity
 assigned" notice from the configured user - the to-do still appears in
-the assignee's activities. Held as irreversible by C<revert>; an
-activity is removed in Odoo by marking it done or cancelling it.
+the assignee's activities. Activities are created as not automated, so
+Odoo checks the assignee can read the lead and refuses the change if
+not (e.g. a salesperson with "Own Documents Only" on someone else's
+lead). Held as irreversible by C<revert>; an activity is removed in
+Odoo by marking it done or cancelling it.
 
 =cut
 
@@ -113,6 +116,10 @@ sub plan ($self) {
                 summary        => $r->{summary},
                 note           => $r->{note} // '',
                 user_id        => 0 + $uid,
+                # Not "automated": Odoo then checks the assignee can read the
+                # lead and refuses otherwise, rather than leaving someone a
+                # to-do they cannot open or mark done.
+                automated      => JSON::PP::false,
                 context        => { mail_activity_quick_update => JSON::PP::true },
             },
             before => { $sp_f => $l->{$sp_f}, $tags_f => $l->{$tags_f} },

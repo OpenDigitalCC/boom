@@ -231,6 +231,7 @@ sub apply ($fake, $plan) {
     my ($c1) = grep { ( $_->{id} // 0 ) == 1 && $_->{action} eq 'call' } @{ $plan->changes };
     is( $c1->{kwargs}{user_id}, 5, 'assigned to the lead\'s salesperson' );
     ok( $c1->{kwargs}{context}{mail_activity_quick_update}, 'no assignment email from the CRM user' );
+    is( $c1->{kwargs}{automated}, JSON::PP::false, 'not automated, so Odoo checks the assignee can read the lead' );
     my ($c6) = grep { ( $_->{id} // 0 ) == 6 && $_->{action} eq 'call' } @{ $plan->changes };
     is( $c6->{kwargs}{user_id}, 2, 'explicit user wins' );
     my $r = apply( $fake, $plan );
