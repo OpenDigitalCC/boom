@@ -238,6 +238,19 @@ sub apply ($fake, $plan) {
     is( scalar @{ $fake->all_ids('mail.activity') }, 2, 'two activities on the server' );
     is_deeply( run_op( $fake, 'crm.activity', file => $file )->buckets,
         { unchanged => 2, 'no-assignee' => 1, won => 1, blocked => 1 }, 're-run schedules nothing twice' );
+
+    $fake->{fields}{'mail.activity.type'} = { name => { type => 'char', store => 1 }, res_model => { type => 'char', store => 1 } };
+    $fake->insert( 'mail.activity.type', { id => 20, name => 'Grant review', res_model => 'crm.lead' } );
+    $fake->insert( 'mail.activity.type', { id => 21, name => 'Expense Approval', res_model => 'hr.expense.sheet' } );
+    my $f2 = "$tmp/acts2.jsonl";
+    spew( $f2, Odoo::Ops::json()->encode( { id => 1, summary => 'Grant review', due => '2026-10-06', user => 'sam', type => 'grant review' } ) . "\n" );
+    my ($tc) = grep { $_->{action} eq 'call' } @{ run_op( $fake, 'crm.activity', file => $f2 )->changes };
+    is( $tc->{kwargs}{activity_type_id}, 20, 'activity type resolved by name' );
+    is( $tc->{kwargs}{act_type_xmlid}, '', 'and the To-Do default not forced' );
+    spew( $f2, Odoo::Ops::json()->encode( { id => 1, summary => 'x', due => '2026-10-06', type => 'Nope' } ) . "\n" );
+    like( caught { run_op( $fake, 'crm.activity', file => $f2 ) }, qr/activity type 'Nope' matches 0/, 'unknown type refused' );
+    spew( $f2, Odoo::Ops::json()->encode( { id => 1, summary => 'x', due => '2026-10-06', type => 'Expense Approval' } ) . "\n" );
+    like( caught { run_op( $fake, 'crm.activity', file => $f2 ) }, qr/is for hr.expense.sheet, not leads/, 'type for another model refused' );
 }
 
 # --- crm.lost ---------------------------------------------------------------------------

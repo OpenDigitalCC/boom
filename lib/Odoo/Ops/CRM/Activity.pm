@@ -22,7 +22,12 @@ C<crm.activity>: C<file> is JSON lines, one reviewed to-do per lead:
 
     {"id": 92, "summary": "Follow up: timesheet integration",
      "note": "<ul><li>salient point</li>...</ul>", "due": "2026-10-02",
-     "user": "Sam Reddy"}
+     "user": "Sam Reddy", "type": "Grant review"}
+
+C<type> names an activity type (default: Odoo's To-Do). A type
+configured in Odoo to trigger a next activity chains by itself: when
+the assignee marks it done, Odoo creates the next one for that type's
+default user - how a review hands back to the person who follows up.
 
 The to-do goes to C<user> if given (login or name), otherwise to the
 lead's salesperson - the owner's rule is that the person the contact
@@ -52,8 +57,9 @@ sub read_scope ($class) {
     {   lead            => [qw(search_read read)],
         tag             => [qw(search_read read)],
         stage           => ['search_read'],
-        'mail.activity' => ['search_read'],
-        'res.users'     => ['search_read'],
+        'mail.activity'      => ['search_read'],
+        'mail.activity.type' => ['search_read'],
+        'res.users'          => ['search_read'],
     };
 }
 sub write_scope ($class) { { lead => ['activity_schedule'] } }
@@ -95,11 +101,14 @@ sub plan ($self) {
             $plan->add( bucket => 'unchanged', action => 'skip', id => $r->{id}, key => $key, reason => 'same open activity exists' );
             next;
         }
+        my %type = $r->{type}
+            ? ( act_type_xmlid => '', activity_type_id => $self->_type_id( $r->{type} ) )
+            : ( act_type_xmlid => 'mail.mail_activity_data_todo' );
         $plan->add(
             bucket => 'schedule', action => 'call', model => $p->model_name('lead'), id => $r->{id}, ids => [ 0 + $r->{id} ],
             method => 'activity_schedule', key => $key,
             kwargs => {
-                act_type_xmlid => 'mail.mail_activity_data_todo',
+                %type,
                 date_deadline  => $r->{due},
                 summary        => $r->{summary},
                 note           => $r->{note} // '',
@@ -124,6 +133,16 @@ sub _read_file ($self, $path) {
     }
     close $fh;
     return @rows;
+}
+
+sub _type_id ($self, $name) {
+    my $t = $self->model('mail.activity.type')->search_read( [ [ 'name', '=ilike', $name ] ], [qw(res_model)] );
+    Odoo::Error->throw( kind => 'usage', message => "activity type '$name' matches " . scalar(@$t)
+            . ' (activity types are created in Odoo Settings by an administrator)' ) if @$t != 1;
+    my $m = $t->[0]{res_model};
+    Odoo::Error->throw( kind => 'usage', message => "activity type '$name' is for $m, not leads" )
+        if $m && $m ne $self->profile->model_name('lead');
+    return $t->[0]{id};
 }
 
 sub _user_id ($self, $name) {
