@@ -41,6 +41,7 @@ use_ok($_) for qw(
     Odoo::Ops::CRM::Update
     Odoo::Ops::CRM::Lost
     Odoo::Ops::CRM::Activity
+    Odoo::Ops::CRM::Note
     Odoo::Ops::Comms::Render
     Odoo::Ops::Comms::Send
 );

@@ -254,6 +254,28 @@ sub apply ($fake, $plan) {
     like( caught { run_op( $fake, 'crm.activity', file => $f2 ) }, qr/is for hr.expense.sheet, not leads/, 'type for another model refused' );
 }
 
+# --- crm.note ---------------------------------------------------------------------------
+
+{
+    my $fake = make_fake();
+    $fake->{fields}{'mail.message'}{$_} = { type => 'char', store => 1 } for qw(subtype_id is_internal);
+    $fake->{fields}{'mail.message.subtype'} = { name => { type => 'char', store => 1 }, internal => { type => 'boolean', store => 1 } };
+    $fake->insert( 'mail.message.subtype', { id => 2, name => 'Note', internal => 1 } );
+    $fake->insert( 'crm.tag', { id => 3, name => 'OCA - do not canvass' } );
+    $fake->record( 'crm.lead', 4 )->{tag_ids} = [3];
+    my $file = "$tmp/notes.jsonl";
+    spew( $file, join( "\n", map { Odoo::Ops::json()->encode($_) }
+        { id => 1, title => 'Follow-up outline 2026-09-29', body => '<ol><li>Thanks</li></ol>' },
+        { id => 4, title => 'Follow-up outline 2026-09-29', body => '<p>x</p>' } ) . "\n" );
+    my $plan = run_op( $fake, 'crm.note', file => $file );
+    is_deeply( $plan->buckets, { note => 1, blocked => 1 }, 'OCA-tagged lead held' );
+    apply( $fake, $plan );
+    my ($m) = grep { $_->{res_id} == 1 && ( $_->{subtype_id} // 0 ) == 2 } map { $fake->record( 'mail.message', $_ ) } @{ $fake->all_ids('mail.message') };
+    ok( $m, 'internal note on the lead' );
+    like( $m->{body}, qr{^<p><strong>Follow-up outline 2026-09-29</strong></p><ol>}, 'title then body' );
+    is_deeply( run_op( $fake, 'crm.note', file => $file )->buckets, { unchanged => 1, blocked => 1 }, 're-run logs nothing twice' );
+}
+
 # --- crm.lost ---------------------------------------------------------------------------
 
 {
