@@ -199,6 +199,47 @@ sub apply ($fake, $plan) {
     like( caught { run_op( $fake, 'crm.update', file => $file ) }, qr/country 'Atlantis' matches 0/, 'unknown country refused' );
 }
 
+# --- crm.activity -----------------------------------------------------------------------
+
+{
+    my $fake = make_fake();
+    $fake->{fields}{'crm.stage'}{is_won} = { type => 'boolean', store => 1 };
+    $fake->insert( 'crm.stage', { id => 9, name => 'Won', is_won => 1 } );
+    $fake->record( 'crm.lead', 3 )->{stage_id} = 9;
+    $fake->insert( 'crm.tag', { id => 3, name => 'OCA - do not canvass' } );
+    $fake->record( 'crm.lead', 4 )->{tag_ids} = [ 1, 3 ];
+    $fake->record( 'crm.lead', 1 )->{user_id} = 5;
+    $fake->record( 'crm.lead', 6 )->{user_id} = 5;
+    $fake->{fields}{'mail.activity'} = { map { $_ => { type => 'char', store => 1 } } qw(res_model res_id summary user_id date_deadline note) };
+    my @calls;
+    $fake->{methods}{'crm.lead.activity_schedule'} = sub ($f, $args, $kw) {
+        push @calls, $kw;
+        $f->insert( 'mail.activity', { res_model => 'crm.lead', res_id => $_, summary => $kw->{summary},
+            user_id => $kw->{user_id}, date_deadline => $kw->{date_deadline} } ) for @{ $args->[0] };
+        return 'mail.activity(1,)';
+    };
+    my $file = "$tmp/acts.jsonl";
+    spew( $file, join( "\n", map { Odoo::Ops::json()->encode($_) }
+        { id => 1, summary => 'Follow up', note => '<p>points</p>', due => '2026-10-02' },
+        { id => 2, summary => 'Follow up', due => '2026-10-02' },
+        { id => 3, summary => 'Follow up', due => '2026-10-02' },
+        { id => 4, summary => 'Follow up', due => '2026-10-02' },
+        { id => 6, summary => 'Follow up', due => '2026-10-02', user => 'tester' } ) . "\n" );
+    my $plan = run_op( $fake, 'crm.activity', file => $file );
+    is_deeply( $plan->buckets, { schedule => 2, 'no-assignee' => 1, won => 1, blocked => 1 },
+        'won and blocked leads held; no salesperson held' );
+    my ($c1) = grep { ( $_->{id} // 0 ) == 1 && $_->{action} eq 'call' } @{ $plan->changes };
+    is( $c1->{kwargs}{user_id}, 5, 'assigned to the lead\'s salesperson' );
+    ok( $c1->{kwargs}{context}{mail_activity_quick_update}, 'no assignment email from the CRM user' );
+    my ($c6) = grep { ( $_->{id} // 0 ) == 6 && $_->{action} eq 'call' } @{ $plan->changes };
+    is( $c6->{kwargs}{user_id}, 2, 'explicit user wins' );
+    my $r = apply( $fake, $plan );
+    ok( $r->ok, 'applied' );
+    is( scalar @{ $fake->all_ids('mail.activity') }, 2, 'two activities on the server' );
+    is_deeply( run_op( $fake, 'crm.activity', file => $file )->buckets,
+        { unchanged => 2, 'no-assignee' => 1, won => 1, blocked => 1 }, 're-run schedules nothing twice' );
+}
+
 # --- crm.lost ---------------------------------------------------------------------------
 
 {
