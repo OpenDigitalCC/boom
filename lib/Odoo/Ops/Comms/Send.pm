@@ -42,6 +42,15 @@ lead's history. Do this before every campaign.
 C<max> (default 50) refuses a plan of more sends than that; raise it
 deliberately.
 
+C<from> (default C<salesperson>): each email goes out from the lead's
+salesperson, as C<"Name" <email>> - the owner's rule is that messages
+come from the person the contact knows. A lead with no salesperson, or
+a salesperson without an email address, is held (C<no-sender>), never
+sent as someone else; a salesperson change after planning makes the
+plan stale. Reply-To stays Odoo's (the team alias), so replies land on
+the lead, and the chatter author stays the configured user - the record
+says truthfully who sent it. C<from=none> leaves the sender to Odoo.
+
 This is for one-to-one follow-up to people with a relationship. Bulk
 marketing belongs in Odoo's mass mailing, with its unsubscribe
 handling.
@@ -62,6 +71,8 @@ sub params ($class) {
     {   messages => { type => 'path', required => 1, help => 'messages.jsonl from comms.render' },
         test     => { type => 'bool', default => 0, help => 'send only the first message, to yourself' },
         max      => { type => 'int',  default => 50, help => 'refuse a plan with more sends than this' },
+        from     => { type => 'str',  default => 'salesperson',
+            help => 'salesperson (the lead\'s, as "Name <email>"; held if none) or none (Odoo\'s default)' },
     };
 }
 sub read_scope ($class) {
@@ -104,7 +115,17 @@ sub plan ($self) {
         message => scalar(@msgs) . ' messages exceed max=' . $self->param('max') . '; raise max deliberately' )
         if @msgs > $self->param('max');
 
-    my %lead = map { $_->{id} => $_ } @{ $self->model('lead')->read( [ map { $_->{lead_id} } @msgs ], [$email_f] ) };
+    my $from = $self->param('from');
+    Odoo::Error->throw( kind => 'usage', message => "from must be salesperson or none, not '$from'" )
+        if $from ne 'salesperson' && $from ne 'none';
+    my $sp_f = $p->field( lead => 'salesperson' );
+    my %lead = map { $_->{id} => $_ } @{ $self->model('lead')->read( [ map { $_->{lead_id} } @msgs ], [ $email_f, $sp_f ] ) };
+    my %sender;
+    if ( $from eq 'salesperson' ) {
+        my @uids = sort { $a <=> $b } keys %{ { map { ref $_->{$sp_f} ? ( $_->{$sp_f}[0] => 1 ) : () } values %lead } };
+        %sender = map { $_->{id} => $_ } @{ @uids ? $self->client->execute_kw( 'res.users', 'read', [ \@uids ],
+                { fields => [qw(name email)] } ) : [] };
+    }
     my $plan   = $self->new_plan( input_count => scalar @msgs );
     my $edited = 0;
     for my $m (@msgs) {
@@ -123,13 +144,25 @@ sub plan ($self) {
             $plan->add( bucket => 'already-sent', action => 'skip', key => "lead:$m->{lead_id}" );
             next;
         }
+        my $email_from;
+        if ( $from eq 'salesperson' ) {
+            my $u = ref $l->{$sp_f} ? $sender{ $l->{$sp_f}[0] } : undef;
+            if ( !$u || !$u->{email} ) {
+                $plan->add( bucket => 'no-sender', action => 'hold', key => "lead:$m->{lead_id}",
+                    reason => $u ? "salesperson $u->{name} has no email address" : 'the lead has no salesperson' );
+                next;
+            }
+            ( my $name = $u->{name} ) =~ s/["\\]//g;
+            $email_from = qq("$name" <$u->{email}>);
+        }
         my $body = $self->_body($m);
         $edited++ if sha256_hex( Encode::encode_utf8($body) ) ne $m->{body_sha256};
         $plan->add(
             bucket  => 'send', action => 'custom', handler => $self->op_name,
             model   => $p->model_name('lead'), id => $m->{lead_id},
             subject => $m->{subject}, body => $body, series => $series,
-            before  => { $email_f => $l->{$email_f} },
+            ( $email_from ? ( email_from => $email_from ) : () ),
+            before  => { $email_f => $l->{$email_f}, $sp_f => $l->{$sp_f} },
             key     => "lead:$m->{lead_id}",
         );
     }
@@ -181,6 +214,7 @@ sub _send_v16 ($client, $c) {
         subject             => $c->{subject},
         body                => $c->{body},
         auto_delete_message => JSON::PP::false,
+        ( $c->{email_from} ? ( email_from => $c->{email_from} ) : () ),
     } ], { context => $ctx } );
     $client->execute_kw( 'mail.compose.message', 'action_send_mail', [ [$wid] ], { context => $ctx } );
     my $msg = $client->execute_kw( 'mail.message', 'search_read', [ [

@@ -71,7 +71,9 @@ sub call ($self, $service, $method, @args) {
     $kw    //= {};
     if ( my $e = $self->{fail}{"$model.$m"} ) { die $e }
     if ( my $impl = $self->{methods}{"$model.$m"} ) { return $impl->( $self, $margs, $kw ) }
-    if ( $model eq 'res.users' && $m eq 'read' ) {
+    # The configured user reads itself; other users are read from the
+    # data when the test defines res.users.
+    if ( $model eq 'res.users' && $m eq 'read' && !grep { $self->{data}{'res.users'}{$_} } @{ $margs->[0] } ) {
         return [ { id => 2, login => 'tester', name => 'Test User', email => 'tester@ours.example',
                 partner_id => [ 7, 'Test User' ] } ];
     }

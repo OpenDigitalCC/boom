@@ -27,7 +27,9 @@ sub spew ($path, $text) { open my $fh, '>:raw', $path or die; print {$fh} $text;
 # composer honours the blacklist flag on the lead as Odoo's does.
 sub make_fake (%extra) {
     my $fields = crm_fields();
-    $fields->{'res.users'}    = { login => { type => 'char' }, name => { type => 'char' } };
+    $fields->{'res.users'}    = { login => { type => 'char' }, name => { type => 'char' }, email => { type => 'char' },
+        partner_id => { type => 'many2one', relation => 'res.partner' } };
+    $fields->{'res.partner'}  = { name => { type => 'char', store => 1 } };
     $fields->{'mail.message'} = { map { $_ => { type => 'char', store => 1 } } qw(model res_id subject message_type body) };
     $fields->{'crm.lead'}{is_blacklisted}{store} = 1;    # so the fake keeps it; Odoo computes it
     $fields->{'ir.attachment'} = { map { $_ => { type => 'char', store => 1 } } qw(name datas res_model res_id mimetype) };
@@ -39,7 +41,10 @@ sub make_fake (%extra) {
         records => {
             'crm.tag'   => [ { id => 1, name => 'Odoo Expo 2026' }, { id => 2, name => 'Old' } ],
             'crm.stage' => [ { id => 1, name => 'New' }, { id => 2, name => 'Qualified' } ],
-            'res.users' => [ { id => 2, login => 'tester', name => 'Test User' }, { id => 5, login => 'sam', name => 'Sam Sales' } ],
+            'res.partner' => [ { id => 7, name => 'Test User' } ],
+            'res.users' => [ { id => 2, login => 'tester', name => 'Test User', email => 'tester@ours.example', partner_id => 7 },
+                { id => 5, login => 'sam', name => 'Sam Sales', email => 'sam@ours.example' },
+                { id => 6, login => 'nomail', name => 'No Mail' } ],
             'crm.lead'  => [
                 { id => 1, name => 'L1', contact_name => 'Ann', email_from => 'ann@one.example', tag_ids => [1] },
                 { id => 2, name => 'L2', contact_name => 'Bo',  email_from => 'bo@two.example', tag_ids => [ 1, 2 ] },
@@ -327,11 +332,22 @@ is( scalar @{ $fake->object_calls('create') }, 0, 'render created nothing' );
     like( caught { run_op( $fake, 'comms.send', messages => $rep->{messages}, max => 1 ) }, qr/exceed max=1/,
         'max enforced' );
 
+    # from = salesperson (default): no salesperson / no email address -> held
+    $fake->record( 'crm.lead', 1 )->{user_id} = 6;    # a salesperson without an email
+    is_deeply( run_op( $fake, 'comms.send', messages => $rep->{messages} )->buckets,
+        { 'no-sender' => 2 }, 'no salesperson, or one without email: held, never sent as someone else' );
+    is_deeply( run_op( $fake, 'comms.send', messages => $rep->{messages}, from => 'none' )->buckets,
+        { send => 2 }, 'from=none leaves the sender to Odoo' );
+    like( caught { run_op( $fake, 'comms.send', messages => $rep->{messages}, from => 'me' ) }, qr/from must be/,
+        'unknown from refused' );
+    $fake->record( 'crm.lead', $_ )->{user_id} = 5 for 1, 2;
+
     # the owner edits one message; one lead's email changes before planning
     my $f2 = $idx[1]{file};
     spew( $f2, "<p>Dear Bo, a personal note.</p>\n" );
     my $plan = run_op( $fake, 'comms.send', messages => $rep->{messages} );
     is_deeply( $plan->buckets, { send => 2 }, 'two sends planned' );
+    is( $plan->changes->[0]{email_from}, '"Sam Sales" <sam@ours.example>', 'from the salesperson' );
     ok( grep( { /1 message file\(s\) edited/ } @{ $plan->{notes} } ), 'edited file noted' );
     my ($bo) = grep { $_->{id} == 2 } @{ $plan->changes };
     like( $bo->{body}, qr/a personal note/, 'plan carries the edited text' );
@@ -346,6 +362,8 @@ is( scalar @{ $fake->object_calls('create') }, 0, 'render created nothing' );
     my $r = apply( $fake, $plan );
     ok( $r->ok, 'sent' );
     is( $r->verified, 2, 'each send found in the lead history afterwards' );
+    my ($last) = map { $fake->{composer}{$_} } sort { $b <=> $a } keys %{ $fake->{composer} };
+    is( $last->{email_from}, '"Sam Sales" <sam@ours.example>', 'the composer got the salesperson as sender' );
 
     my $wctx = ctx_for( $fake, allow_writes => 1 );
     my $undo = $wctx->guard->with_scope( {}, 'revert',
