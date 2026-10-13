@@ -71,10 +71,12 @@ sub all_ids ($self, $model) { [ sort { $a <=> $b } keys %{ $self->{data}{$model}
 # the uid of the user whose login and password (or minted key) these are, else 0
 sub _authenticate ($self, $login, $secret) {
     return 0 if !defined $login || !defined $secret;
-    my $ok = ( $self->{pw}{$login} // '' ) eq $secret || $self->{keys}{$login}{$secret};
-    return 0 if !$ok;
-    for my $u ( values %{ $self->{data}{'res.users'} // {} } ) { return $u->{id} if $u->{login} eq $login }
-    return 0;
+    my ($user) = grep { $_->{login} eq $login } values %{ $self->{data}{'res.users'} // {} };
+    return 0 if !$user || !$user->{active};
+    # like Odoo, a user with two-factor on cannot RPC-authenticate by password, only by key
+    my $by_pw = ( $self->{pw}{$login} // '' ) eq $secret && !$user->{totp_enabled};
+    return 0 if !( $by_pw || $self->{keys}{$login}{$secret} );
+    return $user->{id};
 }
 
 # a key Odoo would have minted for a login
@@ -100,6 +102,7 @@ sub call ($self, $service, $method, @args) {
         }
     }
     my ( $db, $uid, $key, $model, $m, $margs, $kw ) = @args;
+    local $self->{caller_uid} = $uid;
     $margs //= [];
     $kw    //= {};
     if ( my $e = $self->{fail}{"$model.$m"} ) { die $e }
@@ -328,8 +331,15 @@ sub session_id ($self) { $self->{sid} }
 sub identity   ($self) { $self->{identity} }
 
 sub authenticate ($self, $db, $login, $password) {
-    my $uid = $self->{fake}->_authenticate( $login, $password );
+    my $fake = $self->{fake};
+    my ($user) = grep { $_->{login} eq $login } values %{ $fake->{data}{'res.users'} // {} };
+    my $pw_ok = $user && ( $fake->{pw}{$login} // '' ) eq ( $password // '' );
+    # the web login route: a right password with two-factor on opens no session
+    Odoo::Error->throw( kind => 'fault', message => 'authentication did not establish a session', fault_class => 'oom.NoSession' )
+        if $pw_ok && $user->{active} && $user->{totp_enabled};
+    my $uid = $user && $user->{active} && ( $pw_ok || $fake->{keys}{$login}{ $password // '' } ) ? $user->{id} : 0;
     Odoo::Error->throw( kind => 'fault', message => 'authentication failed', fault_class => 'odoo.exceptions.AccessDenied' ) if !$uid;
+    delete $fake->{idchecked}{$login};
     $self->{sid}      = "fake-session-$uid";
     $self->{identity} = { uid => $uid, login => $login };
     push @{ $self->{fake}{sessions} }, $login;

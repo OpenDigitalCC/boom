@@ -14,6 +14,7 @@ use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Credential;
 use Odoo::Ops::Rows;
+use Odoo::Ops::Totp;
 
 use parent 'Odoo::Ops::Operation';
 
@@ -59,6 +60,31 @@ C<login>, case-insensitively.
                  for), key_file (a new 0600 file for the key), name
                  (the key's description) and duration (days, where the
                  series offers the choice). Internal users only.
+    totp         two_factor: on | off. On: Odoo's own flow as the user
+                 (password_file: the user's password, for the identity
+                 check): auth_totp's enable wizard is opened over the
+                 user's web session, its secret is read, the code for
+                 it is computed here (RFC 6238, see L<Odoo::Ops::Totp>)
+                 and the wizard's enable is called, so the account ends
+                 as one a person has set up. The secret is then
+                 forgotten: it is in no file, plan or journal, and the
+                 account can be refused a password-only sign-in but
+                 cannot be signed in to by this tool again. Off:
+                 action_totp_disable, called over the connection's own
+                 web session with the connection's secret as the
+                 password (so the connection must be an administrator
+                 whose secret is a password; a real API key does not
+                 open a web session), because a user with two-factor on
+                 cannot open a password session. Internal, active users
+                 only; needs the auth_totp module.
+    api-key-revoke
+                 revoke the user's keys of one description (name)
+                 except the newest, as the user over a web session
+                 (password_file): what rotating a key finishes with.
+                 Odoo lets the owner remove a key; an administrator's
+                 unlink of another user's key is refused by the
+                 model's access list (read live on 16, 18 and 19);
+                 one key of that name is unchanged. Internal users without two-factor.
     deactivate / activate
     groups       add and remove: lists of group xml ids.
 
@@ -68,12 +94,12 @@ in a cell are separated by C<;> or C<,>). No password is ever a row
 value.
 
 Every row lands in one bucket: C<create>, C<password>, C<reset>,
-C<api-key>, C<deactivate>, C<activate>, C<groups>, C<unchanged>, or a
+C<api-key>, C<api-key-revoke>, C<totp>, C<deactivate>, C<activate>, C<groups>, C<unchanged>, or a
 hold named for the reason: C<unknown-user>, C<exists>,
 C<unknown-group>, C<unknown-partner>, C<ambiguous-partner>,
 C<unknown-company>, C<no-email>, C<login-not-email>,
 C<password-file-missing>, C<not-internal>, C<key-file-exists>,
-C<invalid>, C<held-flag>.
+C<no-totp>, C<inactive-user>, C<two-factor-on>, C<invalid>, C<held-flag>.
 
 A re-run is quiet: a password that already authenticates and a key file
 whose key already authenticates are C<unchanged>.
@@ -99,20 +125,23 @@ sub read_scope ($class) {
         'res.partner'     => ['search_read'],
         'res.company'     => ['search_read'],
         'ir.model.data'   => ['search_read'],
+        'res.users.apikeys' => ['search_read'],
     };
 }
 
 sub write_scope ($class) {
-    {   'res.users'      => [qw(create write search action_reset_password)],
+    {   'res.users'      => [qw(create write search action_reset_password action_totp_enable_wizard action_totp_disable)],
         'res.partner'    => [qw(create search_read)],
         'portal.wizard'      => [qw(create)],
         'portal.wizard.user' => [qw(search_read write action_grant_access)],
         'res.users.apikeys.description' => [qw(create make_key)],
+        'res.users.apikeys'             => [qw(search_read remove)],
         'res.users.identitycheck'       => [qw(write run_check)],
+        'auth_totp.wizard'              => [qw(read write enable)],
     };
 }
 
-my %ACTION = map { $_ => 1 } qw(create password reset api-key deactivate activate groups);
+my %ACTION = map { $_ => 1 } qw(create password reset api-key api-key-revoke totp deactivate activate groups);
 
 sub plan ($self) {
     my @in = grep { defined $self->param($_) } qw(records rows);
@@ -133,7 +162,7 @@ sub plan ($self) {
         my @terms  = map { [ 'login', '=ilike', $_ ] } sort keys %logins;
         my @domain = ( ('|') x ( @terms - 1 ), @terms );
         my $found  = $users->search_read( [ @domain, [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ],
-            [ 'login', 'name', 'active', 'share', 'email', 'partner_id', $gfield ] );
+            [ 'login', 'name', 'active', 'share', 'email', 'partner_id', $gfield, ( $users->fields->{totp_enabled} ? 'totp_enabled' : () ) ] );
         $have{ lc $_->{login} } = $_ for @$found;
     }
 
@@ -221,11 +250,13 @@ sub _plan_row ($self, $plan, $row, $have) {
         my $pw = $self->_secret( $v->{password_file}, 'password_file' );
         return _hold( $plan, 'password-file-missing', $row, $pw->{why} ) if !defined $pw->{secret};
         return $plan->add( bucket => 'unchanged', action => 'skip', id => $cur->{id}, key => $key, reason => 'the password in the file already authenticates' )
-            if _authenticates( $self->client, $login, $pw->{secret}, $cur->{id} );
+            if _password_authenticates( $self->client, $login, $pw->{secret}, $cur->{id} );
         return $plan->add( bucket => 'password', action => 'custom', model => 'res.users', id => $cur->{id}, handler => $self->op_name,
             kind => 'password', key => $key, login => $cur->{login}, password_file => $v->{password_file},
             reason => 'sets the password from the file; the value is not in the plan' );
     }
+    return $self->_plan_totp( $plan, $row, $v, $login, $cur ) if $action eq 'totp';
+    return $self->_plan_revoke( $plan, $row, $v, $login, $cur ) if $action eq 'api-key-revoke';
     # api-key
     return _hold( $plan, 'not-internal', $row, "user '$login' is a portal user; Odoo gives API keys to internal users only" ) if $cur->{share};
     return _hold( $plan, 'invalid', $row, 'api-key needs key_file' ) if !defined _s( $v->{key_file} ) || _s( $v->{key_file} ) eq '';
@@ -238,12 +269,59 @@ sub _plan_row ($self, $plan, $row, $have) {
             if defined $k->{secret} && _authenticates( $self->client, $login, $k->{secret}, $cur->{id} );
         return _hold( $plan, 'key-file-exists', $row, "key_file $kf exists and its key does not authenticate '$login'; remove it to mint a new key" );
     }
+    return _hold( $plan, 'two-factor-on', $row, "user '$login' has two-factor on and cannot open the password session a key is minted in; turn it off first" ) if $cur->{totp_enabled};
     my $dur = _s( $v->{duration} );
     return _hold( $plan, 'invalid', $row, "duration '$dur' is not a number of days" ) if defined $dur && $dur ne '' && $dur !~ /^-?\d+\z/;
     return $plan->add( bucket => 'api-key', action => 'custom', model => 'res.users', id => $cur->{id}, handler => $self->op_name,
         kind => 'api-key', key => $key, login => $cur->{login}, password_file => $v->{password_file}, key_file => $kf,
         description => _s( $v->{name} ) // 'oom', ( defined $dur && $dur ne '' ? ( duration => $dur ) : () ),
         reason => 'mints a key as the user over a web session; the key goes to key_file only' );
+}
+
+# --- api-key-revoke ----------------------------------------------------------
+
+sub _plan_revoke ($self, $plan, $row, $v, $login, $cur) {
+    my $key  = "user:$login";
+    my $name = _s( $v->{name} );
+    return _hold( $plan, 'invalid', $row, 'api-key-revoke needs name (the keys\' description)' ) if !defined $name || $name eq '';
+    return _hold( $plan, 'not-internal', $row, "user '$login' is a portal user; Odoo gives API keys to internal users only" ) if $cur->{share};
+    return _hold( $plan, 'two-factor-on', $row, "user '$login' has two-factor on and cannot open the password session a key is removed in" ) if $cur->{totp_enabled};
+    my $pw = $self->_secret( $v->{password_file}, 'password_file' );
+    return _hold( $plan, 'password-file-missing', $row, $pw->{why} ) if !defined $pw->{secret};
+    my $keys = $self->model('res.users.apikeys')->search_read( [ [ 'user_id', '=', $cur->{id} ], [ 'name', '=', $name ] ], ['name'] );
+    my @ids = sort { $a <=> $b } map { $_->{id} } @$keys;
+    return $plan->add( bucket => 'unchanged', action => 'skip', id => $cur->{id}, key => $key, reason => scalar(@ids) . " key(s) named '$name'; none to revoke" )
+        if @ids < 2;
+    pop @ids;    # the newest stays
+    return $plan->add( bucket => 'api-key-revoke', action => 'custom', model => 'res.users', id => $cur->{id}, handler => $self->op_name,
+        kind => 'api-key-revoke', key => $key, login => $cur->{login}, password_file => $v->{password_file}, key_ids => \@ids, description => $name,
+        reason => "removes key(s) @ids named '$name' as the user; the newest stays" );
+}
+
+# --- totp ------------------------------------------------------------------
+
+sub _plan_totp ($self, $plan, $row, $v, $login, $cur) {
+    my $key = "user:$login";
+    my $raw = lc( _s( $v->{two_factor} ) // '' );
+    my $want = $raw =~ /^(on|1|yes|true)\z/ ? 1 : $raw =~ /^(off|0|no|false)\z/ ? 0 : undef;
+    return _hold( $plan, 'invalid', $row, "totp needs two_factor on or off, got '$raw'" ) if !defined $want;
+    return _hold( $plan, 'no-totp', $row, 'this instance has no two-factor (the auth_totp module is not installed)' )
+        if !$self->model('res.users')->fields->{totp_enabled};
+    return _hold( $plan, 'not-internal', $row, "user '$login' is a portal user; two-factor is set up here for internal users only" ) if $cur->{share};
+    my $now = $cur->{totp_enabled} ? 1 : 0;
+    return $plan->add( bucket => 'unchanged', action => 'skip', id => $cur->{id}, key => $key, reason => $want ? 'two-factor already on' : 'two-factor already off' )
+        if $now == $want;
+    if ( !$want ) {
+        return $plan->add( bucket => 'totp', action => 'custom', model => 'res.users', id => $cur->{id}, handler => $self->op_name,
+            kind => 'totp', two_factor => 'off', key => $key, login => $cur->{login},
+            reason => 'turns two-factor off through action_totp_disable over the connection\'s own web session' );
+    }
+    return _hold( $plan, 'inactive-user', $row, "user '$login' is inactive and cannot sign in to set two-factor up; activate it first" ) if !$cur->{active};
+    my $pw = $self->_secret( $v->{password_file}, 'password_file' );
+    return _hold( $plan, 'password-file-missing', $row, $pw->{why} ) if !defined $pw->{secret};
+    return $plan->add( bucket => 'totp', action => 'custom', model => 'res.users', id => $cur->{id}, handler => $self->op_name,
+        kind => 'totp', two_factor => 'on', key => $key, login => $cur->{login}, password_file => $v->{password_file},
+        reason => 'turns two-factor on through auth_totp\'s own wizard as the user; the secret is not kept' );
 }
 
 # --- create ---------------------------------------------------------------
@@ -360,6 +438,24 @@ sub _authenticates ($client, $login, $secret, $uid) {
     return defined $got && $got == $uid ? 1 : 0;
 }
 
+# Is this the user's password? RPC first; where that says no, the web login
+# route, which is the only place a user with two-factor can be asked: it
+# answers "accepted, no session" (Odoo::Error::is_no_session) for the right
+# password and a credential fault for a wrong one, so the right password of
+# a two-factor user is told from a wrong one.
+sub _password_authenticates ($client, $login, $secret, $uid) {
+    return 1 if _authenticates( $client, $login, $secret, $uid );
+    my $web = eval { $client->web_session } or return 0;
+    my $id  = eval { $web->authenticate( $client->db, $login, $secret ) };
+    if ( my $err = $@ ) {
+        return 0 if !( ref $err && $err->isa('Odoo::Error') );
+        die $err if $err->kind eq 'transport';
+        return $err->is_no_session ? 1 : 0;
+    }
+    eval { $web->destroy };
+    return $id && $id->{uid} == $uid ? 1 : 0;
+}
+
 # a group's id from its xml id; undef when there is none
 sub _group_id ($self, $xmlid) {
     return $self->{group_cache}{$xmlid} if exists $self->{group_cache}{$xmlid};
@@ -380,13 +476,15 @@ sub apply_custom ($class, $client, $c) {
     return $class->_apply_password( $client, $c ) if $kind eq 'password';
     return $class->_apply_portal( $client, $c )   if $kind eq 'portal';
     return $class->_apply_api_key( $client, $c )  if $kind eq 'api-key';
+    return $class->_apply_totp( $client, $c )     if $kind eq 'totp';
+    return $class->_apply_revoke( $client, $c )   if $kind eq 'api-key-revoke';
     Odoo::Error->throw( kind => 'usage', message => "core.user cannot apply kind '$kind'" );
 }
 
 sub _apply_password ($class, $client, $c) {
     my $pw = Odoo::Ops::Credential->secret_file( $c->{password_file}, 'password_file' );
     $client->model('res.users')->write( $c->{id}, { password => $pw } );
-    my $ok = _authenticates( $client, $c->{login}, $pw, $c->{id} );
+    my $ok = _password_authenticates( $client, $c->{login}, $pw, $c->{id} );
     return { id => $c->{id}, returned => { password_file => $c->{password_file}, verified => $ok ? 1 : 0 },
         after => ( $ok ? { verified => 1 } : undef ) };
 }
@@ -477,6 +575,110 @@ sub _mint ($class, $client, $login, $pw, $series, $c) {
     eval { $web->destroy };
     die $err if $err;
     return $key;
+}
+
+# --- revoking keys ------------------------------------------------------------
+
+sub _apply_revoke ($class, $client, $c) {
+    my $pw     = Odoo::Ops::Credential->secret_file( $c->{password_file}, 'password_file' );
+    my $series = $client->server_series;
+    my ( $as, $web ) = $class->_as_user( $client, $c->{login}, $pw );
+    eval {
+        my $keys = $as->model('res.users.apikeys');
+        my $act  = $keys->call( 'remove', [ $c->{key_ids} ] );
+        $class->_identity_check( $as, $act, $pw, $series );
+    };
+    my $err = $@;
+    eval { $web->destroy };
+    die $err if $err;
+    my $left = $client->model('res.users.apikeys')->search_read( [ [ 'id', 'in', $c->{key_ids} ] ], ['name'] );
+    return { id => $c->{id}, returned => { revoked => $c->{key_ids}, verified => @$left ? 0 : 1 },
+        after => ( @$left ? undef : { revoked => scalar @{ $c->{key_ids} } } ) };
+}
+
+# --- two-factor ---------------------------------------------------------------
+
+sub _apply_totp ($class, $client, $c) {
+    $c->{two_factor} eq 'on' ? $class->_totp_on( $client, $c ) : $class->_totp_off( $client, $c );
+    my $now = $client->model('res.users')->read_one( $c->{id}, ['totp_enabled'] )->{totp_enabled} ? 1 : 0;
+    my $want = $c->{two_factor} eq 'on' ? 1 : 0;
+    return { id => $c->{id}, returned => { two_factor => $c->{two_factor}, verified => $now == $want ? 1 : 0 },
+        after => ( $now == $want ? { totp_enabled => $now } : undef ) };
+}
+
+# On, as the user: the wizard a person opens from their preferences. The
+# secret exists in this sub only.
+sub _totp_on ($class, $client, $c) {
+    my $pw     = Odoo::Ops::Credential->secret_file( $c->{password_file}, 'password_file' );
+    my $series = $client->server_series;
+    my ( $as, $web ) = $class->_as_user( $client, $c->{login}, $pw );
+    eval {
+        my $act = $as->model('res.users')->call( 'action_totp_enable_wizard', [ [ $c->{id} ] ] );
+        $act = $class->_identity_check( $as, $act, $pw, $series );
+        Odoo::Error->throw( kind => 'fault', message => "Odoo gave no two-factor wizard for '$c->{login}'" )
+            if ref $act ne 'HASH' || ( $act->{res_model} // '' ) ne 'auth_totp.wizard' || !$act->{res_id};
+        my $wm     = $as->model('auth_totp.wizard');
+        my $secret = $wm->read_one( $act->{res_id}, ['secret'] )->{secret};
+        Odoo::Error->throw( kind => 'fault', message => 'the two-factor wizard showed no secret' ) if !$secret;
+        my $code = Odoo::Ops::Totp->code($secret);
+        # 16 to 18 read the code from the wizard's field; 19 from the context
+        if ( $series < 19 ) {
+            $wm->write( $act->{res_id}, { code => $code } );
+            $wm->call( 'enable', [ [ $act->{res_id} ] ] );
+        }
+        else {
+            $wm->call( 'enable', [ [ $act->{res_id} ] ], context => { code => $code } );
+        }
+    };
+    my $err = $@;
+    eval { $web->destroy };
+    die $err if $err;
+}
+
+# Off, as the connection: a user with two-factor on cannot open a password
+# session, and Odoo lets an administrator disable it. Over the administrator's
+# own web session, with the connection's secret (its password) where the
+# identity check asks for one.
+sub _totp_off ($class, $client, $c) {
+    my $series = $client->server_series;
+    my $web    = eval { $client->own_web_session };
+    if ( my $e = $@ ) {
+        Odoo::Error->throw( kind => 'fault', fault_class => $e->fault_class,
+            message => 'turning two-factor off needs a web session as the connection (its secret as the password); '
+                . 'a real API key does not open one: ' . $e->message )
+            if ref $e && $e->isa('Odoo::Error') && $e->is_invalid_credential;
+        die $e;
+    }
+    my $guard  = $client->transport;
+    my $t      = $guard->can('derive') ? $guard->derive( $web, login => $client->login ) : $web;
+    my $as     = Odoo::Client->new( url => $client->url, db => $client->db, transport => $t, retries => [0] );
+    eval {
+        my $act = $as->model('res.users')->call( 'action_totp_disable', [ [ $c->{id} ] ] );
+        $class->_identity_check( $as, $act, $client->own_secret, $series );
+    };
+    my $err = $@;
+    eval { $web->destroy };
+    die $err if $err;
+}
+
+# a session as the user, held to the same scope and audit as the connection
+sub _as_user ($class, $client, $login, $pw) {
+    my $web = $client->web_session;
+    $web->authenticate( $client->db, $login, $pw );
+    my $guard = $client->transport;
+    my $t     = $guard->can('derive') ? $guard->derive( $web, login => $login ) : $web;
+    return ( Odoo::Client->new( url => $client->url, db => $client->db, transport => $t, retries => [0] ), $web );
+}
+
+# Odoo answers a method that wants the identity checked with the check
+# wizard; run it with the password and what it runs comes back. Any other
+# answer is passed through (the check was already done on this session).
+sub _identity_check ($class, $as, $act, $pw, $series) {
+    return $act if ref $act ne 'HASH' || ( $act->{res_model} // '' ) ne 'res.users.identitycheck';
+    my $chk = $as->model('res.users.identitycheck');
+    # 16, 17, 18 read the password from the wizard's field; 19 from the context
+    $chk->write( $act->{res_id}, { password => $pw } ) if $series < 19;
+    return $chk->call( 'run_check', [ [ $act->{res_id} ] ], ( $series >= 19 ? ( context => { password => $pw } ) : () ) );
 }
 
 # the key out of the action Odoo answers with ("API Key Ready"), else undef

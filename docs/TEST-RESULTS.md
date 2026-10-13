@@ -686,3 +686,61 @@ fresh stamp and asserts on that.
   17 on 16.
 - Offline: t/35-core-user.t 52, t/36-core-attach.t 56; the whole suite
   1513 checks in 46 files.
+
+## 2026-10-13 — oom-accounts, core.user totp, the two session asks (0.10), live on 16, 18 and 19
+
+Targets: the local cluster's demo16, demo18 and demo19__202610061502,
+`allow_writes = 1`, the approval gate on (every stage approved with
+`Odoo::Ops::Runs` before the Runner applied it). Series 17: not probed
+(`ops-local17.conf` reaches a database that fails with "column
+res_users.tour_enabled does not exist"; the live test skips itself on
+it). Each run used a fresh stamp, its own secrets directory under the
+runs directory and its own logins.
+
+- t/87-accounts-live.t: 63 of 63 on 16, 63 of 63 on 18, 63 of 63 on 19.
+  Provision of four accounts (key with duration 90, person, two-factor
+  person, archived person) in two stages: 4 created; then api-key 1,
+  deactivate 1, password 4, totp 1 and three groups rows unchanged, all
+  verified. A re-run: stage 1 nothing to do, stage 2 all unchanged, no
+  run written. Probe exit 0: the key connects as a non-administrator
+  (product.product read only; sale.order read, create, write;
+  sale.order.line all four; res.partner read, create, write), the person
+  signs in, the two-factor account is refused as `second_factor`, the
+  archived one as `credential`. A file that says the person should have
+  two-factor makes probe exit 1 with the mismatch named. Rotation of the
+  password and the key: new files, `.previous` kept, the new key
+  connects, the old key is refused by `common.authenticate`, one key of
+  that description left; `--forget` removes the `.previous` files. The
+  hand-over sheet names the rights and the files and holds no secret. No
+  secret value appeared in the printed output, the plans, the journals or
+  the audit files of any run. Two-factor turned off through the action
+  and the password then signs in.
+- The two session asks on the same instances. `session_groups_report`
+  for the test person: 7 groups on 16, 4 on 18, 1 on 19 (the same
+  single assignment; 19's `group_ids` holds only the assigned group),
+  names readable, sorted, no `xmlid` (a person may not read
+  `ir.model.data`). For a portal user: the read of `res.groups` is
+  refused on all three, so `groups_readable` is 0 and the list empty,
+  no fault. `core.whoami` as the administrator: groups with xml ids.
+  `is_no_session` is true, category `second_factor`, for the two-factor
+  account's password sign-in on 16, 18 and 19, and false for a wrong
+  password (`credential`) and for the archived account (`credential`).
+- Against the lazysite hand-over's `lazysite-totp@oom.example` (a
+  one-off read of its password file, nothing printed): 16 and 19 both
+  `is_no_session` 1, category `second_factor`; a wrong password for the
+  same login `credential`.
+- Findings: `totp_secret` is NO_ACCESS (absent from `fields_get`);
+  the whole enable flow works as the user over the web session on
+  all three, with the code in the wizard's `code` field on 16 and 18 and
+  in the call's context on 19; `action_totp_disable` works as an
+  administrator over the administrator's own web session with the
+  identity check, not over `/jsonrpc`; an API key is refused as the
+  password of `/web/session/authenticate` on all three (the cluster's
+  admin secret is a password, which is why the disable works there); an
+  administrator's `unlink` of another user's key is refused on 16, 18 and
+  19, the owner's `remove` over a web session works. A key minted with
+  `duration` 90 expires on 2027-01-11 on 18 and 19 and never on 16.
+  Details are in MAPPER-SPEC section 9.
+- Offline: t/38-accounts.t 38 checks (275 counting the per-series subtests; 16, 18, 19, declined, keep and
+  file:), t/39-totp.t 28 (RFC 6238 vectors, the wizard flow, revoke),
+  t/40-session-groups.t 16; the whole suite is green (1858 checks in 55 files, the live files skipping).

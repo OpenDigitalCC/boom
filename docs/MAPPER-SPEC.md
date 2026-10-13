@@ -35,7 +35,14 @@ The extension would consume the mapper and the operations layer as the
 
 `Odoo::Error->fault_category`: `access` (AccessError), `credential`
 (AccessDenied), `session` (SessionExpiredException), `validation`
-(ValidationError, UserError), `missing` (MissingError), `other`.
+(ValidationError, UserError), `missing` (MissingError), `other`, and
+`second_factor`: the credentials were accepted and no session was opened
+(two-factor is on for the user). That last one has no Odoo exception
+class: `Odoo::Transport::Session->authenticate` raises it with the
+class `oom.NoSession` when the web login answers with no session cookie
+and no uid, and `Odoo::Error->is_no_session` is true for exactly it
+(live 2026-10-13 on 16, 18 and 19: the two-factor account is
+`second_factor`, a wrong password for the same account `credential`).
 JSON-RPC carries the class in `error.data.name`; XML-RPC only in the
 traceback, from which it is recovered. Plus kinds `transport`,
 `refused`, `config`, `usage`.
@@ -88,10 +95,13 @@ sign-out; `/web/webclient/version_info` for `common.version`;
 `/web/session/get_session_info` once for a resumed session. Expired
 or destroyed: category `session` (and the transport forgets the id);
 refused login: category `credential`; neither retried. Two-factor
-users cannot complete a password session login (Odoo refuses). Groups
-are not in the identity: read `res.users` (in the Guard's base scope),
-minding the field name per series (`groups_id` to 16, `group_ids` on
-19).
+users cannot complete a password session login (Odoo opens no session):
+category `second_factor`, `Odoo::Error->is_no_session`. Groups are not
+in the identity: `Odoo::Client->session_groups` (and the read operation
+`core.whoami`) read `res.users` (in the Guard's base scope) with the
+field chosen from `fields_get` (`groups_id` to 18, `group_ids` on 19)
+and the names from `res.groups` (`full_name`); a user who may not read
+the names gets the empty list with `groups_readable` 0, not a fault.
 
 ## 8. Field descriptors — tested (shape and portable type), live on 19
 
@@ -212,6 +222,16 @@ unprobed one.
 | `ir.attachment.checksum` and `file_size` | `checksum` is the SHA-1 (hex) of the raw bytes, `file_size` their count; both set at create, live 2026-10-13 (t/36-core-attach-live.t 37/37) | not probed | same, live 2026-10-13 (37/37) | same, live 2026-10-13 (37/37) | — |
 | attachment access for a user who cannot read the record the attachment is on (an internal user holding only `base.group_user`, an attachment on a `crm.lead`) | `read` REFUSED: "You are not allowed to access 'Lead/Opportunity' (crm.lead) records" (category access); `search_read` by id answers an empty list; `/web/content/<id>?download=true` with the user's web session answers HTTP 404; an attachment on a partner is read normally. Live 2026-10-13 | not probed | the same checks pass, live 2026-10-13 | `read` REFUSED ("Uh-oh! Looks like you have stumbled upon some top-secret records."), search empty, `/web/content` 404, live 2026-10-13 | — |
 | binary path of an attachment | `read` of `datas` over RPC answers base64 of the content; `/web/content/<id>?download=true` with a session cookie answers the bytes (HTTP 200, same SHA-1), live 2026-10-13 | not probed | same, live 2026-10-13 | same, live 2026-10-13 | — |
+| two-factor models and methods (`auth_totp`): `res.users.totp_enabled` (boolean, readable by the user and by an administrator), `res.users.totp_secret` (NO_ACCESS: absent from `fields_get`, never readable over RPC), `auth_totp.wizard` (`user_id`, `secret`, `url`, `qrcode`, `code`), `res.users.action_totp_enable_wizard`, `res.users.action_totp_disable` | live 2026-10-13 (t/87-accounts-live.t, t/39-totp.t): all present | not probed (source origin/17.0: the same, `code` a stored wizard field) | live 2026-10-13: all present | live 2026-10-13: all present | — |
+| turning two-factor on as the user (core.user `totp`): web session as the user, `action_totp_enable_wizard` answers the identity-check action; `run_check` runs it and answers the `auth_totp.wizard` action (`res_id`); the user reads the wizard's `secret` (base32 in groups of four); `enable` with the RFC 6238 code (HMAC-SHA1, 30 s, 6 digits) | the code is written to the wizard's `code` field, then `enable`; live 2026-10-13 | not probed | same as 16, live 2026-10-13 | the code goes in the call's context (`context.code`; the wizard's `code` is not stored), then `enable`; the password in `run_check`'s context; live 2026-10-13 | — |
+| a user with two-factor on: web login with the right password | opens no session: no cookie, no uid (`second_factor`); a wrong password is `credential`; `common.authenticate` by password answers false, live 2026-10-13 | not probed | the same, live 2026-10-13 | the same, live 2026-10-13 | — |
+| turning two-factor off (`action_totp_disable`) | refused over `/jsonrpc` ("This method can only be accessed over HTTP"); works over the administrator's own web session with the identity check, live 2026-10-13 | not probed | the same, live 2026-10-13 | the same, live 2026-10-13 | — |
+| an API key as the password of `/web/session/authenticate` | REFUSED (credential), live 2026-10-13 (a key minted for a test user) | not probed | REFUSED, live 2026-10-13 | REFUSED, live 2026-10-13 | — |
+| removing an API key | an administrator's `unlink` of another user's key is REFUSED ("You are not allowed to delete 'Users API Keys'"); `remove` over `/jsonrpc` is "only accessible over HTTP"; the owner removes it over a web session with the identity check, after which the key is refused by `common.authenticate`, live 2026-10-13 | not probed | the same, live 2026-10-13 | the same, live 2026-10-13 | — |
+| the groups field of `res.users` and what a person's read of it holds | `groups_id`, many2many `res.groups`; includes the groups implied by those assigned: the test person (one assigned group, Sales / User: Own Documents Only) reads 7, live 2026-10-13 | not probed | `groups_id`; the same person reads 4, live 2026-10-13 | `group_ids`; holds the groups assigned directly (`all_group_ids` is the closure): the same person reads 1, live 2026-10-13 | — |
+| group names for a signed-in person (`res.groups.read` of `full_name`) and group xml ids (`ir.model.data`) | an internal person reads the names ("Sales / User: Own Documents Only"); `ir.model.data` is REFUSED to a person (so `xmlid` is absent); live 2026-10-13 | not probed | the same, live 2026-10-13 | the same, live 2026-10-13 | — |
+| group names for a portal user's session | the read of `res.groups` is REFUSED: `session_groups_report` answers the empty list, `groups_readable` 0, live 2026-10-13 | not probed | the same, live 2026-10-13 | the same, live 2026-10-13 | — |
+| expiry of a key minted with `duration` 90 by a non-administrator | no expiry field on `res.users.apikeys`: `duration` is ignored, never expires, live 2026-10-13 | not probed | expires at creation + 90 days (2027-01-11), live 2026-10-13 | the same; a longer duration is refused ("You cannot exceed 90.0 days"), live 2026-10-13 | — |
 
 ## 10. Onchange and x2many (SM747 seam)
 

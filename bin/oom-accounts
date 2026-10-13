@@ -1,0 +1,197 @@
+#!/usr/bin/perl
+use strict;
+use warnings;
+use feature qw(signatures say);
+no warnings 'experimental::signatures';
+
+use FindBin ();
+use lib "$FindBin::RealBin/../lib";
+
+use Getopt::Long::Descriptive;
+use Scalar::Util qw(blessed);
+
+use Odoo::Accounts;
+
+# Thin front door: parse, dispatch, print. The logic is Odoo::Accounts.
+#
+# Exit: 0 ok, 1 an account is not as the file says (or a stage was held,
+# failed or declined), 2 usage or configuration.
+
+my %COMMAND = (
+    provision => \&cmd_provision,
+    probe     => \&cmd_probe,
+    rotate    => \&cmd_rotate,
+    handover  => \&cmd_handover,
+    list      => \&cmd_list,
+);
+
+my $cmd = shift @ARGV // '';
+if ( $cmd eq '--version' ) { say "oom-accounts $Odoo::Accounts::VERSION"; exit 0 }
+my $impl = $COMMAND{$cmd};
+if ( !$impl ) {
+    print STDERR "usage: oom-accounts {provision|probe|rotate|handover|list} --conf C --accounts F ...  (oom-accounts <command> --help)\n";
+    exit( $cmd eq '--help' || $cmd eq 'help' ? 0 : 2 );
+}
+
+my $rc = eval { $impl->() } // do {
+    my $err = $@;
+    if ( blessed($err) && $err->isa('Odoo::Error') ) {
+        print STDERR 'oom-accounts: ', $err->kind, ( $err->code ? '/' . $err->code : '' ), ': ', $err->message, "\n";
+        exit( $err->kind =~ /^(usage|config)\z/ ? 2 : 1 );
+    }
+    print STDERR "oom-accounts: $err";
+    exit 1;
+};
+exit $rc;
+
+sub options ($usage_line, @spec) {
+    my ( $opt, $usage ) = describe_options(
+        "oom-accounts $usage_line",
+        [ 'conf|c=s',     'ops config of the instance', { required => 1 } ],
+        [ 'accounts|a=s', 'the accounts file',          { required => 1 } ],
+        @spec, [], [ 'help|h', 'this help' ] );
+    if ( $opt->help ) { print $usage->text; exit 0 }
+    return $opt;
+}
+
+sub accounts ($opt, %extra) {
+    return Odoo::Accounts->new( conf => $opt->conf, file => $opt->accounts, %extra );
+}
+
+sub cmd_provision () {
+    my $opt = options( 'provision %o', [ 'yes|y', 'apply each stage without asking (the plan is still printed and recorded as approved)' ] );
+    return accounts( $opt, yes => $opt->yes )->provision;
+}
+
+sub cmd_probe () {
+    my $opt = options('probe %o');
+    return accounts($opt)->probe;
+}
+
+sub cmd_list () {
+    my $opt = options('list %o');
+    return accounts($opt)->list;
+}
+
+sub cmd_rotate () {
+    my $opt = options(
+        'rotate %o',
+        [ 'login|l=s', 'the account to rotate',                          { required => 1 } ],
+        [ 'password',  'a new password' ],
+        [ 'api-key',   'a new API key, the older keys of its description revoked' ],
+        [ 'forget',    'remove the .previous files of the account' ],
+        [ 'yes|y',     'apply each stage without asking' ],
+    );
+    return accounts( $opt, yes => $opt->yes )->rotate(
+        login => $opt->login, password => $opt->password, api_key => $opt->api_key, forget => $opt->forget );
+}
+
+sub cmd_handover () {
+    my $opt = options(
+        'handover %o',
+        [ 'for=s', 'who the sheet is for (its title)', { default => 'the consumer' } ],
+        [ 'out|o=s', 'where to write the sheet (default: standard output)' ],
+    );
+    return accounts($opt)->handover( for => $opt->for, ( defined $opt->out ? ( out => $opt->out ) : () ) );
+}
+
+__END__
+
+=head1 NAME
+
+oom-accounts - provision, prove, rotate and hand over the accounts an Odoo instance should hold
+
+=head1 SYNOPSIS
+
+  oom-accounts provision --conf C --accounts F [--yes]
+  oom-accounts probe     --conf C --accounts F
+  oom-accounts rotate    --conf C --accounts F --login L [--password] [--api-key] [--forget] [--yes]
+  oom-accounts handover  --conf C --accounts F [--for NAME] [--out FILE]
+  oom-accounts list      --conf C --accounts F
+
+=head1 DESCRIPTION
+
+One YAML file describes the accounts an instance should hold; this tool
+brings the instance to it through C<core.user> plans (see L<oom-ops>),
+and proves each account from the consumer's side. C<--conf> is an
+C<oom-ops> config with C<allow_writes = 1> for the writing commands; the
+config's C<approval = required> gate stays on: each stage is printed,
+confirmed (or C<--yes>), recorded as approved by the actor in the runs
+registry and applied.
+
+  secrets_dir: /srv/site/secrets          # created 0700; one 0600 file per secret
+  models: [product.product, sale.order]   # rights probe checks (this is the default set, with sale.order.line and res.partner)
+  accounts:
+    - login: svc@oom.example
+      name: Service connection
+      groups: [sales_team.group_sale_salesman]
+      password: generate                  # generate | keep | file:<path>
+      api_key: { name: connection key, duration: 90 }
+    - login: person-2fa@oom.example
+      name: Two-factor person
+      password: generate
+      two_factor: on
+    - login: gone@oom.example
+      name: Archived person
+      password: generate
+      active: false
+
+Secrets are files named C<< <login>.password >> and C<< <login>.key >>
+under C<secrets_dir>. No command prints a secret value; plans and
+journals name files only.
+
+=head2 provision
+
+Stage 1 creates the users Odoo lacks. Stage 2 activates, adds groups,
+sets passwords (generating a file where the setting is C<generate> and
+none exists; C<keep> leaves an existing file's password alone), mints a
+key where C<api_key> is given and its file is absent, turns two-factor
+on or off through Odoo's own wizard as the user, and archives where
+C<active> is false. A stage with nothing to do is skipped; a second run is
+every row C<unchanged>. Exit 1 if a row was held, an apply failed or a
+stage was declined.
+
+=head2 probe
+
+For each account: the connection by key (uid, administrator or not,
+C<check_access_rights> read/create/write/unlink on the file's C<models>),
+the sign-in over the web session (signed in; refused as C<credential>;
+refused as C<second_factor>, which means the password was right and no
+session was opened), and the key's expiry. Exit 1 when an account does
+not behave as the file says: a password account that cannot sign in, a
+C<two_factor: on> account that can, an C<active: false> account that
+can, a key that does not connect or connects as an administrator. The
+result, without secrets, is kept in C<probe.last.json> in C<secrets_dir>.
+
+=head2 rotate
+
+C<--password> writes a new generated password to C<< <login>.password.new >>,
+sets and proves it, and keeps the old file as C<.previous>. C<--api-key>
+mints a new key as the user into C<< <login>.key.new >>, proves it, swaps
+the files and revokes the account's older keys of that description as the
+user over the web session (an administrator cannot remove another
+user's key). C<--forget> removes the C<.previous> files. An account with
+two-factor on can rotate its password, not its key.
+
+=head2 handover
+
+Writes the hand-over sheet in house markdown: URL, database, CA file,
+each login with its rights from the last probe and the secret-file paths.
+Never a secret value.
+
+=head2 list
+
+The accounts as Odoo has them against the file: present or missing,
+active, two-factor, keys with expiry, and users in the same mail domain
+that the file does not name.
+
+=head1 EXIT STATUS
+
+0 ok; 1 an account is not as the file says, or a stage was held, failed or
+declined; 2 usage or configuration.
+
+=head1 SEE ALSO
+
+L<oom-ops>, L<Odoo::Accounts>, L<Odoo::Ops::Core::User>.
+
+=cut

@@ -56,7 +56,7 @@ Guide: `docs/OPS.md`.
   web platform (lazysite) on Odoo
 - `docs/MIGRATION-TOOLS.md` — the earlier migration tools read and
   mapped onto OOM
-- `docs/OPS.md` — the operations layer and `oom-ops`
+- `docs/OPS.md` — the operations layer, `oom-ops` and `oom-accounts`
 - `docs/MAPPER-SPEC.md` — draft specification for the lazysite Odoo
   extension (SM747's mapper seam)
 - `docs/USAGE.md` — configuration and usage guide (install, Odoo-side
