@@ -181,3 +181,34 @@ then runs inspect, net, re-plan, reverse and redo: 24/24 on each.
   the unique-key check (the audit file counts them); six journal lines
   in plan order, done 6, verified 6.
 - Offline: t/20 (30 checks); t/17 batch cases (9 checks).
+
+## 2026-10-13 — series 17 and 18 join the live record
+
+Images `odoo17:2026-10-13-288f5fe` and `odoo18:2026-10-13-c6ab03a`
+(pins of 2026-10-13: OCB, server-tools, web, helpdesk) built from
+`hosting/build/odoo17` and `odoo18`, derived from the 16 project; the
+server-wide module list stays `base,web,dbfilter_from_header` (the
+`rpc` module exists from 19 only - the first build with it answered
+500 on both). Instances `demo17.localhost` and `demo18.localhost` on
+the local cluster with crm, sale_management, account, hr_expense,
+contacts, portal, stock, sale_stock, product_expiry, stock_account;
+reached through the one spare resolvable local name (`ai-dev.local`),
+moved from the 17 instance to the 18 one between the runs.
+
+- 17: crm profile 16 validates (8 models, 43 fields; the loader warns
+  it is the 16 file); stock profile 17 validates (11 models, 86
+  fields). t/99 33, t/98 12, t/97 17, t/95 7, t/96 31, t/94 31 - all
+  pass. No series branch of the use cases fired differently from 19
+  except the expense sheet (present on 17, as on 16).
+- 18: crm profile 16 validates; stock profile 17 validates. First run:
+  t/99 and t/98 died on the harness's default context `lang =>
+  'en_GB'` - Odoo 18 refuses every call whose context names a
+  language that is not installed ("Invalid language code"); 16 accepts
+  any code silently, 19 refuses too (probed with `fr_FR` and `xx_XX`
+  on each). The harness now sends a lang only when the config names
+  one. Then t/99 33, t/98 12, t/97 17, t/95 7, t/96 31, t/94 31 - all
+  pass. The expense sheet is present on 18, as on 16 and 17.
+- 20: `hosting/build/odoo20` derived (`rpc` server-wide; no
+  `dbfilter_from_header` on server-tools 20.0 and no `helpdesk_mgmt` on
+  helpdesk 20.0 yet, so both are left out); the build waits for disk on
+  this host (four series images of ~4.8 GB each are already present).

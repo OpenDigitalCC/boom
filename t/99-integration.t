@@ -4,7 +4,8 @@ use Test::More;
 
 # Live smoke test against a real Odoo server. Needs a config file -
 # key=value lines: url, db, login, api_key_file (or api_key),
-# transport (default xmlrpc), lang (default en_GB). Point to it with
+# transport (default xmlrpc), lang (optional: Odoo 18 refuses a code
+# that is not installed). Point to it with
 # ODOO_OOM_TEST_CONF, or create tmp/live-test.conf.
 
 my $conf_path = $ENV{ODOO_OOM_TEST_CONF} // 'tmp/live-test.conf';
@@ -35,7 +36,7 @@ my $odoo = Odoo::Client->new(
     api_key_file => $conf{api_key_file},
     ssl_ca_file  => $conf{ssl_ca_file},
     transport    => $conf{transport} // 'xmlrpc',
-    context      => { lang => $conf{lang} // 'en_GB' },
+    ( defined $conf{lang} ? ( context => { lang => $conf{lang} } ) : () ),
 );
 
 # --- session -----------------------------------------------------------------

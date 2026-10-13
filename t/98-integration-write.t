@@ -35,7 +35,7 @@ my $odoo = Odoo::Client->new(
     api_key_file => $conf{api_key_file},
     ssl_ca_file  => $conf{ssl_ca_file},
     transport    => $conf{transport} // 'xmlrpc',
-    context      => { lang => $conf{lang} // 'en_GB' },
+    ( defined $conf{lang} ? ( context => { lang => $conf{lang} } ) : () ),
 );
 
 my $partner = $odoo->model('res.partner');

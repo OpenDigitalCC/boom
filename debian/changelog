@@ -1,3 +1,51 @@
+libodoo-oom-perl (0.07) trixie; urgency=medium
+
+  * Stock pack: a stock profile (16; 17+ with one quantity and a
+    picked flag; 19 with stock.package and no move name), a stock
+    fixture for the fake Odoo (quants move on validation, a package
+    may not be put in two places), and three operations.
+    stock.inspect classifies the quant anomalies a repair starts from:
+    negatives matched to counterparts (same-place, same-package,
+    unknown, output, none), packages in two places (mirror, partial,
+    neg-only, other), stock stranded in output, open reservations and
+    how many a person made later; plus modules, picking types with
+    their reservation method and the valuation method. stock.net
+    plans one internal transfer per negative with a certain
+    counterpart (same-place and mirror by default; unknown and
+    same-package on request; split-package, reserved-counterpart,
+    uncovered and partial held by name), predicts the two quants each
+    transfer changes and reads them back; reverse=<journal> plans the
+    opposite. stock.relocate moves the free stock of one location to
+    another with the reason on each transfer, packages whole, partial
+    reservations loose. One transfer helper applies them all: picking
+    and move created, Odoo's reserved lines removed (17+), our line
+    staged with its done quantity, validated, any wizard refused, note
+    posted, picking and quants read back. Live on 16, 17, 18 and 19.
+  * Behaviour layer: behaviours/<model>/<series>.yaml records what a
+    model does when touched (effects per trigger with precondition,
+    suppressing context and evidence; routes; probes; invariants).
+    Every plan is annotated with the effects of each change, marked
+    suppressed when the context carries the key; core.check reports
+    the behaviours known for a pack and runs their probes. Shipped:
+    crm.lead, mail.activity, stock.move.line (16), stock.picking (16,
+    19).
+  * Batch apply: oom-ops apply --batch N sends runs of consecutive
+    creates on one model as one call (the unique-key check as one OR
+    of =ilike, the read-back as one read), one journal line each in
+    plan order; a failed batch is retried one at a time.
+  * core.check gains a read scope for its probes (ir.module.module,
+    res.users).
+  * Series 17 and 18 join 16 and 19 in the live record: the mapper
+    suites, the use cases, core.import and the stock pack pass on
+    each (docs/TEST-RESULTS.md). Findings: Odoo 16 refuses a transfer
+    that leaves a package in two places, 19 accepts it; a one-step
+    warehouse archives its internal picking type; valuation reads
+    manual_periodic on 16 and periodic on 19; 18 and 19 refuse every
+    call whose context names a language that is not installed, 16
+    accepts any (the live harness no longer defaults to en_GB).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 17:30:00 +0100
+
 libodoo-oom-perl (0.06) trixie; urgency=medium
 
   * core.import: a keyed load of records into any model. Records come

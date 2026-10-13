@@ -106,7 +106,9 @@ Guidance per option:
   direction of travel. Some proxied hosts gate
   `/jsonrpc` while leaving `/xmlrpc/2/` open — if every call fails
   with an HTML page in the transport error, switch to `xmlrpc`.
-- **context** — set `{ lang => 'en_GB' }` (or the site language) so
+- **context** — set `{ lang => 'en_GB' }` (or the site language; on
+  Odoo 18 the code must be an installed language or every call is
+  refused with "Invalid language code") so
   translated fields come back consistently; add `tz` if you read
   datetimes for display. A call-site `context` merges over this,
   call-site keys winning.
