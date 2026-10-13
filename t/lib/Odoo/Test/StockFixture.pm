@@ -147,7 +147,7 @@ sub new ($class, %args) {
                 _move_quant( $fk, $l->{product_id}, $l->{lot_id}, $l->{location_dest_id}, $l->{result_package_id}, $l->{qty_done} );
                 $l->{state} = 'done';
             }
-            # SA8: a package may not end up in two locations
+            # SA8: a package the transfer puts stock into may not end up in two locations
             my %where;
             for my $q ( values %{ $fk->{data}{'stock.quant'} } ) {
                 next if !$q->{package_id} || abs( $q->{quantity} ) < 0.001;
@@ -155,7 +155,7 @@ sub new ($class, %args) {
             }
             for my $pk ( keys %where ) {
                 die "fake: You cannot move the same package content more than once in the same transfer or split the same package into two location.\n"
-                    if keys %{ $where{$pk} } > 1 && grep { ( $_->{package_id} // 0 ) == $pk || ( $_->{result_package_id} // 0 ) == $pk } @lines;
+                    if keys %{ $where{$pk} } > 1 && grep { ( $_->{result_package_id} // 0 ) == $pk } @lines;
             }
             my $pk = $fk->record( 'stock.picking', $pid );
             $pk->{state} = 'done';

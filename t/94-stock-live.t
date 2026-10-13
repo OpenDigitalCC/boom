@@ -121,6 +121,18 @@ is_deeply( run_op( 'stock.net', product => "$stamp-C40" )->buckets, { uncovered 
 # the "unknown" kind would take the partial pallet's counterpart, but into the same package: held
 is_deeply( run_op( 'stock.net', product => "$stamp-C40", kinds => 'unknown,same-package' )->buckets, { 'split-package' => 1 }, 'netting the partial pallet into itself would split it: held (SA8)' );
 
+# --- relocate: the pallet stranded in output goes to Bay A, with the reason, and back ---------------
+my $rl = run_op( 'stock.relocate', from => 'WH/Output', to => 'WH/Stock/Bay A', product => "$stamp-C40", reason => "Loading sheet $stamp: never left the yard" );
+is_deeply( $rl->buckets, { relocate => 1 }, 'one pallet to relocate' ) or diag explain $rl->buckets;
+is( $rl->changes->[0]{vals}{result_package}, $pal[4], 'the stranded pallet travels whole' );
+my $rlr = apply($rl);
+ok( $rlr->ok, 'relocated' ) or diag failed_lines($rlr);
+is( $rlr->verified, 1, 'read back: the output quant at zero' );
+is_deeply( run_op( 'stock.relocate', from => 'WH/Output', to => 'WH/Stock/Bay A', product => "$stamp-C40", reason => 'again' )->buckets, {}, 'nothing left in output for the product' );
+my $rlb = apply( run_op( 'stock.relocate', from => 'WH/Output', to => 'WH/Stock/Bay A', reason => 'put it back for the test', reverse => $rlr->to_hash->{journal} ) );
+ok( $rlb->ok, 'and back again from the journal' ) or diag failed_lines($rlb);
+is_deeply( lot_totals(), $before, 'lot totals unchanged by relocation' );
+
 # --- reverse the same-place netting from its journal, then net it again -----------------------
 # (the mirror's reversal would put the package back in two places; Odoo 16 refuses that as a move)
 my $rev = run_op( 'stock.net', reverse => $res2->to_hash->{journal} );
