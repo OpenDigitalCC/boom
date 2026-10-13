@@ -142,6 +142,11 @@ unprobed one.
 | API key accepted at `/web/session/authenticate` | live 2026-10-13: REFUSED (credential) - a web session needs the password; "key once, then session" does not exist | — | — | live 2026-10-13: REFUSED (credential) | — |
 | module enable over RPC (`button_immediate_install`), `ir.config_parameter.set_param`, `res.config.settings` create + `execute` | live 2026-10-13 (l10n_generic_coa) | — | — | live 2026-10-13 (survey; group_multi_currency; a parameter) | — |
 | core.import: keyed create/update of res.partner (country by code, tag created when missing), product.template by default_code, product.product barcode by default_code; re-run all unchanged (t/96) | live 2026-10-13: 31/31 | — | — | live 2026-10-13: 31/31 | — |
+| stock profile: quant, location, package, lot, picking, picking type, move, move line, sale line, order, wizards | live 2026-10-13: 12 models, 88 fields; move line `reserved_uom_qty`/`qty_done`, `stock.immediate.transfer` | profile 17.yaml: one `quantity` + `picked`, no immediate wizard (pending live) | — | live 2026-10-13: 11 models, 85 fields; `stock.quant.package` renamed `stock.package`; `stock.move.name` absent | — |
+| a transfer that leaves a package in two locations | REFUSED at validation (SA8), live 2026-10-13 (the mirror netting's reversal) | — | — | ACCEPTED, live 2026-10-13 (same reversal) | — |
+| `stock.quant.create` with `quantity` (no inventory mode) and `write` of `package_id`/`quantity` by an administrator | ACCEPTED, live 2026-10-13 (how the test seeds anomalies; SB3 on the live site) | — | — | ACCEPTED, live 2026-10-13 | — |
+| internal picking type of a one-step warehouse | archived (`active` false); a picking of it validates, live 2026-10-13 | — | — | same | — |
+| `product.category.property_valuation` values | `manual_periodic`, live 2026-10-13 | — | — | `periodic`, live 2026-10-13 | — |
 | root product category name | `All` (live 2026-10-13) | — | — | `Goods` (live 2026-10-13) - resolve categories by name only with that in mind | — |
 | serving slot after an external module install | needs a restart to see new models (live 2026-10-13); the cluster's module-install does it | — | — | same | — |
 | read_group row count key `<field>_count` | live (crm.inspect) | — | — | — | — |

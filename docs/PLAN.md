@@ -58,13 +58,27 @@ Notes in the same plan (owner's rule of 2026-10-02).
 
 ## Later milestones
 
-- **Stock pack** (`inbox/2026-10-13-a-stock-ops-pack…`): its own
-  plan; order as filed (stock.inspect first, profile + FakeOdoo stock,
-  net/relocate, dispatch, link-stranded). Lives on live Odoo 16.
-- **Model behaviour layer** ("partner objects",
-  `inbox/2026-10-02-model-behaviour…`, `…stock-model-behaviour…`):
-  decide the seam after 0.02 — behaviour notes per logical model in
-  the profile plus overlay classes, so each live lesson lands once.
+- **Stock pack** (`inbox/archive/…/2026-10-13-a-stock-ops-pack…`):
+  DONE in 0.07 for the first two steps - the stock profile (16, 17+,
+  19) with a FakeOdoo stock fixture, `stock.inspect`, `stock.net`
+  (with reverse) and the shared transfer helper, live on 16 and 19.
+  Still to come in the filed order: `stock.relocate` (the transfer
+  helper makes it small), `stock.dispatch` (the queue's buckets and
+  the owner's rulings as parameters; needs the dispatch project's
+  source and a seeded sale/pick/delivery chain), `stock.link-stranded`.
+- **Model behaviour layer**: DONE in 0.07 as `Odoo::Ops::Behaviour`
+  and `behaviours/<model>/<series>.yaml` (crm.lead, mail.activity,
+  stock.move.line 16; stock.picking 16 and 19), plan annotation and
+  `core.check` probes. Next: invariant checks before and after apply
+  (start with probability-manual), routes consulted by the crm
+  operations instead of hard-coded, a second model taken through the
+  learning sequence (res.partner or sale.order).
+- **Batch apply**: DONE in 0.07 (`apply --batch N`).
+- **Series 17 and 18**: images built from `hosting/build/odoo17` and
+  `odoo18` (pins of 2026-10-13); the full live suite to run on each
+  (t/94-t/99). **Series 20**: the build project exists
+  (`hosting/build/odoo20`; `rpc` server-wide, no `dbfilter_from_header`
+  or `helpdesk_mgmt` on 20.0 yet) and waits for disk on this host.
 - `/json/2` transport: gated on probe V5 as before.
 - **Migration leftovers** (`docs/MIGRATION-TOOLS.md`): `core.import`
   shipped in 0.06 with the middleware case first (`records`

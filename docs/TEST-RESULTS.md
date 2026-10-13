@@ -134,3 +134,50 @@ records first (the middleware case), then the CLI from a CSV.
   `type`) report `store: false, readonly: false` and are writable;
   the refusal is for read-only non-stored fields only.
 - Offline: t/17-core-import.t, 54 checks against the fake Odoo.
+
+## 2026-10-13 — stock pack (stock.inspect, stock.net), live on 16 and 19
+
+stock and product_expiry installed on both local instances for this.
+t/94-stock-live.t seeds its own anomalies under a fresh stamp (quants
+created directly with their quantity - an administrator may, as the
+live site's "location unknown" sweep did; an inventory adjustment is
+a move and Odoo refuses a package in two places through a move),
+then runs inspect, net, re-plan, reverse and redo: 24/24 on each.
+
+- Profiles: 16 validates (12 models, 88 fields); 19 needs its own file
+  (`stock.quant.package` is `stock.package`, `stock.move.name` is
+  gone): 11 models, 85 fields.
+- inspect classified the seed identically on both: mirror, partial,
+  neg-only and other packages; negatives matched same-package,
+  same-package, same-place, none; 8 units stranded in output.
+- net: the mirror pallet moved whole (package kept) and the loose
+  units netted into their package without leaving the location; lot
+  totals over internal locations unchanged; re-plan found nothing;
+  the `unknown` kind held the partial pallet `split-package`.
+- Finding: reversing the mirror netting (a transfer putting the
+  package back in two places) is refused by Odoo 16's package rule
+  and accepted by 19. A repair's undo is not always a transfer; the
+  test reverses the same-place netting instead.
+- Finding: a one-step warehouse archives its internal picking type;
+  a picking of an archived type is still a valid transfer (the
+  transfer helper searches archived included).
+- Finding: valuation reads `manual_periodic` on 16 and `periodic` on
+  19 (`product.category.property_valuation`).
+- Finding: the 19 demo's administrator has no email address
+  (`core.check` probe `acting_user_email` 0); a validation that posts
+  a message would fail there (SA1). The netted transfers posted none
+  because their quantities matched demand.
+- Offline: t/18 (30 checks), t/19 (28 checks) on the stock fixture.
+
+## 2026-10-13 — behaviour layer and batch apply
+
+- `core.check --set pack=crm` on 16: crm.lead behaviour known (5
+  effects); probes `acting_user_email` 1, modules readable once the
+  check's scope named `ir.module.module`.
+- `stock.net` plans on both series carry the picking's validation
+  effects on every transfer, one requiring the acting user's email.
+- Batch apply on 19: a six-record `core.import` applied with
+  `--batch 10` made one `create`, one `read` and one `search_read` for
+  the unique-key check (the audit file counts them); six journal lines
+  in plan order, done 6, verified 6.
+- Offline: t/20 (30 checks); t/17 batch cases (9 checks).
