@@ -152,7 +152,12 @@ sub _assign ($self, $model, $r, $vals) {
                 elsif ( $op == 4 ) { $set{$id} = 1 }
                 elsif ( $op == 3 ) { delete $set{$id} }
                 elsif ( $op == 5 ) { %set = () }
-                elsif ( $op == 0 ) { $set{ $self->_create( $f->{$k}{relation}, $arg ) } = 1 }
+                elsif ( $op == 0 ) {
+                    # a one2many create points the child back at its parent (relation_field)
+                    my %child = %$arg;
+                    $child{ $f->{$k}{relation_field} } = $r->{id} if $type eq 'one2many' && $f->{$k}{relation_field};
+                    $set{ $self->_create( $f->{$k}{relation}, \%child ) } = 1;
+                }
             }
             $r->{$k} = [ sort { $a <=> $b } keys %set ];
         }

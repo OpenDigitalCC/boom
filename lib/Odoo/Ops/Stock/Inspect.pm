@@ -151,7 +151,7 @@ sub _locations ($self) {
 sub _internal_quants ($self) {
     my $p    = $self->profile;
     my $f    = $self->{f};
-    my @ids  = keys %{ $self->{loc_name} };
+    my @ids  = map { 0 + $_ } keys %{ $self->{loc_name} };    # numeric: a string id in a many2one domain is a name search
     return [] if !@ids;
     my @fields = map { $f->( quant => $_ ) } qw(product lot location package quantity reserved);
     my $rows = $self->model('quant')->all( [ [ $f->( quant => 'location' ), 'in', \@ids ] ], \@fields );
@@ -290,7 +290,7 @@ sub _reservations ($self) {
     my $lines = $ml->all( \@domain, \@fields );
     return { lines => 0 } if !@$lines;
     my %pick_ids = map { my $i = _id( $_->{ $f->( move_line => 'picking' ) } ); defined $i ? ( $i => 1 ) : () } @$lines;
-    my $picks = $self->model('picking')->read( [ sort { $a <=> $b } keys %pick_ids ], [ map { $f->( picking => $_ ) } qw(type created) ] );
+    my $picks = $self->model('picking')->read( [ map { 0 + $_ } sort { $a <=> $b } keys %pick_ids ], [ map { $f->( picking => $_ ) } qw(type created) ] );
     my %pick = map { $_->{id} => $_ } @$picks;
     my ( %by_type, $later, $touched );
     my $limit = $self->param('later_than');

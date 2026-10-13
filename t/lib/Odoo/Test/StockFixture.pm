@@ -20,7 +20,7 @@ sub fields () {
     return {
         'ir.module.module' => { name => $c->(), state => $c->() },
         'product.category' => { name => $c->(), property_valuation => $c->() },
-        'product.product'  => { name => $c->(), default_code => $c->() },
+        'product.product'  => { name => $c->(), default_code => $c->(), display_name => $c->(), uom_id => $m2o->('uom.uom') },
         'stock.location'   => { name => $c->(), complete_name => $c->(), usage => $c->(), location_id => $m2o->('stock.location'),
             active => { type => 'boolean' }, warehouse_id => $m2o->('stock.warehouse') },
         'stock.warehouse'  => { name => $c->() },
@@ -35,7 +35,8 @@ sub fields () {
         'stock.picking' => { name => $c->(), origin => $c->(), state => $c->(), picking_type_id => $m2o->('stock.picking.type'),
             location_id => $m2o->('stock.location'), location_dest_id => $m2o->('stock.location'), partner_id => $m2o->('res.partner'),
             date_done => { type => 'datetime' }, scheduled_date => { type => 'datetime' }, immediate_transfer => { type => 'boolean' },
-            move_ids => { type => 'one2many', relation => 'stock.move' }, move_line_ids => { type => 'one2many', relation => 'stock.move.line' },
+            move_ids => { type => 'one2many', relation => 'stock.move', relation_field => 'picking_id' },
+            move_line_ids => { type => 'one2many', relation => 'stock.move.line', relation_field => 'picking_id' },
             sale_id => $m2o->('sale.order'), note => { type => 'html' }, create_date => { type => 'datetime' } },
         'res.partner' => { name => $c->() },
         'sale.order'  => { name => $c->(), state => $c->(), partner_id => $m2o->('res.partner'), date_order => { type => 'datetime' },
@@ -54,6 +55,7 @@ sub fields () {
             package_id => $m2o->('stock.quant.package'), result_package_id => $m2o->('stock.quant.package'),
             location_id => $m2o->('stock.location'), location_dest_id => $m2o->('stock.location'),
             reserved_uom_qty => $fl->(), qty_done => $fl->(), move_id => $m2o->('stock.move'), picking_id => $m2o->('stock.picking'),
+            product_uom_id => $m2o->('uom.uom'),
             state => $c->(), date => { type => 'datetime' }, reference => $c->(), create_date => { type => 'datetime' },
             create_uid => $m2o->('res.users'), write_date => { type => 'datetime' }, write_uid => $m2o->('res.users') },
         'res.users' => { name => $c->(), login => $c->() },
@@ -68,7 +70,9 @@ sub records () {
         'ir.module.module' => [ map { { id => $_->[0], name => $_->[1], state => $_->[2] } }
                 [ 1, 'stock', 'installed' ], [ 2, 'sale_stock', 'installed' ], [ 3, 'product_expiry', 'uninstalled' ], [ 4, 'stock_account', 'installed' ] ],
         'product.category' => [ { id => 1, name => 'All', property_valuation => 'manual_periodic' } ],
-        'product.product'  => [ { id => 1, name => 'Compost 40L', default_code => 'C40' }, { id => 2, name => 'Pot 30cm', default_code => 'P30' } ],
+        'product.product'  => [ { id => 1, name => 'Compost 40L', default_code => 'C40', display_name => '[C40] Compost 40L', uom_id => 1 },
+                                { id => 2, name => 'Pot 30cm', default_code => 'P30', display_name => '[P30] Pot 30cm', uom_id => 1 } ],
+        'uom.uom'          => [ { id => 1, name => 'Units' } ],
         'stock.warehouse'  => [ { id => 1, name => 'WH' } ],
         'stock.location'   => [
             { id => 1, name => 'WH/Stock',       complete_name => 'WH/Stock',       usage => 'internal', active => 1, warehouse_id => 1 },
@@ -126,7 +130,53 @@ sub records () {
 }
 
 sub new ($class, %args) {
-    return Odoo::Test::FakeOdoo->new( fields => fields(), records => records(), series => 16, %args );
+    my $f = Odoo::Test::FakeOdoo->new( fields => fields(), records => records(), series => 16, %args );
+    # the stock behaviour the write operations rely on: confirming a
+    # picking, validating it (quants move by its lines), the chatter
+    $f->{methods}{'stock.picking.action_confirm'} = sub ($fk, $args, $kw) {
+        $fk->record( 'stock.picking', $_ )->{state} = 'assigned' for @{ $args->[0] };
+        return 1;
+    };
+    $f->{methods}{'stock.picking.message_post'} = sub ($fk, $args, $kw) { push @{ $fk->{posted} }, [ $args->[0], $kw->{body} ]; return 1 };
+    $f->{methods}{'stock.picking.button_validate'} = sub ($fk, $args, $kw) {
+        for my $pid ( @{ $args->[0] } ) {
+            my @lines = grep { ( $_->{picking_id} // 0 ) == $pid } values %{ $fk->{data}{'stock.move.line'} };
+            die "fake: a picking without done quantities opens the immediate-transfer wizard\n" if !grep { ( $_->{qty_done} // 0 ) > 0 } @lines;
+            for my $l (@lines) {
+                _move_quant( $fk, $l->{product_id}, $l->{lot_id}, $l->{location_id}, $l->{package_id}, -$l->{qty_done} );
+                _move_quant( $fk, $l->{product_id}, $l->{lot_id}, $l->{location_dest_id}, $l->{result_package_id}, $l->{qty_done} );
+                $l->{state} = 'done';
+            }
+            # SA8: a package may not end up in two locations
+            my %where;
+            for my $q ( values %{ $fk->{data}{'stock.quant'} } ) {
+                next if !$q->{package_id} || abs( $q->{quantity} ) < 0.001;
+                $where{ $q->{package_id} }{ $q->{location_id} } = 1;
+            }
+            for my $pk ( keys %where ) {
+                die "fake: You cannot move the same package content more than once in the same transfer or split the same package into two location.\n"
+                    if keys %{ $where{$pk} } > 1 && grep { ( $_->{package_id} // 0 ) == $pk || ( $_->{result_package_id} // 0 ) == $pk } @lines;
+            }
+            my $pk = $fk->record( 'stock.picking', $pid );
+            $pk->{state} = 'done';
+            $pk->{date_done} = '2026-10-13 12:00:00';
+            $_->{state} = 'done' for grep { ( $_->{picking_id} // 0 ) == $pid } values %{ $fk->{data}{'stock.move'} };
+        }
+        return JSON::PP::true;
+    };
+    return $f;
+}
+
+# find or create the quant for product/lot/location/package and add the quantity
+sub _move_quant ($fk, $product, $lot, $location, $package, $delta) {
+    my ($q) = grep { $_->{product_id} == $product && ( $_->{lot_id} // 0 ) == ( $lot // 0 ) && $_->{location_id} == $location && ( $_->{package_id} // 0 ) == ( $package // 0 ) }
+        values %{ $fk->{data}{'stock.quant'} };
+    if ( !$q ) {
+        my $id = $fk->insert( 'stock.quant', { product_id => $product, lot_id => $lot, location_id => $location, package_id => $package, quantity => 0, reserved_quantity => 0 } );
+        $q = $fk->record( 'stock.quant', $id );
+    }
+    $q->{quantity} += $delta;
+    return;
 }
 
 1;
