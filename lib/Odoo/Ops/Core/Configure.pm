@@ -1,0 +1,412 @@
+package Odoo::Ops::Core::Configure;
+
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+
+use JSON::PP ();
+use YAML::PP ();
+
+use Odoo::Error;
+use Odoo::Ops;
+use Odoo::Commands qw(x2m_set);
+
+use parent 'Odoo::Ops::Operation';
+
+=head1 NAME
+
+Odoo::Ops::Core::Configure - bring an instance to a desired state
+
+=head1 DESCRIPTION
+
+C<core.configure>: C<file> is YAML (or JSON) describing what the
+instance should look like; the plan is the difference from what it
+is, applied once like any plan, so a new instance is reproducible
+from the cluster inventory plus this file, and a drifted one is put
+back. Everything here goes over the ordinary RPC surface as the
+configured (administrator) user.
+
+    modules:
+      install: [crm, sale_management, hr_expense]
+    params:
+      web.base.url: https://erp.example
+      mail.catchall.domain: example.com
+    settings:                       # res.config.settings, as the Settings page
+      group_multi_currency: true
+    company:                        # the configured user's company
+      name: ACME Ltd
+      email: hello@acme.example
+      country: GB                   # ISO code
+      currency: GBP                 # code
+      chart: generic                # load the generic chart if none (series-aware)
+    users:
+      - login: jane@acme.example
+        name: Jane Doe
+        groups: [base.group_system]   # xml ids; implied groups follow
+      - login: old@acme.example
+        active: false
+    languages: [en_GB, fr_FR]
+
+Sections are optional; each entry is one input row with one bucket:
+C<unchanged>, or the change it needs. Modules install through
+C<button_immediate_install> (the server reloads its registry; a
+consumer's serving slot still needs its restart). Settings are applied
+as one C<res.config.settings> record executed, after comparing with
+C<default_get>. Parameters and company fields are plain writes with
+before-images, so C<revert> can undo them; module installs, settings
+and language installs are held as irreversible. Users are created
+without a password (set one with the instance tool) and never deleted
+here, only deactivated. Unknown modules, groups, countries, currencies
+or languages refuse the plan by name.
+
+=cut
+
+sub op_name ($class) { 'core.configure' }
+sub summary ($class) { 'Bring modules, parameters, settings, company, users and languages to a desired state' }
+sub pack    ($class) { undef }    # physical models only: no profile pack
+sub params ($class) {
+    {   file => { type => 'path', required => 1, help => 'desired state, YAML or JSON' } };
+}
+sub read_scope ($class) {
+    {   'ir.module.module'    => [qw(search_read read)],
+        'ir.config_parameter' => [qw(search_read read)],
+        'res.company'         => [qw(search_read read)],
+        'res.users'           => [qw(search_read read)],
+        'res.groups'          => ['search_read'],
+        'ir.model.data'       => ['search_read'],
+        'res.country'         => ['search_read'],
+        'res.currency'        => [qw(search_read write)],
+        'res.lang'            => [qw(search_read read)],
+        'res.config.settings' => [qw(default_get fields_get)],
+        'account.chart.template' => ['search_read'],
+        'account.move.line'      => ['search_count'],
+    };
+}
+sub write_scope ($class) {
+    {   'ir.module.module'       => ['button_immediate_install'],
+        'ir.config_parameter'    => [qw(create write)],
+        'res.company'            => ['write'],
+        'res.users'              => [qw(create write)],
+        'res.config.settings'    => [qw(create execute)],
+        'base.language.install'  => [qw(create lang_install)],
+        'account.chart.template' => ['try_loading'],
+    };
+}
+
+sub plan ($self) {
+    my $want = $self->_load( $self->param('file') );
+    my $plan = $self->new_plan;
+    my $n    = 0;
+    $n += $self->_plan_modules( $plan, $want->{modules} )  if $want->{modules};
+    $n += $self->_plan_params( $plan, $want->{params} )    if $want->{params};
+    $n += $self->_plan_settings( $plan, $want->{settings} ) if $want->{settings};
+    $n += $self->_plan_company( $plan, $want->{company} )  if $want->{company};
+    $n += $self->_plan_users( $plan, $want->{users} )      if $want->{users};
+    $n += $self->_plan_languages( $plan, $want->{languages} ) if $want->{languages};
+    $plan->set_input_count($n);
+    return $plan;
+}
+
+sub _load ($self, $path) {
+    my $data = eval { YAML::PP->new( schema => ['Core'] )->load_file($path) }
+        // Odoo::Error->throw( kind => 'config', message => "cannot load $path: $@" );
+    Odoo::Error->throw( kind => 'config', message => "$path: expected a map of sections" ) if ref $data ne 'HASH';
+    my %known = map { $_ => 1 } qw(modules params settings company users languages);
+    for my $k ( sort keys %$data ) {
+        Odoo::Error->throw( kind => 'config', message => "$path: unknown section '$k'" ) if !$known{$k};
+    }
+    return $data;
+}
+
+# --- modules --------------------------------------------------------------
+
+sub _plan_modules ($self, $plan, $spec) {
+    my @names = @{ $spec->{install} // [] };
+    return 0 if !@names;
+    my $rows = $self->model('ir.module.module')->search_read( [ [ 'name', 'in', \@names ] ], [qw(name state)] );
+    my %m = map { $_->{name} => $_ } @$rows;
+    for my $name (@names) {
+        my $key = "module:$name";
+        if ( !$m{$name} ) {
+            $plan->add( bucket => 'unknown-module', action => 'hold', key => $key,
+                reason => 'not in any addons path (update the list or add the addon)' );
+        }
+        elsif ( $m{$name}{state} eq 'installed' ) {
+            $plan->add( bucket => 'unchanged', action => 'skip', id => $m{$name}{id}, key => $key );
+        }
+        else {
+            $plan->add( bucket => 'install', action => 'call', model => 'ir.module.module', id => $m{$name}{id},
+                ids => [ 0 + $m{$name}{id} ], method => 'button_immediate_install', key => $key,
+                before => { state => $m{$name}{state} },
+                verify => { model => 'ir.module.module', ids => [ 0 + $m{$name}{id} ], fields => { state => 'installed' } } );
+        }
+    }
+    return scalar @names;
+}
+
+# --- system parameters ----------------------------------------------------
+
+sub _plan_params ($self, $plan, $spec) {
+    Odoo::Error->throw( kind => 'config', message => 'params must be a map of key: value' ) if ref $spec ne 'HASH';
+    my @keys = sort keys %$spec;
+    return 0 if !@keys;
+    my $rows = $self->model('ir.config_parameter')->search_read( [ [ 'key', 'in', \@keys ] ], [qw(key value)] );
+    my %p = map { $_->{key} => $_ } @$rows;
+    for my $k (@keys) {
+        my $v   = "$spec->{$k}";
+        my $key = "param:$k";
+        if ( !$p{$k} ) {
+            $plan->add( bucket => 'param-create', action => 'create', model => 'ir.config_parameter', key => $key,
+                vals => { key => $k, value => $v }, unique_by => 'key' );
+        }
+        elsif ( ( $p{$k}{value} // '' ) eq $v ) {
+            $plan->add( bucket => 'unchanged', action => 'skip', id => $p{$k}{id}, key => $key );
+        }
+        else {
+            $plan->add( bucket => 'param-write', action => 'write', model => 'ir.config_parameter', id => $p{$k}{id}, key => $key,
+                vals => { value => $v }, before => { value => $p{$k}{value} } );
+        }
+    }
+    return scalar @keys;
+}
+
+# --- settings (res.config.settings) ----------------------------------------
+
+sub _plan_settings ($self, $plan, $spec) {
+    Odoo::Error->throw( kind => 'config', message => 'settings must be a map of field: value' ) if ref $spec ne 'HASH';
+    my @fields = sort keys %$spec;
+    return 0 if !@fields;
+    my $s       = $self->model('res.config.settings');
+    my $known   = $s->fields;
+    my @unknown = grep { !$known->{$_} } @fields;
+    Odoo::Error->throw( kind => 'usage', message => 'unknown settings field(s): ' . join( ', ', @unknown ) ) if @unknown;
+    my $current = $s->call( 'default_get', [ \@fields ] );
+    my ( %set, %before );
+    for my $f (@fields) {
+        my $want = _settings_value( $known->{$f}{type}, $spec->{$f} );
+        if ( !_same( $current->{$f}, $want ) ) { $set{$f} = $want; $before{$f} = $current->{$f} }
+    }
+    if ( !%set ) {
+        $plan->add( bucket => 'unchanged', action => 'skip', key => 'settings' );
+        return 1;
+    }
+    $plan->add( bucket => 'settings', action => 'custom', model => 'res.config.settings', handler => $self->op_name,
+        kind => 'settings', key => 'settings', vals => \%set, before => \%before,
+        reason => 'applied as one settings record (Settings page semantics); not revertable here' );
+    return 1;
+}
+
+sub _settings_value ($type, $v) {
+    return $v ? JSON::PP::true : JSON::PP::false if ( $type // '' ) eq 'boolean';
+    return $v;
+}
+
+# --- company --------------------------------------------------------------
+
+my %COMPANY_PLAIN = map { $_ => 1 } qw(name email phone website vat street street2 city zip);
+
+sub _plan_company ($self, $plan, $spec) {
+    Odoo::Error->throw( kind => 'config', message => 'company must be a map' ) if ref $spec ne 'HASH';
+    my $client  = $self->client;
+    my $cmp     = $client->model('res.users')->read_one( $client->uid, ['company_id'] )->{company_id};
+    my $cid     = ref $cmp eq 'ARRAY' ? $cmp->[0] : $client->model('res.company')->search_read( [], ['id'], limit => 1 )->[0]{id};
+    my $company = $self->model('res.company');
+    my $cf      = $company->fields;
+    my @read    = ( keys %COMPANY_PLAIN, 'country_id', 'currency_id', ( $cf->{chart_template} ? 'chart_template' : 'chart_template_id' ) );
+    my $cur     = $company->read_one( $cid, [ grep { $cf->{$_} } @read ] );
+    my ( %set, %before, $n );
+    for my $k ( sort keys %$spec ) {
+        $n++;
+        my $v = $spec->{$k};
+        if ( $COMPANY_PLAIN{$k} ) {
+            if ( !_same( $cur->{$k}, $v ) ) { $set{$k} = $v; $before{$k} = $cur->{$k} }
+        }
+        elsif ( $k eq 'country' ) {
+            my $id = $self->_lookup( 'res.country', 'code', uc $v, 'country' );
+            if ( !_same( $cur->{country_id}, $id ) ) { $set{country_id} = $id; $before{country_id} = $cur->{country_id} }
+        }
+        elsif ( $k eq 'currency' ) {
+            # its own row: Odoo refuses a currency change once journal
+            # items exist, so that is held here rather than failed there
+            my $id = $self->_lookup( 'res.currency', 'name', uc $v, 'currency' );
+            if ( _same( $cur->{currency_id}, $id ) ) {
+                $plan->add( bucket => 'unchanged', action => 'skip', id => $cid, key => 'company:currency' );
+            }
+            elsif ( $self->_journal_items($cid) ) {
+                $plan->add( bucket => 'currency-locked', action => 'hold', key => 'company:currency',
+                    reason => "journal items exist in the current currency; Odoo refuses the change to $v" );
+            }
+            else {
+                $plan->add( bucket => 'company-currency', action => 'write', model => 'res.company', id => $cid, key => 'company:currency',
+                    vals => { currency_id => $id }, before => { currency_id => $cur->{currency_id} } );
+            }
+        }
+        elsif ( $k eq 'chart' ) {
+            my $have = $cf->{chart_template} ? $cur->{chart_template} : $cur->{chart_template_id};
+            if ( !$have ) {
+                $plan->add( bucket => 'chart', action => 'custom', model => 'account.chart.template', handler => $self->op_name,
+                    kind => 'chart', key => 'company:chart', vals => { chart => $v, company_id => $cid, field => ( $cf->{chart_template} ? 'chart_template' : 'chart_template_id' ) },
+                    reason => 'loads the chart of accounts for a company without one; not revertable' );
+            }
+            else { $plan->add( bucket => 'unchanged', action => 'skip', id => $cid, key => 'company:chart' ) }
+            $n--;    # counted below as its own row
+            $n++;
+            next;
+        }
+        else { Odoo::Error->throw( kind => 'usage', message => "company: unknown field '$k'" ) }
+    }
+    my $rows = grep { $_ ne 'chart' && $_ ne 'currency' } keys %$spec;
+    if ($rows) {
+        if (%set) {
+            $plan->add( bucket => 'company', action => 'write', model => 'res.company', id => $cid, key => 'company',
+                vals => \%set, before => \%before );
+        }
+        else { $plan->add( bucket => 'unchanged', action => 'skip', id => $cid, key => 'company' ) }
+    }
+    # one row for the company fields together, one each for chart and currency
+    return ( $rows ? 1 : 0 ) + ( exists $spec->{chart} ? 1 : 0 ) + ( exists $spec->{currency} ? 1 : 0 );
+}
+
+# journal items of the company, or 0 when accounting is not installed
+sub _journal_items ($self, $cid) {
+    my $n = eval { $self->model('account.move.line')->count( [ [ 'company_id', '=', $cid ] ] ) };
+    return $n // 0;
+}
+
+# a record by one field, inactive ones included (a currency is usually
+# inactive until used); the domain says so, which every server honours
+sub _lookup ($self, $model, $field, $value, $what, %opts) {
+    my $m      = $self->model($model);
+    my @domain = ( [ $field, '=', $value ] );
+    push @domain, [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] if $m->fields->{active};
+    my $rows = $m->search_read( \@domain, ['id'] );
+    Odoo::Error->throw( kind => 'usage', message => "unknown $what '$value'" ) if @$rows != 1;
+    return $rows->[0]{id};
+}
+
+# --- users ----------------------------------------------------------------
+
+sub _plan_users ($self, $plan, $spec) {
+    Odoo::Error->throw( kind => 'config', message => 'users must be a list' ) if ref $spec ne 'ARRAY';
+    return 0 if !@$spec;
+    my $users  = $self->model('res.users');
+    my $uf     = $users->fields;
+    my $gfield = $uf->{group_ids} ? 'group_ids' : 'groups_id';
+    my @logins = map { $_->{login} // Odoo::Error->throw( kind => 'config', message => 'users: each entry needs a login' ) } @$spec;
+    my $rows   = $users->search_read( [ [ 'login', 'in', \@logins ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ],
+        [ 'login', 'name', 'active', $gfield ] );
+    my %u = map { $_->{login} => $_ } @$rows;
+    for my $w (@$spec) {
+        my $key = "user:$w->{login}";
+        my @gids = map { $self->_group_id($_) } @{ $w->{groups} // [] };
+        my $cur  = $u{ $w->{login} };
+        if ( !$cur ) {
+            if ( exists $w->{active} && !$w->{active} ) {
+                $plan->add( bucket => 'unchanged', action => 'skip', key => $key, reason => 'absent and wanted inactive' );
+                next;
+            }
+            Odoo::Error->throw( kind => 'config', message => "users: $w->{login} needs a name to be created" ) if !$w->{name};
+            $plan->add( bucket => 'user-create', action => 'create', model => 'res.users', key => $key, unique_by => 'login',
+                vals => { login => $w->{login}, name => $w->{name}, ( @gids ? ( $gfield => [ x2m_set( \@gids ) ] ) : () ) },
+                context => { no_reset_password => JSON::PP::true },
+                readback => [ 'login', 'name' ] );
+            next;
+        }
+        my ( %set, %before );
+        if ( defined $w->{name} && $w->{name} ne $cur->{name} ) { $set{name} = $w->{name}; $before{name} = $cur->{name} }
+        if ( exists $w->{active} ) {
+            my $want = $w->{active} ? 1 : 0;
+            if ( ( $cur->{active} ? 1 : 0 ) != $want ) { $set{active} = $want ? JSON::PP::true : JSON::PP::false; $before{active} = $cur->{active} }
+        }
+        if ( @{ $w->{groups} // [] } ) {
+            # the wanted groups must be held; implied groups Odoo adds are kept
+            my %have = map { $_ => 1 } @{ $cur->{$gfield} // [] };
+            my @missing = grep { !$have{$_} } @gids;
+            if (@missing) { $set{$gfield} = [ map { [ 4, $_, 0 ] } @missing ]; $before{$gfield} = $cur->{$gfield} }
+        }
+        if (%set) {
+            $plan->add( bucket => 'user-write', action => 'write', model => 'res.users', id => $cur->{id}, key => $key,
+                vals => \%set, before => \%before, readback => [ grep { $_ ne $gfield } keys %set ] );
+        }
+        else { $plan->add( bucket => 'unchanged', action => 'skip', id => $cur->{id}, key => $key ) }
+    }
+    return scalar @$spec;
+}
+
+sub _group_id ($self, $xmlid) {
+    my ( $module, $name ) = split /\./, $xmlid, 2;
+    Odoo::Error->throw( kind => 'usage', message => "group '$xmlid' is not an xml id (module.name)" ) if !$name;
+    my $rows = $self->model('ir.model.data')->search_read(
+        [ [ 'module', '=', $module ], [ 'name', '=', $name ], [ 'model', '=', 'res.groups' ] ], ['res_id'] );
+    Odoo::Error->throw( kind => 'usage', message => "unknown group '$xmlid'" ) if @$rows != 1;
+    return 0 + $rows->[0]{res_id};
+}
+
+# --- languages ------------------------------------------------------------
+
+sub _plan_languages ($self, $plan, $spec) {
+    Odoo::Error->throw( kind => 'config', message => 'languages must be a list of codes' ) if ref $spec ne 'ARRAY';
+    return 0 if !@$spec;
+    my $rows = $self->model('res.lang')->search_read( [ [ 'code', 'in', $spec ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ], [qw(code active)] );
+    my %l = map { $_->{code} => $_ } @$rows;
+    for my $code (@$spec) {
+        my $key = "lang:$code";
+        if    ( !$l{$code} ) { Odoo::Error->throw( kind => 'usage', message => "unknown language code '$code'" ) }
+        elsif ( $l{$code}{active} ) { $plan->add( bucket => 'unchanged', action => 'skip', id => $l{$code}{id}, key => $key ) }
+        else {
+            $plan->add( bucket => 'language', action => 'custom', model => 'base.language.install', handler => $self->op_name,
+                kind => 'lang', key => $key, vals => { code => $code, lang_id => $l{$code}{id} },
+                reason => 'installs the language and loads its translations; not revertable here' );
+        }
+    }
+    return scalar @$spec;
+}
+
+# --- apply of the custom changes --------------------------------------------
+
+sub apply_custom ($class, $client, $c) {
+    my $kind = $c->{kind} // '';
+    if ( $kind eq 'settings' ) {
+        my $s  = $client->model('res.config.settings');
+        my $id = $s->create( $c->{vals} );
+        $s->call( 'execute', [ [$id] ] );
+        my $after = $s->call( 'default_get', [ [ sort keys %{ $c->{vals} } ] ] );
+        my $ok = 1;
+        for my $f ( keys %{ $c->{vals} } ) { $ok = 0 if !_same( $after->{$f}, $c->{vals}{$f} ) }
+        return { id => $id, after => ( $ok ? $after : undef ) };
+    }
+    if ( $kind eq 'chart' ) {
+        my $v = $c->{vals};
+        if ( $v->{field} eq 'chart_template' ) {
+            $client->model('account.chart.template')->call( 'try_loading', [ $v->{chart} eq 'generic' ? 'generic_coa' : $v->{chart} ],
+                company => $v->{company_id}, install_demo => JSON::PP::false );
+        }
+        else {
+            # 16: the generic chart is a module; installing it loads the chart
+            my $mod = $client->model('ir.module.module')->search( [ [ 'name', '=', 'l10n_generic_coa' ], [ 'state', '!=', 'installed' ] ], limit => 1 );
+            $client->model('ir.module.module')->call( 'button_immediate_install', [$mod] ) if @$mod;
+        }
+        my $after = $client->model('res.company')->read_one( $v->{company_id}, [ $v->{field} ] );
+        return { id => $v->{company_id}, after => ( $after->{ $v->{field} } ? $after : undef ) };
+    }
+    if ( $kind eq 'lang' ) {
+        my $w  = $client->model('base.language.install');
+        my $id = $w->create( { lang_ids => [ x2m_set( [ $c->{vals}{lang_id} ] ) ] } );
+        $w->call( 'lang_install', [ [$id] ] );
+        my $after = $client->model('res.lang')->read_one( $c->{vals}{lang_id}, ['active'] );
+        return { id => $c->{vals}{lang_id}, after => ( $after->{active} ? $after : undef ) };
+    }
+    Odoo::Error->throw( kind => 'usage', message => "core.configure cannot apply kind '$kind'" );
+}
+
+sub _same ($got, $want) {
+    $got = $got->[0] if ref $got eq 'ARRAY' && @$got == 2 && !ref $want;
+    return 1 if !defined $got && !defined $want;
+    if ( JSON::PP::is_bool($want) || JSON::PP::is_bool($got) ) { return ( $got ? 1 : 0 ) == ( $want ? 1 : 0 ) }
+    return 1 if !defined $got && ( $want eq '' );
+    return 0 if !defined $got || !defined $want;
+    return "$got" eq "$want";
+}
+
+1;

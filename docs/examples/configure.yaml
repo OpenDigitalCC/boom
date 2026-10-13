@@ -1,0 +1,21 @@
+# core.configure desired state - an example. Sections are optional.
+#   oom-ops run   core.configure --conf site.conf --set file=configure.yaml   # the plan
+#   oom-ops apply --conf site.conf --plan runs/<stamp>-core.configure/plan.json
+modules:
+  install: [contacts, calendar, base_geolocalize]
+params:
+  mail.catchall.domain: example.com
+  oom.configure.marker: applied
+settings:
+  group_multi_currency: true
+company:
+  name: Example Ltd
+  email: hello@example.com
+  country: GB
+  currency: GBP
+  chart: generic
+users:
+  - login: ops@example.com
+    name: Operations
+    groups: [base.group_system]
+languages: [en_GB]

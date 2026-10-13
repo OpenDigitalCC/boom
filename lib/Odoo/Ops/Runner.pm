@@ -243,9 +243,10 @@ sub _do_change ($class, $client, $c, $entry) {
         $entry->{returned} = $ret if !ref $ret || ( ref $ret eq 'ARRAY' && !grep { ref } @$ret );
         # a call that says what it should have produced is read back:
         # verify => { model, fields => { field => expected } }, the ids
-        # taken from the return value (ints, or Odoo's "model(1,2,)")
+        # named in verify->{ids}, else taken from the return value (ints,
+        # or Odoo's "model(1,2,)")
         if ( my $v = $c->{verify} ) {
-            my @made = _returned_ids($ret);
+            my @made = $v->{ids} ? @{ $v->{ids} } : _returned_ids($ret);
             return undef if !@made;
             my $rows = $client->model( $v->{model} )->read( \@made, [ sort keys %{ $v->{fields} } ] );
             my $ok   = @$rows == @made;
