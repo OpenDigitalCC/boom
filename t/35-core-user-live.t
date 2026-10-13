@@ -24,6 +24,7 @@ use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Journal;
 use Odoo::Ops::Runner;
+use Odoo::Ops::Runs;
 use Odoo::Ops::Core::User;
 use Odoo::Transport::Session;
 
@@ -33,7 +34,11 @@ my $runs = $cfg->get('runs_dir') or plan skip_all => 'config has no runs_dir';
 
 sub ctx () { Odoo::Ops::Context->new( config => $cfg ) }
 sub plan_users (@rows) { Odoo::Ops::Core::User->new( ctx => ctx(), params => { records => \@rows } )->run }
-sub apply ($plan) { Odoo::Ops::Runner->apply( ctx(), $plan, dir => tempdir( 'user-XXXX', DIR => $runs ) ) }
+sub apply ($plan) {
+    my $dir = tempdir( 'user-XXXX', DIR => $runs );
+    Odoo::Ops::Runs->approve_plan( $dir, $plan, by => "live-test" );    # the gate stays on: approval is required
+    return Odoo::Ops::Runner->apply( ctx(), $plan, dir => $dir );
+}
 sub journal ($r) { ( Odoo::Ops::Journal->read( $r->to_hash->{journal} ) )[1] }
 sub caught :prototype(&) ($code) { my $r = eval { $code->(); 1 }; return $r ? undef : $@ }
 sub why ($e) { ref $e && $e->isa('Odoo::Error') ? ( $e->fault_category // $e->kind ) . ': ' . $e->message : "$e" }

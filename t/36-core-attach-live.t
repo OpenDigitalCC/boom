@@ -25,6 +25,7 @@ use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Journal;
 use Odoo::Ops::Runner;
+use Odoo::Ops::Runs;
 use Odoo::Ops::Core::Attach;
 use Odoo::Ops::Core::Fetch;
 use Odoo::Transport::Session;
@@ -36,7 +37,11 @@ my $runs = $cfg->get('runs_dir') or plan skip_all => 'config has no runs_dir';
 sub ctx () { Odoo::Ops::Context->new( config => $cfg ) }
 sub attach (%p) { Odoo::Ops::Core::Attach->new( ctx => ctx(), params => \%p )->run }
 sub fetch (%p) { Odoo::Ops::Core::Fetch->new( ctx => ctx(), params => \%p )->run }
-sub apply ($plan) { Odoo::Ops::Runner->apply( ctx(), $plan, dir => tempdir( 'attach-XXXX', DIR => $runs ) ) }
+sub apply ($plan) {
+    my $dir = tempdir( 'attach-XXXX', DIR => $runs );
+    Odoo::Ops::Runs->approve_plan( $dir, $plan, by => "live-test" );    # the gate stays on: approval is required
+    return Odoo::Ops::Runner->apply( ctx(), $plan, dir => $dir );
+}
 sub journal ($r) { ( Odoo::Ops::Journal->read( $r->to_hash->{journal} ) )[1] }
 sub caught :prototype(&) ($code) { my $r = eval { $code->(); 1 }; return $r ? undef : $@ }
 sub why ($e) { ref $e && $e->isa('Odoo::Error') ? ( $e->fault_category // $e->kind ) . ': ' . $e->message : "$e" }
