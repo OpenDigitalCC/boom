@@ -37,6 +37,9 @@ my %fields = (
     'account.chart.template' => { name => $c->() },
     'account.move.line'      => { company_id => { type => 'many2one', relation => 'res.company' } },
     'base.language.install'  => { lang_ids => { type => 'many2many', relation => 'res.lang' } },
+    'res.company.ldap'       => { company => { type => 'many2one', relation => 'res.company' }, ldap_server => $c->(), ldap_server_port => { type => 'integer' },
+        ldap_base => $c->(), ldap_filter => $c->(), ldap_binddn => $c->(), ldap_password => $c->(), create_user => { type => 'boolean' },
+        user => { type => 'many2one', relation => 'res.users' }, sequence => { type => 'integer' } },
 );
 
 sub make_fake () {
@@ -53,7 +56,14 @@ sub make_fake () {
         'res.lang'            => [ { id => 1, code => 'en_US', active => 1 }, { id => 4, code => 'fr_FR', active => 0 } ],
         'account.chart.template' => [],
         'account.move.line'      => [],
+        'res.company.ldap'       => [],
     } );
+    $f->{update_list_calls} = 0;
+    $f->{methods}{'ir.module.module.update_list'} = sub ($fk, $args, $kw) {
+        # the first update finds an addon that was mounted after the last one
+        $fk->insert( 'ir.module.module', { name => 'mounted', state => 'uninstalled' } ) if !$fk->{update_list_calls}++;
+        return [ 0, 0 ];
+    };
     my %settings = ( group_multi_currency => 0, company_share_partner => 1 );
     $f->{methods}{'ir.module.module.button_immediate_install'} = sub ($fk, $args, $kw) {
         $fk->record( 'ir.module.module', $_ )->{state} = 'installed' for @{ $args->[0] };
@@ -169,5 +179,88 @@ spew( "$tmp/bad4.yaml", "settings:\n  no_such_field: true\n" );
 like( caught { run_op( $fake, file => "$tmp/bad4.yaml" ) }, qr/unknown settings field/, 'an unknown settings field refuses the plan' );
 spew( "$tmp/bad5.yaml", "widgets: 1\n" );
 like( caught { run_op( $fake, file => "$tmp/bad5.yaml" ) }, qr/unknown section 'widgets'/, 'an unknown section refuses the plan' );
+
+# --- 0.08: update_list, parameter unset, ldap ---------------------------------------
+{
+    my $f = make_fake();
+    spew( "$tmp/m1.yaml", "modules:\n  install: [crm]\n" );
+    is_deeply( run_op( $f, file => "$tmp/m1.yaml" )->buckets, { unchanged => 1 }, 'modules all found: unchanged' );
+    is( $f->{update_list_calls}, 0, 'update_list is not called when every named module is found' );
+    spew( "$tmp/m2.yaml", "modules:\n  install: [crm, mounted, nonesuch]\n" );
+    my $p = run_op( $f, file => "$tmp/m2.yaml" );
+    is_deeply( $p->buckets, { unchanged => 1, install => 1, 'unknown-module' => 1 }, 'a module mounted after the last update is found by update_list; an unknown one stays held' );
+    is( $f->{update_list_calls}, 1, 'update_list is called once for the whole list' );
+    ok( ( grep { $_->{key} eq 'module:mounted' && $_->{method} eq 'button_immediate_install' } @{ $p->changes } ), 'and the found module is planned to install' );
+    ok( $p->to_hash->{scope}{'ir.module.module'} && ( grep { $_ eq 'update_list' } @{ $p->to_hash->{scope}{'ir.module.module'} } ), 'update_list is in the declared scope of the plan' )
+        or diag explain $p->to_hash->{scope};
+
+    # parameter unset
+    spew( "$tmp/p1.yaml", "params:\n  web.base.url: ~\n  never.there: ~\n  keep.me: yes\n" );
+    my $pp = run_op( $f, file => "$tmp/p1.yaml" );
+    is_deeply( $pp->buckets, { 'param-unset' => 1, unchanged => 1, 'param-create' => 1 }, 'null unsets a present parameter and leaves an absent one' );
+    my %pk = map { $_->{key} => $_ } @{ $pp->changes };
+    is( $pk{'param:web.base.url'}{action}, 'unlink', 'unset is an unlink' );
+    is_deeply( $pk{'param:web.base.url'}{before}, { key => 'web.base.url', value => 'http://old' }, 'with the before-image' );
+    ok( apply( $f, $pp )->ok, 'applied' );
+    ok( !( grep { $_->{key} eq 'web.base.url' } values %{ $f->{data}{'ir.config_parameter'} } ), 'the parameter is gone' );
+    is_deeply( run_op( $f, file => "$tmp/p1.yaml" )->buckets, { unchanged => 3 }, 'a second run: all unchanged' );
+
+    # ldap
+    my $pwf = "$tmp/ldap.pw";
+    spew( $pwf, "s3cret-bind\n" );
+    chmod 0600, $pwf;
+    my $ldap = <<"YAML";
+ldap:
+  - name: corporate
+    server: ldap.acme.example
+    base: "OU=Users,DC=acme,DC=example"
+    filter: "(sAMAccountName=%s)"
+    bind_user: "CN=odoo,DC=acme,DC=example"
+    bind_password_file: $pwf
+    user_template: tester
+YAML
+    spew( "$tmp/l1.yaml", $ldap );
+    is_deeply( run_op( $f, file => "$tmp/l1.yaml" )->buckets, { 'module-missing' => 1 }, 'auth_ldap not installed and not in the file: held module-missing' );
+    $f->insert( 'ir.module.module', { name => 'auth_ldap', state => 'uninstalled' } );
+    spew( "$tmp/l2.yaml", "modules:\n  install: [auth_ldap]\n$ldap" );
+    my $lp = run_op( $f, file => "$tmp/l2.yaml" );
+    is_deeply( $lp->buckets, { install => 1, 'ldap-create' => 1 }, 'auth_ldap in the same file: the server is planned after the install' ) or diag explain $lp->buckets;
+    ok( apply( $f, $lp )->ok, 'module and server applied' );
+    my ($rec) = values %{ $f->{data}{'res.company.ldap'} };
+    is( $rec->{ldap_server}, 'ldap.acme.example', 'server record created' );
+    is( $rec->{ldap_server_port}, 389, 'port defaults to 389' );
+    is( $rec->{ldap_password}, 's3cret-bind', 'the bind password came from its file at apply' );
+    ok( $rec->{create_user}, 'create_user defaults to true' );
+    is( ref $rec->{user} ? $rec->{user}[0] : $rec->{user}, 2, 'the template login resolved to its user' );
+    my $json = JSON::PP->new->canonical->encode( $lp->to_hash );
+    unlike( $json, qr/s3cret-bind/, 'the password is not in the plan' );
+
+    is_deeply( run_op( $f, file => "$tmp/l1.yaml" )->buckets, { unchanged => 1 }, 'a second run plans unchanged' );
+
+    spew( $pwf, "rotated-pw\n" );
+    my $lw = run_op( $f, file => "$tmp/l1.yaml" );
+    is_deeply( $lw->buckets, { 'ldap-write' => 1 }, 'a changed password file plans a write' );
+    unlike( JSON::PP->new->encode( $lw->to_hash ), qr/rotated-pw|s3cret-bind/, 'neither password is in the plan' );
+    ok( apply( $f, $lw )->ok, 'applied' );
+    is( ( values %{ $f->{data}{'res.company.ldap'} } )[0]{ldap_password}, 'rotated-pw', 'the new password is stored' );
+
+    spew( "$tmp/l3.yaml", ( $ldap =~ s/port: 389//r ) =~ s/base: "OU=Users,DC=acme,DC=example"/base: "OU=Users,DC=acme,DC=example"\n    port: 636/r );
+    my $l3 = run_op( $f, file => "$tmp/l3.yaml" );
+    is_deeply( $l3->buckets, { 'ldap-write' => 1 }, 'a changed field plans a write' );
+    is_deeply( [ map { $_->{vals} } grep { $_->{action} eq 'custom' } @{ $l3->changes } ], [ { ldap_server_port => 636 } ], 'of that field only' );
+
+    spew( "$tmp/l4.yaml", $ldap =~ s/user_template: tester/user_template: nobody/r );
+    is_deeply( run_op( $f, file => "$tmp/l4.yaml" )->buckets, { 'unknown-template' => 1 }, 'an absent template login is held by name' );
+    like( ( grep { $_->{action} eq 'hold' } @{ run_op( $f, file => "$tmp/l4.yaml" )->changes } )[0]{reason}, qr/'nobody'/, 'the reason names the login' );
+    spew( "$tmp/l5.yaml", $ldap =~ s/user_template: tester/company: Nobody Ltd/r );
+    is_deeply( run_op( $f, file => "$tmp/l5.yaml" )->buckets, { 'unknown-company' => 1 }, 'an unknown company is held' );
+    chmod 0644, $pwf;
+    like( caught { run_op( $f, file => "$tmp/l1.yaml" ) }, qr/bind_password_file .*mode 0644/, 'a password file readable by others refuses the plan' );
+    chmod 0600, $pwf;
+    spew( "$tmp/l6.yaml", $ldap =~ s/bind_password_file:/bind_password: x\n    bind_password_file:/r );
+    like( caught { run_op( $f, file => "$tmp/l6.yaml" ) }, qr/never a value here/, 'a password written as a value is refused' );
+    spew( "$tmp/l7.yaml", "ldap:\n  - server: x\n    base: y\n    colour: red\n" );
+    like( caught { run_op( $f, file => "$tmp/l7.yaml" ) }, qr/ldap: unknown field\(s\) colour/, 'an unknown ldap field is refused' );
+}
 
 done_testing;
