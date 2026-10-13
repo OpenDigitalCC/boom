@@ -178,6 +178,14 @@ sub cmd_apply () {
         continue_on_error => $opt->continue_on_error, batch => $opt->batch );
     my $path = $result->save( File::Spec->catfile( $dir, 'result.json' ) );
     print $PRETTY->encode( { %{ $result->to_hash }, result => $path } );
+    for my $i ( @{ $result->invariants } ) {
+        next if $i->{ok} && !$i->{skipped};
+        my $b = ref $i->{before} ? "$i->{before}{total}" : $i->{before} // '-';
+        my $a = ref $i->{after}  ? "$i->{after}{total}"  : $i->{after}  // '-';
+        say STDERR $i->{skipped}
+            ? "INVARIANT NOT CHECKED $i->{name} ($i->{model}): $i->{skipped}"
+            : "INVARIANT " . ( $i->{preexisting} ? 'ALREADY BROKEN' : 'VIOLATED' ) . " $i->{name} ($i->{model}): before $b, after $a - $i->{text}";
+    }
     say STDERR "applied. Verify against Odoo itself; journal: ", $result->to_hash->{journal};
     return $result->ok ? 0 : 3;
 }

@@ -4,6 +4,7 @@ use feature qw(signatures);
 no warnings 'experimental::signatures';
 use Test::More;
 use File::Temp qw(tempdir);
+use File::Path qw(make_path);
 use MIME::Base64 ();
 use lib 't/lib';
 
@@ -30,7 +31,7 @@ sub make_fake (%extra) {
     my $fields = crm_fields();
     $fields->{'res.users'}    = { login => { type => 'char' }, name => { type => 'char' }, email => { type => 'char' },
         partner_id => { type => 'many2one', relation => 'res.partner' } };
-    $fields->{'res.partner'}  = { name => { type => 'char', store => 1 } };
+    $fields->{'res.partner'}{name} = { type => 'char', store => 1 };
     $fields->{'mail.message'} = { map { $_ => { type => 'char', store => 1 } } qw(model res_id subject message_type body) };
     $fields->{'crm.lead'}{is_blacklisted}{store} = 1;    # so the fake keeps it; Odoo computes it
     $fields->{'ir.attachment'} = { map { $_ => { type => 'char', store => 1 } } qw(name datas res_model res_id mimetype) };
@@ -108,6 +109,16 @@ sub make_fake (%extra) {
     return $fake;
 }
 
+# a behaviours directory for one block of tests: the lead's routes as the test writes them
+our @BEH_DIRS;
+sub with_routes ($routes_yaml, $code) {
+    my $dir = tempdir( DIR => $tmp );
+    make_path("$dir/crm.lead");
+    spew( "$dir/crm.lead/16.yaml", "model: crm.lead\nseries: 16\neffects: []\n$routes_yaml" );
+    local @BEH_DIRS = ($dir);
+    return $code->();
+}
+
 sub ctx_for ($fake, %conf) {
     return Odoo::Ops::Context->new(
         config => Odoo::Ops::Config->new( url => 'https://odoo.example', db => 'd', login => 'tester',
@@ -115,6 +126,7 @@ sub ctx_for ($fake, %conf) {
         credential => { login => 'tester', api_key => 'k' },
         transport  => $fake,
         retries    => [0],
+        ( @BEH_DIRS ? ( profile_dirs => [@BEH_DIRS] ) : () ),
         now        => sub { 1790000000 + int( rand 1e6 ) },
     );
 }
@@ -264,6 +276,18 @@ sub apply ($fake, $plan) {
     is( $c1->{kwargs}{user_id}, 5, 'assigned to the lead\'s salesperson' );
     ok( $c1->{kwargs}{context}{mail_activity_quick_update}, 'no assignment email from the CRM user' );
     is( $c1->{kwargs}{automated}, JSON::PP::false, 'not automated, so Odoo checks the assignee can read the lead' );
+    # the route is the lead behaviour's: a file can change it without code
+    with_routes( "routes:\n  schedule_todo: { via: activity_schedule, args: { automated: true }, why: test }\n", sub {
+        my ($ca) = grep { ( $_->{id} // 0 ) == 1 && $_->{action} eq 'call' } @{ run_op( $fake, 'crm.activity', file => $file )->changes };
+        is( $ca->{kwargs}{automated}, JSON::PP::true, 'a behaviour whose route says automated: true schedules it automated' );
+    } );
+    with_routes( "routes: {}\n", sub {
+        my ($ca) = grep { ( $_->{id} // 0 ) == 1 && $_->{action} eq 'call' } @{ run_op( $fake, 'crm.activity', file => $file )->changes };
+        is( $ca->{kwargs}{automated}, JSON::PP::false, 'a behaviour with no route falls back to not automated' );
+    } );
+    with_routes( "routes:\n  schedule_todo: { via: create_directly }\n", sub {
+        like( caught { run_op( $fake, 'crm.activity', file => $file ) }, qr/route schedule_todo of crm\.lead names 'create_directly'/, 'a route this operation cannot follow is refused by name' );
+    } );
     my ($c6) = grep { ( $_->{id} // 0 ) == 6 && $_->{action} eq 'call' } @{ $plan->changes };
     is( $c6->{kwargs}{user_id}, 2, 'explicit user wins' );
     my $r = apply( $fake, $plan );
@@ -385,6 +409,33 @@ sub apply ($fake, $plan) {
     ok( $m, 'internal note on the lead' );
     like( $m->{body}, qr{^<p><strong>Follow-up outline 2026-09-29</strong></p><ol>}, 'title then body' );
     is_deeply( run_op( $fake, 'crm.note', file => $file )->buckets, { unchanged => 1, blocked => 1 }, 're-run logs nothing twice' );
+
+    # the shipped 16 route is the direct create; a behaviour can name message_post instead
+    spew( "$tmp/notes2.jsonl", Odoo::Ops::json()->encode( { id => 2, title => 'Other note', body => '<p>y</p>' } ) . "\n" );
+    my ($first) = grep { $_->{action} eq 'create' } @{ run_op( $fake, 'crm.note', file => "$tmp/notes2.jsonl" )->changes };
+    is( $first->{model}, 'mail.message', 'the shipped route: a mail.message created directly' );
+    with_routes( "routes:\n  log_note: { via: message_post, why: test }\n", sub {
+        my $mp = run_op( $fake, 'crm.note', file => "$tmp/notes2.jsonl" );
+        my ($call) = @{ $mp->changes };
+        is_deeply( [ @{$call}{qw(action model method)} ], [ 'call', 'crm.lead', 'message_post' ], 'a message_post route plans the lead call' );
+        is( $call->{kwargs}{subtype_xmlid}, 'mail.mt_note', 'as an internal note' );
+        like( $call->{kwargs}{body}, qr{^<p><strong>Other note</strong></p><p>y</p>\z}, 'with the same title-then-body' );
+        ok( ( grep { $_ eq 'message_post' } @{ $mp->scope->{'crm.lead'} } ), 'and the plan scope allows exactly that call' );
+        $fake->{methods}{'crm.lead.message_post'} = sub ($f, $args, $kw) {
+            return $f->insert( 'mail.message', { model => 'crm.lead', res_id => $args->[0][0], message_type => $kw->{message_type}, body => $kw->{body} } );
+        };
+        my $r = apply( $fake, $mp );
+        ok( $r->ok, 'applied through the lead\'s message_post' );
+        is( $r->verified, 1, 'and the message Odoo returned was read back as a comment on that lead' );
+    } );
+    spew( "$tmp/notes3.jsonl", Odoo::Ops::json()->encode( { id => 2, title => 'Third note', body => '<p>z</p>' } ) . "\n" );
+    with_routes( "routes: {}\n", sub {
+        my ($c) = @{ run_op( $fake, 'crm.note', file => "$tmp/notes3.jsonl" )->changes };
+        is( $c->{model}, 'mail.message', 'a behaviour with no route falls back to the direct create' );
+    } );
+    with_routes( "routes:\n  log_note: { via: carrier_pigeon }\n", sub {
+        like( caught { run_op( $fake, 'crm.note', file => "$tmp/notes2.jsonl" ) }, qr/route log_note of crm\.lead names 'carrier_pigeon'/, 'a route this operation cannot follow is refused by name' );
+    } );
 }
 
 # --- crm.lost ---------------------------------------------------------------------------
@@ -514,6 +565,25 @@ is( scalar @{ $fake->object_calls('create') }, 0, 'render created nothing' );
         'no lead history touched by the test' );
     is( $fake->{composer}{1}{composition_mode}, 'mass_mail', 'composer in mass_mail mode' );
     is( $fake->{composer}{1}{auto_delete_message}, JSON::PP::false, 'history copy kept' );
+
+    # the composer mode is the lead behaviour's route send_email
+    with_routes( "routes:\n  send_email: { via: mail.compose.message comment, why: test }\n", sub {
+        my ($ct) = @{ run_op( $fake, 'comms.send', messages => $rep->{messages}, test => 1 )->changes };
+        is( $ct->{composer_mode}, 'comment', 'the plan carries the mode the route names' );
+        my $ids_before = scalar keys %{ $fake->{composer} };
+        ok( apply( $fake, run_op( $fake, 'comms.send', messages => $rep->{messages}, test => 1 ) )->ok, 'sent through that route' );
+        my ($last) = map { $fake->{composer}{$_} } sort { $b <=> $a } keys %{ $fake->{composer} };
+        is( scalar( keys %{ $fake->{composer} } ), $ids_before + 1, 'one more composer made' );
+        is( $last->{composition_mode}, 'comment', 'in the mode the route names' );
+        is( $last->{context}{default_composition_mode}, 'comment', 'with the same default in the context' );
+    } );
+    with_routes( "routes: {}\n", sub {
+        my ($ct) = @{ run_op( $fake, 'comms.send', messages => $rep->{messages}, test => 1 )->changes };
+        is( $ct->{composer_mode}, 'mass_mail', 'a behaviour with no route falls back to mass_mail' );
+    } );
+    with_routes( "routes:\n  send_email: { via: smtp_by_hand }\n", sub {
+        like( caught { run_op( $fake, 'comms.send', messages => $rep->{messages}, test => 1 ) }, qr/route send_email of crm\.lead names 'smtp_by_hand'/, 'a route this operation cannot follow is refused by name' );
+    } );
 }
 
 {

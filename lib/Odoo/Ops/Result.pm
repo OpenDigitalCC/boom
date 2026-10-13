@@ -49,6 +49,8 @@ sub new ($class, %args) {
         started          => $args{started},
         finished         => $args{finished},
         stopped_by       => $args{stopped_by},
+        invariants       => $args{invariants} // [],
+        invariants_failed => $args{invariants_failed} // 0,
     }, $class;
 }
 
@@ -58,7 +60,9 @@ sub total      ($self) { $self->{total} }
 sub verified     ($self) { $self->{verified} }
 sub not_verified ($self) { $self->{not_verified} }
 sub stopped_by ($self) { $self->{stopped_by} }
-sub ok         ($self) { !$self->{counts}{failed} && !$self->{counts}{not_attempted} }
+sub invariants        ($self) { $self->{invariants} }
+sub invariants_failed ($self) { $self->{invariants_failed} }
+sub ok         ($self) { !$self->{counts}{failed} && !$self->{counts}{not_attempted} && !$self->{invariants_failed} }
 
 sub to_hash ($self) { return { %$self } }
 

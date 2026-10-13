@@ -10,6 +10,7 @@ use Scalar::Util qw(blessed);
 
 use Odoo::Error;
 use Odoo::Ops;
+use Odoo::Ops::Invariant;
 use Odoo::Ops::Journal;
 use Odoo::Ops::Plan;
 use Odoo::Ops::Registry;
@@ -103,6 +104,12 @@ sub apply ($class, $ctx, $plan, %opts) {
             started          => Odoo::Ops::iso_time($started),
         );
 
+        # what must hold around the apply: read now, and again after the last change
+        my @invariants = Odoo::Ops::Invariant->for_plan( $ctx, $plan );
+        my @skipped    = grep { !_scope_reads( $plan, $_->{model} ) } @invariants;
+        @invariants = grep { _scope_reads( $plan, $_->{model} ) } @invariants;
+        my $inv_before = Odoo::Ops::Invariant->measure_all( $client, \@invariants );
+
         my ( %counts, %by_bucket, %refs, $verified, $not_verified, $stopped );
         my $record = sub ( $c, $entry, $outcome ) {
             $refs{ $c->{ref} } = $entry->{id} if $outcome eq 'done' && defined $c->{ref};
@@ -174,8 +181,14 @@ sub apply ($class, $ctx, $plan, %opts) {
             }
         }
 
+        my @inv_rows = Odoo::Ops::Invariant->judge( \@invariants, $inv_before, Odoo::Ops::Invariant->measure_all( $client, \@invariants ) );
+        # a plan saved before its scope named the read cannot be checked: say so, never pass it silently
+        push @inv_rows, map { { name => $_->{name}, model => $_->{model}, text => $_->{text}, ok => 1, skipped => "plan scope lacks search_read on $_->{model}" } } @skipped;
+        my $inv_failed = grep { !$_->{ok} && !$_->{preexisting} && !$_->{skipped} } @inv_rows;
+
         my $finished = $ctx->now;
-        $journal->footer( finished => Odoo::Ops::iso_time($finished), counts => \%counts );
+        $journal->footer( finished => Odoo::Ops::iso_time($finished), counts => \%counts,
+            ( @inv_rows ? ( invariants => \@inv_rows ) : () ), ( $inv_failed ? ( invariants_failed => $inv_failed ) : () ) );
         return Odoo::Ops::Result->new(
             op               => $plan->op,
             plan_fingerprint => $plan->fingerprint,
@@ -188,11 +201,19 @@ sub apply ($class, $ctx, $plan, %opts) {
             started          => Odoo::Ops::iso_time($started),
             finished         => Odoo::Ops::iso_time($finished),
             stopped_by       => $stopped,
+            invariants       => \@inv_rows,
+            invariants_failed => $inv_failed,
         );
     } );
 }
 
+# does the plan's declared scope let the apply read this model?
+sub _scope_reads ($plan, $model) {
+    return scalar grep { $_ eq 'search_read' } @{ $plan->scope->{$model} // [] };
+}
+
 sub _entry ($c) {
+
     return map { $_ => $c->{$_} } grep { exists $c->{$_} }
         qw(seq bucket action model id method handler before vals key ref support context);
 }
@@ -264,6 +285,7 @@ sub _apply_batch ($class, $client, $run, $refs, $record, $fail) {
 sub _returned_ids ($ret) {
     return grep { /^\d+\z/ } @$ret if ref $ret eq 'ARRAY';
     return () if ref $ret || !defined $ret;
+    return ( 0 + $ret ) if $ret =~ /^\d+\z/;    # a method that returns one id (message_post)
     my ($inner) = $ret =~ /^[\w.]+\(([\d,\s]*)\)\z/ or return ();
     return grep { length } map { s/\s//gr } split /,/, $inner;
 }
@@ -460,7 +482,9 @@ sub revert_plan ($class, $ctx, $journal_path) {
             );
         }
     }
-    $plan->set_scope( { map { $_ => [ sort keys %{ $scope{$_} } ] } keys %scope } );
+    my $ps = { map { $_ => [ sort keys %{ $scope{$_} } ] } keys %scope };
+    Odoo::Ops::Invariant->add_scope( $ps, Odoo::Ops::Invariant->for_models( $ctx, keys %scope ) );
+    $plan->set_scope($ps);
     return $plan->finalize;
 }
 

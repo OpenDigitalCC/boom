@@ -1,18 +1,15 @@
-# CRM pack, Odoo 19. As 16 except crm.lead.mobile, which 19 no longer has
-# (core.check live 2026-10-13: the 16 profile misses exactly that field;
-# the number is held in phone). A field mapped to ~ is known-absent on
-# this series. 18 validates against the 16 profile unchanged (43/43).
-#
-# Records are held as crm.lead only (decided 2026-09-28): partners
-# arrive through Odoo's own convert flow, never from these tools.
+# CRM pack, Odoo 19. As 16 and 18 but for one name: crm.lead has no
+# `mobile` field on 19 (core.check against the 16 profile on the local
+# 19 instance, 2026-10-13: "lead.mobile -> crm.lead.mobile" missing).
+# Read profiles/crm/16.yaml for the comments on each name.
 pack: crm
 series: 19
 models:
   lead:
     model: crm.lead
     fields:
-      title: name                 # the lead's subject line (required)
-      type: type                  # lead | opportunity
+      title: name
+      type: type
       contact_name: contact_name
       company: partner_name
       job_title: function
@@ -25,12 +22,12 @@ models:
       zip: zip
       country: country_id
       lang: lang_id
-      notes: description          # html
+      notes: description
       tags: tag_ids
       stage: stage_id
       team: team_id
       salesperson: user_id
-      partner: partner_id         # set by Odoo's convert; read only here
+      partner: partner_id
       source: source_id
       medium: medium_id
       campaign: campaign_id
@@ -40,9 +37,19 @@ models:
       deadline: date_deadline
       active: active
       created: create_date
-      creator: create_uid          # who saved the record
+      creator: create_uid
       updated: write_date
-      blacklisted: is_blacklisted  # mail.thread.blacklist, computed
+      blacklisted: is_blacklisted
+  partner:
+    model: res.partner
+    fields:
+      name: name
+      email: email
+      vat: vat
+      street: street
+      parent: parent_id
+      is_company: is_company
+      commercial_partner: commercial_partner_id
   tag:
     model: crm.tag
     fields:

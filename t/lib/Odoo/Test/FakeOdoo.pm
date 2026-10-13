@@ -208,7 +208,27 @@ sub _search ($self, $model, $domain) {
     my $has_active = grep { ref $_ eq 'ARRAY' && $_->[0] eq 'active' } @dom;
     @dom = ( '&', [ 'active', '=', JSON::PP::true ], @dom ) if !$has_active && exists $self->{fields}{$model}{active} && @dom;
     @dom = ( [ 'active', '=', JSON::PP::true ] ) if !$has_active && exists $self->{fields}{$model}{active} && !@dom;
-    return grep { _eval_domain( $self->{data}{$model}{$_}, [@dom] ) } @ids;
+    # a dotted field ("location_id.usage") is followed through the many2one
+    # the model declares; the row is matched with the value added beside it
+    my %dotted = map { ref $_ eq 'ARRAY' && $_->[0] =~ /\./ ? ( $_->[0] => 1 ) : () } @dom;
+    my $follow = sub ($path, $r) {
+        my @p = split /\./, $path;
+        my ( $rec, $m ) = ( $r, $model );
+        while ( @p > 1 ) {
+            my $fld = shift @p;
+            my $def = $self->{fields}{$m}{$fld} // die "fake: no field $fld on $m for dotted domain $path\n";
+            my $id  = ref $rec->{$fld} eq 'ARRAY' ? $rec->{$fld}[0] : $rec->{$fld};
+            return undef if !defined $id || ref $id;
+            $m   = $def->{relation} // die "fake: $fld on $model is not a relation ($path)\n";
+            $rec = $self->{data}{$m}{$id} or return undef;
+        }
+        return $rec->{ $p[0] };
+    };
+    my $view = sub ($r) {
+        return $r if !%dotted;
+        return { %$r, map { $_ => $follow->( $_, $r ) } keys %dotted };
+    };
+    return grep { _eval_domain( $view->( $self->{data}{$model}{$_} ), [@dom] ) } @ids;
 }
 
 # Odoo domains: prefix '|', '&', '!' over terms; implicit '&' between

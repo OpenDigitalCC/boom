@@ -10,6 +10,7 @@ use File::Spec;
 use YAML::PP;
 
 use Odoo::Error;
+use Odoo::Ops::Invariant;
 
 =head1 NAME
 
@@ -50,6 +51,12 @@ series, so every operation on that model inherits it:
     routes:
       log_note: { via: mail.message.create, why: message_post refuses an author without an email }
     probes: [acting_user_email]        # instance facts core.check reports for this model
+
+    invariants:                        # checked around every apply, see L<Odoo::Ops::Invariant>
+      - name: probability-manual
+        model: crm.lead
+        domain: [["active","=",true],["probability","=",{"field":"automated_probability"}]]
+        expect: 0
 
 Three layers stay apart: model behaviour (here, the same for every
 database of a series), instance facts (probes, read live by
@@ -94,7 +101,7 @@ sub load ($class, %args) {
 }
 
 sub from_file ($class, $path) {
-    my $d = eval { YAML::PP->new( schema => ['Core'] )->load_file($path) }
+    my $d = eval { YAML::PP->new( schema => ['Core'], boolean => 'JSON::PP' )->load_file($path) }
         or Odoo::Error->throw( kind => 'config', message => "cannot load behaviour $path: $@" );
     Odoo::Error->throw( kind => 'config', message => "behaviour $path needs model and series" ) if !$d->{model} || !$d->{series};
     my @effects;
@@ -105,6 +112,7 @@ sub from_file ($class, $path) {
         Odoo::Error->throw( kind => 'config', message => "behaviour $path: an effect needs evidence" ) if !$e->{evidence};
         push @effects, { %$e, fields => $e->{fields} // [] };
     }
+    Odoo::Ops::Invariant->check_definition( $path, $_ ) for @{ $d->{invariants} // [] };
     return bless {
         model => $d->{model}, series => 0 + $d->{series}, effects => \@effects,
         routes => $d->{routes} // {}, probes => $d->{probes} // [], invariants => $d->{invariants} // [],

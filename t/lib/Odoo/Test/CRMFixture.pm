@@ -55,6 +55,11 @@ sub crm_fields () {
         'utm.medium'   => { name => $s->('char') },
         'utm.campaign' => { name => $s->('char') },
         'res.country'  => { name => $s->('char'), code => $s->('char') },
+        'res.partner'  => {
+            name => $s->('char'), email => $s->('char'), vat => $s->('char'), street => $s->('char'),
+            parent_id => $s->( 'many2one', relation => 'res.partner' ), is_company => $s->('boolean'),
+            commercial_partner_id => $s->( 'many2one', relation => 'res.partner' ),
+        },
     };
 }
 

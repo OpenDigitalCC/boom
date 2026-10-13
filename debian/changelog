@@ -47,6 +47,29 @@ libodoo-oom-perl (0.08) UNRELEASED; urgency=medium
     template text into a list of records. require: now takes a list
     ([present, email]) and an empty value passes every check but
     present. Offline only (t/27); no run against a live site.
+  * Behaviour layer, second half. Behaviour files for crm.lead,
+    mail.activity, stock.move.line, stock.picking and stock.quant on
+    16, 17, 18 and 19, each rule graded source, live or inherited;
+    what 17 to 19 changed is in the files (a sender with no email no
+    longer stops a note or an assignment on 19; the package-in-two-
+    places refusal ignores negative quants from 17; a lead unarchives
+    through action_unarchive on 19). The old stock.picking 19 file is
+    corrected. core.check reports no "using 16" warning on 18 or 19;
+    the crm profile gains res.partner and files for 18 and 19.
+  * Invariants checked around apply: a behaviour file declares a count
+    or a per-group sum (and a domain may compare two fields); the
+    runner reads them for every model a plan writes before and after
+    and puts the rows in the result, the journal footer and
+    oom-ops apply. Shipped: probability-manual (crm.lead) and the lot
+    totals of the stock pack (stock.quant).
+  * Routes consulted: crm.note, crm.activity and comms.send read
+    log_note, schedule_todo and send_email from the lead's behaviour
+    and fall back to their old literal; crm.note can log through
+    message_post.
+  * res.partner as the second model learned (behaviours for 16 to 19,
+    gated t/92 live on 16, 18 and 19): address and commercial fields
+    sync down to children, and on 19 up to the company; the Tax ID
+    check does not run for a partner with no country on 19.
 
  --Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 18:00:00 +0100
 

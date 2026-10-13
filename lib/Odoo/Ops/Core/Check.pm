@@ -55,7 +55,7 @@ sub report ($self) {
         for my $lm ( $p->models ) {
             my $b = $self->ctx->behaviour( $p->model_name($lm) );
             next if !$b->known;
-            $behaviours{ $b->model } = { path => $b->path, series => $b->series, effects => scalar @{ $b->effects }, warnings => $b->warnings };
+            $behaviours{ $b->model } = { path => $b->path, series => $b->series, effects => scalar @{ $b->effects }, invariants => scalar @{ $b->invariants }, warnings => $b->warnings };
             $probes{$_} = 1 for @{ $b->probes };
         }
         $r{behaviours} = \%behaviours;

@@ -23,7 +23,7 @@ effects:
   - on: call
     method: action_unarchive
     effect: clears lost_reason_id and re-scores the lead
-    evidence: source crm_lead.action_unarchive (2026-10-02)
+    evidence: source 16.0 crm_lead.toggle_active, which action_unarchive calls (2026-10-02; the symbol re-read 2026-10-13)
   - on: write
     fields: [website]
     effect: normalises the value to http://...
@@ -36,3 +36,7 @@ probes: [acting_user_email, "module:crm_iap_mine", "module:base_install_request"
 invariants:
   - name: probability-manual
     text: no open lead's probability equals its automated_probability (the daily cron would re-score it)
+    check: count
+    model: crm.lead
+    domain: [["active", "=", true], ["probability", "=", { field: automated_probability }]]
+    expect: 0
