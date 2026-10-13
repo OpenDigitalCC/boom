@@ -150,8 +150,12 @@ is_deeply( $rv->{buckets}, { reverse => 1 }, 'one undo, from the handler\'s undo
 my $revplan = Odoo::Ops::Plan->load( $rv->{plan} );
 is( $revplan->changes->[0]{handler}, 'stock.relocate', 'a custom change of the relocate handler' );
 is( $revplan->to_hash->{params}{reverts}, $rlr->to_hash->{journal}, 'which says what it reverts' );
+my ( $urc, $ur ) = oom( 'apply', '--plan', $rv->{plan} );
+is( $urc, 1, 'oom-ops apply refuses the unapproved revert' );
+my ( $prc ) = oom( 'approve', '--plan', $rv->{plan} );
+is( $prc, 0, 'oom-ops approve records the approval' );
 my ( $arc, $ar ) = oom( 'apply', '--plan', $rv->{plan} );
-is( $arc, 0, 'oom-ops apply of the revert exits 0' ) or diag explain $ar;
+is( $arc, 0, 'oom-ops apply of the approved revert exits 0' ) or diag explain $ar;
 is( $ar->{counts}{done}, 1, 'one change done' );
 is( $ar->{verified}, 1, 'read back' );
 my ($back) = grep { $_->{package_id} && $_->{package_id}[0] == $pal[4] && $_->{location_id}[0] == $output } @{ $quant->search_read( [ [ 'package_id', '=', $pal[4] ] ], [ 'location_id', 'package_id', 'quantity' ] ) };
