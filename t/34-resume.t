@@ -35,7 +35,7 @@ sub new_plan ($fake, $n) { Odoo::Ops::Plan->new( op => 't.queue', instance => ct
 sub run_plan ($fake, $plan, %opts) {
     my $dir = tempdir( DIR => $tmp );
     $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
-    my $r = Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1 ), $plan, dir => $dir, %opts );
+    my $r = Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1, approval => 'none' ), $plan, dir => $dir, %opts );
     return ( $r, $dir );
 }
 sub resume ($fake, $r) { Odoo::Ops::Runner->resume_plan( ctx_for($fake), $r->to_hash->{journal} ) }
