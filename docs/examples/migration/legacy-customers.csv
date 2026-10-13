@@ -1,0 +1,7 @@
+CUST_CODE,INV_NAME,ADDR1,ADDR2,TOWN,POSTCODE,COUNTRY,TEL,EMAIL,VAT_NO,ACCOUNT_STATUS,CREDIT_LIMIT
+1001,EXAMPLE GARDEN CENTRE LTD,1 Nursery Lane,,Exampleton,EX1 1AA,United Kingdom,01234 567890,accounts@example-garden.example,GB 123 4567 82,OPEN,5000
+1002,Beta Horticulture,Unit 4,Trading Estate,Betaville,BT2 2BB,Untied Kingdom,+44 1234 567890,HELLO@BETA.EXAMPLE,,OPEN,2500
+1003,Gamma Jardins SARL,12 rue des Fleurs,,Gammaville,75001,france,+33 1 23 45 67 89,contact@gamma.example,FR23334175221,ON STOP,0
+1004,Delta Plants,3 Field Road,,Deltaford,DL4 4DD,UK,,not-an-email,,OPEN,1000
+,Epsilon (no account code),9 Lost Way,,Nowhere,NW5 5EE,United Kingdom,,eps@example.com,,OPEN,0
+1002,Beta Horticulture (duplicate code),Unit 4,Trading Estate,Betaville,BT2 2BB,United Kingdom,,hello@beta.example,,OPEN,2500

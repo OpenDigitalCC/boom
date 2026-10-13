@@ -1,0 +1,74 @@
+---
+title: "A web platform on Odoo"
+subtitle: "How lazysite, or any Perl web application, consumes OOM without binding itself to Odoo's shape"
+brand: plain
+---
+
+# Purpose
+
+lazysite is a Perl web platform: it serves sites, takes form submissions, keeps per-site data, signs people in and lets them maintain what is theirs. Where a site's business lives in Odoo - its contacts, its pipeline, its orders - lazysite reaches Odoo through `libodoo-oom-perl` and nothing else. This note sets out the patterns for that, in terms that hold whatever lazysite's own tools, pages and extension mechanism become. Nothing here names a lazysite internal; the contract is the deb's surface, recorded in `docs/MAPPER-SPEC.md` and `debian/changelog`.
+
+::: widebox
+The platform knows its own concepts - a form, a person, a page, a table on a page. OOM knows Odoo. The seam between them is a small set of named operations with typed inputs and portable outputs, so either side can change without the other knowing.
+:::
+
+# The patterns
+
+## A form becomes a record
+
+A visitor submits an enquiry; the platform has a record in its own shape. The platform maps it to Odoo field names - or to the crm profile's logical names - and hands OOM the record in-process:
+
+```perl
+my $plan = Odoo::Ops::Core::Import->new( ctx => $ctx, params => {
+    model   => 'res.partner', key => ['email'],
+    records => [ { key => $submission_id, values => \%mapped } ],
+} )->run;
+Odoo::Ops::Runner->apply( $ctx, $plan, dir => $run_dir );
+```
+
+For leads, `crm.import` adds the CRM's matching on email and phone, archived matches, the tag and source handling and the field policies. Either way the platform keeps its own copy of the submission and OOM's journal says what landed; a re-run of the same submission is `unchanged`, so a retry is safe. A batch of submissions is the same call with more records; a submission the platform has judged (a spam rule, a test flag) is passed `held` with the reason and appears in the plan without being written.
+
+## A person acts as themselves
+
+A signed-in person who also exists in Odoo - a portal user, a customer - acts through the session transport, so Odoo attributes every call to them and applies its own access rules:
+
+```perl
+my $t = Odoo::Transport::Session->new( url => $url );
+my $identity = $t->authenticate( $db, $login, $password );   # once, at sign-in
+# later requests carry $t->session_id; the platform stores it with its own session
+my $as_them = Odoo::Client->new( url => $url, db => $db,
+    transport => Odoo::Transport::Session->new( url => $url, session => $sid ) );
+```
+
+What Odoo refuses them (writing their own contact, reading the pipeline) it refuses here too. For the writes a portal is expected to allow - their address, their preferences - the platform does what Odoo's portal does: checks that the record is theirs through `session_identity` (`partner_id`, companies, groups) and applies the change through its service connection. The service connection is a user of its own with an API key in a file the web server can read and nobody else; it is never the administrator. Expiry is a fault of category `session` and is never retried: the platform asks the person to sign in again.
+
+## A page shows Odoo data
+
+A display read answers `rows` beside `fields`: for every column, a portable type (`text`, `integer`, `decimal` with its places, `boolean`, `date`, `datetime`, `enum` with its values and labels) and a label. The platform draws the table from the descriptors and never from Odoo's own field types, so a column Odoo changes between series changes nothing on the page. Relations and binaries carry no portable type and are not for a plain table; a page that needs them asks a named operation for the shape it wants.
+
+## A page changes Odoo data
+
+Every write goes through a named operation: the page builds the operation's input, OOM plans, the platform shows the plan (buckets, holds with reasons, before-images) or applies it at once where the operation is small and the person has already confirmed. The journal is the platform's audit of what it did to Odoo; `revert` is available for the operations that allow it. A page never calls `execute_kw` with a method name of its own - the guard refuses a call outside the operation's declared scope, which is the property the platform relies on.
+
+## Configuration
+
+One config per site or per tenant: `url`, `db`, `login`, `api_key_file`, `ssl_ca_file` where the certificate authority is private, `allow_writes` only where writing is intended, `runs_dir` for plans and journals. The platform never holds a password for Odoo; the key is minted for the service user and rotated by replacing the file. A config pointing at a production instance without `allow_writes` is a safe default for every read-only page.
+
+# What changes safely
+
+```datatable
+columns: If this changes | Then
+widths: 5cm | X
+bold: 1
+---
+the Odoo series | profiles and the series table in MAPPER-SPEC absorb it; the platform's inputs and outputs are unchanged
+a field Odoo renames | the profile's logical name stays; a physical-model import names the new field in its mapping
+the platform's form engine, pages or extension mechanism | the records it hands OOM and the descriptors it reads back are the same
+the operation's surface | `debian/changelog` names it; the platform's lint compares its expectations against MAPPER-SPEC
+```
+
+# What the platform does not do
+
+- build Odoo screens, wizards or domains of its own: it asks for the operation that does the job and files for one that does not exist;
+- keep a second copy of Odoo's data as its truth: Odoo keeps the books, the platform keeps its own submissions, sessions and pages;
+- bypass the plan for a write that affects more than the signed-in person's own record.

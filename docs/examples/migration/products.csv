@@ -1,0 +1,4 @@
+default_code,name,list_price,type,sale_ok
+LG-1001,Example Compost 40L,8.50,consu,true
+LG-1002,Example Terracotta Pot 30cm,12.00,consu,true
+LG-2001,Planting service (per hour),45.00,service,true

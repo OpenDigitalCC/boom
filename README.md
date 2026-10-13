@@ -48,6 +48,12 @@ Guide: `docs/OPS.md`.
 
 ## Documentation
 
+- `docs/use-cases/` — what OOM has been used for, each with its
+  proof and example files: a migration project (`docs/examples/migration/`),
+  Odoo as a headless ERP, configuration as code, CRM operations, a
+  web platform (lazysite) on Odoo
+- `docs/MIGRATION-TOOLS.md` — the earlier migration tools read and
+  mapped onto OOM
 - `docs/OPS.md` — the operations layer and `oom-ops`
 - `docs/MAPPER-SPEC.md` — draft specification for the lazysite Odoo
   extension (SM747's mapper seam)

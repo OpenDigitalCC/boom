@@ -1,0 +1,46 @@
+# The same legacy table mapped inside OOM (no middleware): a Source
+# mapping that core.import reads. Compare migrate.pl, which maps in
+# Perl; a mapping file carries the simple cases, a program the rest.
+#
+#   oom-ops run core.import --conf site.conf --set mapping=partners.mapping.yaml \
+#       --set 'lookup={"country_id":"code"}' --set create_missing=res.partner.category \
+#       --set on_match=overwrite
+source: legacy-ledger
+target: res.partner
+reader:
+  kind: csv
+  path: legacy-customers.csv
+  key: CUST_CODE
+match:
+  keys: [ref]
+hold_when:
+  - if: "EMAIL and not EMAIL.search('@')"
+    reason: email is not an address
+fields:
+  ref:        { from: CUST_CODE, transform: [trim] }
+  name:       { from: INV_NAME, transform: [trim, collapse] }
+  street:     { from: ADDR1, transform: [trim] }
+  street2:    { from: ADDR2, transform: [trim, blank_undef] }
+  city:       { from: TOWN, transform: [trim] }
+  zip:        { from: POSTCODE, transform: [trim, upper] }
+  country_id:
+    from: COUNTRY
+    transform: [trim, lower]
+    map:                      # the legacy spellings -> ISO code, resolved by lookup
+      united kingdom: GB
+      untied kingdom: GB
+      uk: GB
+      france: FR
+  phone:      { from: TEL, transform: [trim, blank_undef] }
+  email:      { from: EMAIL, transform: [trim, lower, blank_undef] }
+  vat:        { from: VAT_NO, transform: [trim, upper, blank_undef] }
+  is_company: { const: true }
+  customer_rank: { const: 1 }
+  category_id:
+    from: ACCOUNT_STATUS
+    transform: [trim, upper, "split:;"]   # a list, so map can drop and add can append
+    map: { "ON STOP": "On stop", "OPEN": ~ }
+    add: [Legacy import]
+  comment:
+    template: "Legacy account [% CUST_CODE %]; credit limit [% CREDIT_LIMIT %]"
+    on_match: fill

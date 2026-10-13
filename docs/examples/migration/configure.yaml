@@ -1,0 +1,14 @@
+# The target instance before any data goes in: the modules the migrated
+# data needs, the parameters the business set, the company.
+#   oom-ops run   core.configure --conf site.conf --set file=configure.yaml
+#   oom-ops apply --conf site.conf --plan runs/<stamp>-core.configure/plan.json
+modules:
+  install: [contacts, sale_management, crm, account]
+params:
+  mail.catchall.domain: example.com
+company:
+  name: Example Garden Supplies Ltd
+  country: GB
+  currency: GBP
+  chart: generic
+languages: [en_GB]
