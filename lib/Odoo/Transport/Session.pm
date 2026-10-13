@@ -99,7 +99,9 @@ sub identity ($self) { $self->{identity} }
 
 One round trip to C</web/session/authenticate>. Returns the identity;
 C<session_id> holds the value to carry. Dies with fault category
-C<credential> when refused.
+C<credential> when refused. When Odoo accepts the login and opens no
+session (a user with two-factor authentication) it dies with fault
+category C<second_factor>: C<< $err->is_no_session >>.
 
 =cut
 
@@ -110,7 +112,7 @@ sub authenticate ($self, $db, $login, $password) {
     Odoo::Error->throw(
         kind        => 'fault',
         message     => 'authentication did not establish a session',
-        fault_class => 'odoo.exceptions.AccessDenied',
+        fault_class => 'oom.NoSession',
     ) if !defined $sid || !ref $result || !$result->{uid};
     $self->{session}  = $sid;
     $self->{identity} = _identity( $result, $db );

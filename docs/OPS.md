@@ -152,6 +152,7 @@ person through the same Guard, scopes, plan, journal and audit.
 | `crm.import` | write | a mapped source → create / update (fill-only) / hold, by exact email/phone match |
 | `core.skeleton` | read | a commented Source mapping for a model (`oom-ops mapping-skeleton`) |
 | `core.user` | write | users and portal users through Odoo's flows: create, password and API key from files, reset, activate, groups |
+| `core.whoami` | read | the identity the connection acts as and the groups that user holds, by name (see "The groups a session holds") |
 | `core.attach` | write | files onto any record (path and checksum in the plan, never the bytes); `replace` swaps one of the same name |
 | `core.fetch` | read | a record's attachments written to files (0600), checksums compared |
 | `crm.tag` | write | add/remove tags on selected leads |
@@ -347,8 +348,8 @@ items with `;` or `,`), the same shapes as `core.import`.
 Actions: `create` (`kind` internal or portal; internal takes `groups` as
 xml ids, `email`, `company`, `lang`, `tz`; portal takes `partner`
 - `ref=C001`, `email=a@b.example` or a bare value - or makes a partner
-from `name`), `password`, `reset`, `api-key`, `deactivate`, `activate`,
-`groups` (`add` and `remove` lists of xml ids). Logins match
+from `name`), `password`, `reset`, `api-key`, `api-key-revoke`, `totp`,
+`deactivate`, `activate`, `groups` (`add` and `remove` lists of xml ids). Logins match
 case-insensitively. A portal user is made by Odoo's portal wizard
 (`portal.wizard` and `portal.wizard.user.action_grant_access`), so the
 wizard's rules apply - a portal login is the partner's email address,
@@ -370,19 +371,158 @@ not exercised live beyond its default). `reset` is Odoo's own reset
 email: on 16 it needs an outgoing mail server (the call raises the SMTP
 error); a user with no email is held.
 
-Buckets: `create`, `password`, `reset`, `api-key`, `deactivate`,
-`activate`, `groups`, `unchanged`, and holds named for the reason:
+`totp` (`two_factor` on or off) turns two-factor authentication on or off
+through `auth_totp`. On is Odoo's own flow as the user: over the user's
+web session (`password_file`, for the identity check) `res.users`
+`action_totp_enable_wizard` opens the `auth_totp.wizard`, whose `secret`
+the user may read; the code for it is computed in Perl
+(`Odoo::Ops::Totp`: RFC 6238, HMAC-SHA1, 30-second step, 6 digits,
+base32 decoded in the module, no new dependency) and the wizard's
+`enable` is called (the code goes in the wizard's `code` field on 16 to
+18, in the call's context on 19). The secret is forgotten at once - in no
+plan, journal, audit line or file - so the account is one that a
+password alone is refused for and this tool cannot sign in to again.
+Off is `action_totp_disable`, called over the connection's own web
+session (a user with two-factor on cannot open a password session): the
+connection must be an administrator whose secret is a password, as in
+the local cluster's configs; a real API key does not open a web session.
+Internal, active users only, and the instance needs `auth_totp`
+(`no-totp` otherwise). A user with two-factor on holds `api-key` rows
+(`two-factor-on`): the mint needs a password session. `password` for a
+two-factor user is still proved: RPC refuses the password, the web login
+answers "accepted, no session" for the right one and a credential
+fault for a wrong one, and the plan reads that answer
+(`Odoo::Error->is_no_session`). `api-key-revoke` (`name`, `password_file`)
+removes the user's keys of that description except the newest, as the
+user over a web session (the model's access list refuses an
+administrator's unlink of another user's key); one key of that name is
+`unchanged`.
+
+Buckets: `create`, `password`, `reset`, `api-key`, `api-key-revoke`,
+`totp`, `deactivate`, `activate`, `groups`, `unchanged`, and holds named for the reason:
 `unknown-user`, `exists`, `unknown-group`, `unknown-partner`,
 `ambiguous-partner`, `unknown-company`, `no-email`, `login-not-email`,
 `password-file-missing` (the reason says missing, unreadable or a file
-open to group or other), `not-internal`, `key-file-exists`, `invalid`,
-`held-flag`. A re-run is quiet: a password that already authenticates, a
+open to group or other), `not-internal`, `key-file-exists`, `no-totp`,
+`inactive-user`, `two-factor-on`, `invalid`, `held-flag`. A re-run is quiet: a password that already authenticates, a
 key file whose key authenticates, a user already inactive and a group
 already held are `unchanged`. Rows are planned independently: a user
 created by this file is not yet there for another row of the same file,
 so set its password in the next run. Writes carry before-images
 (`active`, the groups); a created user is read back (`login`, `name`,
 `share`, groups). Live on 16, 18 and 19 (`t/35-core-user-live.t`).
+
+## Accounts (`oom-accounts`)
+
+One YAML file describes the accounts an instance should hold; the tool
+brings the instance to it through `core.user` plans and proves each
+account from the consumer's side.
+
+    secrets_dir: /srv/site/secrets          # created 0700; one 0600 file per secret
+    models: [product.product, sale.order]   # what probe checks rights on
+    accounts:
+      - login: svc@oom.example
+        name: Service connection
+        groups: [sales_team.group_sale_salesman]
+        password: generate                  # generate | keep | file:<path>
+        api_key: { name: connection key, duration: 90 }
+      - login: person-2fa@oom.example
+        name: Two-factor person
+        password: generate
+        two_factor: on
+      - login: gone@oom.example
+        name: Archived person
+        password: generate
+        active: false
+
+    oom-accounts provision --conf C --accounts F [--yes]
+    oom-accounts probe     --conf C --accounts F
+    oom-accounts rotate    --conf C --accounts F --login L [--password] [--api-key] [--forget]
+    oom-accounts handover  --conf C --accounts F [--for lazysite] [--out F]
+    oom-accounts list      --conf C --accounts F
+
+`--conf` is an ops config (`allow_writes = 1` for provision and rotate).
+The approval gate stays on: each stage prints its buckets and held rows,
+asks (`--yes` answers), is recorded as approved by the actor with
+`Odoo::Ops::Runs->approve_plan` and applied by the Runner - one run
+folder per stage, visible in `oom-ops runs`. A secret is a file under
+`secrets_dir` named `<login>.password` or `<login>.key`; no command
+prints one and none is in a plan or journal (the plan names the file).
+
+`provision` has two stages. Stage 1 creates the users Odoo lacks. Stage
+2 acts on every account, in an order that keeps each step possible:
+activate, add groups, set the password (a `generate` setting writes a
+24-character file when none exists, as the stage is planned; it stays if
+the stage is declined), mint the key where `api_key` is given and its
+file is absent, turn two-factor on or off, archive. A stage with nothing
+to do is skipped, and a second run is every row `unchanged`: a password
+that authenticates, a key file whose key connects, two-factor already as
+asked. `keep` never touches an existing file's password (no file: a
+warning, exit 1). An archived account cannot sign in, so its password
+is set once, when its file is made, and not proved again. Exit 1 when a
+row was held, an apply failed or a stage was declined.
+
+`probe` reads what each account can do, as the consumer would meet it:
+the connection by key (uid; administrator or not; `check_access_rights`
+for read, create, write, unlink on the file's `models`), the sign-in
+over the web session (signed in with its group count; refused as
+`credential`; or refused as `second_factor`, which means the password
+was right and Odoo opened no session), and the key's expiry. Exit 1 when
+an account is not as the file says: a password account that cannot sign
+in, a `two_factor: on` account that can (or whose Odoo flag is off), an
+`active: false` account that can, a key that does not connect or
+connects as an administrator, a missing key file. The result, without
+secrets, is kept as `probe.last.json` in `secrets_dir`.
+
+`rotate` writes a new generated password to `<login>.password.new`, sets
+it through `core.user`, proves it, and moves the files (the old one
+becomes `<login>.password.previous`). `--api-key` mints a new key as the
+user into `<login>.key.new`, proves it, moves the files, and a last
+stage (`api-key-revoke`) removes the account's older keys of that
+description as the user over the web session. `--forget` removes the
+`.previous` files. A two-factor account rotates its password, not its
+key (the mint needs a password session). An administrator cannot remove
+another user's key over RPC on 16, 18 or 19 (`unlink` is refused by the
+model's access list; `remove` answers "can only be accessed over HTTP"),
+which is why revocation runs as the user.
+
+`handover` writes the sheet for the people who will use the accounts, in
+house markdown (a `datatable` of the instance's URL, database and CA file,
+and one of logins with the rights from the last probe and the
+secret-file paths). `list` shows the accounts as Odoo has them against
+the file: present or missing, active, two-factor, keys with expiry, and
+`extra` - users in the same mail domain as a login of the file that the
+file does not name.
+
+Two-factor off needs the connection to be an administrator whose secret
+is a password (the web login refuses an API key on 16, 18 and 19). Live
+on 16, 18 and 19 (`t/87-accounts-live.t`); 17 not probed. Offline:
+`t/38-accounts.t`, `t/39-totp.t`.
+
+## The groups a session holds (`core.whoami`, `session_groups`)
+
+`Odoo::Client->session_groups` returns the groups of the user the client
+acts as - for a session transport, the person whose session is carried -
+as `[ { id, name, xmlid? } ]` sorted by name; an empty list for a user
+with none. `session_groups_report` adds `groups_readable` and `field`.
+The field is `group_ids` from 19 and `groups_id` before, chosen from
+`fields_get`; the row is read with `res.users.read` (inside the Guard's
+base scope) and the names with `res.groups.read` (`full_name`, else
+`display_name`, else `name`). Where Odoo refuses a user the read of
+`res.groups` the answer is the empty list with `groups_readable` 0, not a
+fault (any other fault still dies). `xmlid` is present only for a user
+who may read `ir.model.data`, which a person is not: the key is left out,
+never guessed. `core.whoami` (`oom-ops run core.whoami --conf C`) is the
+same read as an operation under its declared scope: `uid`, `login`,
+`name`, `groups`, `groups_readable`, `groups_field`.
+
+## The no-session fault (`Odoo::Error->is_no_session`)
+
+`Odoo::Transport::Session->authenticate` throws one error when Odoo
+accepted the login and password and opened no session, which is what a
+user with two-factor gets. `$err->is_no_session` is true for exactly that
+error and its `fault_category` is `second_factor`; a wrong password stays
+`credential`. Test the flag or the category, not the message.
 
 ## Files on records (`core.attach`, `core.fetch`)
 

@@ -13,6 +13,7 @@ override_dh_auto_test:
 
 override_dh_auto_build:
 	pod2man --section=1 --center="libodoo-oom-perl" --release="0.09" bin/oom-ops debian/oom-ops.1
+	pod2man --section=1 --center="libodoo-oom-perl" --release="0.10" bin/oom-accounts debian/oom-accounts.1
 
 override_dh_auto_clean:
-	rm -f debian/oom-ops.1
+	rm -f debian/oom-ops.1 debian/oom-accounts.1

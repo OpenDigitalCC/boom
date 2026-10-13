@@ -1,3 +1,35 @@
+libodoo-oom-perl (0.10) UNRELEASED; urgency=medium
+
+  * oom-accounts, and two session items. bin/oom-accounts (with a man
+    page) keeps the accounts an instance should hold from one YAML file,
+    through core.user plans that are printed, confirmed (or --yes),
+    recorded as approved and applied: provision (create the missing
+    users; then activate, groups, passwords generated into 0600 files,
+    API key, two-factor, archive; a re-run is every row unchanged),
+    probe (the key's rights by check_access_rights, the web sign-in, the
+    key's expiry; exit 1 when an account is not as the file says), rotate
+    (a new password and/or key into new files, the old kept as .previous,
+    the older keys revoked as the user), handover (the hand-over sheet,
+    never a secret) and list. core.user gains the action totp
+    (two_factor on|off: on through auth_totp's own wizard as the user,
+    the RFC 6238 code computed in Odoo::Ops::Totp from the wizard's
+    secret with no new dependency; off through action_totp_disable over
+    the connection's web session) and api-key-revoke, a password for a
+    two-factor user is proved by the web login's "accepted, no session",
+    and a key is held for a two-factor user (two-factor-on).
+    Odoo::Client gains session_groups and session_groups_report (the
+    groups of the user a session carries, as [ { id, name, xmlid? } ],
+    groups_readable 0 and an empty list where Odoo refuses the group
+    names), own_web_session and own_secret; core.whoami reports the
+    identity with those groups. Odoo::Error gains is_no_session and the
+    fault category second_factor, set where Odoo::Transport::Session
+    authenticate throws "accepted, no session opened" (it was
+    credential), so a consumer tells a two-factor account from a wrong
+    password without reading the message. Live on 16, 18 and 19
+    (t/87-accounts-live.t); 17 not probed.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 22:00:00 +0100
+
 libodoo-oom-perl (0.09) trixie; urgency=medium
 
   * Run registry and approval. Odoo::Ops::Runs reads a runs_dir as

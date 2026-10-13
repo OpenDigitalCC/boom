@@ -2,3 +2,4 @@ lib/Odoo usr/share/perl5/
 bin/oom-ops usr/bin/
 profiles usr/share/odoo-oom/
 behaviours usr/share/odoo-oom/
+bin/oom-accounts usr/bin/

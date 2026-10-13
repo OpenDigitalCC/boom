@@ -131,6 +131,8 @@ $service->model('res.partner')->write( $requested_partner, { street => '22 Porta
 
 `$service` is the application's own connection. The person then reads the new address back over their session. They cannot read the pipeline (`crm.lead` is refused), and what they see of other partners is what the portal rules give. `$t->destroy` signs them out.
 
+A portal user whose sign-in is refused is one of two cases the application should tell apart. A wrong password is category `credential`. An account with two-factor authentication on is accepted by Odoo and given no session: `$err->is_no_session` is true and the category is `second_factor`, so the application can say that this account needs a second factor that a password sign-in cannot give, without reading the message (live on 16, 18 and 19, 2026-10-13). For presentation the application may also ask `$me->session_groups_report`: for a portal user Odoo refuses the read of the group names on 16, 18 and 19, and the answer is the empty list with `groups_readable` 0, not a fault.
+
 The portal user itself is made by `core.user` rather than by hand: `{"action":"create","kind":"portal","login":"cara@client.example","partner":"ref=C001"}` goes through Odoo's portal wizard (`portal.wizard.user.action_grant_access`), so Odoo's invitation rules apply and its invitation email is sent, and `{"action":"password","password_file":...}` sets the password from a 0600 file without the value reaching the plan or the journal (`t/35-core-user-live.t` runs the sign-in above on 16, 18 and 19).
 
 A web session needs the password: Odoo refuses an API key at `/web/session/authenticate` on both series. A key minted as the user does authenticate over RPC - the service connection's way in.

@@ -9,3 +9,4 @@ debian/libodoo-oom-perl.substvars
 debian/oom-ops.1
 .claude/
 dist/
+debian/oom-accounts.1
