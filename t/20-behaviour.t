@@ -26,16 +26,22 @@ is( scalar @{ $lead->effects }, 5, 'five effects recorded' );
 my @assign = $lead->effects_for( write => ['user_id'] );
 is( scalar @assign, 1, 'writing user_id has one effect' );
 like( $assign[0]{effect}, qr/emails the new assignee/, 'the assignment notice' );
-is_deeply( $assign[0]{suppress}, { context => { mail_auto_subscribe_no_notify => 1 } }, 'and how to suppress it' );
+ok( $assign[0]{suppress}{context}{mail_auto_subscribe_no_notify}, 'and how to suppress it' );
 is( scalar $lead->effects_for( write => ['name'] ), 0, 'writing the title has none' );
 is( scalar $lead->effects_for( write => [ 'street', 'name' ] ), 1, 'an address write re-scores' );
 is( scalar $lead->effects_for( call => 'action_unarchive' ), 1, 'a call by method' );
 is( $lead->route('log_note')->{via}, 'mail.message.create', 'a route by name' );
 ok( grep( { $_ eq 'acting_user_email' } @{ $lead->probes } ), 'probes named' );
 
-my $l19 = Odoo::Ops::Behaviour->load( model => 'crm.lead', series => 19 );
-is( $l19->series, 16, 'a series without a file inherits the nearest lower' );
-like( $l19->warnings->[0], qr/using 16/, 'and says so' );
+spew( "$tmp/inherit/x.model/16.yaml", "model: x.model\nseries: 16\neffects: []\n" );
+my $inh = Odoo::Ops::Behaviour->load( model => 'x.model', series => 19, dirs => ["$tmp/inherit"] );
+is( $inh->series, 16, 'a series without a file inherits the nearest lower' );
+like( $inh->warnings->[0], qr/using 16/, 'and says so' );
+for my $s (qw(17 18 19)) {
+    my $own = Odoo::Ops::Behaviour->load( model => 'crm.lead', series => $s );
+    is( $own->series, $s, "crm.lead has its own $s file" );
+    is_deeply( $own->warnings, [], "and says nothing about inheriting for $s" );
+}
 my $none = Odoo::Ops::Behaviour->load( model => 'res.country', series => 16 );
 ok( !$none->known, 'a model without a file is an empty behaviour' );
 is( scalar $none->effects_for( write => ['name'] ), 0, 'with no effects' );

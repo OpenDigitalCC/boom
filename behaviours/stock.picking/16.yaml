@@ -13,7 +13,7 @@ effects:
     evidence: live (SA2)
   - on: validate
     effect: refuses when a line would leave a package in two locations or move the same package content twice
-    evidence: live and clone (SA8); live 2026-10-13 (the OOM stock pack's mirror reversal on 16)
+    evidence: live and clone (SA8); live 2026-10-13 (the OOM stock pack's mirror reversal on 16); source 16.0 stock_move._action_done counts every quant of the package with a quantity or a reservation, negative ones too (17.0 and later count only positive quantities)
   - on: validate
     effect: opens the immediate-transfer wizard when no line carries a done quantity, and that wizard fills qty_done from the reservation
     evidence: source (SA9)
