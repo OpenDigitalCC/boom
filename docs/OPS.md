@@ -11,8 +11,11 @@ journalled, read back, and — where Odoo allows — revertible.**
 ```
 oom-ops run <op> --conf C [--set k=v ...]   read op  -> report.json
                                             write op -> plan.json (nothing written)
+oom-ops approve --conf C --plan P           records who approved this plan
 oom-ops apply --conf C --plan P             writes; journal.jsonl + result.json
-oom-ops revert --conf C --journal J         plans the undo (apply it like any plan)
+oom-ops revert --conf C --journal J         plans the undo (approve and apply it like any plan)
+oom-ops runs --conf C [--state S] [--op O] [--since D] [--json]
+oom-ops show <run-id> --conf C              the record, its files, the plan's notes and held rows
 ```
 
 - A plan says `applied: 0`, a result `applied: 1`. Never report a write
@@ -20,7 +23,9 @@ oom-ops revert --conf C --journal J         plans the undo (apply it like any pl
 - `apply` refuses: a config without `allow_writes = 1`; a plan made
   against another instance; a plan edited after planning (fingerprint);
   a second apply from the same run folder; a plan whose before-images no
-  longer match live data (stale — re-plan).
+  longer match live data (stale — re-plan); a plan nobody approved
+  (`unapproved`), approved as a different plan (`approval-stale`) or
+  past its time (`expired`).
 - The first failed change stops the run; the rest are `not_attempted`
   (`--continue-on-error` to override).
 - Every plan puts each input row in exactly one bucket; bucket counts
@@ -38,6 +43,44 @@ oom-ops revert --conf C --journal J         plans the undo (apply it like any pl
   before-image); deletes and sends are held as irreversible. Unlinking
   a lead needs Sales Manager rights in Odoo.
 
+### Runs and approval
+
+Each run folder is a record. `run` writes `run.json` beside `plan.json`
+(op, instance, params, fingerprint, buckets, who planned it and when,
+when it expires); approve and apply update it; a folder with no
+`run.json` (an older run) is read from the files in it, and gets one
+the first time it is looked at. `oom-ops runs` lists them newest first,
+with the buckets and who planned and approved each; `--json` gives the
+full records. `Odoo::Ops::Runs` is the same thing as a library
+(`list`, `get`, `record`, `approve`, `mark_applied`, `mark_reverted`).
+
+States, in order: `planned`, `approved`, `applied` (`result.ok` false
+with `stopped_by` is a run that failed part-way), `reverted` (a revert
+run names the run it undoes; it is marked when that revert applies
+ok). Two more are worked out when the record is read: `expired` (a
+planned or approved run past `expires`, 24 hours after planning unless
+`plan_ttl` in the config says other seconds) and `superseded` (a later
+plan of the same op, instance and params exists; `expired` wins when
+both hold). A superseded run can still be applied: the state tells a
+person there is a newer plan.
+
+`oom-ops approve --plan P [--note T]` checks the plan's fingerprint and
+instance against the config and records `approval: { at, by, note,
+fingerprint }`; `by` is the config's `actor`. `apply` then needs it.
+Refusals, all `refused`: `unapproved` (no approval, or a folder with no
+run record), `approval-stale` (the plan being applied is not the one
+approved), `expired`. They come after the Runner's own refusals
+(read-only, instance, already applied) and before anything is sent. A
+program calling `Odoo::Ops::Runner->apply` is gated the same way and
+approves first: `Odoo::Ops::Runs->approve_plan($dir, $plan, by => ...)`
+(it creates the folder's record from the plan when there is none).
+
+`approval = none` in the config turns the approval requirement off
+(`required` is the default). Expiry still applies to a folder that has
+a record. The offline tests set `approval = none`; the live tests keep
+the default and approve through the API (`t/96` also through the
+command line).
+
 ## Configuration
 
 `key = value` file (`perldoc Odoo::Ops::Config`); unknown keys are
@@ -48,8 +91,9 @@ any credential). Over json2 a `Model->call` with positional arguments
 beyond the ids is refused by name: pass them as keywords. The API key lives
 in its own file, mode 600, referenced by `api_key_file`. `runs_dir`
 is where each run gets its folder (`<UTC stamp>-<op>/`), holding the
-plan, journal, result and `audit.jsonl` — one line per RPC call,
-never payload, never key.
+plan, `run.json`, journal, result and `audit.jsonl` — one line per RPC call,
+never payload, never key. `approval` is `required` (default) or `none`;
+`plan_ttl` is how many seconds a plan stays applicable (default 86400).
 
 ## Credentials
 

@@ -22,7 +22,7 @@ sub ctx_for ($fake, %conf) {
         credential => { login => 'tester', api_key => 'k' }, transport => $fake, retries => [0] );
 }
 sub run_op ($fake, $op, %params) { $reg->class_for($op)->new( ctx => ctx_for($fake), params => \%params )->run }
-sub apply ($fake, $plan) { Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1 ), $plan, dir => tempdir( DIR => $tmp ) ) }
+sub apply ($fake, $plan) { Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1, approval => 'none' ), $plan, dir => tempdir( DIR => $tmp ) ) }
 sub journal ($res) { open my $jf, '<', $res->to_hash->{journal} or die; return map { JSON::PP::decode_json($_) } <$jf> }
 sub why ($res) { join ' | ', map { $_->{error}{message} // '' } grep { $_->{error} } journal($res) }
 sub add_order ($fake, %o) { Odoo::Test::StockFixture::add_order( $fake, %o ) }

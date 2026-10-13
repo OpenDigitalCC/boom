@@ -111,6 +111,8 @@ sub audit  ($self) { $self->{audit} }
 sub actor  ($self) { $self->{actor} }
 sub now    ($self) { $self->{now}->() }
 
+sub approval     ($self) { $self->{config}->approval }
+sub plan_ttl     ($self) { $self->{config}->plan_ttl }
 sub instance     ($self) { $self->{config}->instance }
 sub allow_writes ($self) { $self->{config}->allow_writes }
 

@@ -23,6 +23,7 @@ use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Registry;
 use Odoo::Ops::Runner;
+use Odoo::Ops::Runs;
 use Odoo::Client;
 
 my $cfg = Odoo::Ops::Config->load($conf_path);
@@ -31,7 +32,11 @@ my $runs = $cfg->get('runs_dir') or plan skip_all => 'config has no runs_dir';
 my $reg  = Odoo::Ops::Registry->new;
 sub ctx () { Odoo::Ops::Context->new( config => $cfg ) }
 sub run_op ($op, %params) { $reg->class_for($op)->new( ctx => ctx(), params => \%params )->run }
-sub apply ($plan) { Odoo::Ops::Runner->apply( ctx(), $plan, dir => tempdir( 'stock-XXXX', DIR => $runs ) ) }
+sub apply ($plan) {
+    my $dir = tempdir( 'stock-XXXX', DIR => $runs );
+    Odoo::Ops::Runs->approve_plan( $dir, $plan, by => "live-test" );    # the gate stays on: approval is required
+    return Odoo::Ops::Runner->apply( ctx(), $plan, dir => $dir );
+}
 sub failed_lines ($res) { open my $jf, '<', $res->to_hash->{journal} or die; return grep { /"failed"/ } <$jf> }
 my $odoo = Odoo::Client->new( map { $_ => $cfg->get($_) } grep { defined $cfg->get($_) } qw(url db login api_key_file transport ssl_ca_file) );
 my $series = $odoo->server_series;

@@ -27,6 +27,7 @@ use_ok($_) for qw(
     Odoo::Ops::Runner
     Odoo::Ops::Core::Check
     Odoo::Ops::Core::Rights
+    Odoo::Ops::Runs
     Odoo::Ops::Source
     Odoo::Ops::Match
     Odoo::Ops::CRM::Inspect

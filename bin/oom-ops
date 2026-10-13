@@ -7,7 +7,7 @@ no warnings 'experimental::signatures';
 use FindBin ();
 use lib "$FindBin::RealBin/../lib";
 
-use File::Basename qw(dirname);
+use File::Basename qw(basename dirname);
 use File::Spec;
 use Getopt::Long::Descriptive;
 use JSON::PP ();
@@ -19,6 +19,7 @@ use Odoo::Ops::Context;
 use Odoo::Ops::Plan;
 use Odoo::Ops::Registry;
 use Odoo::Ops::Runner;
+use Odoo::Ops::Runs;
 
 # Thin front door: parse, dispatch, print. All logic lives in Odoo::Ops.
 #
@@ -27,6 +28,9 @@ use Odoo::Ops::Runner;
 #   oom-ops run <op> --conf F [--set k=v ...]      report, or plan only
 #   oom-ops apply --conf F --plan P                 writes; needs allow_writes = 1
 #   oom-ops revert --conf F --journal J             plans an undo (not applied)
+#   oom-ops approve --conf F --plan P [--note T]   records the approval apply needs
+#   oom-ops runs --conf F [--state S] [--op O] [--since D] [--json]
+#   oom-ops show <run-id> --conf F
 #   oom-ops mapping-skeleton --conf F --set model=M [--set pack=P]
 #                                                   prints a commented Source mapping
 #
@@ -40,6 +44,9 @@ my %COMMAND = (
     run      => \&cmd_run,
     apply    => \&cmd_apply,
     revert   => \&cmd_revert,
+    approve  => \&cmd_approve,
+    runs     => \&cmd_runs,
+    show     => \&cmd_show,
     'mapping-skeleton' => \&cmd_mapping_skeleton,
 );
 
@@ -47,7 +54,7 @@ my $cmd = shift @ARGV // '';
 if ( $cmd eq '--version' ) { say "oom-ops $Odoo::Ops::VERSION"; exit 0 }
 my $impl = $COMMAND{$cmd};
 if ( !$impl ) {
-    print STDERR "usage: oom-ops {list|describe|run|apply|revert|mapping-skeleton} ...  (oom-ops <command> --help)\n";
+    print STDERR "usage: oom-ops {list|describe|run|apply|approve|runs|show|revert|mapping-skeleton} ...  (oom-ops <command> --help)\n";
     exit( $cmd eq '--help' || $cmd eq 'help' ? 0 : 2 );
 }
 
@@ -121,6 +128,7 @@ sub cmd_run () {
 
     if ( blessed($out) && $out->isa('Odoo::Ops::Plan') ) {
         my $path = $out->save( File::Spec->catfile( $dir, 'plan.json' ) );
+        Odoo::Ops::Runs->index_plan( $dir, $out, now => $ctx->now, ttl => $ctx->plan_ttl, by => $ctx->actor );
         print $PRETTY->encode( {
             applied     => 0,
             op          => $name,
@@ -130,6 +138,7 @@ sub cmd_run () {
             changes     => scalar @{ $out->changes },
         } );
         say STDERR "PLAN ONLY - nothing was written. Review $path, then:";
+        say STDERR "  oom-ops approve --conf ", $opt->conf, " --plan $path" if $ctx->approval eq 'required';
         say STDERR "  oom-ops apply --conf ", $opt->conf, " --plan $path";
         return 0;
     }
@@ -190,6 +199,75 @@ sub cmd_apply () {
     return $result->ok ? 0 : 3;
 }
 
+# the runs registry needs only the config (runs_dir, plan_ttl, actor), not a connection
+sub registry ($conf_path) {
+    my $cfg = Odoo::Ops::Config->load($conf_path);
+    my $dir = $cfg->get('runs_dir') or die Odoo::Error->new( kind => 'config', message => 'config has no runs_dir' );
+    return ( $cfg, Odoo::Ops::Runs->new( dir => $dir, ttl => $cfg->plan_ttl ) );
+}
+
+sub cmd_approve () {
+    my $opt = options(
+        'approve %o',
+        [ 'conf|c=s', 'connection config', { required => 1 } ],
+        [ 'plan|p=s', 'plan.json from a run', { required => 1 } ],
+        [ 'note|n=s', 'why it is approved' ],
+    );
+    my ( $cfg ) = registry( $opt->conf );
+    my $plan = Odoo::Ops::Plan->load( $opt->plan );    # refuses an edited plan
+    die Odoo::Error->new( kind => 'refused', code => 'instance',
+        message => 'plan was made against a different instance than this config' )
+        if Odoo::Ops::json()->encode( $plan->instance ) ne Odoo::Ops::json()->encode( $cfg->instance );
+    my $dir = dirname( File::Spec->rel2abs( $opt->plan ) );
+    my $rec = Odoo::Ops::Runs->approve_plan( $dir, $plan, by => $cfg->get('actor') // $ENV{USER} // 'unknown',
+        note => $opt->note, ttl => $cfg->plan_ttl );
+    print $PRETTY->encode( { id => $rec->{id}, state => $rec->{state}, approval => $rec->{approval}, expires => $rec->{expires} } );
+    say STDERR "approved. Apply with: oom-ops apply --conf ", $opt->conf, " --plan ", $opt->plan;
+    return 0;
+}
+
+sub _buckets_text ($b) { join ' ', map { "$_=$b->{$_}" } sort keys %{ $b // {} } }
+
+sub cmd_runs () {
+    my $opt = options(
+        'runs %o',
+        [ 'conf|c=s',  'connection config (names runs_dir)', { required => 1 } ],
+        [ 'state=s',   'planned approved applied reverted expired superseded' ],
+        [ 'op=s',      'operation name' ],
+        [ 'since=s',   'planned on or after this date or time' ],
+        [ 'json',      'full records as JSON' ],
+    );
+    my ( undef, $runs ) = registry( $opt->conf );
+    my @recs = $runs->list( map { defined $opt->$_ ? ( $_ => $opt->$_ ) : () } qw(state op since) );
+    if ( $opt->json ) { print $PRETTY->encode( \@recs ); return 0 }
+    printf "%-34s %-18s %-10s %-32s %-26s %s\n", qw(ID OP STATE BUCKETS PLANNED APPROVED);
+    for my $r (@recs) {
+        printf "%-34s %-18s %-10s %-32s %-26s %s\n", $r->{id}, $r->{op}, $r->{state}, _buckets_text( $r->{buckets} ),
+            "$r->{planned}{by} $r->{planned}{at}",
+            $r->{approval} ? "$r->{approval}{by} $r->{approval}{at}" : '-';
+    }
+    return 0;
+}
+
+sub cmd_show () {
+    my $id  = shift @ARGV // '';
+    my $opt = options( 'show <run-id> %o', [ 'conf|c=s', 'connection config (names runs_dir)', { required => 1 } ] );
+    die Odoo::Error->new( kind => 'usage', message => 'show needs a run id' ) if !$id;
+    my ( undef, $runs ) = registry( $opt->conf );
+    my $rec = $runs->record($id);
+    print $PRETTY->encode($rec);
+    if ( -e $rec->{paths}{plan} ) {
+        my $h = Odoo::Ops::Plan->load( $rec->{paths}{plan} )->to_hash;
+        say "notes:";
+        say "  $_" for @{ $h->{notes} };
+        say "held:";
+        for my $c ( grep { $_->{action} eq 'hold' } @{ $h->{changes} } ) {
+            say "  #$c->{seq} $c->{bucket}", ( defined $c->{key} ? " [$c->{key}]" : '' ), ': ', $c->{reason} // '';
+        }
+    }
+    return 0;
+}
+
 sub cmd_revert () {
     my $opt = options(
         'revert %o',
@@ -202,8 +280,10 @@ sub cmd_revert () {
     } );
     my $dir  = $ctx->run_dir('revert');
     my $path = $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
+    Odoo::Ops::Runs->index_plan( $dir, $plan, now => $ctx->now, ttl => $ctx->plan_ttl, by => $ctx->actor,
+        reverts => basename( dirname( File::Spec->rel2abs( $opt->journal ) ) ) );
     print $PRETTY->encode( { applied => 0, op => 'revert', plan => $path, buckets => $plan->buckets } );
-    say STDERR "PLAN ONLY - nothing was written. Apply with: oom-ops apply --conf ", $opt->conf, " --plan $path";
+    say STDERR "PLAN ONLY - nothing was written. Then approve and apply it: oom-ops approve --conf ", $opt->conf, " --plan $path";
     return 0;
 }
 
@@ -218,7 +298,10 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops list
   oom-ops describe <op>
   oom-ops run <op> --conf F [--set k=v ...]
+  oom-ops approve --conf F --plan P [--note T]
   oom-ops apply --conf F --plan P
+  oom-ops runs --conf F [--state S] [--op O] [--since D] [--json]
+  oom-ops show <run-id> --conf F
   oom-ops revert --conf F --journal J
   oom-ops mapping-skeleton --conf F --set model=res.partner [--set pack=crm]
 
@@ -226,7 +309,8 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
 
 The command-line front door to the Odoo::Ops operations layer of
 libodoo-oom-perl. A read operation produces a report; a write
-operation produces a plan and writes nothing. C<apply> carries a plan
+operation produces a plan and writes nothing. C<approve> records who approved a plan (C<apply> refuses an unapproved one unless the config says C<approval = none>); C<runs> and C<show> list and
+describe the run folders. C<apply> carries a plan
 out once, through a journal, reads its writes back and reports
 C<verified> and C<not_verified> counts; C<revert> plans the undo from
 a journal. C<mapping-skeleton> prints a commented L<Odoo::Ops::Source>

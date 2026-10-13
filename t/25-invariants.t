@@ -96,7 +96,7 @@ sub ctx_for ($fake, %conf) {
 sub plan_for ($fake, @records) {
     return Odoo::Ops::Core::Import->new( ctx => ctx_for($fake), params => { model => 'res.partner', key => ['ref'], on_match => 'overwrite', records => \@records } )->run;
 }
-sub apply_plan ($fake, $plan) { Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1 ), $plan, dir => tempdir( DIR => $tmp ) ) }
+sub apply_plan ($fake, $plan) { Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1, approval => 'none' ), $plan, dir => tempdir( DIR => $tmp ) ) }
 sub row ($result, $name) { ( grep { $_->{name} eq $name } @{ $result->invariants } )[0] }
 
 # a clean plan: a new partner, nothing violated
@@ -170,7 +170,7 @@ my $fq = fresh_fake();
 my $hq = Odoo::Ops::Plan->new( op => 'hand', instance => ctx_for($fq)->instance, input_count => 1 );
 $hq->add( bucket => 'w', action => 'write', model => 'res.partner', id => 1, vals => { name => 'Uno' }, before => { name => 'One' } );
 $hq->set_scope( { 'res.partner' => [qw(read write)] } );
-my $ctx_q = ctx_for( $fq, allow_writes => 1 );
+my $ctx_q = ctx_for( $fq, allow_writes => 1, approval => 'none' );
 $ctx_q->{profile_dirs} = ["$tmp/no-such-dir"];
 $ctx_q->{behaviours} = {};
 my $rq = Odoo::Ops::Runner->apply( $ctx_q, $hq->finalize, dir => tempdir( DIR => $tmp ) );

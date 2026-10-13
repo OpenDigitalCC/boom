@@ -238,7 +238,7 @@ my %c = map { ( $_->{key} // $_->{ref} ) => $_ } @{ $plan->changes };
 
 # apply
 {
-    my $wctx = ctx_for( $fake, allow_writes => 1 );
+    my $wctx = ctx_for( $fake, allow_writes => 1, approval => 'none' );
     my $rdir = "$tmp/run-apply";
     mkdir $rdir;
     my $saved = Odoo::Ops::Plan->load( $plan->save("$rdir/plan.json") );
@@ -358,7 +358,7 @@ YAML
     is_deeply( $lead_c->{context}, { mail_auto_subscribe_no_notify => 1 }, 'creates carry the no-notify context by default' );
     is( $lead_c->{vals}{user_id}, 2, 'salesperson resolved by name' );
 
-    my $wctx = ctx_for( $f3, allow_writes => 1 );
+    my $wctx = ctx_for( $f3, allow_writes => 1, approval => 'none' );
     my $ra = Odoo::Ops::Runner->apply( $wctx, $pa, dir => tempdir( DIR => $tmp ) );
     ok( $ra->ok, 'applied with a salesperson - no notification failure' );
     ok( ( grep { $_ && $_->{mail_auto_subscribe_no_notify} } @ctx_seen ), 'context reached the server' );

@@ -35,6 +35,9 @@ line, C<#> comments, blank lines ignored. Recognised keys:
     profile_series        pin a profile series instead of the server's
     allow_writes          1 to permit apply on this instance; anything
                           else, or absent, means read-only
+    approval              required (default): apply needs an approved run;
+                          none: apply needs no approval (tests, trusted batch)
+    plan_ttl              seconds a plan stays applicable, default 86400
 
 An unknown key is refused, so a typo in C<allow_writes> can never
 silently read as "writes off" or "writes on".
@@ -48,6 +51,7 @@ my %KNOWN = map { $_ => 1 } qw(
     url db login credential api_key_file transport timeout
     max_response_bytes lang tz actor runs_dir profile_dir
     profile_series allow_writes name ssl_ca_file ssl_verify session
+    approval plan_ttl
 );
 
 sub load ($class, $path) {
@@ -85,6 +89,10 @@ sub new ($class, %conf) {
         Odoo::Error->throw( kind => 'config', message => "config missing $req" )
             if !defined $conf{$req} || $conf{$req} eq '';
     }
+    Odoo::Error->throw( kind => q(config), message => "approval must be required or none, not '$conf{approval}'" )
+        if defined $conf{approval} && $conf{approval} !~ /^(?:required|none)\z/;
+    Odoo::Error->throw( kind => q(config), message => "plan_ttl must be a whole number of seconds, not '$conf{plan_ttl}'" )
+        if defined $conf{plan_ttl} && $conf{plan_ttl} !~ /^[1-9]\d*\z/;
     return bless {%conf}, $class;
 }
 
@@ -93,6 +101,10 @@ sub get ($self, $key) { $self->{$key} }
 sub path ($self) { $self->{_path} }
 
 sub allow_writes ($self) { ( $self->{allow_writes} // '' ) eq '1' }
+
+sub approval ($self) { $self->{approval} // q(required) }
+
+sub plan_ttl ($self) { $self->{plan_ttl} // 86400 }
 
 # Stable identity of the target, for binding plans to an instance.
 sub instance ($self) {
