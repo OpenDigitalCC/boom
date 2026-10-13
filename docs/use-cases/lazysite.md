@@ -50,6 +50,10 @@ A display read answers `rows` beside `fields`: for every column, a portable type
 
 Every write goes through a named operation: the page builds the operation's input, OOM plans, the platform shows the plan (buckets, holds with reasons, before-images) or applies it at once where the operation is small and the person has already confirmed. The journal is the platform's audit of what it did to Odoo; `revert` is available for the operations that allow it. A page never calls `execute_kw` with a method name of its own - the guard refuses a call outside the operation's declared scope, which is the property the platform relies on.
 
+## A site's data tables feed an operation
+
+A lazysite site's own data tables are a Source: the `lazysite-table` reader reads them through the platform's manager API (`data-export`, read only) with a token kept in a 600-mode file, and several tables can be joined in a mapping so an operation such as `stock.dispatch` plans from what the site's users recorded. The manager API is the protocol and the only coupling; OOM holds no copy of the tables and writes nothing back.
+
 ## Configuration
 
 One config per site or per tenant: `url`, `db`, `login`, `api_key_file`, `ssl_ca_file` where the certificate authority is private, `allow_writes` only where writing is intended, `runs_dir` for plans and journals. The platform never holds a password for Odoo; the key is minted for the service user and rotated by replacing the file. A config pointing at a production instance without `allow_writes` is a safe default for every read-only page.

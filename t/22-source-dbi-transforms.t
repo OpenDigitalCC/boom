@@ -98,7 +98,7 @@ Y
 is( $rows[0]{held}, 'rule:day date failed', 'first row: only the impossible date (29 Feb 2026) fails' );
 is( $rows[1]{held}, 'rule:mail email failed; zip regex:^[A-Z]{1,2}[0-9][A-Z0-9]? ?[0-9][A-Z]{2}$ failed',
     'second row: every failure listed, in field order' );
-like( $rows[2]{held}, qr/^rule:amt number failed; day date failed; mail email failed; zip regex:.* failed\z/, 'an empty value fails the rules it carries' );
+like( $rows[2]{held}, qr/^rule:amt number failed\z/, 'an empty value passes every check but present (only the non-number fails)' );
 is( $rows[2]{values}{name}, 'x', 'values are still mapped on a held row' );
 
 $src = mapping(<<'Y');
@@ -114,6 +114,22 @@ is( $rows[1]{held}, 'rule:e email failed', 'and a row nothing else held gets the
 
 like( caught { mapping("  x: { from: NAME, require: nonesuch }\n") }, qr/mapping field 'x': unknown require 'nonesuch'/, 'an unknown require refuses the mapping' );
 like( caught { mapping("  x: { from: NAME, require: \"regex:(\" }\n") }, qr/require 'regex:\(' has an invalid pattern/, 'an invalid require pattern refuses the mapping' );
+
+# require as a list; an empty value passes every check but present
+spew( "$tmp/r.csv", "ID,MAIL\n1,a\@x.example\n2,\n3,not-an-email\n" );
+sub req_rows ($req) {
+    spew( "$tmp/r.yaml", "source: t\ntarget: res.partner\nreader: { kind: csv, path: r.csv, key: ID }\nfields:\n  mail: { from: MAIL, require: $req }\n" );
+    return Odoo::Ops::Source->load("$tmp/r.yaml")->rows;
+}
+is_deeply( [ map { $_->{held} } @{ req_rows('email') } ], [ undef, undef, 'rule:mail email failed' ],
+    'require: email alone passes an empty value (optional but valid when present)' );
+is_deeply( [ map { $_->{held} } @{ req_rows('[present, email]') } ], [ undef, 'rule:mail present failed', 'rule:mail email failed' ],
+    'require: [present, email] is mandatory and valid; an empty value fails only present' );
+is_deeply( [ map { $_->{held} } @{ req_rows('present') } ], [ undef, 'rule:mail present failed', undef ],
+    'the single-string form still works' );
+is( req_rows('[number, email]')->[2]{held}, 'rule:mail number failed; mail email failed', 'every failing check in a list is named' );
+like( caught { req_rows('[present, nonesuch]') }, qr/mapping field 'mail': unknown require 'nonesuch'/, 'an unknown name in a list refuses the mapping' );
+like( caught { req_rows('[]') }, qr/require is empty/, 'an empty list refuses the mapping' );
 
 # --- the dbi reader ---------------------------------------------------------------
 my $have_sqlite = eval { require DBI; require DBD::SQLite; 1 };

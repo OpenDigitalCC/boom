@@ -266,10 +266,24 @@ and `libdbi-perl` plus the database's driver are Recommends of the
 package. New transforms: `title_case`, `strip_html`, `round:N`,
 `regex:PATTERN:REPLACEMENT`, `vat:CC` (GB numbers get the modulus-97
 check), `phone:CC` (a calling code, `phone:44`). A field may carry
-`require: present|email|number|date|regex:PATTERN`; a value that fails
-it, or a `vat:` number that cannot be one, holds the row as
-`rule:FIELD REQUIRE failed` (every failure listed), which both imports
-report as `held-rule`.
+`require: present|email|number|date|regex:PATTERN`, or a list of them; a
+value that fails it, or a `vat:` number that cannot be one, holds the row
+as `rule:FIELD REQUIRE failed` (every failure listed), which both imports
+report as `held-rule`. An empty value passes every check but `present`:
+`require: email` is "optional, valid when given" and `require: [present,
+email]` is "mandatory and valid".
+
+A site's data tables are a Source too: `reader: kind: lazysite-table`
+reads one table of a lazysite site through its manager API
+(`data-export`, read only), with a `credential` that is a 600-mode JSON
+file of `partner`, `token` and `expires` (never inline; an expired token
+is a refusal naming the file), an optional client-side `where`, and
+`also: {name: table}` to fetch more tables that templates and `hold_when`
+see as `tables.name`. That is how the dispatch rows for `stock.dispatch`
+are built from a portal's question, answer, pick and order tables; the
+worked mapping is in `perldoc Odoo::Ops::Source` and runs in
+`t/27-source-lazysite.t`. A `json` transform turns a template's text into
+a list of records. Offline only so far: no run against a live site.
 
 `oom-ops mapping-skeleton --conf C --set model=res.partner [--set
 pack=crm]` (the read operation `core.skeleton`) prints a mapping with
