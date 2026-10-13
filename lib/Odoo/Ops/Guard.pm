@@ -75,6 +75,10 @@ sub with_scope ($self, $scope, $op, $code) {
     return $code->();
 }
 
+# the transport this guard wraps (a client may need to ask it about
+# its session)
+sub inner_transport ($self) { $self->{inner} }
+
 sub allows ($self, $model, $method) {
     return 1 if $method eq 'fields_get';
     return 1 if $model eq 'res.users' && $method eq 'read';

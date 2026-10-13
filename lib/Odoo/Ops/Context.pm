@@ -46,12 +46,15 @@ sub new ($class, %args) {
         or Odoo::Error->throw( kind => 'config', message => 'context needs config' );
     my $now = $args{now} // sub { time };
 
+    my %cred = $args{credential} ? %{ $args{credential} } : Odoo::Ops::Credential->resolve($config);
     my $inner = $args{transport} // do {
         my %backend = (
             jsonrpc => 'Odoo::Transport::JSONRPC',
             xmlrpc  => 'Odoo::Transport::XMLRPC',
+            session => 'Odoo::Transport::Session',
         );
-        my $name = $config->get('transport') // 'jsonrpc';
+        # a session credential selects the session transport
+        my $name = $cred{session} ? 'session' : ( $config->get('transport') // 'jsonrpc' );
         my $pkg  = $backend{$name}
             or Odoo::Error->throw( kind => 'config', message => "unknown transport '$name'" );
         require( $pkg =~ s{::}{/}gr . '.pm' );
@@ -61,8 +64,10 @@ sub new ($class, %args) {
             max_response_bytes => $config->get('max_response_bytes'),
             ssl_ca_file        => $config->get('ssl_ca_file'),
             ssl_verify         => $config->get('ssl_verify'),
+            ( $cred{session} ? ( session => $cred{session} ) : () ),
         );
     };
+    delete $cred{session};
 
     my $actor = $args{actor} // $config->get('actor') // $ENV{USER} // 'unknown';
     my $audit = Odoo::Ops::Audit->new( now => $now );
@@ -73,7 +78,6 @@ sub new ($class, %args) {
         login => $config->get('login'),
     );
 
-    my %cred = $args{credential} ? %{ $args{credential} } : Odoo::Ops::Credential->resolve($config);
     my %ctx;
     $ctx{lang} = $config->get('lang') if $config->get('lang');
     $ctx{tz}   = $config->get('tz')   if $config->get('tz');

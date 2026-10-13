@@ -47,7 +47,7 @@ outright - keys live in their own file.
 my %KNOWN = map { $_ => 1 } qw(
     url db login credential api_key_file transport timeout
     max_response_bytes lang tz actor runs_dir profile_dir
-    profile_series allow_writes name ssl_ca_file ssl_verify
+    profile_series allow_writes name ssl_ca_file ssl_verify session
 );
 
 sub load ($class, $path) {
@@ -68,6 +68,10 @@ sub load ($class, $path) {
         ) if $k eq 'api_key' || $k eq 'password';
         Odoo::Error->throw(
             kind    => 'config',
+            message => "$path: a session is a run-time value, never a file entry",
+        ) if $k eq 'session';
+        Odoo::Error->throw(
+            kind    => 'config',
             message => "$path line $.: unknown key '$k'",
         ) if !$KNOWN{$k};
         $conf{$k} = $v;
@@ -77,7 +81,7 @@ sub load ($class, $path) {
 }
 
 sub new ($class, %conf) {
-    for my $req (qw(url db login)) {
+    for my $req ( qw(url db), ( defined $conf{session} ? () : 'login' ) ) {
         Odoo::Error->throw( kind => 'config', message => "config missing $req" )
             if !defined $conf{$req} || $conf{$req} eq '';
     }

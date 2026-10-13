@@ -10,7 +10,7 @@ use Scalar::Util qw(blessed looks_like_number);
 use Odoo::Error;
 use Odoo::Model;
 
-our $VERSION = '0.02';
+our $VERSION = '0.03';
 
 =head1 NAME
 
@@ -87,18 +87,23 @@ introspection needs no special rights.
 =cut
 
 sub new ($class, %args) {
-    for my $req (qw(url db login)) {
+    for my $req (qw(url db)) {
         Odoo::Error->throw(kind => 'config', message => "$req required")
             if !defined $args{$req};
     }
+    Odoo::Error->throw(kind => 'config', message => 'login required')
+        if !defined $args{login} && !( blessed($args{transport}) && _carries_session($args{transport}) );
     my $key = $args{api_key} // $args{password};
     if (!defined $key && defined $args{api_key_file}) {
         $key = _read_key_file($args{api_key_file});
     }
+    # a session transport (or a guard around one) already knows who is
+    # calling: no key is needed, and none is carried
+    my $sessioned = blessed($args{transport}) && _carries_session($args{transport});
     Odoo::Error->throw(
         kind    => 'config',
         message => 'one of api_key, password, api_key_file required',
-    ) if !defined $key || $key eq '';
+    ) if ( !defined $key || $key eq '' ) && !$sessioned;
 
     my $self = bless {
         url     => $args{url},
@@ -187,6 +192,32 @@ sub server_series ($self) {
 
 sub uid ($self) {
     return $self->{uid} //= $self->_authenticate;
+}
+
+# the transport, or the innermost transport a guard wraps, when it is
+# a session transport
+sub _session_transport ($t) {
+    while ( blessed($t) ) {
+        return $t if $t->can('session_id') && $t->can('identity');
+        last if !$t->can('inner_transport');
+        $t = $t->inner_transport;
+    }
+    return undef;
+}
+sub _carries_session ($t) { !!_session_transport($t) }
+
+=head2 session_identity
+
+For a client on a session transport: what authentication said about
+the user (see L<Odoo::Transport::Session/identity>); undef otherwise.
+
+=cut
+
+sub session_identity ($self) {
+    my $t = _session_transport( $self->{transport} ) or return undef;
+    $self->uid if !$t->identity;    # a resumed session learns who it is
+    $self->{login} //= $t->identity->{login} if $t->identity;
+    return $t->identity;
 }
 
 sub _authenticate ($self) {

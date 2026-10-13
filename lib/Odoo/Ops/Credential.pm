@@ -22,10 +22,13 @@ Strategies:
 
     file     an API key in its own file, readable by the owner only.
              Shipped.
-    session  Odoo's /web/session/authenticate, carried as a session id.
-             Reserved for the lazysite extension (SM747 OA2).
-    cookie   a per-user credential replayed from an httpOnly cookie.
-             Reserved for the lazysite extension (SM747 OA3/OA4).
+    session  a web session id the CALLER holds at run time (never a
+             file): the config carries it under `session`, built in
+             memory with Odoo::Ops::Config->new. The context then
+             speaks Odoo::Transport::Session as that user. Shipped
+             (0.03).
+    cookie   reserved; a consumer that replays a per-user credential
+             from a cookie turns it into a session first.
 
 A reserved strategy dies as kind C<config>, by name, rather than
 falling back to anything.
@@ -34,7 +37,7 @@ falling back to anything.
 
 my %STRATEGY = (
     file    => \&_file,
-    session => sub ($c) { _reserved('session') },
+    session => \&_session,
     cookie  => sub ($c) { _reserved('cookie') },
 );
 
@@ -63,6 +66,13 @@ sub _file ($config) {
     Odoo::Error->throw( kind => 'config', message => "api_key_file $path is empty" )
         if !defined $key || $key eq '';
     return ( login => $config->get('login'), api_key => $key );
+}
+
+sub _session ($config) {
+    my $sid = $config->get('session');
+    Odoo::Error->throw( kind => 'config', message => 'session credential needs a run-time session value' )
+        if !defined $sid || $sid eq '';
+    return ( session => $sid );
 }
 
 sub _reserved ($name) {

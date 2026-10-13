@@ -74,8 +74,12 @@ sub conf_file ($name, %extra) {
         'group/world-readable key file refused' );
 
     my $s = Odoo::Ops::Config->new( url => 'u', db => 'd', login => 'l', credential => 'session' );
-    like( caught { Odoo::Ops::Credential->resolve($s) }, qr/reserved for the lazysite extension/,
-        'session strategy reserved by name' );
+    like( caught { Odoo::Ops::Credential->resolve($s) }, qr/run-time session value/,
+        'session strategy needs a run-time value' );
+    is_deeply( { Odoo::Ops::Credential->resolve( Odoo::Ops::Config->new( url => 'u', db => 'd', credential => 'session', session => 'sid' ) ) },
+        { session => 'sid' }, 'and resolves to it' );
+    like( caught { Odoo::Ops::Credential->resolve( Odoo::Ops::Config->new( url => 'u', db => 'd', login => 'l', credential => 'cookie' ) ) },
+        qr/reserved/, 'cookie strategy still reserved by name' );
 }
 
 # --- profile ---------------------------------------------------------------------
