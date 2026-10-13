@@ -8,7 +8,7 @@ no warnings 'experimental::signatures';
 use JSON::PP ();
 use Digest::SHA qw(sha256_hex);
 
-our $VERSION = '0.08';
+our $VERSION = '0.09';
 
 =head1 NAME
 

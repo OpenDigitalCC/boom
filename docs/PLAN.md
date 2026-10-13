@@ -69,6 +69,19 @@ properties, read_group, the 17+ sender, crm profiles 18/19); a
 Source for lazysite data tables. Every live suite passes on 16 and
 19 together after the merges; 18 per piece; 17 unreachable.
 
+## 0.09 — the core functions the workflow needs
+
+Four specifications, built the same way on 2026-10-13: the run
+registry and approval (`Odoo::Ops::Runs`, `oom-ops runs/show/approve`,
+apply refuses an unapproved, expired or approval-stale plan); revert
+for custom changes (`undo_custom`) with `resume`, `--continue-on-error`
+that tells a refused row from a dead connection, `--stop-after`,
+`--only`; `core.user`, `core.attach`, `core.fetch` (users and portal
+users through Odoo's own flows, API keys minted as the user, files
+in and out with checksums); `oom-ops doctor`. The vocabulary each
+exposes settles in use; what they give the user interface is the
+run as a record and every write behind approval.
+
 ## Later milestones
 
 - **Stock pack** (`inbox/archive/…/2026-10-13-a-stock-ops-pack…`):

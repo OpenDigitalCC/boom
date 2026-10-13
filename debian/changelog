@@ -1,6 +1,5 @@
-libodoo-oom-perl (0.09) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.09) trixie; urgency=medium
 
-  * (opened for the pieces of docs/specs/: run-registry, revert-and-queue, core-user-and-attach, doctor)
   * Run registry and approval. Odoo::Ops::Runs reads a runs_dir as
     records (a run.json beside each plan, rebuilt from the files when
     missing): list by op, state, instance or date, get, record, approve,
@@ -48,7 +47,7 @@ libodoo-oom-perl (0.09) UNRELEASED; urgency=medium
     user. Live on 16, 18 and 19 (t/35-core-user-live.t,
     t/36-core-attach-live.t); 17 not probed.
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 20:00:00 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 21:30:00 +0100
 
 libodoo-oom-perl (0.08) trixie; urgency=medium
 
