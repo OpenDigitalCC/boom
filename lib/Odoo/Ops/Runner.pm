@@ -103,7 +103,7 @@ sub apply ($class, $ctx, $plan, %opts) {
             started          => Odoo::Ops::iso_time($started),
         );
 
-        my ( %counts, %by_bucket, %refs, $verified, $stopped );
+        my ( %counts, %by_bucket, %refs, $verified, $not_verified, $stopped );
         for my $plan_c ( @{ $plan->changes } ) {
             if ($stopped) {
                 $counts{not_attempted}++;
@@ -130,7 +130,7 @@ sub apply ($class, $ctx, $plan, %opts) {
                     my $resolved = { %$c, vals => _resolve_refs( $c->{vals}, \%refs ) };
                     $entry{vals} = $resolved->{vals} if exists $c->{vals};
                     my $after = $class->_do_change( $client, $resolved, \%entry );
-                    $verified++ if $after;
+                    if ($after) { $verified++ } else { $not_verified++ }
                     1;
                 };
                 if ( !$ok ) {
@@ -158,12 +158,31 @@ sub apply ($class, $ctx, $plan, %opts) {
             counts           => \%counts,
             by_bucket        => \%by_bucket,
             verified         => $verified // 0,
+            not_verified     => $not_verified // 0,
             journal          => $journal_path,
             started          => Odoo::Ops::iso_time($started),
             finished         => Odoo::Ops::iso_time($finished),
             stopped_by       => $stopped,
         );
     } );
+}
+
+# ids out of what a method returned: a list of ints, or the string
+# form of a recordset, "mail.activity(203,)" / "mail.activity(1, 2)"
+sub _returned_ids ($ret) {
+    return grep { /^\d+\z/ } @$ret if ref $ret eq 'ARRAY';
+    return () if ref $ret || !defined $ret;
+    my ($inner) = $ret =~ /^[\w.]+\(([\d,\s]*)\)\z/ or return ();
+    return grep { length } map { s/\s//gr } split /,/, $inner;
+}
+
+# a read-back value against an expectation: many2one [id, name] vs id,
+# numbers vs numbers, everything else as strings
+sub _same ($got, $want) {
+    $got = $got->[0] if ref $got eq 'ARRAY' && @$got == 2 && !ref $want;
+    return 0 if !defined $got || !defined $want;
+    return $got == $want if $got =~ /^-?\d+(?:\.\d+)?\z/ && $want =~ /^-?\d+(?:\.\d+)?\z/;
+    return "$got" eq "$want";
 }
 
 # The id of a record matching a create's unique_by field, if any.
@@ -222,6 +241,21 @@ sub _do_change ($class, $client, $c, $entry) {
         my $ret = $client->execute_kw( $c->{model}, $c->{method},
             [ $ids, @{ $c->{args} // [] } ], $c->{kwargs} // {} );
         $entry->{returned} = $ret if !ref $ret || ( ref $ret eq 'ARRAY' && !grep { ref } @$ret );
+        # a call that says what it should have produced is read back:
+        # verify => { model, fields => { field => expected } }, the ids
+        # taken from the return value (ints, or Odoo's "model(1,2,)")
+        if ( my $v = $c->{verify} ) {
+            my @made = _returned_ids($ret);
+            return undef if !@made;
+            my $rows = $client->model( $v->{model} )->read( \@made, [ sort keys %{ $v->{fields} } ] );
+            my $ok   = @$rows == @made;
+            for my $row (@$rows) {
+                for my $f ( keys %{ $v->{fields} } ) {
+                    $ok = 0 if !_same( $row->{$f}, $v->{fields}{$f} );
+                }
+            }
+            return $entry->{after} = $ok ? { ids => \@made, %{ $v->{fields} } } : undef;
+        }
         return undef;
     }
     Odoo::Error->throw( kind => 'usage', message => "cannot apply action '$action'" );

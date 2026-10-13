@@ -214,9 +214,10 @@ sub apply ($fake, $plan) {
     my @calls;
     $fake->{methods}{'crm.lead.activity_schedule'} = sub ($f, $args, $kw) {
         push @calls, $kw;
-        $f->insert( 'mail.activity', { res_model => 'crm.lead', res_id => $_, summary => $kw->{summary},
-            user_id => $kw->{user_id}, date_deadline => $kw->{date_deadline} } ) for @{ $args->[0] };
-        return 'mail.activity(1,)';
+        my @ids = map { $f->insert( 'mail.activity', { res_model => 'crm.lead', res_id => $_, summary => $kw->{summary},
+            user_id => $kw->{user_id}, date_deadline => $kw->{date_deadline} } ) } @{ $args->[0] };
+        # Odoo's RPC answer for a returned recordset
+        return 'mail.activity(' . join( ',', @ids ) . ',)';
     };
     my $file = "$tmp/acts.jsonl";
     spew( $file, join( "\n", map { Odoo::Ops::json()->encode($_) }
@@ -237,6 +238,20 @@ sub apply ($fake, $plan) {
     my $r = apply( $fake, $plan );
     ok( $r->ok, 'applied' );
     is( scalar @{ $fake->all_ids('mail.activity') }, 2, 'two activities on the server' );
+    is( $r->verified,     2, 'each scheduled activity read back from the id Odoo returned' );
+    is( $r->not_verified, 0, 'nothing left unverified' );
+    # a call whose answer does not match what was asked is not verified
+    $fake->{methods}{'crm.lead.activity_schedule'} = sub ($f, $args, $kw) {
+        my $id = $f->insert( 'mail.activity', { res_model => 'crm.lead', res_id => 999, summary => $kw->{summary},
+            user_id => $kw->{user_id}, date_deadline => $kw->{date_deadline} } );
+        return "mail.activity($id,)";
+    };
+    my $file2 = "$tmp/acts2.jsonl";
+    spew( $file2, Odoo::Ops::json()->encode( { id => 1, summary => 'Other', due => '2026-10-03' } ) . "\n" );
+    my $r2 = apply( $fake, run_op( $fake, 'crm.activity', file => $file2 ) );
+    ok( $r2->ok, 'the call itself succeeded' );
+    is( $r2->verified,     0, 'but the read-back did not match the plan line' );
+    is( $r2->not_verified, 1, 'so it is reported as not verified, not as verified' );
     is_deeply( run_op( $fake, 'crm.activity', file => $file )->buckets,
         { unchanged => 2, 'no-assignee' => 1, won => 1, blocked => 1 }, 're-run schedules nothing twice' );
 

@@ -60,7 +60,7 @@ sub read_scope ($class) {
     {   lead            => [qw(search_read read)],
         tag             => [qw(search_read read)],
         stage           => ['search_read'],
-        'mail.activity'      => ['search_read'],
+        'mail.activity'      => [qw(search_read read)],    # read: the verify read-back
         'mail.activity.type' => ['search_read'],
         'res.users'          => ['search_read'],
     };
@@ -110,6 +110,18 @@ sub plan ($self) {
         $plan->add(
             bucket => 'schedule', action => 'call', model => $p->model_name('lead'), id => $r->{id}, ids => [ 0 + $r->{id} ],
             method => 'activity_schedule', key => $key,
+            # read back after the call: the activity Odoo returns must
+            # sit on this lead, for this user, on this date
+            verify => {
+                model  => 'mail.activity',
+                fields => {
+                    res_id        => 0 + $r->{id},
+                    user_id       => 0 + $uid,
+                    date_deadline => $r->{due},
+                    summary       => $r->{summary},
+                    ( $r->{type} ? ( activity_type_id => $type{activity_type_id} ) : () ),
+                },
+            },
             kwargs => {
                 %type,
                 date_deadline  => $r->{due},

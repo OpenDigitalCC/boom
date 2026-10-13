@@ -18,7 +18,10 @@ Odoo::Ops::Result - what an apply actually did
 Always C<< applied => 1 >>, so it cannot be read as a plan. Outcome
 counts - C<done skipped held failed not_attempted> - must sum to the
 number of changes in the plan; the constructor refuses otherwise.
-C<verified> counts the done creates and writes whose rows were read
+C<not_verified> counts the done changes that were not read back (a
+call with no C<verify>, an unlink), so a zero C<verified> beside a zero
+C<failed> can never mean "verified and none matched". C<verified>
+counts the done creates and writes whose rows were read
 back from the server afterwards.
 
 =cut
@@ -41,6 +44,7 @@ sub new ($class, %args) {
         counts           => \%counts,
         by_bucket        => $args{by_bucket} // {},
         verified         => $args{verified} // 0,
+        not_verified     => $args{not_verified} // 0,
         journal          => $args{journal},
         started          => $args{started},
         finished         => $args{finished},
@@ -51,7 +55,8 @@ sub new ($class, %args) {
 sub applied    ($self) { 1 }
 sub counts     ($self) { $self->{counts} }
 sub total      ($self) { $self->{total} }
-sub verified   ($self) { $self->{verified} }
+sub verified     ($self) { $self->{verified} }
+sub not_verified ($self) { $self->{not_verified} }
 sub stopped_by ($self) { $self->{stopped_by} }
 sub ok         ($self) { !$self->{counts}{failed} && !$self->{counts}{not_attempted} }
 
