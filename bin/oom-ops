@@ -145,13 +145,14 @@ sub cmd_apply () {
         [ 'conf|c=s', 'connection config', { required => 1 } ],
         [ 'plan|p=s', 'plan.json from a run', { required => 1 } ],
         [ 'continue-on-error', 'keep going past a failed change' ],
+        [ 'batch=i', 'send runs of up to N consecutive creates on one model as one call (default 1)', { default => 1 } ],
     );
     my $plan = Odoo::Ops::Plan->load( $opt->plan );
     my $ctx  = context( $opt->conf );
     my $dir  = dirname( File::Spec->rel2abs( $opt->plan ) );
     $ctx->use_run_dir($dir);
     my $result = Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir,
-        continue_on_error => $opt->continue_on_error );
+        continue_on_error => $opt->continue_on_error, batch => $opt->batch );
     my $path = $result->save( File::Spec->catfile( $dir, 'result.json' ) );
     print $PRETTY->encode( { %{ $result->to_hash }, result => $path } );
     say STDERR "applied. Verify against Odoo itself; journal: ", $result->to_hash->{journal};

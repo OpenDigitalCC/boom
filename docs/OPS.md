@@ -153,6 +153,55 @@ templates and their variants; a second import on `product.product`
 with the same key writes what lives on the variant (barcode). Live on
 16 and 19 (t/96).
 
+## Stock (`stock.inspect`, `stock.net`)
+
+The stock pack repairs a stock record from what the quants say,
+under the same cycle. `stock.inspect` (read only) validates the stock
+profile (16; 17+; 19 with `stock.package`), reports the modules, the
+picking types with their reservation method and the valuation
+method, then classifies: negatives matched to their counterparts
+(`same-place`, `same-package`, `unknown`, `output`, `none`), packages
+in two places (`mirror`, `partial`, `neg-only`, `other`), stock
+stranded in output locations, open reservations and how many a
+person made later. Aggregates only; `list=1` names every row. The
+"location unknown" bin and the output prefix are parameters.
+
+`stock.net` plans one internal transfer per negative whose
+counterpart is certain - `same-place` and `mirror` by default,
+`unknown` and `same-package` on request - and holds the rest by name:
+`uncovered`, `partial`, `reserved-counterpart`, `split-package` (a
+partial take that would put a package in two places, which Odoo
+refuses). Each transfer predicts the two quants it changes; apply
+creates the picking, stages the line with its done quantity (never
+the wizard's guess), validates, refuses any wizard, posts a note and
+reads the quants back. `reverse=<journal>` plans the opposite
+transfers - where Odoo allows them: undoing a mirror netting
+recreates a package in two places, which 16 refuses. Live on 16 and
+19 (t/94, which seeds its own anomalies).
+
+## Behaviours
+
+`behaviours/<model>/<series>.yaml` records what a model does when
+touched - the lessons each operation used to carry alone: effects per
+trigger with the precondition they need, the context that suppresses
+them and their evidence; routes; probes; invariants (`perldoc
+Odoo::Ops::Behaviour`). Every plan is annotated: each change carries
+its model's effects for that action and those fields, marked
+`suppressed` when the context carries the key, and the plan notes
+how many stand. `core.check --set pack=<pack>` lists the behaviours
+known for the pack's models and reports their probes as instance
+facts (`acting_user_email`, `module:<name>`). Shipped: `crm.lead`,
+`mail.activity`, `stock.move.line` (16), `stock.picking` (16, 19).
+
+## Batch apply
+
+`oom-ops apply --batch N` sends runs of up to N consecutive creates
+on one model as one create call, with the `unique_by` re-check as one
+search and the read-back as one read; every change keeps its own
+journal line in plan order. A batch that fails as a whole is retried
+one change at a time, so the failing row is named. Writes, calls and
+custom changes are never batched.
+
 ## Activities (`crm.activity`)
 
 One JSON line per lead with an `action`: `schedule` (default: summary,

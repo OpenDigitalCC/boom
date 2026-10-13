@@ -182,6 +182,46 @@ my $mp = run_op( $fake, mapping => "$tmp/map.yaml", lookup => { country_id => 'c
 is_deeply( $mp->buckets, { create => 1 }, 'mapping: model and key taken from the mapping' );
 is( ( $mp->changes )->[0]{vals}{country_id}, 5, 'mapped and transformed value resolved' );
 
+# --- batch apply: runs of creates as one call, one journal line each ---------------------------
+{
+    my $f2 = make_fake();
+    my @many = map { { ref => sprintf( 'B%03d', $_ ), name => "Batch $_", country_id => 'GB' } } 1 .. 7;
+    push @many, { ref => 'C001', name => 'exists already' };    # unchanged: ends the run of creates
+    push @many, { ref => 'B008', name => 'after the gap' };
+    my $bp = run_op( $f2, model => 'res.partner', key => ['ref'], records => \@many, lookup => { country_id => 'code' } );
+    is_deeply( $bp->buckets, { create => 8, unchanged => 1 }, 'eight creates around an unchanged row' );
+    # a record created by someone else since planning is found by the batch's one search
+    $f2->insert( 'res.partner', { ref => 'b004', name => 'Someone else made it', active => 1 } );
+    my $before = scalar @{ $f2->calls };
+    my $br = Odoo::Ops::Runner->apply( ctx_for( $f2, allow_writes => 1 ), $bp, dir => tempdir( DIR => $tmp ), batch => 5 );
+    ok( $br->ok, 'batch apply ok' ) or do { open my $jf, '<', $br->to_hash->{journal} or die; diag $_ for grep { /"failed"/ } <$jf> };
+    is( $br->counts->{done}, 7, 'seven created' );
+    is( $br->counts->{skipped}, 2, 'the unchanged row and the one someone else made are skipped' );
+    is( $br->verified, 7, 'every created one read back' );
+    my @creates = grep { $_->[1] eq 'execute_kw' && $_->[6] eq 'create' } @{ $f2->calls }[ $before .. $#{ $f2->calls } ];
+    is( scalar @creates, 3, 'three create calls: a batch of four (five minus the reused one), the one after the gap... and the trailing single' )
+        or diag explain [ map { scalar @{ $_->[7][0] } } @creates ];
+    open my $jf, '<', $br->to_hash->{journal} or die;
+    my @seqs = map { /"seq":(\d+)/ ? $1 : () } grep { /"type":"change"/ } <$jf>;
+    is_deeply( \@seqs, [ 1 .. 9 ], 'journal lines in plan order' );
+    my ($b4) = grep { $_->{ref} eq 'B004' } values %{ $f2->{data}{'res.partner'} };
+    ok( !$b4, 'B004 was not created twice (the other one is b004)' );
+    # a batch that fails as a whole is retried one at a time, so the failing change is named
+    my $f3 = make_fake();
+    my $p3 = run_op( $f3, model => 'res.partner', key => ['ref'], records => [ map { { ref => "F$_", name => "Fail $_" } } 1 .. 3 ] );
+    $f3->{fail}{'res.partner.create'} = undef;
+    my $n = 0;
+    $f3->{methods}{'res.partner.create'} = sub ($fk, $args, $kw) {
+        my $v = $args->[0];
+        die Odoo::Error->new( kind => 'fault', message => 'batch refused' ) if ref $v eq 'ARRAY';
+        die Odoo::Error->new( kind => 'fault', message => "F2 is bad" ) if $v->{ref} eq 'F2';
+        return $fk->_create( 'res.partner', $v );
+    };
+    my $r3 = Odoo::Ops::Runner->apply( ctx_for( $f3, allow_writes => 1 ), $p3, dir => tempdir( DIR => $tmp ), batch => 10 );
+    is_deeply( [ @{ $r3->counts }{qw(done failed not_attempted)} ], [ 1, 1, 1 ], 'retried singly: F1 done, F2 failed and named, F3 not attempted' )
+        or diag explain $r3->counts;
+}
+
 # --- refusals by name ------------------------------------------------------------------
 like( caught { run_op( $fake, model => 'res.partner', key => ['ref'] ) }, qr/exactly one of records, rows, mapping \(got none\)/, 'no input refused' );
 like( caught { run_op( $fake, %p, rows => "$tmp/p.csv" ) }, qr/got records rows/, 'two inputs refused' );

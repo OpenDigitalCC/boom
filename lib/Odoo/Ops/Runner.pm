@@ -104,49 +104,74 @@ sub apply ($class, $ctx, $plan, %opts) {
         );
 
         my ( %counts, %by_bucket, %refs, $verified, $not_verified, $stopped );
-        for my $plan_c ( @{ $plan->changes } ) {
-            if ($stopped) {
-                $counts{not_attempted}++;
-                next;
-            }
-            my $c = $plan_c;
-            my %entry = map { $_ => $c->{$_} } grep { exists $c->{$_} }
-                qw(seq bucket action model id method handler before vals key ref support context);
-            my $outcome = 'done';
-            if ( $c->{action} eq 'skip' || $c->{action} eq 'hold' ) {
-                $outcome = $c->{action} eq 'skip' ? 'skipped' : 'held';
-            }
-            elsif ( $c->{action} eq 'create' && $c->{unique_by}
-                && defined( my $have = $class->_existing( $client, $c ) ) )
-            {
-                # Another plan (or a person) created it since planning.
-                $entry{id}     = $have;
-                $entry{reason} = "already exists by $c->{unique_by}; reused";
-                $outcome       = 'skipped';
-                $refs{ $c->{ref} } = $have if defined $c->{ref};
-            }
-            else {
-                my $ok = eval {
-                    my $resolved = { %$c, vals => _resolve_refs( $c->{vals}, \%refs ) };
-                    $entry{vals} = $resolved->{vals} if exists $c->{vals};
-                    my $after = $class->_do_change( $client, $resolved, \%entry );
-                    if ($after) { $verified++ } else { $not_verified++ }
-                    1;
-                };
-                if ( !$ok ) {
-                    my $err = $@;
-                    $outcome = 'failed';
-                    $entry{error} = blessed($err) && $err->isa('Odoo::Error')
-                        ? { kind => $err->kind, category => $err->fault_category, message => $err->message }
-                        : { kind => 'perl', message => "$err" };
-                    $stopped = $c->{seq} if !$opts{continue_on_error};
-                }
-            }
-            $refs{ $c->{ref} } = $entry{id} if $outcome eq 'done' && defined $c->{ref};
-            $entry{outcome} = $outcome;
-            $journal->change(%entry);
+        my $record = sub ( $c, $entry, $outcome ) {
+            $refs{ $c->{ref} } = $entry->{id} if $outcome eq 'done' && defined $c->{ref};
+            $entry->{outcome} = $outcome;
+            $journal->change(%$entry);
             $counts{$outcome}++;
             $by_bucket{ $c->{bucket} }{$outcome}++;
+        };
+        my $fail = sub ( $c, $entry, $err ) {
+            $entry->{error} = blessed($err) && $err->isa('Odoo::Error')
+                ? { kind => $err->kind, category => $err->fault_category, message => $err->message }
+                : { kind => 'perl', message => "$err" };
+            $stopped = $c->{seq} if !$opts{continue_on_error};
+        };
+        # one change at a time; or, with batch => N, runs of up to N
+        # consecutive creates on one model sent as one create call
+        my @changes = @{ $plan->changes };
+        my $batch   = $opts{batch} // 1;
+        my $i       = 0;
+        while ( $i < @changes ) {
+            my $c = $changes[$i];
+            if ($stopped) {
+                $counts{not_attempted}++;
+                $i++;
+                next;
+            }
+            my @run = ($c);
+            if ( $batch > 1 && _batchable($c) ) {
+                while ( @run < $batch && $i + @run < @changes && _batchable( $changes[ $i + @run ] ) && _same_batch( $c, $changes[ $i + @run ] ) ) {
+                    push @run, $changes[ $i + @run ];
+                }
+            }
+            $i += @run;
+            if ( @run > 1 ) {
+                my ( $ok_v, $ok_nv, $done ) = $class->_apply_batch( $client, \@run, \%refs, $record, $fail );
+                $verified     += $ok_v;
+                $not_verified += $ok_nv;
+                next if $done;
+                # the batch failed as a whole: each change again, one at a time, so the failure is named
+                @run = grep { !$_->{_journalled} } @run;
+            }
+            for my $c (@run) {
+                if ($stopped) { $counts{not_attempted}++; next }
+                my %entry = _entry($c);
+                my $outcome = 'done';
+                if ( $c->{action} eq 'skip' || $c->{action} eq 'hold' ) {
+                    $outcome = $c->{action} eq 'skip' ? 'skipped' : 'held';
+                }
+                elsif ( $c->{action} eq 'create' && $c->{unique_by}
+                    && defined( my $have = $class->_existing( $client, $c ) ) )
+                {
+                    # Another plan (or a person) created it since planning.
+                    $entry{id}     = $have;
+                    $entry{reason} = "already exists by $c->{unique_by}; reused";
+                    $outcome       = 'skipped';
+                    $refs{ $c->{ref} } = $have if defined $c->{ref};
+                }
+                else {
+                    my $ok = eval {
+                        my $resolved = { %$c, vals => _resolve_refs( $c->{vals}, \%refs ) };
+                        $entry{vals} = $resolved->{vals} if exists $c->{vals};
+                        my $after = $class->_do_change( $client, $resolved, \%entry );
+                        if ($after) { $verified++ } else { $not_verified++ }
+                        1;
+                    };
+                    if ( !$ok ) { $outcome = 'failed'; $fail->( $c, \%entry, $@ ) }
+                }
+                $record->( $c, \%entry, $outcome );
+            }
         }
 
         my $finished = $ctx->now;
@@ -165,6 +190,73 @@ sub apply ($class, $ctx, $plan, %opts) {
             stopped_by       => $stopped,
         );
     } );
+}
+
+sub _entry ($c) {
+    return map { $_ => $c->{$_} } grep { exists $c->{$_} }
+        qw(seq bucket action model id method handler before vals key ref support context);
+}
+
+# a plain create: no reference to an earlier change's id, nothing narrowing the read-back
+sub _batchable ($c) {
+    return $c->{action} eq 'create' && !$c->{readback} && !Odoo::Ops::Plan::_refs_in( $c->{vals} );
+}
+
+sub _same_batch ($a, $b) {
+    return $a->{model} eq $b->{model}
+        && ( $a->{unique_by} // '' ) eq ( $b->{unique_by} // '' )
+        && Odoo::Ops::json()->encode( $a->{context} // {} ) eq Odoo::Ops::json()->encode( $b->{context} // {} );
+}
+
+# A run of creates as one call: the unique_by re-check as one search,
+# the creates as one create, the read-back as one read; every change
+# still gets its own journal line, in order. Returns (verified,
+# not_verified, done); done is false when the batch create itself
+# failed and nothing of it was journalled, so the caller retries one
+# at a time.
+sub _apply_batch ($class, $client, $run, $refs, $record, $fail) {
+    my $first = $run->[0];
+    my $model = $client->model( $first->{model} );
+    my @ctx   = $first->{context} ? ( context => $first->{context} ) : ();
+    my ( $verified, $not_verified ) = ( 0, 0 );
+    my ( @to_create, %pending );    # seq -> [ entry, outcome ], journalled in plan order at the end
+    if ( my $f = $first->{unique_by} ) {
+        # the same comparison as the single path (=ilike), as one OR
+        my @terms  = map { [ $f, '=ilike', $_->{vals}{$f} ] } @$run;
+        my @domain = ( ('|') x ( @terms - 1 ), @terms );
+        my %have;
+        for my $row ( @{ $model->search_read( \@domain, [$f] ) } ) {
+            $have{ lc $row->{$f} } //= $row->{id};
+        }
+        for my $c (@$run) {
+            if ( defined( my $id = $have{ lc $c->{vals}{$f} } ) ) {
+                $pending{ $c->{seq} } = [ { _entry($c), id => $id, reason => "already exists by $f; reused" }, 'skipped' ];
+            }
+            else { push @to_create, $c }
+        }
+    }
+    else { @to_create = @$run }
+    if (@to_create) {
+        my $ids = eval { $model->create( [ map { $_->{vals} } @to_create ], @ctx ) };
+        return ( 0, 0, 0 ) if !$ids || ref $ids ne 'ARRAY' || @$ids != @to_create;
+        my %fields;
+        for my $c (@to_create) { $fields{$_} = 1 for keys %{ $c->{vals} } }
+        my $rows = eval { $model->read( $ids, [ sort keys %fields ] ) } // [];
+        my %after = map { $_->{id} => $_ } @$rows;
+        for my $k ( 0 .. $#to_create ) {
+            my $c = $to_create[$k];
+            my %entry = ( _entry($c), id => $ids->[$k] );
+            if ( $after{ $ids->[$k] } ) { $entry{after} = $after{ $ids->[$k] }; $verified++ } else { $not_verified++ }
+            $pending{ $c->{seq} } = [ \%entry, 'done' ];
+        }
+    }
+    for my $c (@$run) {
+        my ( $entry, $outcome ) = @{ $pending{ $c->{seq} } };
+        $refs->{ $c->{ref} } = $entry->{id} if defined $c->{ref};
+        $record->( $c, $entry, $outcome );
+        $c->{_journalled} = 1;
+    }
+    return ( $verified, $not_verified, 1 );
 }
 
 # ids out of what a method returned: a list of ints, or the string
