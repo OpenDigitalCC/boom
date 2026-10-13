@@ -191,7 +191,67 @@ its model's effects for that action and those fields, marked
 how many stand. `core.check --set pack=<pack>` lists the behaviours
 known for the pack's models and reports their probes as instance
 facts (`acting_user_email`, `module:<name>`). Shipped: `crm.lead`,
-`mail.activity`, `stock.move.line` (16), `stock.picking` (16, 19).
+`mail.activity`, `stock.move.line`, `stock.picking`, `stock.quant` and
+`res.partner`, each for 16, 17, 18 and 19. Every rule carries its evidence line: `source` with the
+series' own file and symbol, `live <date>` with the test or run that
+met it, or "inherited from 16, not read". 17 is not reachable on this
+host, so no 17 rule is live. Where a series changed a rule the file
+says what changed (on 19 a sender with no email address stops
+neither a note nor an assignment; from 17 the "package in two places"
+refusal ignores negative quants; on 19 a vat written on a contact
+travels up to its company).
+
+### Invariants
+
+A behaviour file may declare `invariants`: what must hold around an
+apply. `oom-ops apply` reads each one of every model the plan writes
+(the models of its changes, plus those a custom change's handler
+names in `models_touched`) before the first change and after the
+last, and puts `invariants` and `invariants_failed` in the result,
+the journal footer and stderr. A violation makes the result not ok
+(exit 3); nothing is reverted. Two kinds:
+
+```yaml
+invariants:
+  - name: probability-manual
+    text: no open lead's probability equals its automated_probability
+    model: crm.lead
+    domain: [["active","=",true],["probability","=",{"field":"automated_probability"}]]
+    expect: 0                  # a number, or unchanged
+  - name: lot-totals-internal
+    check: sum                 # per group_by value; can only be unchanged
+    model: stock.quant
+    domain: [["location_id.usage","=","internal"]]
+    field: quantity
+    group_by: [product_id, lot_id]
+    expect: unchanged
+```
+
+`{"field": "other"}` on the right of a domain term compares two fields
+of the record (Odoo's domains cannot); it is evaluated here, on the
+rows read, and is refused under `|` or `!`. Records are read with
+`search_read` and totalled here, whatever the series. An invariant
+already broken before the apply and left as it was shows as `ok: 0,
+preexisting: 1` and does not fail the run: a default CRM has leads
+whose probability equals their automated score. A plan saved before
+its scope named the read is applied and its invariants are marked
+`skipped`. The sum is instance-wide unless the domain narrows it, so a
+stock move made by someone else between the two reads is reported as
+a moved group (`changed`) and fails the run; on a busy instance
+narrow the domain or re-run.
+
+### Routes
+
+The crm operations read how to do a thing from the lead's behaviour
+and fall back to their old literal when it has no route:
+`crm.note` reads `log_note` (`mail.message.create`, the default, or
+`message_post` as an internal note, read back by the message id Odoo
+returns), `crm.activity` reads `schedule_todo` (`via: activity_schedule`
+and `args.automated`), `comms.send` reads `send_email`
+(`mail.compose.message mass_mail`, or `comment`, which no run has
+met). A route an operation
+cannot follow is refused by name. `comms.send` stays 16 only whatever
+the route says: the composer lost `auto_delete_message` in 17.
 
 ## Batch apply
 

@@ -43,6 +43,16 @@ models:
       creator: create_uid          # who saved the record
       updated: write_date
       blacklisted: is_blacklisted  # mail.thread.blacklist, computed
+  partner:                       # mapped so core.check reaches res.partner's behaviour and probes;
+    model: res.partner           # no crm operation writes it (see the note at the top)
+    fields:
+      name: name
+      email: email
+      vat: vat
+      street: street
+      parent: parent_id
+      is_company: is_company
+      commercial_partner: commercial_partner_id
   tag:
     model: crm.tag
     fields:

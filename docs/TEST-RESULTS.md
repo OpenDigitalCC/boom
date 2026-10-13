@@ -212,3 +212,64 @@ moved from the 17 instance to the 18 one between the runs.
   `dbfilter_from_header` on server-tools 20.0 and no `helpdesk_mgmt` on
   helpdesk 20.0 yet, so both are left out); the build waits for disk on
   this host (four series images of ~4.8 GB each are already present).
+
+## 2026-10-13 — behaviour layer, second half (0.08), live on 16, 18 and 19
+
+Series 17 was not probed: the instance shares the host's one spare
+name with 18, which holds it now. Source for 17 was read from OCB
+`origin/17.0` (and 19 from OCB `19.0`; both are readable with `git
+show` although only 19.0 is checked out). Offline: 963 checks in 30
+files (`./scripts/run-tests.sh`), of which t/25 (invariants) is 47,
+t/20 (behaviour files, every shipped series loading its own file) 35,
+and t/14 (153) gains the route cases for crm.note, crm.activity and
+comms.send.
+
+- `core.check --set pack=crm` and `pack=stock`, 16, 18, 19: every
+  known behaviour loads its own series' file, no "using" warning on
+  any behaviour. The crm profile validates with `res.partner` mapped:
+  16 9 models / 50 fields, 18 the same, 19 9 / 49 (`crm.lead.mobile`
+  is absent on 19, so `profiles/crm/19.yaml` maps it to `~`; before
+  that file the 19 check reported it missing). The stock profile on
+  18 is still the 17 file (the loader says so; no 18 file was asked).
+  `profiles/crm/18.yaml` was added so the crm loader stops saying
+  "using 16" there.
+- `tmp/probe-noemail.pl` (admin's email cleared, then restored):
+  `message_post` of a note on a lead and a lead created for another
+  salesperson are REFUSED on 16 and 18 ("Unable to send message,
+  please configure the sender's email address") and ACCEPTED on 19;
+  under `mail_auto_subscribe_no_notify` the create is accepted on
+  all three. The earlier stock.picking 19 file had assumed 16's rule.
+- t/92 (gated, `ODOO_OOM_TEST_CONF`, `usecases = 1`): res.partner
+  behaviour, 28 checks on each of 16, 18, 19 - all pass. `base_vat`
+  was installed on the local 16 and 18 instances for it (it was on
+  19). Findings, each in `behaviours/res.partner/*.yaml`: on 19 a
+  vat written on a contact and a contact's address travel up to the
+  company (not on 16 or 18); on 19 a partner with no country is not
+  Tax-ID-checked at all (an invalid BE number accepted, refused with
+  a country; 16 and 18 refuse it either way); sync down to children
+  of type contact and non-company children is the same on all three;
+  `company_type`, `commercial_partner_id`, `display_name`, the website
+  scheme and `email_normalized` behave alike on all three. The spec
+  said a Tax ID refusal had been met on 19 by core.import on
+  2026-10-13; the core.import entry above holds no record of one, so
+  the refusal was met here.
+- Invariants live: `crm.tag` applied on each of 16, 18, 19 with the
+  probability invariant read around it: it reports 10, 10 and 17 open
+  leads whose probability equals their automated score before and
+  after (`preexisting`, not failed; the shipped CRM leaves them
+  automatic). t/94 (stock.net, relocate, reverse) carries the lot-total
+  invariant on every apply: 31/31 on 16, 31/31 on 18, 31/31 on 19 -
+  but only on the third run on 19: the first two failed one apply
+  each because the sum is instance-wide and another session moved
+  stock of a product that is not the test's between the two reads (the
+  journal footer named the group, `41/48`, 40 to 30, and no product of
+  the plan). That is the limit of an unscoped sum on a shared instance
+  and is written in docs/OPS.md.
+- Routes live (19): `crm.note` with a one-file behaviours directory
+  (`ODOO_OOM_BEHAVIOURS`) naming `log_note: message_post` applied, done
+  1, verified 1 (the message id Odoo returned, read back as a comment
+  on the lead). `crm.activity` and `comms.send` routes are proven
+  offline only (t/14); `comms.send` composer mode `comment` has not
+  met an Odoo.
+- t/96 core.import: 31/31 on 16, 18, 19 (res.partner effects now
+  annotate its plans).

@@ -30,7 +30,7 @@ sub make_fake (%extra) {
     my $fields = crm_fields();
     $fields->{'res.users'}    = { login => { type => 'char' }, name => { type => 'char' }, email => { type => 'char' },
         partner_id => { type => 'many2one', relation => 'res.partner' } };
-    $fields->{'res.partner'}  = { name => { type => 'char', store => 1 } };
+    $fields->{'res.partner'}{name} = { type => 'char', store => 1 };
     $fields->{'mail.message'} = { map { $_ => { type => 'char', store => 1 } } qw(model res_id subject message_type body) };
     $fields->{'crm.lead'}{is_blacklisted}{store} = 1;    # so the fake keeps it; Odoo computes it
     $fields->{'ir.attachment'} = { map { $_ => { type => 'char', store => 1 } } qw(name datas res_model res_id mimetype) };

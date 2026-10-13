@@ -125,7 +125,7 @@ unprobed one.
 
 | Behaviour | 16 | 17 | 18 | 19 | 20 |
 |---|---|---|---|---|---|
-| crm profile | live 2026-09-28 (16.0-20250909): 42/42 fields, restricted CRM user | — | — | not installed on the test instance | — |
+| crm profile | live 2026-09-28 (16.0-20250909): 42/42 fields, restricted CRM user; live 2026-10-13 on the local 16: 9 models, 50 fields with `res.partner` mapped (`core.check`) | 16 file validates live (TEST-RESULTS, series 17 and 18) | live 2026-10-13: `profiles/crm/18.yaml`, 9 models, 50 fields | live 2026-10-13: `profiles/crm/19.yaml`, 9 models, 49 fields; `crm.lead.mobile` is absent on 19 (the 16 file named it) | — |
 | `/jsonrpc` + `execute_kw`, API-key auth | live (reference clone; local cluster 16.0 2026-10-13) | — | — | live 2026-10-13 (19.0, odoo-cluster) | — |
 | `copy` answers a list of ids (multi-record since 18) | single id | — | — | live 2026-10-13: `Model->copy` returns one id for one id on every series | — |
 | html field written as plain text reads back wrapped in `<p>` | verbatim | — | — | live 2026-10-13 | — |
@@ -153,6 +153,19 @@ unprobed one.
 | read_group row count key `<field>_count` | live (crm.inspect) | — | — | — | — |
 | API key minted over the web session (make_key → identitycheck → run_check), then password spent | live 2026-09-28 | — | — | — | — |
 | send via composer (mass_mail on one lead) | source | — | — | — | — |
+| composer field for keeping a copy in the record's history | `auto_delete_message` (source 16.0 mail.compose.message) | `auto_delete` + `auto_delete_keep_log` (source origin/17.0) | same as 17 (source 18.0) | same as 17 (source 19.0) | — |
+| a sender with no email address and `message_post` (a lead note) or a lead created for another salesperson | REFUSED "Unable to send message, please configure the sender's email address", live 2026-10-13 (`tmp/probe-noemail.pl`); the same create under `mail_auto_subscribe_no_notify` ACCEPTED | refused (source origin/17.0 `_message_compute_author` raises); not probed, 17 unreachable | REFUSED, live 2026-10-13, as 16 | ACCEPTED both, live 2026-10-13 (source 19.0: `_message_compute_author` has no `raise_on_email`) | — |
+| `button_validate` subscribes the validating user | yes (source 16.0) | yes (source origin/17.0) | yes (source 18.0) | no (source 19.0: no `message_subscribe` in `stock_picking.py`) | — |
+| the "package in two places" refusal counts | every quant of the package with a quantity or a reservation, negative ones too (source 16.0 `stock_move._action_done`; the mirror reversal REFUSED, live 2026-10-13) | only quants with a positive quantity (source origin/17.0) | same as 17 (source 18.0) | same as 17 (source 19.0; the mirror reversal ACCEPTED, live 2026-10-13) | — |
+| `crm.lead` unarchive: clears `lost_reason_id`, re-scores | in `toggle_active` (source 16.0) | in `toggle_active` (source origin/17.0) | in `toggle_active` (source 18.0) | in `action_unarchive`; no `toggle_active` on the lead (source 19.0) | — |
+| `mail.activity` refuses an assignee who cannot read the record when the activity is not automated | yes, `_check_access_assignation` (source 16.0) | method kept but deprecated and not called (source origin/17.0 docstring) | no such method (source 18.0) | no such method (source 19.0) | — |
+| `activity_schedule` marks the activity `automated` unless `automated` is passed | yes (source 16.0) | yes (source origin/17.0) | yes (source 18.0) | yes (source 19.0) | — |
+| `crm.note` through the lead's `message_post` route (`subtype_xmlid mail.mt_note`), message id read back | not run | not run | not run | live 2026-10-13: applied, verified 1 (`ODOO_OOM_BEHAVIOURS` pointing at a one-route file) | — |
+| apply invariants: `probability-manual` and `lot-totals-internal` read around an apply | live 2026-10-13: `crm.tag` apply, 10 open leads follow their automated score before and after (preexisting, not the apply's); `stock.net` t/94 31/31 | not run (unreachable) | live 2026-10-13: `crm.tag` apply, 10 before and after; t/94 31/31 | live 2026-10-13: `crm.tag` apply, 17 before and after; t/94 31/31 on the third run (see TEST-RESULTS: the first two failed when another session moved stock the sum read) | — |
+| `res.partner` address written on a company reaches its children of type contact, not those of another type; written on a contact it stays there | live 2026-10-13 (t/92, 28/28) | source origin/17.0 (no upstream step); not live | live 2026-10-13 (t/92, 28/28) | the contact's address is also written on the company: live 2026-10-13 (t/92, 28/28; source 19.0 `_fields_sync` "To UPSTREAM") | — |
+| `res.partner` vat written on a company replaces its non-company children's; written on a contact | stays on the contact, live 2026-10-13 | source origin/17.0 (as 16); not live | stays on the contact, live 2026-10-13 | written on the company too (`vat` is a synced commercial field), live 2026-10-13 | — |
+| `res.partner` Tax ID check (`base_vat`) on an invalid number | REFUSED at write and create, with or without a country, accepted under `no_vat_validation`, live 2026-10-13 (`base_vat` installed on the local 16 for the run) | not probed | same as 16, live 2026-10-13 (`base_vat` installed for the run) | REFUSED with a country; ACCEPTED when the partner has no country (source 19.0 `_run_vat_checks` returns at once), live 2026-10-13. `base_vat` was already installed there | — |
+| `res.partner` `company_type` (writes `is_company`), `commercial_partner_id`, `display_name` "Company, Contact", website `http://`, `email_normalized` lower-cased and a malformed address accepted | live 2026-10-13 (t/92) | not probed | live 2026-10-13 (t/92) | live 2026-10-13 (t/92) | — |
 
 ## 10. Onchange and x2many (SM747 seam)
 
