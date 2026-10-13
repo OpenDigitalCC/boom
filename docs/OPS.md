@@ -214,6 +214,64 @@ transfers - where Odoo allows them: undoing a mirror netting
 recreates a package in two places, which 16 refuses. Live on 16 and
 19 (t/94, which seeds its own anomalies).
 
+## Stock dispatch (`stock.dispatch`, `stock.link-stranded`)
+
+`stock.dispatch` records dispatches that left without being recorded.
+It takes rows already in its own shape - `rows=<file.jsonl>` or
+`records=` (a list) - one per sale order: `{ key, values: { order,
+date, lines: [ { product, qty, lots: { lot: qty } } ], note, allow } }`
+(`product` is `default_code`; the lots' sum is what the paper says
+left; `date` is the paper's dispatch date; `allow` names the holds the
+owner ruled through: `expired`, `stage-out`, `reserved`; a row with
+`held` is held `held-<kind>`). It reads no portal; that is a Source's
+business.
+
+Per order the plan finds the sale order, its pick and delivery, the
+move of each paper line, and chooses the quants each lot quantity is
+drawn from: one pool per lot drawn down across the lines; tiers in
+order - stock the move already reserves, free stock, stock another
+move reserved; within a tier loose before packages, largest first;
+output never counts for a pick (SE4); a partial take from a package
+arrives loose (SA8, SE2). One `custom` change of kind `dispatch`
+carries the staged lines, the expected `qty_delivered` and the
+reservations it releases. Holds, by name: `no-order`, `invoiced` (SA4),
+`multi-out`, `no-delivery`, `already-done`, `stage-out`,
+`quantity-differs`, `no-move`, `reserved`, `shortfall`, `expired`,
+`paper-date`, `staff-edit`, `blocker` (the acting user has no email
+address, SA1) and `held-*`. The first problem of a row names its
+bucket; the reason names all of them. A lot whose expiration equals its
+creation was never given one (SC4) and is not held, but the plan answers
+Odoo's expiry wizard for it, which Odoo still opens once the instant
+has passed.
+
+Apply stages the pick, validates it, stages the same lots on the
+delivery and validates that (the wizards: the remainder closed with no
+backorder, the expiry wizard only when the plan allowed it, the
+immediate-transfer wizard always a refusal, a wizard's list of ids
+unwrapped), backdates both transfers, their moves and lines to the
+paper date, posts an internal note on each (what the paper said, what
+the system held, what changed, the note from the row) and reads back
+both pickings and each sale line's `qty_delivered`. The first failure
+stops it and says what was done; nothing is rolled back. A dispatch is
+irreversible: a validated picking is undone by a return, a separate
+write. From Odoo 18 the delivery of a two-step warehouse does not
+exist until the pick is validated (a push rule makes it); an order with
+one open pick and no delivery plans through the pick and apply finds the
+delivery it made.
+
+`stock.link-stranded` repairs what staff leave behind when they add a
+line to a pick that is already done (SA3): a done move into output with
+no sale line and no onward move, the goods stuck there and the order
+"nothing to invoice". `orders=S02591,S02577` (or `rows=`) plans one
+`link` per stranded move: the lots of its lines put on the order's done
+delivery, the new move tied to the sale line and to the stranded move,
+backdated to the delivery's done date (or `date=`), a note on the
+delivery, `qty_delivered` read back. Holds: `no-order`, `no-stranded`,
+`invoiced`, `no-sale-line`, `delivery-not-done` (validate it normally),
+`not-free` (the stock left output), `over-delivery` (`allow_over=1`
+permits) and `already-linked`. Irreversible. Live on 16, 18 and 19
+(t/93).
+
 ## Behaviours
 
 `behaviours/<model>/<series>.yaml` records what a model does when
