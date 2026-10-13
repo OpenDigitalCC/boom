@@ -227,6 +227,10 @@ sub _match ($r, $field, $op, $want) {
     return $s eq ( $want // '' ) if $op eq '=';
     return $s ne ( $want // '' ) if $op eq '!=';
     return lc $s eq lc( $want // '' ) if $op eq '=ilike';
+    if ( $op eq '=like' || $op eq 'like' ) {
+        my $re = join '.*', map { quotemeta } split /%/, ( $op eq 'like' ? "%$want%" : $want ), -1;
+        return $s =~ /^$re\z/;
+    }
     return index( lc $s, lc $want ) >= 0 if $op eq 'ilike';
     return ( $v // 0 ) > $want if $op eq '>';
     return ( $v // 0 ) < $want if $op eq '<';

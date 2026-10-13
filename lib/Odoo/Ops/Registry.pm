@@ -30,7 +30,7 @@ last-one-wins.
 
 =cut
 
-my @DEFAULT = qw(Odoo::Ops::Core Odoo::Ops::CRM Odoo::Ops::Comms);
+my @DEFAULT = qw(Odoo::Ops::Core Odoo::Ops::CRM Odoo::Ops::Comms Odoo::Ops::Stock);
 
 sub new ($class, %args) {
     my @ns = @{ $args{namespaces} // [
