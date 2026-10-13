@@ -195,6 +195,9 @@ unprobed one.
 | `res.partner` vat written on a company replaces its non-company children's; written on a contact | stays on the contact, live 2026-10-13 | source origin/17.0 (as 16); not live | stays on the contact, live 2026-10-13 | written on the company too (`vat` is a synced commercial field), live 2026-10-13 | — |
 | `res.partner` Tax ID check (`base_vat`) on an invalid number | REFUSED at write and create, with or without a country, accepted under `no_vat_validation`, live 2026-10-13 (`base_vat` installed on the local 16 for the run) | not probed | same as 16, live 2026-10-13 (`base_vat` installed for the run) | REFUSED with a country; ACCEPTED when the partner has no country (source 19.0 `_run_vat_checks` returns at once), live 2026-10-13. `base_vat` was already installed there | — |
 | `res.partner` `company_type` (writes `is_company`), `commercial_partner_id`, `display_name` "Company, Contact", website `http://`, `email_normalized` lower-cased and a malformed address accepted | live 2026-10-13 (t/92) | not probed | live 2026-10-13 (t/92) | live 2026-10-13 (t/92) | — |
+| `res.users.has_group` over RPC (doctor's group test) | a model method: `execute_kw(res.users, has_group, [group])` answers; with ids first it faults "takes 2 positional arguments but 3 were given" (live 2026-10-13, `oom-ops doctor`) | not probed | not probed | a record method: `[[uid], group]` (live 2026-10-13, `oom-ops doctor`) | — |
+| `common.db.list` over `/jsonrpc` (LIST_DB) | refused: `odoo.exceptions.AccessDenied`, code 200 (live 2026-10-13, the local cluster, `oom-ops doctor`) | not probed | not probed | refused: `AccessDenied` "Access Denied", code 0 (live 2026-10-13, as 16) | — |
+| `/web/login` through the cluster proxy | HTTP 200 with a `Date` header (live 2026-10-13) | not probed | not probed | HTTP 200 with a `Date` header (live 2026-10-13) | — |
 
 ## 10. Onchange and x2many (SM747 seam)
 

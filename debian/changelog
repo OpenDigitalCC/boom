@@ -11,6 +11,12 @@ libodoo-oom-perl (0.09) UNRELEASED; urgency=medium
     (unapproved), was approved as another plan (approval-stale) or is past
     its time (expired); the config key approval = none turns the
     approval requirement off, required is the default.
+  * oom-ops doctor (core.doctor, a read operation): one report on whether a
+    config can do what it claims - config keys, key file mode, TLS chain
+    and expiry, reachability and clock skew, authentication and groups,
+    LIST_DB, profile and behaviour validation, probes, modules, write
+    readiness, the newest run - each check ok, warn, fail or skipped,
+    exit 0, 1 or 2, JSON with --json, and no secret in it.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 20:00:00 +0100
 

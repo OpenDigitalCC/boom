@@ -76,6 +76,17 @@ in over the session transport and maintaining their own address
 as Odoo's own portal does). Each creates what it needs through the
 mapper; read it as the pattern book for an application.
 
+## First thing to run: `oom-ops doctor`
+
+Before the first operation against a new config, and whenever one
+starts refusing, run `oom-ops doctor --conf site.conf`. It reports the
+config, the key file's mode, the TLS chain, whether the server answers
+and which series it is, whether the login authenticates, the profiles
+and behaviours, the installed modules and the newest run, one line per
+check (`ok`, `warn`, `fail`, `skipped`), and exits 0, 1 for warnings or
+2 for a failure. It writes nothing and fixes nothing; `--json` gives the
+same report for a script. See `docs/OPS.md` for the checks.
+
 ## Configuring the client
 
 ```perl

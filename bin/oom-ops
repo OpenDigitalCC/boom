@@ -40,6 +40,7 @@ my $PRETTY = JSON::PP->new->utf8->canonical->pretty;
 
 my %COMMAND = (
     list     => \&cmd_list,
+    doctor   => \&cmd_doctor,
     describe => \&cmd_describe,
     run      => \&cmd_run,
     apply    => \&cmd_apply,
@@ -170,6 +171,36 @@ sub cmd_mapping_skeleton () {
     print $op->run->{mapping};
     return 0;
 }
+
+# ---- doctor (self-contained: registers itself, one block) -------------------
+
+=pod
+
+=head2 doctor
+
+  oom-ops doctor --conf F [--json]
+
+One report on whether the config can do what it claims (the
+C<core.doctor> operation, which also runs through C<oom-ops run>): the
+config, the key file, the TLS chain, the server, the login, the
+database, the profiles and behaviours, the modules, the newest run. It
+writes nothing. Exit 0 all ok, 1 a warning, 2 a failure.
+
+=cut
+
+sub cmd_doctor () {
+    my $opt = options(
+        'doctor %o',
+        [ 'conf|c=s', 'connection config', { required => 1 } ],
+        [ 'json',     'the report as JSON instead of one line per check' ],
+    );
+    require Odoo::Ops::Core::Doctor;
+    my $report = Odoo::Ops::Core::Doctor->examine( $opt->conf );
+    print $opt->json ? $PRETTY->encode($report) : Odoo::Ops::Core::Doctor->format_text($report);
+    return $report->{summary}{exit};
+}
+
+# ---- end doctor ---------------------------------------------------------------
 
 sub cmd_apply () {
     my $opt = options(
