@@ -1,6 +1,23 @@
 libodoo-oom-perl (0.08) UNRELEASED; urgency=medium
 
   * (bullets are added by each piece of docs/specs/ as it lands)
+  * Migration leftovers. Source gains a dbi reader (kind: dbi, a
+    credential file of dsn/user/password lines read by the new
+    Odoo::Ops::Credential->dsn, one SELECT, a dbh accepted for tests),
+    six transforms (title_case, strip_html, round:N,
+    regex:PATTERN:REPLACEMENT, vat:CC with the GB modulus-97 check,
+    phone:CC) and a per-field require: (present, email, number, date,
+    regex:...) that holds a row as rule:FIELD REQUIRE failed, which
+    core.import and crm.import report as held-rule. core.configure gains
+    an ldap section (auth_ldap's res.company.ldap; the bind password
+    is read from a 600-mode file at apply and is never in the plan),
+    update_list before the module search when a module is not found,
+    and ~ to unset a parameter (param-unset). New read operation
+    core.skeleton and subcommand oom-ops mapping-skeleton print a
+    commented Source mapping from a model's fields. libdbi-perl is a
+    Recommends, not a Depends: DBI is loaded only when a dbi reader
+    runs, and the database's own driver is the project's. Live on 16,
+    18 and 19 (t/24); 17 not probed.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 18:00:00 +0100
 

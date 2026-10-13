@@ -63,6 +63,7 @@ person through the same Guard, scopes, plan, journal and audit.
 | `crm.inspect` | read | profile check, modules, lead counts by stage/tag/source/team/type — aggregates only |
 | `crm.export` | read | leads as JSON lines under logical names (take one before writing) |
 | `crm.import` | write | a mapped source → create / update (fill-only) / hold, by exact email/phone match |
+| `core.skeleton` | read | a commented Source mapping for a model (`oom-ops mapping-skeleton`) |
 | `crm.tag` | write | add/remove tags on selected leads |
 | `crm.assign` | write | set stage / team / salesperson on selected leads |
 | `comms.render` | read | a message per selected lead to files + `preview.html` |
@@ -95,6 +96,36 @@ before-images and revert; module, settings, chart and language
 installs are held as irreversible. The serving container of a
 consumer still needs its restart after a module install (the cluster's
 module-install does that).
+
+Three additions in 0.08. `modules.install` calls
+`ir.module.module.update_list` once, before the search, when a named
+module is not found (an addon mounted since the last update is then
+seen; one still absent is `unknown-module`); that is the one call at
+planning that is not a read, it only refreshes the list, and it is
+declared in the read scope. A `params` value of `~` means the
+parameter must not exist: a present one plans `param-unset` (an
+`unlink` with the key and value as its before-image), an absent one
+`unchanged`. The `ldap` section is a list of servers for `auth_ldap`
+(model `res.company.ldap`):
+
+    ldap:
+      - name: corporate                 # the plan's label; Odoo keeps no name
+        server: ldap.example.org
+        base: "OU=Users,DC=example,DC=org"
+        filter: "(sAMAccountName=%s)"   # default (objectClass=*)
+        bind_user: "CN=odoo,DC=example,DC=org"
+        bind_password_file: /srv/secrets/odoo-ldap.pw   # mode 600; never a value
+        user_template: default.user     # a login, archived users included
+        company: Example Ltd            # by name; default the first company
+
+`port` defaults to 389 and `create_user` to true. A server is
+recognised by its company and `server`. The password is read from its
+file at apply and compared with the stored one at planning; it is not
+in the plan or the journal, and a second run plans `unchanged`. Holds:
+`module-missing` (`auth_ldap` neither installed nor in this file's
+`modules.install`), `unknown-template`, `unknown-company`, `ambiguous`.
+An LDAP host that does not answer is not an error: Odoo stores the
+record and tries the host at login.
 
 ## Loading records (`core.import`)
 
@@ -225,6 +256,27 @@ the buckets. Matching is exact on normalised keys only; archived
 matches, ambiguous matches, in-source duplicates, unknown stages and
 rows with no key are held. Missing tags/sources are created as support
 changes; a re-plan after apply is all `unchanged`.
+
+Since 0.08 a mapping can also read a legacy database and check its
+values; `core.import` takes the same mappings, targeting a physical
+model. The reader `kind: dbi` runs one `SELECT` through DBI
+(`credential:` names a 600-mode file of `dsn`, `user`, `password`
+lines; `key:` is the column that keys a row). DBI is loaded only then,
+and `libdbi-perl` plus the database's driver are Recommends of the
+package. New transforms: `title_case`, `strip_html`, `round:N`,
+`regex:PATTERN:REPLACEMENT`, `vat:CC` (GB numbers get the modulus-97
+check), `phone:CC` (a calling code, `phone:44`). A field may carry
+`require: present|email|number|date|regex:PATTERN`; a value that fails
+it, or a `vat:` number that cannot be one, holds the row as
+`rule:FIELD REQUIRE failed` (every failure listed), which both imports
+report as `held-rule`.
+
+`oom-ops mapping-skeleton --conf C --set model=res.partner [--set
+pack=crm]` (the read operation `core.skeleton`) prints a mapping with
+every stored, writable field of the model commented out, its Odoo and
+portable type beside it, relations with their comodel and the `lookup`
+an import would need, required fields first and selection values
+listed; with `pack` the names are the pack's logical ones.
 
 ## Messages (`comms.*`)
 

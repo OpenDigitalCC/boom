@@ -134,7 +134,9 @@ A program | the mapping needs code: lookups across tables, dates in several shap
 A Source mapping | the mapping is column to field with transforms, value maps, templates and simple holds; no program to deploy | `partners.mapping.yaml`
 ```
 
-Both produce the same records and the same plan. The mapping-file route on the same six rows planned `create 1, update 1, unchanged 1` plus the three holds after the program's route had loaded - the one difference being the name, which the file does not title-case; a difference the plan shows and `on_match` decides.
+Both produce the same records and the same plan shape. Since 0.08 the mapping file also covers what used to need the program for a ledger like this one: `title_case` and `phone:44` as transforms, a `require: email` that holds a row with a bad address (`rule:email email failed`), a `require: present` on the name, and a `kind: dbi` reader for the ledger's database itself (credential in a 600-mode file, never in the mapping). The mapping-file route planned on the six sample rows, on 16 and on 19, after the program's route had loaded them (13 October 2026, plan only): `update 3, held-rule 1, no-key 1, duplicate-in-source 1`. The three updates are the differences the plan shows and `on_match` decides - the `+44` form of the telephone number on all three, and the VAT number's spacing on `1001`, which the file leaves as the ledger holds it. For a one-country ledger `vat: { transform: ["vat:GB"] }` checks the number as well and holds a bad one as `rule:vat invalid:vat`, which is the check this note says a mapping should carry; the sample is not one country, so the example file shows the line commented.
+
+`oom-ops mapping-skeleton --conf site.conf --set model=res.partner` starts a mapping for a model by printing every stored, writable field commented out with its type, comodel and required marks, which is the way to begin the next model.
 
 # Rehearsal and cut-over
 
@@ -166,7 +168,7 @@ bold: 1
 ---
 `legacy-customers.csv` | six sample rows in a legacy ledger's shape, including the three that must be held
 `migrate.pl` | the middleware: read, map, judge, plan, `--apply`
-`partners.mapping.yaml` | the same mapping as a Source file
+`partners.mapping.yaml` | the same mapping as a Source file, with the transforms and `require` holds of 0.08
 `products.csv`, `variants.csv` | templates and variant barcodes in field names
 `configure.yaml` | the target's modules, parameters and company
 ```
