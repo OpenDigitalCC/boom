@@ -1,3 +1,24 @@
+libodoo-oom-perl (0.03) trixie; urgency=medium
+
+  * Session transport (Odoo::Transport::Session): authenticate once at
+    /web/session/authenticate for a session id the caller carries (OOM
+    persists nothing); calls through /web/dataset/call_kw behind the
+    same call('object','execute_kw', ...) surface, so Odoo::Client, the
+    Guard, scopes, plan/apply, journal and audit run unchanged; destroy
+    on sign-out; common.version via version_info; identity (uid, login,
+    name, lang, tz, company, allowed companies, is_admin) at
+    authentication and, for a resumed session, on first use. An
+    expired or destroyed session is a fault of category session, a
+    refused login one of category credential; neither is retried.
+  * Odoo::Client needs no login or key on a session transport (or a
+    guard around one); Client->session_identity.
+  * Credential strategy 'session' resolves a run-time value (config key
+    session, built in memory; refused in a config file); the context
+    then uses the session transport. 'cookie' stays reserved.
+  * Live on Odoo 19 (local cluster): t/97-integration-session.t.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 12:30:00 +0100
+
 libodoo-oom-perl (0.02) trixie; urgency=medium
 
   * First release carrying the operations layer: Odoo::Ops and every

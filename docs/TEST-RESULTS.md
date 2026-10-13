@@ -21,3 +21,16 @@ commit that follows this entry.
 - Not covered here: the crm profile and packs (the CRM module is not
   installed on the demo database); series 16 remains the reference clone,
   read-only.
+
+## 2026-10-13 — Odoo 19.0, session transport (0.03)
+
+Same target and config. t/97-integration-session.t: 17/17 - wrong
+password is a credential fault; authenticate returns identity and a
+session id; a resumed session answers the same uid and identity;
+version_info, res.users.read of self, search_read and fields_get over
+call_kw; a create is attributed to the session user (create_uid);
+destroy, after which the carried id is refused as a session fault.
+- Probe, API key as the session password on 19: refused (credential).
+  The minted key (scope rpc, no expiry) was refused at common.authenticate
+  too, so what 19 expects of an API key over RPC is still open; the
+  password path works on both routes. Recorded in MAPPER-SPEC section 9.

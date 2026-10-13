@@ -68,14 +68,30 @@ One record per RPC call, fixed fields only: `ts actor login service
 model method op outcome fault_category ms`. The sink refuses any other
 key, so payload or credential cannot be added by accident.
 
-## 7. Credential strategies (OA1) — design
+## 7. Credential strategies (OA1) — session shipped (0.03), live on 19
 
-`Odoo::Ops::Credential->resolve($config)` returns what the client needs;
-`file` (API key file, mode 600 enforced) ships. `session` and `cookie`
-are reserved names that refuse, for the extension to implement. Note
-(SM747 engine notes): OOM speaks `common.authenticate` + `execute_kw`;
-the session strategy needs `/web/session/authenticate` +
-`/web/dataset/call_kw`, a transport OOM does not yet have.
+`Odoo::Ops::Credential->resolve($config)` returns what the client
+needs. `file` (API key file, mode 600 enforced) ships. `session`
+ships in 0.03: the config carries a run-time session value (never a
+file entry: `Config->load` refuses it), and the context speaks
+`Odoo::Transport::Session` as that user. `cookie` stays a reserved
+name that refuses: a consumer replaying a per-user credential from a
+cookie turns it into a session first.
+
+The session transport: one round trip to `/web/session/authenticate`
+(db, login, password) returns the identity and a session id the
+caller carries; every later call goes through
+`/web/dataset/call_kw/<model>/<method>` with the session cookie,
+presented as `call('object','execute_kw', ...)` so the Guard and
+everything above it are transport-blind; `/web/session/destroy` on
+sign-out; `/web/webclient/version_info` for `common.version`;
+`/web/session/get_session_info` once for a resumed session. Expired
+or destroyed: category `session` (and the transport forgets the id);
+refused login: category `credential`; neither retried. Two-factor
+users cannot complete a password session login (Odoo refuses). Groups
+are not in the identity: read `res.users` (in the Guard's base scope),
+minding the field name per series (`groups_id` to 16, `group_ids` on
+19).
 
 ## 8. Field descriptors — tested (shape and portable type), live on 19
 
@@ -115,6 +131,8 @@ unprobed one.
 | html field written as plain text reads back wrapped in `<p>` | verbatim | — | — | live 2026-10-13 | — |
 | `res.partner.date` | present | — | — | absent, live 2026-10-13 | — |
 | read/write/unlink/x2m commands/verify_credentials (t/98, t/99) | live (reference clone) | — | — | live 2026-10-13 | — |
+| session transport: authenticate, call_kw, identity, destroy, expiry (t/97) | — | — | — | live 2026-10-13: 17/17 | — |
+| API key accepted at `/web/session/authenticate` | — | — | — | live 2026-10-13: REFUSED (credential); the same key (scope rpc, minted by `res.users.apikeys._generate`) was also refused at `common.authenticate` on 19, so the 19 key path itself is unprobed - passwords work on both routes | — |
 | read_group row count key `<field>_count` | live (crm.inspect) | — | — | — | — |
 | API key minted over the web session (make_key → identitycheck → run_check), then password spent | live 2026-09-28 | — | — | — | — |
 | send via composer (mass_mail on one lead) | source | — | — | — | — |

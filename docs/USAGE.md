@@ -38,6 +38,32 @@ A user's password also works on the wire for Odoo ≤ 18, but keys are
 the right default: revocable, per-integration, and 2FA-proof. From
 the 19 series Odoo expects keys for RPC.
 
+## Signing in as a person: the session transport
+
+Where a service account uses a key on every call, a person signs in
+once and the application carries their session:
+
+```perl
+use Odoo::Transport::Session;
+my $t  = Odoo::Transport::Session->new( url => $url );     # + ssl_ca_file etc.
+my $id = $t->authenticate( $db, $login, $password );       # identity: uid, login, name, lang, tz, companies
+my $sid = $t->session_id;                                  # opaque; keep it in the person's cookie
+
+# on a later request: resume, no login or key needed
+my $t2   = Odoo::Transport::Session->new( url => $url, session => $sid );
+my $odoo = Odoo::Client->new( url => $url, db => $db, transport => $t2 );
+$odoo->model('sale.order')->search_read(...);              # attributed to that person
+$odoo->session_identity;                                   # who this is
+$t2->destroy;                                              # sign out at Odoo
+```
+
+An expired or destroyed session dies as a fault with
+`is_session_expired`; a refused login with `is_invalid_credential`.
+Both are the application's cue to show a sign-in, not a generic
+error. Under the operations layer, pass `credential => 'session'` and
+`session => $sid` to `Odoo::Ops::Config->new` (in memory; a config
+file may not carry a session).
+
 ## Configuring the client
 
 ```perl

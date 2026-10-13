@@ -47,6 +47,14 @@ is where each run gets its folder (`<UTC stamp>-<op>/`), holding the
 plan, journal, result and `audit.jsonl` — one line per RPC call,
 never payload, never key.
 
+## Credentials
+
+`credential = file` (default) names an API key file, mode 600. A
+consumer acting as a signed-in person builds the config in memory
+with `credential => 'session', session => $sid` (see USAGE.md, the
+session transport); the context then runs every operation as that
+person through the same Guard, scopes, plan, journal and audit.
+
 ## Operations
 
 | Op | Kind | What |
