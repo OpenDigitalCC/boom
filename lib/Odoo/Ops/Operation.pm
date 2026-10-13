@@ -179,9 +179,35 @@ sub run ($self) {
     return $self->{ctx}->guard->with_scope( $scope, $self->op_name, sub {
         return $self->report if !$self->writes;
         my $plan = $self->plan;    # unfinalized; sealed here with its scope
+        $self->annotate_effects($plan);
         $plan->set_scope( $self->scope_for('apply') );
         return $plan->finalize;
     } );
+}
+
+=head2 annotate_effects($plan)
+
+What each planned change will make Odoo do beside the values, from
+the model's behaviour file (L<Odoo::Ops::Behaviour>): C<effects> on
+the change, and a plan note counting the effects that stand - those
+the change's context does not suppress - so the person approving
+sees the consequences.
+
+=cut
+
+sub annotate_effects ($self, $plan) {
+    my ( $standing, $suppressed );
+    for my $c ( @{ $plan->changes } ) {
+        next if !$c->{model} || $c->{action} eq 'hold' || $c->{action} eq 'skip';
+        my $b = $self->{ctx}->behaviour( $c->{model} );
+        next if !$b->known;
+        my $n = $b->annotate($c);
+        $standing   += $n;
+        $suppressed += grep { $_->{suppressed} } @{ $c->{effects} // [] };
+    }
+    $plan->note( "side effects: $standing standing, " . ( $suppressed // 0 ) . ' suppressed by context (see effects on each change)' )
+        if $standing || $suppressed;
+    return;
 }
 
 sub report ($self) { Odoo::Error->throw( kind => 'usage', message => $self->op_name . ' has no report' ) }

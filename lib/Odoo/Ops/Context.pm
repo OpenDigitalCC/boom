@@ -128,6 +128,22 @@ sub profile ($self, $pack) {
     );
 }
 
+=head2 behaviour($model)
+
+The L<Odoo::Ops::Behaviour> of a physical model for this server's
+series (cached; an unknown model answers an empty behaviour).
+
+=cut
+
+sub behaviour ($self, $model) {
+    require Odoo::Ops::Behaviour;
+    return $self->{behaviours}{$model} //= Odoo::Ops::Behaviour->load(
+        model  => $model,
+        series => $self->{config}->get('profile_series') // $self->{client}->server_series,
+        dirs   => $self->{profile_dirs},
+    );
+}
+
 =head2 run_dir($op_name)
 
 Creates and returns C<< <runs_dir>/<UTC stamp>-<op> >> (once per

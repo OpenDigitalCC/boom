@@ -26,6 +26,9 @@ sub summary ($class) { 'Server version, identity, and profile validation for a p
 sub params ($class) {
     { pack => { type => 'str', help => 'profile pack to validate (e.g. crm)' } };
 }
+# the probes read the module list and the acting user; both may be refused
+# to a restricted user, which the report then says
+sub read_scope ($class) { { 'ir.module.module' => ['search_read'], 'res.users' => ['read'] } }
 
 sub report ($self) {
     my $client = $self->client;
@@ -47,8 +50,35 @@ sub report ($self) {
             warnings         => $p->warnings,
             validation       => $p->validate($client),
         };
+        # instance facts the pack's models' behaviours ask for
+        my ( %probes, %behaviours );
+        for my $lm ( $p->models ) {
+            my $b = $self->ctx->behaviour( $p->model_name($lm) );
+            next if !$b->known;
+            $behaviours{ $b->model } = { path => $b->path, series => $b->series, effects => scalar @{ $b->effects }, warnings => $b->warnings };
+            $probes{$_} = 1 for @{ $b->probes };
+        }
+        $r{behaviours} = \%behaviours;
+        $r{instance}   = $self->_probe( [ sort keys %probes ], $me ) if %probes;
     }
     return \%r;
+}
+
+# the probes a behaviour file may name: acting_user_email, module:<name>
+sub _probe ($self, $names, $me) {
+    my %out;
+    for my $n (@$names) {
+        if ( $n eq 'acting_user_email' ) {
+            my $u = eval { $self->client->model('res.users')->read_one( $self->client->uid, ['email'] ) };
+            $out{$n} = $u && $u->{email} ? 1 : 0;
+        }
+        elsif ( $n =~ /^module:(.+)\z/ ) {
+            my $rows = eval { $self->client->model('ir.module.module')->search_read( [ [ 'name', '=', $1 ] ], ['state'] ) };
+            $out{$n} = !$rows ? 'unreadable' : @$rows ? $rows->[0]{state} : 'absent';
+        }
+        else { $out{$n} = 'unknown probe' }
+    }
+    return \%out;
 }
 
 1;

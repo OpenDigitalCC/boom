@@ -1,0 +1,30 @@
+# stock.picking, Odoo 19: as 16 with no immediate-transfer wizard (a
+# picking without done quantities validates from its reservation), and
+# the package-in-two-places refusal did not fire when the OOM stock
+# pack reversed a mirror netting on 2026-10-13.
+model: stock.picking
+series: 19
+effects:
+  - on: validate
+    effect: posts a chatter message as the acting user when a done quantity differs from the demand; the user must have an email address or validation rolls back
+    requires: { acting_user_email: 1 }
+    evidence: source 19.0 stock_picking._action_done; not yet met live on 19
+  - on: validate
+    effect: subscribes the validating user as a follower of the picking
+    evidence: source 19.0
+  - on: validate
+    effect: validates from the reservation when no line carries a done quantity (no wizard asks); stage the quantities first
+    evidence: source 19.0 (no stock.immediate.transfer model); live 2026-10-13 (stock.net stages quantity with picked)
+  - on: validate
+    effect: opens the backorder wizard when done is below demand
+    evidence: source 19.0
+  - on: validate
+    effect: opens the expiry confirmation when a lot is past its expiration date
+    evidence: source 19.0
+  - on: call
+    method: action_confirm
+    effect: merges moves of one product with the same locations and reserves stock; the stock pack removes the reserved lines and stages its own
+    evidence: live 2026-10-13 (stock.net on 19)
+routes:
+  validate_loop: { via: button_validate, why: returns True or a wizard action; same loop as 16 }
+probes: [acting_user_email, "module:product_expiry", "module:stock_account"]
