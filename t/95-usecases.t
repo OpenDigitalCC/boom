@@ -76,12 +76,33 @@ my ( $product_id, $service_id, $customer_id );
 subtest 'seed data through the mapper' => sub {
     my $company = $odoo->model('res.company');
     my $cfields = $company->fields;
-    my $me      = $company->read_one( $odoo->model('res.users')->read_one( $odoo->uid, ['company_id'] )->{company_id}[0], [ 'name', ( $cfields->{chart_template} ? 'chart_template' : () ) ] );
+    # 17+: res.company.chart_template (a code); 16: chart_template_id (a record)
+    my $cf      = $cfields->{chart_template} ? 'chart_template' : 'chart_template_id';
+    my $me      = $company->read_one( $odoo->model('res.users')->read_one( $odoo->uid, ['company_id'] )->{company_id}[0], [ 'name', $cf ] );
     ok( $me->{name}, "company: $me->{name}" );
-    if ( $cfields->{chart_template} && !$me->{chart_template} ) {
+    if ( !$me->{$cf} ) {
         # a fresh database has no chart of accounts; invoicing needs one
-        my $err = caught { $odoo->model('account.chart.template')->call( 'try_loading', ['generic_coa'], company => $me->{id}, install_demo => JSON::PP::false ) };
-        ok( !$err, 'generic chart of accounts loaded' ) or diag why($err);
+        my $err;
+        if ( $cf eq 'chart_template' ) {
+            $err = caught { $odoo->model('account.chart.template')->call( 'try_loading', ['generic_coa'], company => $me->{id}, install_demo => JSON::PP::false ) };
+        }
+        else {
+            my $tid = xmlid( 'l10n_generic_coa', 'configurable_chart_template' );
+            if ( !$tid ) {
+                # the generic chart is a module on 16: enable it over RPC
+                # (the registry reloads), as a deployment would
+                my $mod = $odoo->model('ir.module.module')->search( [ [ 'name', '=', 'l10n_generic_coa' ] ], limit => 1 );
+                $err = caught { $odoo->model('ir.module.module')->call( 'button_immediate_install', [$mod] ) } if @$mod;
+                ok( !$err && @$mod, 'l10n_generic_coa installed over RPC' ) or diag why($err);
+                $tid = xmlid( 'l10n_generic_coa', 'configurable_chart_template' );
+                # on 16 installing it loads the chart for a company without one
+                $me = $company->read_one( $me->{id}, [ 'name', $cf ] );
+            }
+            $err = $me->{$cf} ? undef
+                 : $tid ? caught { $odoo->model('account.chart.template')->call( 'try_loading', [ [$tid] ], company => $me->{id}, install_demo => JSON::PP::false ) }
+                 : 'no generic chart template (l10n_generic_coa) on this database';
+        }
+        ok( !$err, "generic chart of accounts loaded (series $series, via $cf)" ) or diag why($err);
     }
     else { pass('chart of accounts already present') }
 
