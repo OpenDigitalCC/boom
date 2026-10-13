@@ -47,7 +47,7 @@ outright - keys live in their own file.
 my %KNOWN = map { $_ => 1 } qw(
     url db login credential api_key_file transport timeout
     max_response_bytes lang tz actor runs_dir profile_dir
-    profile_series allow_writes name
+    profile_series allow_writes name ssl_ca_file ssl_verify
 );
 
 sub load ($class, $path) {

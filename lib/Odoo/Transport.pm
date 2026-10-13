@@ -7,6 +7,8 @@ no warnings 'experimental::signatures';
 
 use HTTP::Tiny;
 
+our $VERSION = '0.02';
+
 use Odoo::Error;
 
 =head1 NAME
@@ -25,7 +27,8 @@ C<refused>, naming the status and target, because the credential in
 the request body would otherwise travel to wherever the redirect
 points.
 
-=item * TLS peer verification is on.
+=item * TLS peer verification is on. C<ssl_ca_file> names a private
+CA to trust; C<ssl_verify =E<gt> 0> switches verification off (lab use).
 
 =item * C<max_response_bytes>, when set, caps the answer. An oversized
 answer dies as kind C<refused> - by name, not as a retryable transport
@@ -38,9 +41,13 @@ failure.
 sub http_client (%args) {
     return HTTP::Tiny->new(
         timeout      => $args{timeout} // 120,
-        verify_SSL   => 1,
+        # peer verification stays on; a private CA (an internal
+        # certificate authority in front of a test Odoo) is named,
+        # never bypassed: ssl_verify => 0 exists for a lab only
+        verify_SSL   => $args{ssl_verify} // 1,
+        ( $args{ssl_ca_file} ? ( SSL_options => { SSL_ca_file => $args{ssl_ca_file} } ) : () ),
         max_redirect => 0,
-        agent        => 'odoo-oom-perl/0.01',
+        agent        => "odoo-oom-perl/$Odoo::Transport::VERSION",
         ( defined $args{max_response_bytes}
             ? ( max_size => $args{max_response_bytes} )
             : () ),

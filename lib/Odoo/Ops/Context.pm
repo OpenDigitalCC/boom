@@ -59,6 +59,8 @@ sub new ($class, %args) {
             url                => $config->get('url'),
             timeout            => $config->get('timeout') // 120,
             max_response_bytes => $config->get('max_response_bytes'),
+            ssl_ca_file        => $config->get('ssl_ca_file'),
+            ssl_verify         => $config->get('ssl_verify'),
         );
     };
 

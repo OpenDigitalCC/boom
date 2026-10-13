@@ -41,6 +41,8 @@ sub new ($class, %args) {
         http => Odoo::Transport::http_client(
             timeout            => $args{timeout},
             max_response_bytes => $args{max_response_bytes},
+            ssl_ca_file        => $args{ssl_ca_file},
+            ssl_verify         => $args{ssl_verify},
         ),
     }, $class;
 }

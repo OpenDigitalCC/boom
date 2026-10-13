@@ -10,7 +10,7 @@ use Scalar::Util qw(blessed looks_like_number);
 use Odoo::Error;
 use Odoo::Model;
 
-our $VERSION = '0.01';
+our $VERSION = '0.02';
 
 =head1 NAME
 
@@ -51,7 +51,8 @@ Required: C<url>, C<db>, C<login>, and one of C<api_key>,
 C<password>, C<api_key_file>. Optional: C<transport> ('jsonrpc',
 'xmlrpc', or an object with a C<call> method), C<context> (hashref
 merged into every call, call-site context winning), C<timeout>
-(seconds, default 120), C<max_response_bytes> (cap on one answer;
+(seconds, default 120), C<ssl_ca_file> (a private CA to trust),
+C<ssl_verify> (0 only in a lab), C<max_response_bytes> (cap on one answer;
 over it the call dies as kind C<refused>; default none),
 C<retries> (arrayref of pre-attempt sleeps,
 default [0, 2, 5, 15]), C<overlay> (a namespace searched for
@@ -134,6 +135,8 @@ sub new ($class, %args) {
             url                => $args{url},
             timeout            => $args{timeout} // 120,
             max_response_bytes => $args{max_response_bytes},
+            ssl_ca_file        => $args{ssl_ca_file},
+            ssl_verify         => $args{ssl_verify},
         );
     }
     return $self;
