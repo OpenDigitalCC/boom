@@ -5,7 +5,9 @@ use warnings;
 use feature qw(signatures);
 no warnings 'experimental::signatures';
 
+use Digest::SHA ();
 use JSON::PP ();
+use MIME::Base64 ();
 
 use Odoo::Error;
 
@@ -35,6 +37,12 @@ sub new ($class, %args) {
         # for a lazy grouping, __count for lazy=false); "field", "__count" and
         # "both" force a shape so a reader is tested against each
         count_key => $args{count_key} // q(default),
+        # credentials: with secrets (login => password) common.authenticate
+        # answers a uid only for a login and password (or a minted key) it
+        # knows; without, it answers 2 for anything
+        pw          => { %{ $args{secrets} // {} } },
+        keys        => {},
+        strict_auth => $args{secrets} ? 1 : 0,
     }, $class;
     for my $m ( keys %{ $args{records} // {} } ) {
         $self->insert( $m, $_ ) for @{ $args{records}{$m} };
@@ -60,6 +68,22 @@ sub insert ($self, $model, $vals) {
 sub record ($self, $model, $id) { $self->{data}{$model}{$id} }
 sub all_ids ($self, $model) { [ sort { $a <=> $b } keys %{ $self->{data}{$model} // {} } ] }
 
+# the uid of the user whose login and password (or minted key) these are, else 0
+sub _authenticate ($self, $login, $secret) {
+    return 0 if !defined $login || !defined $secret;
+    my $ok = ( $self->{pw}{$login} // '' ) eq $secret || $self->{keys}{$login}{$secret};
+    return 0 if !$ok;
+    for my $u ( values %{ $self->{data}{'res.users'} // {} } ) { return $u->{id} if $u->{login} eq $login }
+    return 0;
+}
+
+# a key Odoo would have minted for a login
+sub add_key ($self, $login, $key) { $self->{keys}{$login}{$key} = 1 }
+sub password_of ($self, $login) { $self->{pw}{$login} }
+
+# a web session as one user, for the operations that need one
+sub web_session ($self) { Odoo::Test::FakeOdoo::Session->new($self) }
+
 sub _fault ($class, $msg) {
     Odoo::Error->throw( kind => 'fault', message => $msg, fault_class => "odoo.exceptions.$class" );
 }
@@ -69,7 +93,11 @@ sub call ($self, $service, $method, @args) {
     if ( $service eq 'common' ) {
         return { server_version => "$self->{series}.0", server_serie => "$self->{series}.0" }
             if $method eq 'version';
-        return 2 if $method eq 'authenticate';
+        if ( $method eq 'authenticate' ) {
+            return 2 if !$self->{strict_auth};
+            my ( undef, $login, $secret ) = @args;
+            return $self->_authenticate( $login, $secret );
+        }
     }
     my ( $db, $uid, $key, $model, $m, $margs, $kw ) = @args;
     $margs //= [];
@@ -173,9 +201,18 @@ sub _assign ($self, $model, $r, $vals) {
             }
             $r->{$k} = [ sort { $a <=> $b } keys %set ];
         }
+        elsif ( $model eq 'res.users' && $k eq 'password' ) {
+            $self->{pw}{ $r->{login} } = $v;
+        }
         else {
             $r->{$k} = $v;
         }
+    }
+    # what Odoo computes from a file's content
+    if ( $model eq 'ir.attachment' && defined $vals->{datas} ) {
+        my $bytes = MIME::Base64::decode_base64( $vals->{datas} );
+        $r->{file_size} = length $bytes;
+        $r->{checksum}  = Digest::SHA::sha1_hex($bytes);
     }
 }
 
@@ -279,6 +316,37 @@ sub _match ($r, $field, $op, $want) {
     }
     return !_match( $r, $field, 'in', $want ) if $op eq 'not in';
     die "fake: unsupported domain operator $op\n";
+}
+
+# A web session on the fake: authenticates a login and password, then
+# carries the calls to the fake as that user.
+package Odoo::Test::FakeOdoo::Session;
+
+sub new ($class, $fake) { bless { fake => $fake, sid => undef, identity => undef }, $class }
+sub name       ($self) { 'session' }
+sub session_id ($self) { $self->{sid} }
+sub identity   ($self) { $self->{identity} }
+
+sub authenticate ($self, $db, $login, $password) {
+    my $uid = $self->{fake}->_authenticate( $login, $password );
+    Odoo::Error->throw( kind => 'fault', message => 'authentication failed', fault_class => 'odoo.exceptions.AccessDenied' ) if !$uid;
+    $self->{sid}      = "fake-session-$uid";
+    $self->{identity} = { uid => $uid, login => $login };
+    push @{ $self->{fake}{sessions} }, $login;
+    return $self->{identity};
+}
+
+sub destroy ($self) {
+    $self->{sid} = $self->{identity} = undef;
+    $self->{fake}{destroyed}++;
+    return 1;
+}
+
+sub call ($self, $service, $method, @params) {
+    return $self->{identity}{uid} if $service eq 'common' && $method eq 'authenticate';
+    Odoo::Error->throw( kind => 'fault', message => 'no session', fault_class => 'odoo.http.SessionExpiredException' ) if !defined $self->{sid};
+    $self->{fake}{session_user} = $self->{identity}{login};
+    return $self->{fake}->call( $service, $method, @params );
 }
 
 1;

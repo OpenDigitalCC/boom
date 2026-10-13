@@ -1,6 +1,21 @@
 libodoo-oom-perl (0.09) UNRELEASED; urgency=medium
 
   * (opened for the pieces of docs/specs/: run-registry, revert-and-queue, core-user-and-attach, doctor)
+  * core.user, core.attach, core.fetch. core.user creates internal and
+    portal users (a portal user through Odoo's portal wizard, so its
+    invitation rules apply), sets a password or mints an API key as the
+    user from 0600 files (the plan and journal name the file, never the
+    secret; the journal records that the password or key then
+    authenticated), sends Odoo's reset email, activates, deactivates and
+    changes groups, with holds named for the reason. core.attach puts
+    files on any record (the plan holds path and SHA-1, never the bytes;
+    apply refuses a file that changed; replace swaps an attachment of the
+    same name) and core.fetch writes a record's attachments to 0600
+    files; crm.attach is now a thin wrapper over core.attach. The row
+    readers of core.import moved to Odoo::Ops::Rows; Odoo::Client gains
+    web_session and Odoo::Ops::Guard derive for calls made as another
+    user. Live on 16, 18 and 19 (t/35-core-user-live.t,
+    t/36-core-attach-live.t); 17 not probed.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 20:00:00 +0100
 

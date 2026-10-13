@@ -55,6 +55,10 @@ sub new ($class, %args) {
 
 sub name ($self) { 'xmlrpc' }
 
+# the HTTP client (timeout, CA, size cap), for a web session that must
+# trust the same peer
+sub http ($self) { $self->{http} }
+
 sub call ($self, $service, $method, @params) {
     my $body = encode_request($method, @params);
     my $res  = $self->{http}->post(

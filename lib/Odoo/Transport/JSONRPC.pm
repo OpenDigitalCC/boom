@@ -49,6 +49,10 @@ sub new ($class, %args) {
 
 sub name ($self) { 'jsonrpc' }
 
+# the HTTP client (timeout, CA, size cap), for a web session that must
+# trust the same peer
+sub http ($self) { $self->{http} }
+
 sub call ($self, $service, $method, @params) {
     my $body = $self->encode_request($service, $method, @params);
     my $res  = $self->{http}->post(

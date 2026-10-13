@@ -68,6 +68,9 @@ person through the same Guard, scopes, plan, journal and audit.
 | `crm.export` | read | leads as JSON lines under logical names (take one before writing) |
 | `crm.import` | write | a mapped source → create / update (fill-only) / hold, by exact email/phone match |
 | `core.skeleton` | read | a commented Source mapping for a model (`oom-ops mapping-skeleton`) |
+| `core.user` | write | users and portal users through Odoo's flows: create, password and API key from files, reset, activate, groups |
+| `core.attach` | write | files onto any record (path and checksum in the plan, never the bytes); `replace` swaps one of the same name |
+| `core.fetch` | read | a record's attachments written to files (0600), checksums compared |
 | `crm.tag` | write | add/remove tags on selected leads |
 | `crm.assign` | write | set stage / team / salesperson on selected leads |
 | `comms.render` | read | a message per selected lead to files + `preview.html` |
@@ -187,6 +190,94 @@ Variants: `product.template` keyed by `default_code` creates the
 templates and their variants; a second import on `product.product`
 with the same key writes what lives on the variant (barcode). Live on
 16 and 19 (t/96).
+
+## Users and portal users (`core.user`)
+
+Users made, secured and managed through the flows Odoo itself uses, one
+row per user with an `action`. Rows come as `records` (in-process) or
+`rows` (`.jsonl`, `.json` list, `.csv`; a cell holding a list separates
+items with `;` or `,`), the same shapes as `core.import`.
+
+    oom-ops run   core.user --conf site.conf --set rows=users.jsonl
+    oom-ops apply --conf site.conf --plan runs/<stamp>-core.user/plan.json
+
+    {"action":"create","login":"ana@acme.example","name":"Ana","groups":"base.group_user"}
+    {"action":"create","login":"cara@client.example","kind":"portal","partner":"ref=C001"}
+    {"action":"password","login":"ana@acme.example","password_file":"/run/keys/ana.pw"}
+    {"action":"api-key","login":"ana@acme.example","password_file":"/run/keys/ana.pw","key_file":"/run/keys/ana.key"}
+
+Actions: `create` (`kind` internal or portal; internal takes `groups` as
+xml ids, `email`, `company`, `lang`, `tz`; portal takes `partner`
+- `ref=C001`, `email=a@b.example` or a bare value - or makes a partner
+from `name`), `password`, `reset`, `api-key`, `deactivate`, `activate`,
+`groups` (`add` and `remove` lists of xml ids). Logins match
+case-insensitively. A portal user is made by Odoo's portal wizard
+(`portal.wizard` and `portal.wizard.user.action_grant_access`), so the
+wizard's rules apply - a portal login is the partner's email address,
+the invitation email is sent - and the plan says so; an instance
+without the wizard gets a `res.users` create with the portal group.
+
+No password is ever a row value. `password` and `api-key` read a file
+(mode 0600, first line) at apply: the plan names the file, never the
+secret, and the journal records the file name and `verified`, which is
+a real authentication afterwards (`verify_credentials`) - the proof
+that does not print the password. `api-key` mints the key as the user,
+through the web session and Odoo's own identity check, so it needs the
+user's password (`password_file`) and a new file for the key
+(`key_file`, created 0600 before the key is minted; `name` is the key's
+description). Internal users only; on 18 and 19 the key of a user who is
+not an administrator expires after one day unless the user's groups
+allow longer (`duration`, in days, is passed to Odoo's wizard and is
+not exercised live beyond its default). `reset` is Odoo's own reset
+email: on 16 it needs an outgoing mail server (the call raises the SMTP
+error); a user with no email is held.
+
+Buckets: `create`, `password`, `reset`, `api-key`, `deactivate`,
+`activate`, `groups`, `unchanged`, and holds named for the reason:
+`unknown-user`, `exists`, `unknown-group`, `unknown-partner`,
+`ambiguous-partner`, `unknown-company`, `no-email`, `login-not-email`,
+`password-file-missing` (the reason says missing, unreadable or a file
+open to group or other), `not-internal`, `key-file-exists`, `invalid`,
+`held-flag`. A re-run is quiet: a password that already authenticates, a
+key file whose key authenticates, a user already inactive and a group
+already held are `unchanged`. Rows are planned independently: a user
+created by this file is not yet there for another row of the same file,
+so set its password in the next run. Writes carry before-images
+(`active`, the groups); a created user is read back (`login`, `name`,
+`share`, groups). Live on 16, 18 and 19 (`t/35-core-user-live.t`).
+
+## Files on records (`core.attach`, `core.fetch`)
+
+`core.attach` puts files on any record; `crm.attach` is its wrapper for
+leads.
+
+    oom-ops run core.attach --conf site.conf --set rows=files.jsonl
+    {"model":"res.partner","record":"ref=C001","file":"/data/contract.pdf","replace":true}
+
+A row is `model` (physical), `record` (an id, or `field=value`), `file`,
+and optionally `name`, `mimetype` (else from the extension) and
+`replace`. Buckets: `attach`, `unchanged` (an attachment of that name
+with that content is already there), and holds `exists` (that name,
+other content, no `replace`), `unknown-record`, `ambiguous-record`,
+`file-missing`, `too-large` (`max_bytes`, default 25 MB),
+`duplicate-in-source`, `invalid`. The plan never carries a file's bytes,
+only its path, size and SHA-1; apply reads the file again and refuses
+(`changed-since-plan`) when the checksum differs, and reads back id,
+`file_size` and `checksum`, never the content. With `replace` the new
+attachment is made first and the old one of that name is removed after
+it, with its name, size and checksum as the before-image. A custom
+change has no inverse, so `revert` holds the new attachments as
+irreversible.
+
+`core.fetch` is the other direction: `model` and `record` (or
+`attachment` by id), optionally `name`, and `dir`. Each attachment is
+written to `dir` (made 0700) as a 0600 file named by its attachment name
+made safe (base name, odd characters `_`), never overwriting unless
+`overwrite=1`. The report's `rows` give id, name, path, size, Odoo's
+checksum and `checksum_ok`; content is never printed. A link attachment
+is listed as skipped. Odoo's own access rules decide what may be
+fetched: an attachment on a record the acting user cannot read is
+refused. Live on 16, 18 and 19 (`t/36-core-attach-live.t`).
 
 ## Stock (`stock.inspect`, `stock.net`)
 

@@ -80,6 +80,7 @@ sub new ($class, %args) {
 
 sub name       ($self) { 'session' }
 sub session_id ($self) { $self->{session} }
+sub http       ($self) { $self->{http} }
 
 =head2 identity
 

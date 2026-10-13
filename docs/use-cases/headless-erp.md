@@ -44,6 +44,8 @@ $lead->call( 'message_post', [$id],
 
 The scanned card is an `ir.attachment` on the lead (Odoo counts it and shows it on the form); the follow-up is an internal note on the chatter. The back office sees a lead in the pipeline; converting it to an opportunity is Odoo's own step. Loading many such leads with matching and holds is `crm.import` (see the CRM note).
 
+The card does not have to be a bare `create`: `core.attach` puts a file on any record named by id or by a key (`{"model":"crm.lead","record":42,"file":"business-card.png"}`), planning the path and checksum instead of the bytes, refusing a file that changed before apply, and reading back size and checksum; `crm.attach` is the same for a selected lead, and `core.fetch` writes a record's attachments back out as 0600 files.
+
 # E-commerce: basket to paid order
 
 ```perl
@@ -128,6 +130,8 @@ $service->model('res.partner')->write( $requested_partner, { street => '22 Porta
 ```
 
 `$service` is the application's own connection. The person then reads the new address back over their session. They cannot read the pipeline (`crm.lead` is refused), and what they see of other partners is what the portal rules give. `$t->destroy` signs them out.
+
+The portal user itself is made by `core.user` rather than by hand: `{"action":"create","kind":"portal","login":"cara@client.example","partner":"ref=C001"}` goes through Odoo's portal wizard (`portal.wizard.user.action_grant_access`), so Odoo's invitation rules apply and its invitation email is sent, and `{"action":"password","password_file":...}` sets the password from a 0600 file without the value reaching the plan or the journal (`t/35-core-user-live.t` runs the sign-in above on 16, 18 and 19).
 
 A web session needs the password: Odoo refuses an API key at `/web/session/authenticate` on both series. A key minted as the user does authenticate over RPC - the service connection's way in.
 
