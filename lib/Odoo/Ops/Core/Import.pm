@@ -6,10 +6,10 @@ use feature qw(signatures);
 no warnings 'experimental::signatures';
 
 use JSON::PP ();
-use Text::CSV_XS ();
 
 use Odoo::Error;
 use Odoo::Ops;
+use Odoo::Ops::Rows;
 use Odoo::Ops::Source;
 
 use parent 'Odoo::Ops::Operation';
@@ -497,13 +497,8 @@ sub _to_html ($v) {
 # --- rows: records | rows file | mapping -----------------------------------
 
 sub _rows ($self) {
-    if ( defined( my $recs = $self->param('records') ) ) {
-        Odoo::Error->throw( kind => 'usage', message => 'core.import: records must be a list' ) if ref $recs ne 'ARRAY';
-        return [ map { _envelope( $recs->[$_], $_ + 1 ) } 0 .. $#$recs ];
-    }
-    if ( defined( my $path = $self->param('rows') ) ) {
-        return $self->_read_rows($path);
-    }
+    return Odoo::Ops::Rows->load( 'core.import', records => $self->param('records') ) if defined $self->param('records');
+    return Odoo::Ops::Rows->load( 'core.import', rows => $self->param('rows') )       if defined $self->param('rows');
     my $src = $self->_source;
     Odoo::Error->throw( kind => 'config', message => 'core.import: mapping target ' . $src->target . ' is not model ' . $self->_model_name )
         if $src->target ne $self->_model_name;
@@ -513,63 +508,6 @@ sub _rows ($self) {
         $self->{policy}{$lf} = $pol;
     }
     return $src->rows;
-}
-
-# a record as given -> { key, values, held?, error? }
-sub _envelope ($rec, $n) {
-    Odoo::Error->throw( kind => 'usage', message => "core.import: record #$n is not a map" ) if ref $rec ne 'HASH';
-    if ( ref $rec->{values} eq 'HASH' ) {
-        my %e = ( key => $rec->{key} // "row$n", values => $rec->{values} );
-        $e{held}  = $rec->{held}  if defined $rec->{held};
-        $e{error} = $rec->{error} if defined $rec->{error};
-        return \%e;
-    }
-    my %v = %$rec;
-    my $key = delete $v{_key};
-    return { key => $key // "row$n", values => \%v };
-}
-
-sub _read_rows ($self, $path) {
-    Odoo::Error->throw( kind => 'config', message => "core.import: cannot read $path" ) if !-r $path;
-    if ( $path =~ /\.jsonl\z/i ) {
-        open my $fh, '<:raw', $path or Odoo::Error->throw( kind => 'config', message => "cannot read $path: $!" );
-        my @out;
-        while ( my $line = <$fh> ) {
-            next if $line !~ /\S/;
-            my $doc = eval { Odoo::Ops::json()->decode($line) }
-                // Odoo::Error->throw( kind => 'config', message => "$path line $.: not JSON" );
-            push @out, _envelope( $doc, $. );
-        }
-        close $fh;
-        return \@out;
-    }
-    if ( $path =~ /\.json\z/i ) {
-        open my $fh, '<:raw', $path or Odoo::Error->throw( kind => 'config', message => "cannot read $path: $!" );
-        my $raw = do { local $/; <$fh> };
-        close $fh;
-        my $docs = eval { Odoo::Ops::json()->decode($raw) }
-            // Odoo::Error->throw( kind => 'config', message => "$path is not valid JSON" );
-        Odoo::Error->throw( kind => 'config', message => "$path must hold a list of records" ) if ref $docs ne 'ARRAY';
-        return [ map { _envelope( $docs->[$_], $_ + 1 ) } 0 .. $#$docs ];
-    }
-    if ( $path =~ /\.csv\z/i ) {
-        my $csv = Text::CSV_XS->new( { binary => 1, auto_diag => 0 } );
-        open my $fh, '<:encoding(UTF-8)', $path or Odoo::Error->throw( kind => 'config', message => "cannot read $path: $!" );
-        my $head = $csv->getline($fh) or Odoo::Error->throw( kind => 'config', message => "$path has no header row" );
-        s/^\x{FEFF}// for $head->[0];
-        my ( @out, $n );
-        while ( my $cells = $csv->getline($fh) ) {
-            $n++;
-            next if !grep { defined && /\S/ } @$cells;
-            my %rec;
-            @rec{@$head} = @$cells;
-            push @out, _envelope( \%rec, $n );
-        }
-        Odoo::Error->throw( kind => 'config', message => "$path: " . ( $csv->error_diag )[1] ) if !$csv->eof;
-        close $fh;
-        return \@out;
-    }
-    Odoo::Error->throw( kind => 'config', message => "core.import: rows file must be .jsonl, .json or .csv, got $path" );
 }
 
 1;

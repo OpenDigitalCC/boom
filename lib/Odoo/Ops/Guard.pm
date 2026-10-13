@@ -79,6 +79,27 @@ sub with_scope ($self, $scope, $op, $code) {
 # its session)
 sub inner_transport ($self) { $self->{inner} }
 
+=head2 derive($inner, login => $login)
+
+A guard around another transport (a web session for one user) that
+carries this guard's audit sink, actor, scope and operation, so calls
+made as that user are held to the same scope and recorded in the same
+audit. C<login> names the user the calls are made as.
+
+=cut
+
+sub derive ($self, $inner, %args) {
+    my $d = ref($self)->new(
+        inner => $inner,
+        audit => $self->{audit},
+        actor => $self->{actor},
+        login => $args{login} // $self->{login},
+    );
+    $d->{scope} = $self->{scope};
+    $d->{op}    = $self->{op};
+    return $d;
+}
+
 sub allows ($self, $model, $method) {
     return 1 if $method eq 'fields_get';
     return 1 if $model eq 'res.users' && $method eq 'read';

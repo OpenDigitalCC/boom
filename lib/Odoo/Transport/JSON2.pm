@@ -115,6 +115,7 @@ sub new ($class, %args) {
 }
 
 sub name       ($self) { 'json2' }
+sub http       ($self) { $self->{http} }
 sub min_series ($self) { $self->{min_series} }
 
 sub call ($self, $service, $method, @params) {

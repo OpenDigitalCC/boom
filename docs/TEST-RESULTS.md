@@ -629,3 +629,60 @@ t/94-stock-live.t (now 38 checks) passes on 16 and on 19, each about
   `unique_by` kept, a `$ref` replaced by its id, a transport fault
   stopping where a refused row continues, `stop_after`, `only`); the
   whole suite 1476 checks, 44 files.
+## 2026-10-13 — core.user, core.attach and core.fetch (0.09)
+
+Targets: the local cluster instances 16 (`demo16`), 18 and 19,
+`ops-local16/18/19.conf`, `allow_writes = 1`, through the guard and the
+runner (plan, apply, journal). Series 17 not probed: it shares the host's
+one spare name with 18 and was not reachable. Each run seeds under a
+fresh stamp and asserts on that.
+
+- t/35-core-user-live.t: 40 of 40 on 16, 40 of 40 on 18, 40 of 40 on 19.
+  An internal user, a portal user on an existing partner and a portal
+  user on a partner made from the row are created (the portal ones by
+  `portal.wizard` and `portal.wizard.user.action_grant_access`; `share`
+  is true, the portal group held, the partner kept). Passwords are set
+  from 0600 files; neither the plan nor the journal holds one, the
+  journal records the file name and `verified` 1; a re-plan is
+  `unchanged`; the portal user signs in over the web session and its
+  session identity names its contact. An API key is minted for the
+  internal user as that user, written to a 0600 file, not in the
+  journal, accepted over RPC as that user; the portal user is held
+  `not-internal`; a re-plan is `unchanged`. A user with no email is
+  held `no-email` for a reset. Deactivate makes the user fail to
+  authenticate, activate restores it; a group is added and removed with
+  a before-image of the groups.
+- t/36-core-attach-live.t: 37 of 37 on 16, 37 of 37 on 18, 37 of 37 on
+  19. A PNG and a text file are attached to a partner; Odoo's
+  `checksum` equals the file's SHA-1 and `file_size` its length; the
+  files come back through `core.fetch` byte for byte (0600, checksum
+  compared); a re-run is `unchanged`; changed content under the same
+  name is held `exists`; `replace` leaves one attachment with the new
+  checksum; a file over `max_bytes` is held `too-large`; a file changed
+  between plan and apply is refused and nothing is created. An internal
+  user holding only the internal-user group reads an attachment on a
+  partner but not one on a `crm.lead`; `core.fetch` as that user is
+  refused by Odoo and writes nothing.
+- Finding (16): a user created without groups holds the template
+  user's groups; on the demo 16 these include Sales, Inventory,
+  Invoicing and Expenses administrators. A restricted user is made by
+  naming `groups_id` `(6, 0, [base.group_user])`. On 19 the same
+  creation gave "Role / User".
+- Finding (16): `action_reset_password` fails with "Unable to connect to
+  SMTP Server" when no outgoing server exists; on 18 and 19 it applied.
+  The portal wizard's invitation is left as a `mail.mail` in state
+  `exception` on all three and the grant succeeds.
+- Finding (18, 19): a key minted by a user who is not an administrator
+  expires on the day after its creation; on 16 a key has no expiry.
+  The identity check reads the password from the wizard's field on 16
+  and 18 and from the call's context on 19 (source 19.0; live).
+- Finding (16, 19): an attachment on a record the reader cannot read is
+  refused on `read` (16: "You are not allowed to access
+  'Lead/Opportunity' (crm.lead) records"; 19: "Uh-oh! Looks like you
+  have stumbled upon some top-secret records."), absent from a search,
+  and 404 at `/web/content/<id>`.
+- Regression: t/96-core-import-live.t 31 of 31 on 19 after the row
+  readers moved to `Odoo::Ops::Rows`; t/97-integration-session.t 17 of
+  17 on 16.
+- Offline: t/35-core-user.t 52, t/36-core-attach.t 56; the whole suite
+  1513 checks in 46 files.

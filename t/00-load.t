@@ -28,6 +28,10 @@ use_ok($_) for qw(
     Odoo::Ops::Core::Check
     Odoo::Ops::Core::Rights
     Odoo::Ops::Runs
+    Odoo::Ops::Core::User
+    Odoo::Ops::Core::Attach
+    Odoo::Ops::Core::Fetch
+    Odoo::Ops::Rows
     Odoo::Ops::Source
     Odoo::Ops::Match
     Odoo::Ops::CRM::Inspect

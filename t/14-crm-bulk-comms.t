@@ -34,7 +34,7 @@ sub make_fake (%extra) {
     $fields->{'res.partner'}{name} = { type => 'char', store => 1 };
     $fields->{'mail.message'} = { map { $_ => { type => 'char', store => 1 } } qw(model res_id subject message_type body) };
     $fields->{'crm.lead'}{is_blacklisted}{store} = 1;    # so the fake keeps it; Odoo computes it
-    $fields->{'ir.attachment'} = { map { $_ => { type => 'char', store => 1 } } qw(name datas res_model res_id mimetype) };
+    $fields->{'ir.attachment'} = { map { $_ => { type => 'char', store => 1 } } qw(name datas res_model res_id mimetype file_size checksum) };
     $fields->{q(mail.mail)} = { mail_message_id => { type => q(many2one), relation => q(mail.message), store => 1 }, state => { type => q(char), store => 1 } };
     my $modern = ( $extra{series} // 16 ) >= 17;
     my %composer;

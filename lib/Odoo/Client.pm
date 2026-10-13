@@ -206,6 +206,27 @@ sub _session_transport ($t) {
 }
 sub _carries_session ($t) { !!_session_transport($t) }
 
+=head2 web_session
+
+A new, unauthenticated L<Odoo::Transport::Session> to the same server,
+sharing the connection's HTTP client (so the same CA and timeouts).
+For the few Odoo actions that exist only over a web session as the
+user concerned (an API key is minted that way). The caller
+C<authenticate>s it and C<destroy>s it. A transport that provides its
+own C<web_session> (a test double) is asked first.
+
+=cut
+
+sub web_session ($self) {
+    my $t = $self->{transport};
+    $t = $t->inner_transport while blessed($t) && $t->can('inner_transport');
+    return $t->web_session if blessed($t) && $t->can('web_session');
+    Odoo::Error->throw( kind => 'usage', message => 'this transport cannot open a web session (it has no HTTP client)' )
+        if !( blessed($t) && $t->can('http') );
+    require Odoo::Transport::Session;
+    return Odoo::Transport::Session->new( url => $self->{url}, http => $t->http );
+}
+
 =head2 session_identity
 
 For a client on a session transport: what authentication said about

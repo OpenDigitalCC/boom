@@ -6,12 +6,11 @@ use feature qw(signatures);
 no warnings 'experimental::signatures';
 
 use File::Basename qw(basename);
-use MIME::Base64 qw(encode_base64);
 
 use Odoo::Error;
 use Odoo::Ops::CRM::Select;
 
-use parent 'Odoo::Ops::Operation';
+use parent 'Odoo::Ops::Core::Attach';
 
 =head1 NAME
 
@@ -19,15 +18,17 @@ Odoo::Ops::CRM::Attach - attach files (card photos, documents) to one lead
 
 =head1 DESCRIPTION
 
-C<crm.attach>: plans one attachment per file on exactly one selected
-lead - a selector matching none or several is refused. A file already
-attached to that lead under the same name is C<unchanged>, so re-runs
-add nothing. The read-back checks name and owner, not the content.
+C<crm.attach>: a thin wrapper over L<Odoo::Ops::Core::Attach> that
+speaks the CRM pack's logical names. It plans one attachment per file on
+exactly one selected lead - a selector matching none or several is
+refused. A file already attached to that lead under the same name with
+the same content is C<unchanged>, so re-runs add nothing; the same name
+with other content is held C<exists> (this wrapper never replaces; use
+C<core.attach> with C<replace>). The plan holds the path and checksum of
+each file, not its bytes, and apply refuses a file that changed since.
+The read-back checks name, owner, size and checksum, not the content.
 
 =cut
-
-my %MIME = ( jpg => 'image/jpeg', jpeg => 'image/jpeg', png => 'image/png', pdf => 'application/pdf',
-    webp => 'image/webp', heic => 'image/heic', gif => 'image/gif' );
 
 sub op_name ($class) { 'crm.attach' }
 sub summary ($class) { 'Attach files to one selected lead' }
@@ -41,35 +42,14 @@ sub read_scope  ($class) { { lead => ['search_read'], tag => ['search_read'], 'i
 sub write_scope ($class) { { 'ir.attachment' => ['create'] } }
 
 sub plan ($self) {
-    my $p     = $self->profile;
-    my $model = $p->model_name('lead');
+    my $model = $self->profile->model_name('lead');
     my $leads = $self->model('lead')->search_read( Odoo::Ops::CRM::Select->domain_for($self), ['id'] );
     Odoo::Error->throw( kind => 'usage', message => 'crm.attach needs exactly one lead; the selector matches ' . scalar(@$leads) )
         if @$leads != 1;
-    my $id    = $leads->[0]{id};
-    my @files = @{ $self->param('files') };
-    my %have  = map { $_->{name} => 1 } @{ $self->model('ir.attachment')->search_read(
-        [ [ 'res_model', '=', $model ], [ 'res_id', '=', $id ] ], ['name'] ) };
-
-    my $plan = $self->new_plan( input_count => scalar @files );
-    for my $f (@files) {
-        my $name = basename($f);
-        if ( $have{$name} ) {
-            $plan->add( bucket => 'unchanged', action => 'skip', key => $name, id => $id );
-            next;
-        }
-        open my $fh, '<:raw', $f or Odoo::Error->throw( kind => 'config', message => "cannot read $f: $!" );
-        my $bytes = do { local $/; <$fh> };
-        close $fh;
-        my ($ext) = lc($name) =~ /\.(\w+)\z/;
-        $plan->add(
-            bucket => 'attach', action => 'create', model => 'ir.attachment', key => $name,
-            vals   => { name => $name, datas => encode_base64( $bytes, '' ), res_model => $model, res_id => $id,
-                ( $ext && $MIME{$ext} ? ( mimetype => $MIME{$ext} ) : () ) },
-            readback => [qw(name res_model res_id)],
-        );
-    }
-    return $plan;
+    my $id = $leads->[0]{id};
+    my @items = map { { key => basename($_), model => $model, record => $id, file => $_ } } @{ $self->param('files') };
+    $self->{models} = { $model => 1 };
+    return $self->plan_items( \@items, replace => 0 );
 }
 
 1;
