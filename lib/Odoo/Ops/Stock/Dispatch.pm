@@ -105,6 +105,7 @@ sub write_scope ($class) {
 }
 
 my $EPS = 0.001;
+my $STAFF_EDIT_GRACE = 120;    # seconds between a line being made and written that still count as the system
 my %ALLOW = map { $_ => 1 } qw(expired stage-out reserved);
 
 # --- plan ------------------------------------------------------------------
@@ -202,13 +203,25 @@ sub _plan_row ($self, $plan, $env, $row) {
     my $state = $f->( picking => 'state' );
     my @out = grep { $type->($_) eq 'outgoing' && $_->{$state} ne 'cancel' } @$pickings;
     return $hold->( 'multi-out', "$order_name has " . scalar(@out) . ' outgoing pickings (' . join( ', ', map { $_->{ $f->( picking => 'name' ) } } @out ) . '): not one chain' ) if @out > 1;
-    return $hold->( 'no-delivery', "$order_name has no delivery to record on" ) if !@out;
-    my $del = $out[0];
-    return $hold->( 'already-done', "$del->{ $f->( picking => 'name' ) } is already done: the portal rows are stale" ) if $del->{$state} eq 'done';
-    my $del_src = _id( $del->{ $f->( picking => 'source' ) } );
-    my @picks = grep { $type->($_) eq 'internal' && $_->{$state} ne 'cancel' && _id( $_->{ $f->( picking => 'destination' ) } ) == $del_src } @$pickings;
-    return $hold->( 'multi-out', "$order_name has " . scalar(@picks) . ' picks into ' . _label( $del->{ $f->( picking => 'source' ) } ) . ': not one chain' ) if @picks > 1;
-    my $pick = $picks[0];
+    my ( $del, $del_src, $pick, $pending );
+    if (@out) {
+        $del = $out[0];
+        return $hold->( 'already-done', "$del->{ $f->( picking => 'name' ) } is already done: the portal rows are stale" ) if $del->{$state} eq 'done';
+        $del_src = _id( $del->{ $f->( picking => 'source' ) } );
+        my @picks = grep { $type->($_) eq 'internal' && $_->{$state} ne 'cancel' && _id( $_->{ $f->( picking => 'destination' ) } ) == $del_src } @$pickings;
+        return $hold->( 'multi-out', "$order_name has " . scalar(@picks) . ' picks into ' . _label( $del->{ $f->( picking => 'source' ) } ) . ': not one chain' ) if @picks > 1;
+        $pick = $picks[0];
+    }
+    else {
+        # Odoo 19 makes the delivery of a two-step warehouse by a push rule when the pick is validated (live 2026-10-13):
+        # an order with one open pick and no delivery is dispatched through the pick, the delivery found at apply
+        my @ip = grep { $type->($_) eq 'internal' && $_->{$state} ne 'cancel' } @$pickings;
+        return $hold->( 'no-delivery', "$order_name has no delivery to record on" ) if @ip != 1 || $ip[0]{$state} eq 'done';
+        $pick    = $ip[0];
+        $pending = 1;
+        $del_src = _id( $pick->{ $f->( picking => 'destination' ) } );
+        $del     = { id => undef, $f->( picking => 'name' ) => 'the delivery the pick makes', $state => 'none', $f->( picking => 'source' ) => $pick->{ $f->( picking => 'destination' ) } };
+    }
 
     # 2. where the facts are staged
     my $stage = ( $pick && $pick->{$state} ne 'done' ) ? 'pick' : 'delivery';
@@ -231,38 +244,40 @@ sub _plan_row ($self, $plan, $env, $row) {
 
     my $mf = sub ($lf) { $f->( move => $lf ) };
     my @move_fields = map { $mf->($_) } qw(product demand state uom source destination picking sale_line origin_moves dest_moves);
-    my $del_moves = $self->model('move')->search_read( [ [ $mf->('picking'), '=', $del->{id} ], [ $mf->('state'), '!=', 'cancel' ] ], [@move_fields] );
+    my $del_moves = $pending ? [] : $self->model('move')->search_read( [ [ $mf->('picking'), '=', $del->{id} ], [ $mf->('state'), '!=', 'cancel' ] ], [@move_fields] );
     my $pick_moves = $pick ? $self->model('move')->search_read( [ [ $mf->('picking'), '=', $pick->{id} ], [ $mf->('state'), '!=', 'cancel' ] ], [@move_fields] ) : [];
-    my $stage_moves = $stage eq 'pick' ? $pick_moves : $del_moves;
-    my @sl_ids = grep { $_ } map { _id( $_->{ $mf->('sale_line') } ) } @$del_moves;
+    my @sl_ids = grep { $_ } map { _id( $_->{ $mf->('sale_line') } ) } @{ $pending ? $pick_moves : $del_moves };
     my %sol = map { $_->{id} => $_ } @{ @sl_ids ? $self->model('sale_line')->search_read( [ [ 'id', 'in', \@sl_ids ] ], [ 'id', map { $f->( sale_line => $_ ) } qw(ordered delivered) ] ) : [] };
 
     # the lines of the staging picking: what the system holds (own reservation) and who touched them (staff-edit)
     my $lf = sub ($x) { $f->( move_line => $x ) };
-    my @ml_fields = grep { defined } map { $self->profile->has_field( move_line => $_ ) ? $lf->($_) : undef } qw(product lot package result_package source destination reserved done picked move date creator updater updated);
+    my @ml_fields = grep { defined } map { $self->profile->has_field( move_line => $_ ) ? $lf->($_) : undef } qw(product lot package result_package source destination reserved done picked move date created creator updater updated);
     my $stage_lines = $self->model('move_line')->search_read( [ [ $lf->('picking'), '=', $stager->{id} ] ], [@ml_fields] );
     if ($date && _valid_date($date)) {
         for my $l (@$stage_lines) {
-            my ( $c, $u, $w ) = ( _id( $l->{ $lf->('creator') } ), _id( $l->{ $lf->('updater') } ), $l->{ $lf->('updated') } );
+            my ( $c, $u, $w, $made ) = ( _id( $l->{ $lf->('creator') } ), _id( $l->{ $lf->('updater') } ), $l->{ $lf->('updated') }, $l->{ $lf->('created') } );
             next if !$c || !$u || $c == $u || !$w;
+            # Odoo reserves as the superuser and the confirming user touches the line in the same breath: the system, not a person
+            next if $made && _epoch($w) - _epoch($made) <= $STAFF_EDIT_GRACE;
             $problem->( 'staff-edit', "move line $l->{id} of " . $stager->{ $f->( picking => 'name' ) } . " was changed by user $u (created by $c) on " . substr( $w, 0, 10 ) . ', since the paper date: a person decides' ) if substr( $w, 0, 10 ) ge $date;
         }
     }
 
     my ( @moves, %pool_cache );
+    my $placeholder = 0;    # a drawn lot carries an expiration equal to its creation (SC4)
     my %seen_product;
     for my $pl (@plines) {
         my $code = $pl->{product} // '';
         my $pr   = $prod{$code};
         if ( !$pr ) { $problem->( 'no-move', "no product with default_code '$code'" ); next }
         if ( $seen_product{ $pr->{id} }++ ) { $problem->( 'no-move', "$code is on the paper twice: one line per product" ); next }
-        my @dm = grep { _id( $_->{ $mf->('product') } ) == $pr->{id} } @$del_moves;
+        my @dm = grep { _id( $_->{ $mf->('product') } ) == $pr->{id} } @{ $pending ? $pick_moves : $del_moves };
         if ( !@dm )     { $problem->( 'no-move', "$code is not on $order_name" ); next }
-        if ( @dm > 1 )  { $problem->( 'no-move', "$code has " . scalar(@dm) . ' moves on the delivery: not one line' ); next }
+        if ( @dm > 1 )  { $problem->( 'no-move', "$code has " . scalar(@dm) . ' moves on the ' . ( $pending ? 'pick' : 'delivery' ) . ': not one line' ); next }
         my $dmove = $dm[0];
         my $sl    = $sol{ _id( $dmove->{ $mf->('sale_line') } ) // 0 };
-        if ( !$sl ) { $problem->( 'no-move', "the delivery move for $code has no sale line" ); next }
-        my @staging = $stage eq 'delivery' ? ($dmove)
+        if ( !$sl ) { $problem->( 'no-move', "the " . ( $pending ? 'pick' : 'delivery' ) . " move for $code has no sale line" ); next }
+        my @staging = $pending ? ($dmove) : $stage eq 'delivery' ? ($dmove)
             : grep { my $m = $_; grep { $_ == $m->{id} } @{ $dmove->{ $mf->('origin_moves') } // [] } } @$pick_moves;
         @staging = grep { _id( $_->{ $mf->('product') } ) == $pr->{id} } @$pick_moves if $stage eq 'pick' && !@staging;
         if ( @staging != 1 ) { $problem->( 'no-move', "$code has " . scalar(@staging) . " moves on the pick $pick->{ $f->( picking => 'name' ) }: not one line" ) if $stage eq 'pick'; next }
@@ -303,7 +318,7 @@ sub _plan_row ($self, $plan, $env, $row) {
             my $lr = $lot_row{$lid} or next;
             my ( $exp, $created ) = ( $lr->{expiration}, $lr->{created} );
             next if !$exp || $exp eq '0';
-            next if $created && abs( _epoch($exp) - _epoch($created) ) <= 5;    # SC4: never given one
+            if ( $created && abs( _epoch($exp) - _epoch($created) ) <= 5 ) { $placeholder = 1; next }    # SC4: never given one - not expired, but Odoo's own check still asks (live 16)
             if ( $exp lt $env->{now} ) {
                 push @expired, "$lr->{name} (expired " . substr( $exp, 0, 10 ) . ')';
             }
@@ -323,9 +338,9 @@ sub _plan_row ($self, $plan, $env, $row) {
         push @moves, {
             product => $pr->{id}, product_code => $code, product_name => $pr->{display_name},
             paper => 0 + sprintf( '%.3f', $paper ), paper_lots => { map { $_ => 0 + $lots{$_} } keys %lots },
-            move => $smove->{id}, out_move => $dmove->{id},
+            move => $smove->{id}, out_move => ( $pending ? undef : $dmove->{id} ),
             uom => _id( $smove->{ $mf->('uom') } ), destination => _id( $smove->{ $mf->('destination') } ),
-            out_uom => _id( $dmove->{ $mf->('uom') } ), out_destination => _id( $dmove->{ $mf->('destination') } ),
+            out_uom => ( $pending ? undef : _id( $dmove->{ $mf->('uom') } ) ), out_destination => ( $pending ? undef : _id( $dmove->{ $mf->('destination') } ) ),
             sale_line => $sl->{id}, ordered => $ordered, delivered_before => $delivered, delivered_after => 0 + sprintf( '%.3f', $delivered + $paper ),
             system => \%system, changed => \@changed,
         };
@@ -365,17 +380,17 @@ sub _plan_row ($self, $plan, $env, $row) {
     for my $m (@moves) { for my $pt ( @{ $m->{portions} } ) { push @{ $res{$m->{product_code}} }, @{ $pt->{releases} } if $pt->{releases} } }
     $plan->add(
         bucket => 'dispatch', action => 'custom', handler => $self->op_name, kind => 'dispatch',
-        model => $self->physical_model('picking'), id => $del->{id}, key => "dispatch:$key",
-        before => { $state => $del->{$state} },
+        model => $self->physical_model('picking'), id => ( $pending ? $pick->{id} : $del->{id} ), key => "dispatch:$key",
+        before => { $state => ( $pending ? $pick->{$state} : $del->{$state} ) },
         reason => $reason,
         vals => {
             order => $order_name, order_id => $so->{id}, date => $date, note => $val->{note},
             stage => $stage,
             pick => $pick ? { id => $pick->{id}, name => $pn, state => $pick->{$state} } : undef,
-            delivery => { id => $del->{id}, name => $dn, state => $del->{$state} },
+            delivery => { id => $del->{id}, name => $dn, state => $del->{$state}, pending => ( $pending ? JSON::PP::true : JSON::PP::false ) },
             moves => \@moves,
             close_backorder => JSON::PP::true,
-            allow_expired => ( $allow{expired} ? JSON::PP::true : JSON::PP::false ),
+            allow_expired => ( $allow{expired} || $placeholder ? JSON::PP::true : JSON::PP::false ),
             reservations_released => \%res,
         },
         irreversible => 'a validated picking is undone by a return, a separate write (stock.dispatch has no inverse)',
@@ -473,7 +488,8 @@ sub _reserved_by ($self, $smove, $ports) {
     my $lf = sub ($x) { $f->( move_line => $x ) };
     my %out;
     for my $pt (@$ports) {
-        my @dom = ( [ $lf->('product'), '!=', 0 ], [ $lf->('source'), '=', $pt->{location} ], [ $lf->('move'), '!=', $smove->{id} ] );
+        # a domain term product != 0 matches nothing on Odoo 16 (live): the product is named
+        my @dom = ( [ $lf->('product'), '=', _id( $smove->{ $f->( move => 'product' ) } ) ], [ $lf->('source'), '=', $pt->{location} ], [ $lf->('move'), '!=', $smove->{id} ] );
         push @dom, [ $lf->('lot'), '=', $pt->{lot} ] if $pt->{lot};
         my $rows = $self->model('move_line')->search_read( \@dom, [ $lf->('picking'), $lf->('lot'), $lf->('package'), $lf->('state'), grep { defined } ( $self->profile->has_field( move_line => 'reserved' ) ? $lf->('reserved') : undef ) ] );
         for my $r (@$rows) {
@@ -567,8 +583,29 @@ sub _apply ($class, $client, $p, $v, $did) {
         push @validated, $pid;
         push @$did, "validated $v->{pick}{name}";
     }
-    # 3. the delivery
+    # 3. the delivery; when a push rule makes it as the pick is validated (Odoo 19), it is found now through the pick's moves
     my $did_ = $v->{delivery}{id};
+    if ( !$did_ ) {
+        my $mv = $client->model( $p->model_name('move') );
+        my %found;
+        for my $m (@moves) {
+            my $pm = $mv->read_one( $m->{move}, [ $f->( move => 'dest_moves' ) ] );
+            my @dest = @{ $pm ? $pm->{ $f->( move => 'dest_moves' ) } // [] : [] };
+            my $rows = @dest ? $mv->read( \@dest, [ map { $f->( move => $_ ) } qw(product picking uom destination state) ] ) : [];
+            my @mine = grep { ( ref $_->{ $f->( move => 'product' ) } ? $_->{ $f->( move => 'product' ) }[0] : 0 ) == $m->{product} && $_->{ $f->( move => 'state' ) } ne 'cancel' && ref $_->{ $f->( move => 'picking' ) } } @$rows;
+            Odoo::Error->throw( kind => 'fault', message => "validating $v->{pick}{name} made " . scalar(@mine) . " delivery moves for $m->{product_code}, not one" ) if @mine != 1;
+            $m->{out_move}        = $mine[0]{id};
+            $m->{out_uom}         = $mine[0]{ $f->( move => 'uom' ) }[0];
+            $m->{out_destination} = $mine[0]{ $f->( move => 'destination' ) }[0];
+            $found{ $mine[0]{ $f->( move => 'picking' ) }[0] } = $mine[0]{ $f->( move => 'picking' ) }[1];
+        }
+        Odoo::Error->throw( kind => 'fault', message => "validating $v->{pick}{name} made " . scalar( keys %found ) . ' deliveries, not one' ) if keys %found != 1;
+        my ( $dkey, $dname ) = %found;
+        $did_ = 0 + $dkey;    # a hash key is a string; a JSON string is not an id
+        $v->{delivery}{id}   = $did_;
+        $v->{delivery}{name} = $dname;
+        push @$did, "found $dname made by the pick";
+    }
     my $dstate = $picking->read_one( $did_, [ $f->( picking => 'state' ) ] )->{ $f->( picking => 'state' ) };
     if ( $dstate !~ /^(assigned|partially_available)\z/ ) {
         $picking->call( 'action_assign', [ [$did_] ] );

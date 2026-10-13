@@ -144,6 +144,8 @@ like( $by{'dispatch:S00800'}{reason}, qr/LB: 20 short of 100/, 'shortfall says h
 like( $by{'dispatch:S00900'}{reason}, qr/LX \(expired 2026-01-01\)/, 'expired names the lot' );
 is( $by{'dispatch:S00901'}{vals}{allow_expired}, JSON::PP::true, 'expired, allowed: the apply may answer the wizard' );
 is( $by{'dispatch:S00902'}{bucket}, 'dispatch', 'SC4: a lot whose expiration equals its creation was never given one: not expired' );
+is( $by{'dispatch:S00902'}{vals}{allow_expired}, JSON::PP::true, 'but Odoo\'s own check still asks (live 16), so the plan answers the wizard' );
+is( $by{'dispatch:S00123'}{vals}{allow_expired}, JSON::PP::false, 'a plan with no such lot answers none' );
 like( $by{'dispatch:S01000'}{reason}, qr/'07\/09\/2026' is not a date/, 'paper-date' );
 like( $by{'dispatch:S01100'}{reason}, qr/was changed by user 9 \(created by 2\) on 2026-10-04/, 'staff-edit' );
 like( $by{'dispatch:S01200'}{reason}, qr/already done/, 'a delivery already done is stale rows' );
@@ -269,6 +271,26 @@ ok( $dr->ok, 'stage-out allowed: applied on the delivery alone' ) or diag why($d
 is( $d->record( 'sale.order.line', $do->{lines}{1} )->{qty_delivered}, 25, 'delivered 25' );
 is( qty( $d, 108 ), 0, 'drawn from output' );
 is( scalar @{ $d->{posted} }, 1, 'one transfer, one note' );
+
+# Odoo 19: no delivery exists until the pick is validated; a push rule makes it
+my $pu = fresh();
+my $puo = Odoo::Test::StockFixture::add_order( $pu, name => 'S00555', lines => [ [ 1, 120 ] ], push => 1, reserve => { 1 => [ [ 101, 40 ], [ 102, 80 ] ] } );
+is( $puo->{delivery}, undef, 'the fixture made no delivery' );
+my $pup = run_op( $pu, records => [ row( order => 'S00555', lines => [ { product => 'C40', qty => 100, lots => { LA => 100 } } ] ) ] );
+is_deeply( $pup->buckets, { dispatch => 1 }, 'an order with one open pick and no delivery plans' ) or diag explain $pup->to_hash->{changes};
+is( $pup->changes->[0]{id}, $puo->{pick}, 'the change is keyed on the pick, whose state is the before-image' );
+ok( $pup->changes->[0]{vals}{delivery}{pending}, 'the delivery is pending' );
+like( $pup->changes->[0]{reason}, qr/on WH\/PICK\/00555 then the delivery the pick makes/, 'and the reason says so' );
+my $pur = apply( $pu, $pup );
+ok( $pur->ok, 'applied: the delivery is found through the pick after it is validated' ) or diag why($pur);
+my ($pud) = grep { $_->{name} eq 'WH/OUT/00555' } values %{ $pu->{data}{'stock.picking'} };
+is( $pud->{state}, 'done', 'the delivery the push rule made is done' );
+is( $pud->{date_done}, '2026-09-07 12:00:00', 'and backdated' );
+is( $pu->record( 'sale.order.line', $puo->{lines}{1} )->{qty_delivered}, 100, 'delivered 100' );
+is( scalar @{ $pu->{posted} }, 2, 'a note on each' );
+my $pu2 = fresh();
+Odoo::Test::StockFixture::add_order( $pu2, name => 'S00556', lines => [ [ 1, 10 ] ], push => 1, pick_state => 'done' );
+is_deeply( run_op( $pu2, records => [ row( order => 'S00556', lines => [ { product => 'C40', qty => 10, lots => { LA => 10 } } ] ) ] )->buckets, { 'no-delivery' => 1 }, 'a done pick with no delivery is not a chain to dispatch on' );
 
 # --- the wizard loop on its own ------------------------------------------------------------
 my $w = fresh();

@@ -212,3 +212,81 @@ moved from the 17 instance to the 18 one between the runs.
   `dbfilter_from_header` on server-tools 20.0 and no `helpdesk_mgmt` on
   helpdesk 20.0 yet, so both are left out); the build waits for disk on
   this host (four series images of ~4.8 GB each are already present).
+
+## 2026-10-13 — stock.dispatch and stock.link-stranded (0.08)
+
+Targets: the local cluster instances 16 (`demo16.localhost`), 18
+(`demo18.localhost`) and 19 (`demo.localhost`), `ops-local16/18/19.conf`,
+`allow_writes = 1`. Series 17 not probed: it shares the host's one
+spare name with 18 and was not reachable. t/93-stock-dispatch-live.t
+seeds its own data under a fresh stamp (warehouse set to
+`pick_ship`, a lot-tracked product, four lots, stock in the bay by
+direct quant create, a customer, confirmed sale orders) and passes
+46/46 on 16, 18 and 19, each about 27 seconds.
+
+- What the test proves, on each of the three series: a paper whose lot
+  differs from Odoo's reservation dispatches (the pick and the delivery
+  done, the remainder closed through the backorder wizard with no
+  backorder left, `qty_delivered` equal to the paper, both transfers,
+  their moves and lines dated to the paper date, an internal note on
+  each); a second order's paper beyond the stock is held `shortfall` and
+  a paper for a lot that second order reserves is held `reserved`,
+  naming its pick; an expired lot is held, then dispatches when allowed
+  through the expiry wizard; a lot made with `expiration_time` 0
+  (expiration equal to creation) is not held but dispatches only
+  because the plan answers Odoo's expiry wizard for it; an order with a
+  draft invoice is held `invoiced` (SA4); a line added by hand to the
+  done pick makes a done move with no sale line, no onward move and an
+  unmoved `qty_delivered` (SA3), `stock.link-stranded` plans one link,
+  applies it, `qty_delivered` rises by exactly the stranded quantity
+  (60 to 70), the stranded move gains its onward move and a re-plan
+  finds nothing.
+- Finding (18 and 19): confirming a sale order in a two-step warehouse
+  makes only the pick (`sale.order.picking_ids` holds one picking, the
+  move has no `move_dest_ids`); the delivery is made when the pick is
+  validated, by the route's push rule `Output -> Customers`
+  (`stock.rule` action `push`, listed on 19). On 16 both pickings exist
+  at confirmation. A plan that needs the delivery cannot be made before
+  the pick is validated: `stock.dispatch` plans an order with one open
+  pick and no delivery through the pick (`delivery.pending`) and apply
+  finds the delivery through the pick moves' `move_dest_ids`.
+- Finding (16): the reserved lines of a pick are created by user 1 and
+  written by the confirming user in the same second. "A line changed by
+  a user other than its creator since the paper date" held every
+  freshly confirmed order `staff-edit`; the check ignores a write within
+  120 seconds of the line's creation.
+- Finding (16): the domain term `product_id != 0` matches no record
+  (a search with it answered 0 rows where lines existed); name the
+  product instead.
+- Finding (16, 18, 19): a lot created for a product with
+  `use_expiration_date` and `expiration_time` 0 has `expiration_date`
+  equal to `create_date` (SC4). On 16 validating a pick that draws such a
+  lot opened `expiry.picking.confirmation` as soon as the clock passed
+  it, although the lot is not expired in the owner's sense: the plan
+  now carries `allow_expired` for a placeholder lot.
+- Finding (19): the expiry wizard was asked for a lot whose
+  `expiration_date` was 2030-01-01 and `product_expiry_alert` 0, with its
+  `removal_date` (and `use_date`, `alert_date`) at the creation time. In
+  the same state the picks of the second and third orders stayed
+  `confirmed` with nothing reserved (the first order, made right after the
+  lots, was `assigned`); writing all four dates to 2030 gave `assigned` with
+  the reservation, and no wizard. Observed together, not isolated further.
+  A stock.dispatch run meets such a wizard as a fault naming what was
+  done (nothing is rolled back).
+- Finding (19): validating a pick drawn from such a lot answered the
+  backorder confirmation first and the expiry confirmation only after
+  `process_cancel_backorder` (its answer is the next action, probed by hand
+  on a staged pick). The loop answers whatever comes, one wizard after
+  another, at most four rounds. The order on 16 was not observed.
+- Finding (18): writing `delivery_steps` back to `ship_only` is refused
+  while the output location holds stock ("You can't disable locations
+  WH/Output because they still contain products"); the test leaves the
+  warehouse at `pick_ship` and says so.
+- Not exercised live: a take from another order's reservation applied
+  (the `reserved` allowance), staging on the delivery because the pick
+  is done (`stage-out` allowed), the `blocker` hold (the acting user had
+  an email address on all three), `staff-edit` on a real person's edit,
+  `multi-out`, `over-delivery`, `not-free`, `already-linked`. These run
+  offline only.
+- Offline: t/23 (99 checks) and t/24 (41 checks) on the extended stock
+  fixture; the whole suite 1027 checks, 31 files.

@@ -277,6 +277,18 @@ sub _validate ($fk, $pid, %skip) {
     }
     $pk->{state} = 'done';
     $pk->{date_done} = '2026-10-13 12:00:00';
+    if ( my $push = delete $fk->{push}{$pid} ) {
+        # the push rule: a delivery for what the pick moved, its moves carrying the sale lines
+        my $did = $fk->insert( 'stock.picking', { name => "WH/OUT/$push->{num}", origin => $pk->{origin}, state => 'assigned', picking_type_id => 2,
+            location_id => 3, location_dest_id => 4, partner_id => 1, sale_id => $push->{order}, create_date => '2026-10-13 12:00:00' } );
+        push @{ $fk->record( 'sale.order', $push->{order} )->{picking_ids} }, $did;
+        for my $m ( grep { ( $_->{quantity_done} // 0 ) > 0 } @moves ) {
+            my $dm = $fk->insert( 'stock.move', { name => "out $m->{product_id}", product_id => $m->{product_id}, product_uom_qty => $m->{quantity_done}, quantity_done => 0,
+                product_uom => 1, location_id => 3, location_dest_id => 4, picking_id => $did, state => 'assigned', sale_line_id => $m->{sale_line_id},
+                move_orig_ids => [ $m->{id} ], move_dest_ids => [], move_line_ids => [] } );
+            push @{ $m->{move_dest_ids} }, $dm;
+        }
+    }
     _recompute_delivered($fk);
     return JSON::PP::true;
 }
@@ -331,10 +343,12 @@ sub add_order ($fk, %o) {
         invoice_ids => [ map { 900 + $_ } 1 .. ( $o{invoices} // 0 ) ], order_line => [], picking_ids => [] } );
     my $pick_done = ( $o{pick_state} // '' ) eq 'done';
     my $src = $two ? 3 : 1;
-    my $did = $fk->insert( 'stock.picking', { name => "WH/OUT/$num", origin => $o{name}, state => ( $two && !$pick_done ? 'waiting' : 'assigned' ), picking_type_id => 2,
+    my $push = $o{push};    # Odoo 19: no delivery until the pick is validated; a push rule then makes it
+    my $did = $push ? undef : $fk->insert( 'stock.picking', { name => "WH/OUT/$num", origin => $o{name}, state => ( $two && !$pick_done ? 'waiting' : 'assigned' ), picking_type_id => 2,
         location_id => $src, location_dest_id => 4, partner_id => 1, sale_id => $oid, create_date => '2026-09-01 10:00:00' } );
     my $pid = $two ? $fk->insert( 'stock.picking', { name => "WH/PICK/$num", origin => $o{name}, state => ( $pick_done ? 'done' : 'assigned' ), picking_type_id => 1,
         location_id => 1, location_dest_id => 3, partner_id => 1, sale_id => $oid, create_date => '2026-09-01 10:00:00' } ) : undef;
+    $fk->{push}{$pid} = { order => $oid, num => $num } if $push;
     my @pickings = grep { defined } ( $pid, $did );
     if ( $o{extra_out} ) {
         push @pickings, $fk->insert( 'stock.picking', { name => "WH/OUT/$num-B", origin => $o{name}, state => 'assigned', picking_type_id => 2, location_id => $src, location_dest_id => 4, sale_id => $oid } );
@@ -346,13 +360,14 @@ sub add_order ($fk, %o) {
         my $sl = $fk->insert( 'sale.order.line', { order_id => $oid, product_id => $product, product_uom_qty => $qty, qty_delivered => 0, qty_invoiced => 0 } );
         push @{ $fk->record( 'sale.order', $oid )->{order_line} }, $sl;
         $sol{$product} = $sl;
-        my $dm = $fk->insert( 'stock.move', { name => "out $product", product_id => $product, product_uom_qty => $qty, quantity_done => 0, product_uom => 1,
+        my $dm = $push ? undef : $fk->insert( 'stock.move', { name => "out $product", product_id => $product, product_uom_qty => $qty, quantity_done => 0, product_uom => 1,
             location_id => $src, location_dest_id => 4, picking_id => $did, state => ( $two && !$pick_done ? 'waiting' : 'assigned' ), sale_line_id => $sl, move_orig_ids => [], move_dest_ids => [], move_line_ids => [] } );
-        $dm{$product} = $dm;
+        $dm{$product} = $dm if $dm;
         next if !$two;
         my $pm = $fk->insert( 'stock.move', { name => "pick $product", product_id => $product, product_uom_qty => $qty, quantity_done => ( $pick_done ? $qty : 0 ), product_uom => 1,
-            location_id => 1, location_dest_id => 3, picking_id => $pid, state => ( $pick_done ? 'done' : 'assigned' ), move_orig_ids => [], move_dest_ids => [$dm], move_line_ids => [] } );
-        $fk->record( 'stock.move', $dm )->{move_orig_ids} = [$pm];
+            location_id => 1, location_dest_id => 3, picking_id => $pid, state => ( $pick_done ? 'done' : 'assigned' ), move_orig_ids => [], move_dest_ids => ( $dm ? [$dm] : [] ), move_line_ids => [],
+            ( $push ? ( sale_line_id => $sl ) : () ) } );
+        $fk->record( 'stock.move', $dm )->{move_orig_ids} = [$pm] if $dm;
         $pm{$product} = $pm;
         for my $r ( @{ $o{reserve}{$product} // [] } ) {
             my $quant = $fk->record( 'stock.quant', $r->[0] );

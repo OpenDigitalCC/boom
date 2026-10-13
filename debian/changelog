@@ -1,6 +1,33 @@
 libodoo-oom-perl (0.08) UNRELEASED; urgency=medium
 
   * (bullets are added by each piece of docs/specs/ as it lands)
+  * stock.dispatch: records dispatches that left without being
+    recorded. Rows in its own shape (order, paper date, lines with
+    lots, note, allowances) from a .jsonl file or a list; per order one
+    plan carrying the quants each lot is drawn from (the move's own
+    reservation, free stock, then another move's reservation; loose
+    before packages; output never for a pick; a partial take comes off
+    a package loose) and the expected delivered quantity. Holds by
+    name: no-order, invoiced, multi-out, no-delivery, already-done,
+    stage-out, quantity-differs, no-move, reserved, shortfall, expired,
+    paper-date, staff-edit, blocker (no email on the acting user),
+    held-*. Apply stages and validates the pick then the delivery
+    through one wizard loop (remainder closed with no backorder, expiry
+    only when allowed, the immediate-transfer wizard always refused),
+    backdates both transfers, posts a note on each and reads back each
+    sale line's qty_delivered; the first failure names what was done.
+    From Odoo 18 the delivery of a two-step warehouse is made when the
+    pick is validated, so an order with one open pick and no delivery
+    plans through the pick. stock.link-stranded: finds the done moves a
+    line added to a done pick leaves in output (no sale line, no onward
+    move) and plans one link each - the lots put on the done delivery,
+    tied to the sale line and the stranded move, dated, noted, and the
+    delivered quantity read back; holds no-stranded, invoiced,
+    no-sale-line, delivery-not-done, not-free, over-delivery,
+    already-linked. Live on 16, 18 and 19 (t/93); 17 not probed. The
+    stock fixture gains orders with a pick and a delivery, the three
+    validation wizards, delivered quantity from done moves and the
+    stand-alone move a line added to a done pick makes.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 18:00:00 +0100
 
