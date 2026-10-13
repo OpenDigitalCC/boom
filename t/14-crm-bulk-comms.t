@@ -255,6 +255,71 @@ sub apply ($fake, $plan) {
     is_deeply( run_op( $fake, 'crm.activity', file => $file )->buckets,
         { unchanged => 2, 'no-assignee' => 1, won => 1, blocked => 1 }, 're-run schedules nothing twice' );
 
+    # --- 0.04: brief to the lead body, edit, done, cancel ---
+    $fake->{fields}{'mail.activity'}{activity_type_id} = { type => 'many2one', store => 1, relation => 'mail.activity.type' };
+    $fake->{methods}{'crm.lead.activity_schedule'} = sub ($f, $args, $kw) {
+        my @ids = map { $f->insert( 'mail.activity', { res_model => 'crm.lead', res_id => $_, summary => $kw->{summary},
+            note => $kw->{note}, user_id => $kw->{user_id}, date_deadline => $kw->{date_deadline} } ) } @{ $args->[0] };
+        return 'mail.activity(' . join( ',', @ids ) . ',)';
+    };
+    my $fileb = "$tmp/acts-brief.jsonl";
+    # lead 2 has no salesperson, so the row names the assignee
+    spew( $fileb, Odoo::Ops::json()->encode( { id => 2, summary => 'Chase quote', note => 'Ring after 2pm', due => '2026-10-20', user => 'tester',
+        brief => '<p>Background: met at the expo, wants the timesheet module.</p>' } ) . "\n" );
+    my $pb = run_op( $fake, 'crm.activity', file => $fileb );
+    is_deeply( $pb->buckets, { schedule => 1, brief => 1 }, 'schedule plus the brief appended to the lead body' );
+    my ($bc) = grep { $_->{bucket} eq 'brief' } @{ $pb->changes };
+    is( $bc->{action}, 'write', 'the brief is a write on the lead' );
+    like( $bc->{vals}{description}, qr/timesheet module/, 'into the body field' );
+    ok( apply( $fake, $pb )->ok, 'applied' );
+    like( $fake->record( 'crm.lead', 2 )->{description} // '', qr/timesheet module/, 'lead body carries the brief' );
+    is_deeply( run_op( $fake, 'crm.activity', file => $fileb )->buckets, { unchanged => 1 }, 're-run: brief already there, activity exists' );
+
+    my ($act) = grep { $fake->record( 'mail.activity', $_ )->{res_id} == 2 } @{ $fake->all_ids('mail.activity') };
+    my $filee = "$tmp/acts-edit.jsonl";
+    spew( $filee, join( "\n",
+        Odoo::Ops::json()->encode( { id => 2, action => 'edit', summary => 'Chase quote', set => { due => '2026-10-27', note => 'Ring after 4pm' } } ),
+        Odoo::Ops::json()->encode( { id => 2, action => 'edit', summary => 'No such activity', set => { due => '2026-10-27' } } ),
+        Odoo::Ops::json()->encode( { id => 1, action => 'edit', activity => $act, set => { due => '2026-10-27' } } ) ) . "\n" );
+    my $pe = run_op( $fake, 'crm.activity', file => $filee );
+    is_deeply( $pe->buckets, { edit => 1, 'no-activity' => 2 }, 'edit by summary; unknown summary and wrong lead held' );
+    my ($ec) = grep { $_->{bucket} eq 'edit' } @{ $pe->changes };
+    is_deeply( $ec->{vals}, { date_deadline => '2026-10-27', note => 'Ring after 4pm' }, 'edit writes only the named fields' );
+    is( $ec->{before}{date_deadline}, '2026-10-20', 'with a before-image' );
+    my $re = apply( $fake, $pe );
+    ok( $re->ok, 'edit applied' );
+    is( $re->verified, 1, 'edit read back' );
+    is( $fake->record( 'mail.activity', $act )->{date_deadline}, '2026-10-27', 'activity moved' );
+    is_deeply( run_op( $fake, 'crm.activity', file => $filee )->buckets, { unchanged => 1, 'no-activity' => 2 }, 're-run: already as requested' );
+    like( caught { run_op( $fake, 'crm.activity', file => do { spew( "$tmp/bad.jsonl", Odoo::Ops::json()->encode( { id => 2, action => 'edit', summary => 'Chase quote', set => { colour => 'red' } } ) . "\n" ); "$tmp/bad.jsonl" } ) },
+        qr/cannot set 'colour'/, 'an unknown edit field is refused by name' );
+
+    my @fb;
+    $fake->{methods}{'mail.activity.action_feedback'} = sub ($f, $args, $kw) {
+        push @fb, $kw->{feedback};
+        delete $f->{data}{'mail.activity'}{$_} for @{ $args->[0] };
+        return JSON::PP::false;
+    };
+    my $filed = "$tmp/acts-done.jsonl";
+    spew( $filed, Odoo::Ops::json()->encode( { id => 2, action => 'done', activity => $act, feedback => 'Spoke to Jane; quote sent' } ) . "\n" );
+    my $pd = run_op( $fake, 'crm.activity', file => $filed );
+    is_deeply( $pd->buckets, { done => 1 }, 'done planned' );
+    my $rd = apply( $fake, $pd );
+    ok( $rd->ok, 'done applied through action_feedback' );
+    is( $fb[0], 'Spoke to Jane; quote sent', 'with the feedback' );
+    is( $rd->not_verified, 1, 'a done activity is gone, so it is reported not verified rather than verified' );
+    ok( !$fake->record( 'mail.activity', $act ), 'activity removed by Odoo' );
+
+    my $filec = "$tmp/acts-cancel.jsonl";
+    spew( $filec, Odoo::Ops::json()->encode( { id => 1, action => 'cancel', summary => 'Follow up' } ) . "\n" );
+    my $pc = run_op( $fake, 'crm.activity', file => $filec );
+    is_deeply( $pc->buckets, { cancel => 1 }, 'cancel planned by summary' );
+    my ($cc) = @{ $pc->changes };
+    is( $cc->{action}, 'unlink', 'cancel unlinks the activity' );
+    ok( $cc->{before}{summary}, 'with a before-image' );
+    ok( apply( $fake, $pc )->ok, 'cancel applied' );
+    ok( !$fake->record( 'mail.activity', $cc->{id} ), 'activity gone' );
+
     $fake->{fields}{'mail.activity.type'} = { name => { type => 'char', store => 1 }, res_model => { type => 'char', store => 1 } };
     $fake->insert( 'mail.activity.type', { id => 20, name => 'Grant review', res_model => 'crm.lead' } );
     $fake->insert( 'mail.activity.type', { id => 21, name => 'Expense Approval', res_model => 'hr.expense.sheet' } );
