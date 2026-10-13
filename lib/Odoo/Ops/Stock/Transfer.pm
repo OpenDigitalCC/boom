@@ -37,6 +37,11 @@ when asked (C<reverse>).
 
 my $EPS = 0.001;
 
+# the models a validated transfer writes (the picking, its moves and
+# lines, and the quants the validation moves): the invariants of each
+# are checked around the apply
+sub models_touched ($class, $c) { ( $c->{model}, qw(stock.move stock.move.line stock.quant) ) }
+
 # the change a plan carries for one transfer
 sub change ($op, %t) {
     my $p = $op->profile;

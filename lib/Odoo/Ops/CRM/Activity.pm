@@ -206,9 +206,10 @@ sub _plan_schedule ($self, $plan, $r, $l, $key, $won, $block, $open, $sp_f, $tag
     my %type = $r->{type}
         ? ( act_type_xmlid => '', activity_type_id => $self->_type_id( $r->{type} ) )
         : ( act_type_xmlid => 'mail.mail_activity_data_todo' );
+    my ( $via, $automated ) = $self->_route;
     $plan->add(
         bucket => 'schedule', action => 'call', model => $self->profile->model_name('lead'), id => $r->{id}, ids => [ 0 + $r->{id} ],
-        method => 'activity_schedule', key => $key,
+        method => $via, key => $key,
         # read back after the call: the activity Odoo returns must
         # sit on this lead, for this user, on this date
         verify => {
@@ -227,14 +228,29 @@ sub _plan_schedule ($self, $plan, $r, $l, $key, $won, $block, $open, $sp_f, $tag
             summary        => $r->{summary},
             note           => $r->{note} // '',
             user_id        => 0 + $uid,
-            # Not "automated": Odoo then checks the assignee can read the
-            # lead and refuses otherwise, rather than leaving someone a
-            # to-do they cannot open or mark done.
-            automated      => JSON::PP::false,
+            # Not "automated" (the lead's schedule_todo route says so): up
+            # to Odoo 16 Odoo then checks the assignee can read the lead
+            # and refuses otherwise, rather than leaving someone a to-do
+            # they cannot open or mark done.
+            automated      => $automated,
             context        => { mail_activity_quick_update => JSON::PP::true },
         },
         before => { $sp_f => $l->{$sp_f}, $tags_f => $l->{$tags_f} },
     );
+}
+
+# How a to-do is scheduled is the lead's behaviour (route schedule_todo):
+# the method and whether the activity is flagged automated. A lead
+# behaviour with no such route gets today's literal.
+sub _route ($self) {
+    my $lead  = $self->profile->model_name('lead');
+    my $route = $self->ctx->behaviour($lead)->route('schedule_todo');
+    my $via   = $route ? ( $route->{via} // 'activity_schedule' ) : 'activity_schedule';
+    Odoo::Error->throw( kind => 'config',
+        message => "behaviour route schedule_todo of $lead names '$via'; crm.activity can only schedule through activity_schedule" )
+        if $via ne 'activity_schedule';
+    my $auto = $route && ref $route->{args} eq 'HASH' && exists $route->{args}{automated} ? $route->{args}{automated} : 0;
+    return ( $via, $auto ? JSON::PP::true : JSON::PP::false );
 }
 
 sub _same_value ($a, $b) {

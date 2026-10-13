@@ -83,11 +83,26 @@ sub read_scope ($class) {
 }
 sub write_scope ($class) { { 'mail.compose.message' => [qw(create action_send_mail)] } }
 
+# How a message is handed to the composer is the lead's behaviour (route
+# send_email, "mail.compose.message <mode>"); a behaviour with no such
+# route gets today's literal, the composer in mass_mail mode. The
+# series gate stays: a route does not make an unprobed series send.
+sub _composer_mode ($self, $model) {
+    my $route = $self->ctx->behaviour($model)->route('send_email');
+    return 'mass_mail' if !$route;
+    my ($mode) = ( $route->{via} // '' ) =~ /^mail\.compose\.message (mass_mail|comment)\z/;
+    Odoo::Error->throw( kind => 'config',
+        message => "behaviour route send_email of $model names '" . ( $route->{via} // '' ) . "'; comms.send can use 'mail.compose.message mass_mail' or 'mail.compose.message comment'" )
+        if !$mode;
+    return $mode;
+}
+
 sub plan ($self) {
     my $series = $self->client->server_series;
     Odoo::Error->throw( kind => 'refused', code => 'series',
         message => "comms.send is not implemented for Odoo $series (probed: " . join( ', ', sort keys %SENDER ) . ')' )
         if !$SENDER{$series};
+    my $mode = $self->_composer_mode( $self->profile->model_name('lead') );
 
     my @msgs = $self->_read_index( $self->param('messages') );
     my $p    = $self->profile;
@@ -105,7 +120,7 @@ sub plan ($self) {
         $plan->add(
             bucket  => 'test-send', action => 'custom', handler => $self->op_name,
             model   => 'res.partner', id => $me->{partner_id}[0],
-            subject => "[TEST] $m->{subject}", body => $self->_body($m), series => $series,
+            subject => "[TEST] $m->{subject}", body => $self->_body($m), series => $series, composer_mode => $mode,
             key     => "test:lead $m->{lead_id}",
         );
         return $plan;
@@ -160,7 +175,7 @@ sub plan ($self) {
         $plan->add(
             bucket  => 'send', action => 'custom', handler => $self->op_name,
             model   => $p->model_name('lead'), id => $m->{lead_id},
-            subject => $m->{subject}, body => $body, series => $series,
+            subject => $m->{subject}, body => $body, series => $series, composer_mode => $mode,
             ( $email_from ? ( email_from => $email_from ) : () ),
             before  => { $email_f => $l->{$email_f}, $sp_f => $l->{$sp_f} },
             key     => "lead:$m->{lead_id}",
@@ -201,15 +216,16 @@ sub apply_custom ($class, $client, $c) {
 # blacklisted addresses are cancelled by the composer itself; with
 # auto_delete_message off a copy stays in the record's history.
 sub _send_v16 ($client, $c) {
+    my $mode = $c->{composer_mode} // 'mass_mail';    # a plan from before the route existed has none
     my $ctx = {
         active_ids               => [ $c->{id} ],
         active_id                => $c->{id},
         active_model             => $c->{model},
-        default_composition_mode => 'mass_mail',
+        default_composition_mode => $mode,
         default_model            => $c->{model},
     };
     my $wid = $client->execute_kw( 'mail.compose.message', 'create', [ {
-        composition_mode    => 'mass_mail',
+        composition_mode    => $mode,
         model               => $c->{model},
         subject             => $c->{subject},
         body                => $c->{body},

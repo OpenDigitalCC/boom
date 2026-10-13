@@ -8,6 +8,7 @@ no warnings 'experimental::signatures';
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Plan;
+use Odoo::Ops::Invariant;
 
 =head1 NAME
 
@@ -58,6 +59,17 @@ sub params      ($class) { {} }
 sub read_scope  ($class) { {} }
 sub write_scope ($class) { {} }
 sub writes      ($class) { !!%{ $class->write_scope } }
+
+=head2 models_touched($change)
+
+Class method: the physical models a C<custom> change of this operation
+writes, so the invariants of each are checked around the apply. The
+default is the change's own model; an operation whose handler writes
+more (a transfer moves quants) names them.
+
+=cut
+
+sub models_touched ($class, $change) { grep { defined } $change->{model} }
 
 sub new ($class, %args) {
     my $ctx = $args{ctx} or Odoo::Error->throw( kind => 'usage', message => 'operation needs ctx' );
@@ -180,7 +192,10 @@ sub run ($self) {
         return $self->report if !$self->writes;
         my $plan = $self->plan;    # unfinalized; sealed here with its scope
         $self->annotate_effects($plan);
-        $plan->set_scope( $self->scope_for('apply') );
+        # the invariants of the models the plan writes are read around the apply
+        my $scope = $self->scope_for('apply');
+        Odoo::Ops::Invariant->add_scope( $scope, Odoo::Ops::Invariant->for_plan( $self->{ctx}, $plan ) );
+        $plan->set_scope($scope);
         return $plan->finalize;
     } );
 }

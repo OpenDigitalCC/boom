@@ -64,6 +64,11 @@ is( $fake->record( 'stock.quant', 1 )->{quantity}, 0, 'the Unknown positive is g
 is( $fake->record( 'stock.quant', 5 )->{quantity}, 0, 'PAL-3 negative gone' );
 is( $fake->record( 'stock.quant', 6 )->{quantity}, 0, 'the loose units went into the package' );
 is_deeply( lot_totals($fake), $before, 'every lot total over internal locations unchanged (SE3)' );
+# the same knowledge now lives in behaviours/stock.quant/*.yaml and the apply checks it itself
+my ($se3) = grep { $_->{name} eq 'lot-totals-internal' } @{ $r->invariants };
+ok( $se3 && $se3->{ok}, 'the apply read the SE3 invariant before and after, and it held' ) or diag explain $r->invariants;
+is( $se3->{before}{total}, $se3->{after}{total}, 'with the same total on both sides' );
+is( $r->invariants_failed, 0, 'no invariant failed' );
 my @pickings = grep { $_->{state} eq 'done' && ( $_->{origin} // '' ) =~ /^quant:/ } values %{ $fake->{data}{'stock.picking'} };
 is( scalar @pickings, 2, 'two internal transfers validated' );
 is( scalar @{ $fake->{posted} // [] }, 2, 'an internal note on each' );

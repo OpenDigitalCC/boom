@@ -48,19 +48,34 @@ sub read_scope ($class) {
         'mail.message.subtype' => ['search_read'],
     };
 }
-sub write_scope ($class) { { 'mail.message' => ['create'] } }
+sub write_scope ($class) { { 'mail.message' => ['create'], lead => ['message_post'] } }
+
+# How a note is logged is the lead's behaviour (route log_note); a
+# behaviour with no such route gets today's literal, the direct create.
+sub _via ($self, $model) {
+    my $route = $self->ctx->behaviour($model)->route('log_note');
+    my $via   = $route ? ( $route->{via} // 'mail.message.create' ) : 'mail.message.create';
+    Odoo::Error->throw( kind => 'config',
+        message => "behaviour route log_note of $model names '$via'; crm.note can log through mail.message.create or message_post" )
+        if $via ne 'mail.message.create' && $via ne 'message_post';
+    return $via;
+}
 
 sub plan ($self) {
     my $p     = $self->profile;
     my @rows  = $self->_read_file( $self->param('file') );
     my $model = $p->model_name('lead');
+    my $via   = $self->_via($model);
     my $tags_f = $p->field( lead => 'tags' );
     my %lead = map { $_->{id} => $_ } @{ $self->model('lead')->read( [ map { 0 + $_->{id} } @rows ], [$tags_f] ) };
     my $nf = $p->field( tag => 'name' );
     my ($block) = map { $_->{id} } @{ $self->model('tag')->search_read( [ [ $nf, '=ilike', $self->param('block_tag') ] ], [$nf] ) };
-    my ($note) = @{ $self->model('mail.message.subtype')->search_read(
-        [ [ 'name', '=', 'Note' ], [ 'internal', '=', JSON::PP::true ] ], ['id'] ) };
-    Odoo::Error->throw( kind => 'config', message => 'no internal "Note" message subtype found' ) if !$note;
+    my $note;
+    if ( $via eq 'mail.message.create' ) {
+        ($note) = @{ $self->model('mail.message.subtype')->search_read(
+            [ [ 'name', '=', 'Note' ], [ 'internal', '=', JSON::PP::true ] ], ['id'] ) };
+        Odoo::Error->throw( kind => 'config', message => 'no internal "Note" message subtype found' ) if !$note;
+    }
 
     my $plan = $self->new_plan( input_count => scalar @rows );
     for my $r (@rows) {
@@ -75,6 +90,18 @@ sub plan ($self) {
         my $dup = $self->model('mail.message')->search_read(
             [ [ 'model', '=', $model ], [ 'res_id', '=', 0 + $r->{id} ], [ 'body', 'ilike', $r->{title} ] ], ['id'], limit => 1 );
         if (@$dup) { $plan->add( bucket => 'unchanged', action => 'skip', id => $r->{id}, key => $key, reason => 'note already logged' ); next }
+        my $body = '<p><strong>' . _esc( $r->{title} ) . '</strong></p>' . $r->{body};
+        if ( $via eq 'message_post' ) {
+            # the lead's own message_post as an internal note (subtype Note),
+            # read back as a comment on this lead; Odoo returns the message id
+            $plan->add(
+                bucket => 'note', action => 'call', model => $model, id => 0 + $r->{id}, ids => [ 0 + $r->{id} ],
+                method => 'message_post', key => $key,
+                kwargs => { body => $body, message_type => 'comment', subtype_xmlid => 'mail.mt_note' },
+                verify => { model => 'mail.message', fields => { model => $model, res_id => 0 + $r->{id}, message_type => 'comment' } },
+            );
+            next;
+        }
         $plan->add(
             bucket => 'note', action => 'create', model => 'mail.message', key => $key,
             vals => {
@@ -83,7 +110,7 @@ sub plan ($self) {
                 message_type => 'comment',
                 subtype_id   => $note->{id},
                 is_internal  => JSON::PP::true,
-                body         => '<p><strong>' . _esc( $r->{title} ) . '</strong></p>' . $r->{body},
+                body         => $body,
             },
             readback => [qw(model res_id message_type)],
         );

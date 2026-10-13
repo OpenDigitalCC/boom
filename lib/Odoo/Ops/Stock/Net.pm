@@ -267,6 +267,8 @@ sub _plan_reverse ($self) {
     return $plan;
 }
 
+sub models_touched ($class, $c) { Odoo::Ops::Stock::Transfer->models_touched($c) }
+
 sub apply_custom ($class, $client, $c) {
     Odoo::Error->throw( kind => 'usage', message => "stock.net cannot apply kind '$c->{kind}'" ) if ( $c->{kind} // '' ) ne 'transfer';
     my $profile = Odoo::Ops::Profile->load( pack => 'stock', series => $client->server_series );
