@@ -25,7 +25,7 @@ line, C<#> comments, blank lines ignored. Recognised keys:
     url db login          the connection (required)
     credential            strategy name, default 'file' (Odoo::Ops::Credential)
     api_key_file          for the file strategy; mode must deny group/other
-    transport             jsonrpc (default) or xmlrpc
+    transport             jsonrpc (default), xmlrpc or json2 (19+; needs an API key)
     timeout               seconds per request
     max_response_bytes    cap on one answer
     lang tz               default context

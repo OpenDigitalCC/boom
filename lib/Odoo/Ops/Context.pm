@@ -51,6 +51,7 @@ sub new ($class, %args) {
         my %backend = (
             jsonrpc => 'Odoo::Transport::JSONRPC',
             xmlrpc  => 'Odoo::Transport::XMLRPC',
+            json2   => 'Odoo::Transport::JSON2',
             session => 'Odoo::Transport::Session',
         );
         # a session credential selects the session transport

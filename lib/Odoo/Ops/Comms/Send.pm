@@ -58,11 +58,29 @@ handling.
 =head2 Series
 
 How one message is handed to Odoo differs by series; each is written
-after probing that series. Implemented: 16. Others refuse by name.
+after reading that series' composer and, where the instance is
+reachable, probing it. Any other series refuses by name.
+
+    16   mass_mail composer driven by the context (active_ids), the copy
+         kept in the history with auto_delete_message off; the message
+         is a message_type "email". Live (local cluster 16.0).
+    17   as 18: the 17.0 composer source has the same fields (res_ids,
+         force_send, auto_delete_keep_log; no auto_delete_message).
+         Graded source: not probed live, and the plan says so.
+    18   mass_mail composer with res_ids and force_send off, so the mail
+         waits in the queue for Odoo's cron as on 16; auto_delete stays
+         off, so the copy stays in the history as a message_type
+         "email_outgoing". Live (local cluster 18.0).
+    19   as 18. Live (local cluster 19.0).
+
+C<res_id> is gone from the composer from 17 on (C<res_ids>, a text
+holding a list, replaces it), and so is C<auto_delete_message>
+(C<auto_delete> and C<auto_delete_keep_log> are the 17+ fields).
 
 =cut
 
-my %SENDER = ( 16 => \&_send_v16 );
+my %SENDER = ( 16 => \&_send_v16, 17 => \&_send_v17, 18 => \&_send_v17, 19 => \&_send_v17 );
+my %GRADE  = ( 16 => 'live', 17 => 'source', 18 => 'live', 19 => 'live' );
 
 sub op_name ($class) { 'comms.send' }
 sub summary ($class) { 'Plan sending rendered messages via Odoo mail (test first)' }
@@ -78,6 +96,7 @@ sub params ($class) {
 sub read_scope ($class) {
     {   lead           => [qw(search_read read)],
         'mail.message' => ['search_read'],
+        'mail.mail'    => ['search_read'],
         'res.partner'  => ['read'],
     };
 }
@@ -101,6 +120,8 @@ sub plan ($self) {
             if !$me->{email};
         my $m    = $msgs[0];
         my $plan = $self->new_plan( input_count => 1 );
+        $plan->note("series $series: the composer shape is read from source, not probed live")
+            if $GRADE{$series} ne 'live';
         $plan->note("TEST: first message, to the configured user's own address, not to the lead");
         $plan->add(
             bucket  => 'test-send', action => 'custom', handler => $self->op_name,
@@ -127,6 +148,8 @@ sub plan ($self) {
                 { fields => [qw(name email)] } ) : [] };
     }
     my $plan   = $self->new_plan( input_count => scalar @msgs );
+    $plan->note("series $series: the composer shape is read from source, not probed live")
+        if $GRADE{$series} ne 'live';
     my $edited = 0;
     for my $m (@msgs) {
         my $l = $lead{ $m->{lead_id} };
@@ -224,6 +247,40 @@ sub _send_v16 ($client, $c) {
     Odoo::Error->throw( kind => 'fault', message => "no message recorded on $c->{model} $c->{id} after sending" )
         if !@$msg;
     return { returned => $msg->[0]{id}, after => { message_id => $msg->[0]{id} } };
+}
+
+# Odoo 17 and later (live 18 and 19; 17 from source): the composer takes
+# the record in res_ids (a text holding a list), not in the context, and has
+# no auto_delete_message - auto_delete is off in mass_mail mode, so the
+# message stays in the record's history, as a message_type email_outgoing.
+# force_send off leaves the mail in the queue for the cron, as on 16 (left
+# on, the composer sends at once and a failure parks the mail in state
+# exception). The queued mail.mail is read back beside the message: that
+# row, in state outgoing, is what was handed to Odoo.
+sub _send_v17 ($client, $c) {
+    my $wid = $client->execute_kw( 'mail.compose.message', 'create', [ {
+        composition_mode => 'mass_mail',
+        model            => $c->{model},
+        res_ids          => "[$c->{id}]",
+        subject          => $c->{subject},
+        body             => $c->{body},
+        force_send       => JSON::PP::false,
+        ( $c->{email_from} ? ( email_from => $c->{email_from} ) : () ),
+    } ] );
+    $client->execute_kw( 'mail.compose.message', 'action_send_mail', [ [$wid] ] );
+    my $msg = $client->execute_kw( 'mail.message', 'search_read', [ [
+        [ 'model', '=', $c->{model} ], [ 'res_id', '=', $c->{id} ],
+        [ 'message_type', '=', 'email_outgoing' ], [ 'subject', '=', $c->{subject} ] ] ],
+        { fields => ['id'], order => 'id desc', limit => 1 } );
+    Odoo::Error->throw( kind => 'fault', message => "no message recorded on $c->{model} $c->{id} after sending" )
+        if !@$msg;
+    my $mail = $client->execute_kw( 'mail.mail', 'search_read', [ [ [ 'mail_message_id', '=', $msg->[0]{id} ] ] ],
+        { fields => [qw(id state)], limit => 1 } );
+    my %made = (
+        message_id => $msg->[0]{id},
+        ( @$mail ? ( mail_id => $mail->[0]{id}, mail_state => $mail->[0]{state} ) : () ),
+    );
+    return { returned => { %made }, after => { %made } };
 }
 
 1;

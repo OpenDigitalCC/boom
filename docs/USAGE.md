@@ -89,7 +89,7 @@ my $odoo = Odoo::Client->new(
     api_key_file => '/etc/myapp/odoo.key',   # or api_key => '...'
 
     # optional (defaults shown)
-    transport => 'jsonrpc',        # or 'xmlrpc', or a transport object
+    transport => 'jsonrpc',        # or 'xmlrpc', 'json2' (19+), or a transport object
     timeout   => 120,              # seconds per HTTP request
     ssl_ca_file => undef,          # a private CA to trust (peer verification stays on)
     ssl_verify  => 1,              # 0 only in a lab
@@ -106,6 +106,14 @@ Guidance per option:
   direction of travel. Some proxied hosts gate
   `/jsonrpc` while leaving `/xmlrpc/2/` open — if every call fails
   with an HTML page in the transport error, switch to `xmlrpc`.
+  `json2` speaks Odoo 19's `/json/2`: the credential is an API key
+  (a password is refused), the database goes in a header, and the
+  transport turns `execute_kw`'s positional arguments into the
+  keyword names the route wants for the methods this library uses.
+  Any other method may pass its ids positionally and the rest as
+  keywords (`$model->call($method, [$ids], key => value)`); an
+  argument it cannot name is refused by method name, never guessed.
+  It refuses a server older than 19 before a credential is sent.
 - **context** — set `{ lang => 'en_GB' }` (or the site language; on
   Odoo 18 the code must be an installed language or every call is
   refused with "Invalid language code") so

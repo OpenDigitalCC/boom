@@ -155,7 +155,7 @@ C<comms.send>.
 
 sub sent_before ($client, $model, $id, $subject) {
     my $hits = $client->model('mail.message')->search_read(
-        [ [ 'model', '=', $model ], [ 'res_id', '=', $id ], [ 'message_type', '=', 'email' ], [ 'subject', '=', $subject ] ],
+        [ [ 'model', '=', $model ], [ 'res_id', '=', $id ], [ 'message_type', 'in', [ 'email', 'email_outgoing' ] ], [ 'subject', '=', $subject ] ],
         ['id'], limit => 1 );
     return scalar @$hits;
 }
