@@ -1,3 +1,32 @@
+libodoo-oom-perl (0.02) trixie; urgency=medium
+
+  * First release carrying the operations layer: Odoo::Ops and every
+    module under it (Guard, Plan, Runner, Journal, Audit, Profile,
+    Registry, Credential, Source, Match, the Core, CRM and Comms packs),
+    bin/oom-ops and the profiles under /usr/share/odoo-oom. The 0.01
+    package carried the mapper only.
+  * Depends: libtemplate-perl and libtext-csv-xs-perl (Odoo::Ops::Source
+    and Comms::Render load them; the registry requires every pack).
+  * Descriptors carry a portable type (Odoo::Portable; portable_type with
+    values/labels for an enum, places for a decimal); a profile may set
+    portable_type per field with the map form { name:, portable_type: }.
+    Consumers with no Odoo knowledge render from that key.
+  * Display reads return rows beside fields: Operation->fields_for gives
+    the descriptors keyed by logical field; crm.export reports count,
+    file, fields and (with inline=1) rows. Its former 'rows' count is
+    now 'count' and 'fields' is the descriptor map, not the name list.
+  * Results report not_verified beside verified; a call change may
+    declare verify => { model, fields } and is read back by the ids it
+    returned (crm.activity does), so verified equals done when the
+    writes landed.
+  * Client/transport options ssl_ca_file and ssl_verify (config keys
+    too) for an Odoo behind a private certificate authority.
+  * Stable surface for consumers (constructor arguments, config keys,
+    registry discovery, plan seal, runner refusals, error kinds and
+    fault categories, audit fields): any change is named here.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 11:30:00 +0100
+
 libodoo-oom-perl (0.01) trixie; urgency=medium
 
   * Initial release: client (JSON-RPC and XML-RPC transports, retry

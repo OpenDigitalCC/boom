@@ -10,3 +10,9 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 # package build.
 override_dh_auto_test:
 	ODOO_OOM_TEST_CONF=/nonexistent prove -l t/
+
+override_dh_auto_build:
+	pod2man --section=1 --center="libodoo-oom-perl" --release="0.02" bin/oom-ops debian/oom-ops.1
+
+override_dh_auto_clean:
+	rm -f debian/oom-ops.1

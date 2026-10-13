@@ -53,6 +53,8 @@ my $odoo = Odoo::Client->new(
     # optional (defaults shown)
     transport => 'jsonrpc',        # or 'xmlrpc', or a transport object
     timeout   => 120,              # seconds per HTTP request
+    ssl_ca_file => undef,          # a private CA to trust (peer verification stays on)
+    ssl_verify  => 1,              # 0 only in a lab
     retries   => [0, 2, 5, 15],    # sleep before each attempt
     context   => {},               # merged into every call
     overlay   => undef,            # behaviour-class namespace

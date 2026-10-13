@@ -77,13 +77,28 @@ are reserved names that refuse, for the extension to implement. Note
 the session strategy needs `/web/session/authenticate` +
 `/web/dataset/call_kw`, a transport OOM does not yet have.
 
-## 8. Field descriptors — tested (shape), live pending
+## 8. Field descriptors — tested (shape and portable type), live on 19
 
 `Profile->descriptor($model, $field)` returns the server's metadata
 under the logical name: `type string help required readonly store
-relation relation_field selection`, plus `name` (physical). Comparison
-with lazysite's data-extension table descriptors (SM747 seam) is still
-to be done.
+relation relation_field selection`, plus `name` (physical), plus a
+**portable reading of the type** for consumers that hold no Odoo
+knowledge (0.02, `Odoo::Portable`): `portable_type` is one of `text
+integer decimal boolean date datetime enum`; an enum carries `values`
+(selection keys) and `labels`; a decimal carries `places` (and
+`digits`) when the server states them. Odoo types with no single
+reading carry no `portable_type`: many2one, html, binary, the x2many
+types, reference, json, properties. A profile overrides per field with
+the map form `logical: { name: physical, portable_type: text }` (a
+many2one shown as its label); an unknown portable type is refused at
+load. A consumer that meets a field without `portable_type` refuses to
+render it by name - the mapping never lives on the consumer's side.
+
+**Display reads** return `rows` (a list of hashes keyed by logical
+field) beside `fields` (those descriptors keyed the same way), built
+with `Operation->fields_for($logical_model, @fields)`. `crm.export`
+does so with `inline=1`; its report keys are `count`, `file`,
+`fields`, `rows`.
 
 ## 9. Series — tested (mechanism), live pending
 
@@ -94,7 +109,12 @@ unprobed one.
 
 | Behaviour | 16 | 17 | 18 | 19 | 20 |
 |---|---|---|---|---|---|
-| crm profile | live 2026-09-28 (16.0-20250909): 42/42 fields, restricted CRM user | — | — | — | — |
+| crm profile | live 2026-09-28 (16.0-20250909): 42/42 fields, restricted CRM user | — | — | not installed on the test instance | — |
+| `/jsonrpc` + `execute_kw`, API-key auth | live | — | — | live 2026-10-13 (19.0, odoo-cluster) | — |
+| `copy` answers a list of ids (multi-record since 18) | single id | — | — | live 2026-10-13: `Model->copy` returns one id for one id on every series | — |
+| html field written as plain text reads back wrapped in `<p>` | verbatim | — | — | live 2026-10-13 | — |
+| `res.partner.date` | present | — | — | absent, live 2026-10-13 | — |
+| read/write/unlink/x2m commands/verify_credentials (t/98, t/99) | live (reference clone) | — | — | live 2026-10-13 | — |
 | read_group row count key `<field>_count` | live (crm.inspect) | — | — | — | — |
 | API key minted over the web session (make_key → identitycheck → run_check), then password spent | live 2026-09-28 | — | — | — | — |
 | send via composer (mass_mail on one lead) | source | — | — | — | — |

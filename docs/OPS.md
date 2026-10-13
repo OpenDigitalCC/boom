@@ -25,6 +25,15 @@ oom-ops revert --conf C --journal J         plans the undo (apply it like any pl
   (`--continue-on-error` to override).
 - Every plan puts each input row in exactly one bucket; bucket counts
   sum to the input. Held rows (`hold`) wait for a person.
+- A result counts `verified` (done changes read back and matching)
+  and `not_verified` (done changes nothing read back: an unlink, a
+  call without a `verify`); the two can never be confused. A `call`
+  change declares `verify => { model, fields => { field => expected
+  } }` and is read back by the ids its method returned (ints, or
+  Odoo's `model(1,2,)` string); `crm.activity` does.
+- Reads meant for display return `rows` beside `fields`, the
+  descriptors of those rows keyed by logical field with a portable
+  type (`Operation->fields_for`; `crm.export --set inline=1`).
 - `revert` undoes creates (unlink) and writes (write back the
   before-image); deletes and sends are held as irreversible. Unlinking
   a lead needs Sales Manager rights in Odoo.

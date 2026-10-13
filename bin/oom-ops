@@ -174,3 +174,39 @@ sub cmd_revert () {
     say STDERR "PLAN ONLY - nothing was written. Apply with: oom-ops apply --conf ", $opt->conf, " --plan $path";
     return 0;
 }
+
+__END__
+
+=head1 NAME
+
+oom-ops - named, previewable, journalled operations against an Odoo instance
+
+=head1 SYNOPSIS
+
+  oom-ops list
+  oom-ops describe <op>
+  oom-ops run <op> --conf F [--set k=v ...]
+  oom-ops apply --conf F --plan P
+  oom-ops revert --conf F --journal J
+
+=head1 DESCRIPTION
+
+The command-line front door to the Odoo::Ops operations layer of
+libodoo-oom-perl. A read operation produces a report; a write
+operation produces a plan and writes nothing. C<apply> carries a plan
+out once, through a journal, reads its writes back and reports
+C<verified> and C<not_verified> counts; C<revert> plans the undo from
+a journal. The config file (key = value) names the instance, the
+credential file and C<allow_writes = 1> where writes are permitted.
+
+The full guide is F</usr/share/doc/libodoo-oom-perl/OPS.md>.
+
+=head1 EXIT STATUS
+
+0 ok; 1 refused or failed; 2 usage; 3 apply stopped before the end.
+
+=head1 SEE ALSO
+
+L<Odoo::Ops>, L<Odoo::Client>.
+
+=cut
