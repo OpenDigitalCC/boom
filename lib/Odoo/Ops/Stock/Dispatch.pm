@@ -543,6 +543,10 @@ sub _rows ($self) {
 
 # --- apply -----------------------------------------------------------------
 
+sub undo_custom ($class, $entry) {
+    return ( undef, 'undone by a return picking - plan one with stock.return' );
+}
+
 sub apply_custom ($class, $client, $c) {
     Odoo::Error->throw( kind => 'usage', message => "stock.dispatch cannot apply kind '$c->{kind}'" ) if ( $c->{kind} // '' ) ne 'dispatch';
     my $profile = Odoo::Ops::Profile->load( pack => 'stock', series => $client->server_series );

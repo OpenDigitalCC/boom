@@ -237,6 +237,10 @@ sub _plan_order ($self, $plan, $o) {
 
 # --- apply -----------------------------------------------------------------
 
+sub undo_custom ($class, $entry) {
+    return ( undef, 'undone by a return picking - plan one with stock.return' );
+}
+
 sub apply_custom ($class, $client, $c) {
     Odoo::Error->throw( kind => 'usage', message => "stock.link-stranded cannot apply kind '$c->{kind}'" ) if ( $c->{kind} // '' ) ne 'link';
     my $p = Odoo::Ops::Profile->load( pack => 'stock', series => $client->server_series );

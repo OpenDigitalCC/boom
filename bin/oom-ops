@@ -31,6 +31,7 @@ use Odoo::Ops::Runs;
 #   oom-ops approve --conf F --plan P [--note T]   records the approval apply needs
 #   oom-ops runs --conf F [--state S] [--op O] [--since D] [--json]
 #   oom-ops show <run-id> --conf F
+#   oom-ops resume --conf F --journal J             plans the rest of a run that failed or stopped
 #   oom-ops mapping-skeleton --conf F --set model=M [--set pack=P]
 #                                                   prints a commented Source mapping
 #
@@ -48,6 +49,7 @@ my %COMMAND = (
     approve  => \&cmd_approve,
     runs     => \&cmd_runs,
     show     => \&cmd_show,
+    resume   => \&cmd_resume,
     'mapping-skeleton' => \&cmd_mapping_skeleton,
 );
 
@@ -55,7 +57,7 @@ my $cmd = shift @ARGV // '';
 if ( $cmd eq '--version' ) { say "oom-ops $Odoo::Ops::VERSION"; exit 0 }
 my $impl = $COMMAND{$cmd};
 if ( !$impl ) {
-    print STDERR "usage: oom-ops {list|describe|run|apply|approve|runs|show|revert|mapping-skeleton} ...  (oom-ops <command> --help)\n";
+    print STDERR "usage: oom-ops {list|describe|run|apply|approve|runs|show|revert|resume|doctor|mapping-skeleton} ...  (oom-ops <command> --help)\n";
     exit( $cmd eq '--help' || $cmd eq 'help' ? 0 : 2 );
 }
 
@@ -207,7 +209,9 @@ sub cmd_apply () {
         'apply %o',
         [ 'conf|c=s', 'connection config', { required => 1 } ],
         [ 'plan|p=s', 'plan.json from a run', { required => 1 } ],
-        [ 'continue-on-error', 'keep going past a failed change' ],
+        [ 'continue-on-error', 'keep going past a change Odoo refused (a dead connection still stops the run)' ],
+        [ 'stop-after=i', 'stop once N changes have failed (carries on past failures until then)' ],
+        [ 'only=s', 'apply only the changes with these keys (comma-separated); the rest are not attempted' ],
         [ 'batch=i', 'send runs of up to N consecutive creates on one model as one call (default 1)', { default => 1 } ],
     );
     my $plan = Odoo::Ops::Plan->load( $opt->plan );
@@ -215,7 +219,9 @@ sub cmd_apply () {
     my $dir  = dirname( File::Spec->rel2abs( $opt->plan ) );
     $ctx->use_run_dir($dir);
     my $result = Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir,
-        continue_on_error => $opt->continue_on_error, batch => $opt->batch );
+        continue_on_error => $opt->continue_on_error, batch => $opt->batch,
+        ( $opt->stop_after ? ( stop_after => $opt->stop_after ) : () ),
+        ( defined $opt->only ? ( only => [ grep { length } split /,/, $opt->only ] ) : () ) );
     my $path = $result->save( File::Spec->catfile( $dir, 'result.json' ) );
     print $PRETTY->encode( { %{ $result->to_hash }, result => $path } );
     for my $i ( @{ $result->invariants } ) {
@@ -318,6 +324,21 @@ sub cmd_revert () {
     return 0;
 }
 
+sub cmd_resume () {
+    my $opt = options(
+        'resume %o',
+        [ 'conf|c=s',    'connection config', { required => 1 } ],
+        [ 'journal|j=s', 'journal.jsonl of the run to resume (its plan.json is beside it)', { required => 1 } ],
+    );
+    my $ctx  = context( $opt->conf );
+    my $plan = Odoo::Ops::Runner->resume_plan( $ctx, File::Spec->rel2abs( $opt->journal ) );
+    my $dir  = $ctx->run_dir( $plan->op );
+    my $path = $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
+    print $PRETTY->encode( { applied => 0, op => $plan->op, plan => $path, fingerprint => $plan->fingerprint, buckets => $plan->buckets, changes => scalar @{ $plan->changes } } );
+    say STDERR "PLAN ONLY - nothing was written. Apply with: oom-ops apply --conf ", $opt->conf, " --plan $path";
+    return 0;
+}
+
 __END__
 
 =head1 NAME
@@ -334,6 +355,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops runs --conf F [--state S] [--op O] [--since D] [--json]
   oom-ops show <run-id> --conf F
   oom-ops revert --conf F --journal J
+  oom-ops resume --conf F --journal J
   oom-ops mapping-skeleton --conf F --set model=res.partner [--set pack=crm]
 
 =head1 DESCRIPTION
@@ -344,7 +366,9 @@ operation produces a plan and writes nothing. C<approve> records who approved a 
 describe the run folders. C<apply> carries a plan
 out once, through a journal, reads its writes back and reports
 C<verified> and C<not_verified> counts; C<revert> plans the undo from
-a journal. C<mapping-skeleton> prints a commented L<Odoo::Ops::Source>
+a journal; C<resume> plans the changes of a run that failed or were not
+attempted. C<apply> takes C<--continue-on-error>, C<--stop-after N> and
+C<--only KEY,KEY>. C<mapping-skeleton> prints a commented L<Odoo::Ops::Source>
 mapping written from a model's fields (the C<core.skeleton> operation).
 The config file (key = value) names the instance, the
 credential file and C<allow_writes = 1> where writes are permitted.

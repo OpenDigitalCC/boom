@@ -58,14 +58,28 @@ Changes then run in order under the plan's declared scope. Every
 change's outcome goes to the journal as it happens; each create and
 write is read back from the server and the after-image journalled
 (C<verified>). The first failure stops the run - the rest are
-C<not_attempted> - unless C<< continue_on_error => 1 >>.
+C<not_attempted> - unless C<< continue_on_error => 1 >>, with which a
+row's failure (a fault Odoo raised for that row) is counted C<failed>
+and the run goes on. A fault of kind C<transport> stops the run
+whatever was asked: a dead connection is not a row's failure.
+C<< stop_after => N >> stops once N changes have failed (and carries
+on past failures until then); C<< only => [KEY, ...] >> applies just
+the changes with those keys, the rest C<not_attempted> and not checked
+for staleness - how a big plan is worked in parts and one row retried.
 
 C<revert_plan> reads a journal and returns a new plan (not applied)
 that undoes its creates (unlink) and writes (write the before-image
-back). Deletes and method calls are held as irreversible. Each undo
-carries the journalled after-image as its before-image, so a record
-edited since the run makes the revert stale rather than clobbering the
-edit.
+back). A C<custom> change is undone by what its handler's class method
+C<undo_custom($journal_entry)> returns: a change (the opposite
+transfer, say) or C<(undef, $reason)>, which becomes a hold. Deletes
+and method calls are held as irreversible. Each undo carries the
+journalled after-image as its before-image, so a record edited since
+the run makes the revert stale rather than clobbering the edit. The
+plan's params carry C<reverts> (the journal) and each undo names the
+journal entry it undoes (C<undoes>).
+
+C<resume_plan> reads a journal and its plan and returns a new plan of
+the changes that failed or were not attempted.
 
 =cut
 
@@ -98,7 +112,10 @@ sub apply ($class, $ctx, $plan, %opts) {
     my $started = $ctx->now;
 
     return $ctx->guard->with_scope( $plan->scope, $plan->op, sub {
-        my @stale = $class->_stale_changes( $client, $plan->changes );
+        # a plan worked in parts (only) is checked for the rows it will touch
+        my $only = $opts{only} ? { map { $_ => 1 } @{ $opts{only} } } : undef;
+        my $wanted = sub ($c) { !$only || ( defined $c->{key} && $only->{ $c->{key} } ) };
+        my @stale = $class->_stale_changes( $client, [ grep { $wanted->($_) } @{ $plan->changes } ] );
         Odoo::Error->throw(
             kind    => 'refused',
             code    => 'stale',
@@ -129,11 +146,19 @@ sub apply ($class, $ctx, $plan, %opts) {
             $counts{$outcome}++;
             $by_bucket{ $c->{bucket} }{$outcome}++;
         };
+        # A row's failure and a dead connection are different things: a
+        # transport fault stops the run whatever was asked, so a server that
+        # went away never marks every remaining row failed. stop_after N
+        # implies carrying on past a row's failure until N have failed.
+        my $keep_going = $opts{continue_on_error} || $opts{stop_after};
         my $fail = sub ( $c, $entry, $err ) {
-            $entry->{error} = blessed($err) && $err->isa('Odoo::Error')
+            my $is_err = blessed($err) && $err->isa('Odoo::Error');
+            $entry->{error} = $is_err
                 ? { kind => $err->kind, category => $err->fault_category, message => $err->message }
                 : { kind => 'perl', message => "$err" };
-            $stopped = $c->{seq} if !$opts{continue_on_error};
+            my $transport = $is_err && $err->kind eq 'transport';
+            $stopped = $c->{seq} if $transport || !$keep_going;
+            $stopped = $c->{seq} if $opts{stop_after} && ( $counts{failed} // 0 ) + 1 >= $opts{stop_after};
         };
         # one change at a time; or, with batch => N, runs of up to N
         # consecutive creates on one model sent as one create call
@@ -142,14 +167,14 @@ sub apply ($class, $ctx, $plan, %opts) {
         my $i       = 0;
         while ( $i < @changes ) {
             my $c = $changes[$i];
-            if ($stopped) {
+            if ( $stopped || !$wanted->($c) ) {
                 $counts{not_attempted}++;
                 $i++;
                 next;
             }
             my @run = ($c);
             if ( $batch > 1 && _batchable($c) ) {
-                while ( @run < $batch && $i + @run < @changes && _batchable( $changes[ $i + @run ] ) && _same_batch( $c, $changes[ $i + @run ] ) ) {
+                while ( @run < $batch && $i + @run < @changes && $wanted->( $changes[ $i + @run ] ) && _batchable( $changes[ $i + @run ] ) && _same_batch( $c, $changes[ $i + @run ] ) ) {
                     push @run, $changes[ $i + @run ];
                 }
             }
@@ -229,7 +254,7 @@ sub _scope_reads ($plan, $model) {
 sub _entry ($c) {
 
     return map { $_ => $c->{$_} } grep { exists $c->{$_} }
-        qw(seq bucket action model id method handler before vals key ref support context);
+        qw(seq bucket action kind model id method handler before vals key ref support context);
 }
 
 # a plain create: no reference to an earlier change's id, nothing narrowing the read-back
@@ -459,7 +484,7 @@ sub revert_plan ($class, $ctx, $journal_path) {
     my @done = reverse grep { $_->{outcome} eq 'done' } @$changes;
     my $plan = Odoo::Ops::Plan->new(
         op          => 'revert',
-        params      => { journal => $journal_path, of => $header->{plan_fingerprint}, of_op => $header->{op} },
+        params      => { journal => $journal_path, reverts => $journal_path, of => $header->{plan_fingerprint}, of_op => $header->{op} },
         instance    => $ctx->instance,
         input_count => scalar @done,
         created     => Odoo::Ops::iso_time( $ctx->now ),
@@ -470,7 +495,7 @@ sub revert_plan ($class, $ctx, $journal_path) {
         if ( $c->{action} eq 'create' ) {
             $plan->add(
                 bucket => 'undo-create', action => 'unlink', model => $c->{model},
-                id => $c->{id}, before => $c->{after}, of_seq => $c->{seq},
+                id => $c->{id}, before => $c->{after}, of_seq => $c->{seq}, undoes => $c->{seq},
             );
             $scope{ $c->{model} }{$_} = 1 for qw(read unlink);
         }
@@ -482,24 +507,154 @@ sub revert_plan ($class, $ctx, $journal_path) {
             }
             $plan->add(
                 bucket => 'undo-write', action => 'write', model => $c->{model},
-                id => $c->{id}, vals => \%back, before => $c->{after}, of_seq => $c->{seq},
+                id => $c->{id}, vals => \%back, before => $c->{after}, of_seq => $c->{seq}, undoes => $c->{seq},
             );
             $scope{ $c->{model} }{$_} = 1 for qw(read write);
+        }
+        elsif ( $c->{action} eq 'custom' ) {
+            my ( $undo, $why, $handler ) = $class->_undo_custom($c);
+            if ($undo) {
+                $undo->{bucket} //= 'undo-custom';
+                $undo->{undoes} = $c->{seq};
+                $plan->add(%$undo);
+                if ( $undo->{action} eq 'custom' ) {
+                    my $op = bless { ctx => $ctx, params => {} }, $handler;
+                    my $hs = $op->scope_for('apply');
+                    for my $m ( keys %$hs ) { $scope{$m}{$_} = 1 for @{ $hs->{$m} } }
+                }
+                else {
+                    $scope{ $undo->{model} }{$_} = 1 for 'read', $undo->{action};
+                }
+            }
+            else {
+                $plan->add(
+                    bucket => 'irreversible', action => 'hold', model => $c->{model},
+                    of_seq => $c->{seq}, undoes => $c->{seq},
+                    reason => $why // "$c->{handler} has no inverse (e.g. a sent email)",
+                );
+            }
         }
         else {
             $plan->add(
                 bucket => 'irreversible', action => 'hold', model => $c->{model},
-                of_seq => $c->{seq},
+                of_seq => $c->{seq}, undoes => $c->{seq},
                 reason => $c->{action} eq 'unlink' ? 'a deleted record cannot be recreated faithfully'
-                    : $c->{action} eq 'custom'     ? "$c->{handler} has no inverse (e.g. a sent email)"
                     :                                "method $c->{method} has no inverse",
             );
         }
     }
     my $ps = { map { $_ => [ sort keys %{ $scope{$_} } ] } keys %scope };
-    Odoo::Ops::Invariant->add_scope( $ps, Odoo::Ops::Invariant->for_models( $ctx, keys %scope ) );
+    Odoo::Ops::Invariant->add_scope( $ps, Odoo::Ops::Invariant->for_models( $ctx, keys %scope ), Odoo::Ops::Invariant->for_plan( $ctx, $plan ) );
+    $plan->note("reverts $journal_path");
     $plan->set_scope($ps);
     return $plan->finalize;
+}
+
+# What the handler of a done custom entry says about undoing it:
+# (change) or (undef, reason, class).
+sub _undo_custom ($class, $entry) {
+    my $h = eval { Odoo::Ops::Registry->new->class_for( $entry->{handler} ) };
+    return ( undef, "$entry->{handler} is not a known operation here; its change has no known inverse", undef ) if !$h;
+    return ( undef, "$entry->{handler} has no inverse (e.g. a sent email)", $h ) if !$h->can('undo_custom');
+    my ( $undo, $why ) = $h->undo_custom($entry);
+    return ( $undo, $why, $h );
+}
+
+=head2 resume_plan($ctx, $journal_path)
+
+A new, unapplied plan of the changes of a run that C<failed> or were
+C<not_attempted>, in their original order with their keys, read from
+the journal and the C<plan.json> beside it. Holds and skips are not
+carried. A C<$ref> to a record the earlier run created is replaced by
+its id. The before-image of each write, unlink, call and custom change
+is read again from the server: a record that changed since planning
+(or is gone) is held C<stale> in the new plan, so one changed row does
+not block the rest. Creates keep C<unique_by>, so a row the failed
+attempt created is found and skipped. The plan notes the run it
+resumes.
+
+=cut
+
+sub resume_plan ($class, $ctx, $journal_path) {
+    my ( $header, $entries ) = Odoo::Ops::Journal->read($journal_path);
+    Odoo::Error->throw(
+        kind    => 'refused',
+        code    => 'instance',
+        message => 'journal was written against a different instance than this config',
+    ) if Odoo::Ops::json()->encode( $header->{instance} ) ne Odoo::Ops::json()->encode( $ctx->instance );
+    my ( $vol, $dirs ) = File::Spec->splitpath($journal_path);
+    my $plan_path = File::Spec->catpath( $vol, $dirs, 'plan.json' );
+    my $orig = Odoo::Ops::Plan->load($plan_path);
+    Odoo::Error->throw(
+        kind    => 'refused',
+        code    => 'plan',
+        message => "$plan_path is not the plan this journal came from",
+    ) if $orig->fingerprint ne ( $header->{plan_fingerprint} // '' );
+
+    my %outcome = map { $_->{seq} => $_ } @$entries;
+    my ( %made, @carry );
+    for my $c ( @{ $orig->changes } ) {
+        my $e = $outcome{ $c->{seq} };
+        if ( $e && ( $e->{outcome} eq 'done' || $e->{outcome} eq 'skipped' ) && defined $c->{ref} && defined $e->{id} ) {
+            $made{ $c->{ref} } = $e->{id};
+        }
+        next if $c->{action} eq 'skip' || $c->{action} eq 'hold';
+        next if $e && $e->{outcome} !~ /^(failed|not_attempted)\z/;
+        push @carry, $c;
+    }
+
+    my $n = grep { !$_->{support} } @carry;
+    my $plan = Odoo::Ops::Plan->new(
+        op          => $orig->op,
+        params      => { %{ $orig->{params} // {} }, resumes => $journal_path },
+        instance    => $ctx->instance,
+        profile     => $orig->{profile},
+        input_count => $n,
+        created     => Odoo::Ops::iso_time( $ctx->now ),
+        actor       => $ctx->actor,
+    );
+
+    # the before-images, read again now; the reads are declared in the scope
+    my %models;
+    for my $c (@carry) {
+        next if $c->{action} !~ /^(write|unlink|custom|call)\z/ || ref $c->{before} ne 'HASH' || !$c->{id};
+        $models{ $c->{model} } = 1;
+    }
+    my $scope = { %{ $orig->scope } };
+    for my $m ( keys %models ) { $scope->{$m} = [ sort keys %{ { map { $_ => 1 } @{ $scope->{$m} // [] }, 'read' } } ] }
+    my @stale = $ctx->guard->with_scope( $scope, 'resume', sub { $class->_stale_changes( $ctx->client, \@carry ) } );
+    my %stale = map { $_ => 1 } @stale;
+
+    for my $c (@carry) {
+        if ( $stale{ $c->{seq} } ) {
+            $plan->add(
+                bucket => 'stale', action => 'hold', model => $c->{model}, id => $c->{id}, key => $c->{key},
+                reason => "stale: $c->{model} $c->{id} changed since the plan was made; re-plan this row",
+                resumes => $c->{seq},
+            );
+            next;
+        }
+        my %copy = %$c;
+        delete $copy{$_} for qw(seq effects);
+        $copy{vals}    = _subst_refs( $c->{vals}, \%made ) if exists $c->{vals};
+        $copy{resumes} = $c->{seq};
+        $plan->add(%copy);
+    }
+    $plan->note( "resumes $journal_path: " . scalar(@carry) . ' changes failed or were not attempted' );
+    $plan->set_scope($scope);
+    return $plan->finalize;
+}
+
+# { '$ref' => name } becomes the id when the earlier run made it; a ref to a
+# change carried into this plan stays a ref
+sub _subst_refs ($v, $made) {
+    return $v if !ref $v;
+    if ( ref $v eq 'HASH' ) {
+        return $made->{ $v->{'$ref'} } if keys %$v == 1 && exists $v->{'$ref'} && exists $made->{ $v->{'$ref'} };
+        return { map { $_ => _subst_refs( $v->{$_}, $made ) } keys %$v };
+    }
+    return [ map { _subst_refs( $_, $made ) } @$v ] if ref $v eq 'ARRAY';
+    return $v;
 }
 
 # A read value turned back into something write accepts.

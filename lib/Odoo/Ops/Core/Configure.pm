@@ -544,6 +544,13 @@ sub _plan_languages ($self, $plan, $spec) {
 
 # --- apply of the custom changes --------------------------------------------
 
+# settings, chart and lang are irreversible: a saved setting, a loaded chart
+# and an installed language have no inverse the server offers
+sub undo_custom ($class, $entry) {
+    my $kind = $entry->{kind} // 'change';
+    return ( undef, "core.configure $kind has no inverse (settings, chart of accounts and language installs are not undone)" );
+}
+
 sub apply_custom ($class, $client, $c) {
     my $kind = $c->{kind} // '';
     if ( $kind eq 'settings' ) {

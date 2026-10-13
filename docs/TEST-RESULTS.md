@@ -590,3 +590,42 @@ summary: 39 ok, 1 warn, 0 fail, 0 skipped, series 19, uid 2, exit 1
 - Not run live: a failing key file, a CA that does not verify, an open
   `db/list`, a clock skew, `json2` on a series before 19: these run
   offline in t/37 against stubs.
+## 2026-10-13 — revert for custom changes, resume, queue options (0.09)
+
+Targets: the local cluster instances 16 (`demo16.localhost`) and 19
+(`demo.localhost`), `ops-local16.conf` and `ops-local19.conf`,
+`allow_writes = 1`; series 17 and 18 not probed for this piece.
+t/94-stock-live.t (now 38 checks) passes on 16 and on 19, each about
+35 seconds.
+
+- What the live test adds: the `stock.relocate` journal of the pallet
+  stranded in output is undone through the front door, `oom-ops revert
+  --journal J` then `oom-ops apply --plan P`, with no `reverse=`
+  parameter. The revert plan has one `reverse` change of handler
+  `stock.relocate`, carries `params.reverts` (the journal), applies with
+  one change done and read back, the pallet is in output again with
+  quantity 8, and the lot totals over internal locations are unchanged.
+  The `stock.net reverse=<journal>` step of the same test still runs
+  (thin wrapper over the same code).
+- Finding (19, observed, not isolated): after a transfer into
+  `WH/Output` the pallet's quant read `reserved_quantity` 8 of 8, where
+  the seeded quant (created directly) was free. `stock.relocate` from
+  output therefore held it `reserved`. 16 did not show this in the same
+  test. The first revert test written for this piece relocated the
+  returned pallet a second time and found nothing to move on 19 for that
+  reason; the test now reverts the first relocation instead.
+- Finding (19): the first run of this test on 19 failed 7 checks,
+  among them the two `stock.net` applies (C40 and P30) that precede the
+  new step; the three later runs on 19 (two on the edited test) showed
+  those two applies passing, and the final run passed 38/38, with
+  nothing in the library changed in between. The failure output of that
+  first run was not kept, so the cause is not known.
+- Offline: t/33-revert-custom.t (37 checks: a net's undo through
+  `revert_plan` on the stock fixture, the mirror undo refused by the
+  package rule at apply, the loose-units undo applied and read back,
+  relocate, dispatch / link / configure / unknown handler held with
+  their reasons, `reverse=` planning the same changes) and
+  t/34-resume.t (38 checks: the resume plan's shape, a stale row held,
+  `unique_by` kept, a `$ref` replaced by its id, a transport fault
+  stopping where a refused row continues, `stop_after`, `only`); the
+  whole suite 1476 checks, 44 files.

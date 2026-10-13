@@ -16,6 +16,8 @@ oom-ops apply --conf C --plan P             writes; journal.jsonl + result.json
 oom-ops revert --conf C --journal J         plans the undo (approve and apply it like any plan)
 oom-ops runs --conf C [--state S] [--op O] [--since D] [--json]
 oom-ops show <run-id> --conf C              the record, its files, the plan's notes and held rows
+oom-ops revert --conf C --journal J         plans the undo (apply it like any plan)
+oom-ops resume --conf C --journal J         plans the rest of a run that failed or stopped
 ```
 
 - A plan says `applied: 0`, a result `applied: 1`. Never report a write
@@ -27,7 +29,28 @@ oom-ops show <run-id> --conf C              the record, its files, the plan's no
   (`unapproved`), approved as a different plan (`approval-stale`) or
   past its time (`expired`).
 - The first failed change stops the run; the rest are `not_attempted`
-  (`--continue-on-error` to override).
+  (`--continue-on-error` to override). A row's failure (Odoo refused
+  that row) and a dead connection are told apart: with
+  `--continue-on-error` the run goes on past a refused row, but a
+  `transport` fault stops it whatever was asked, so a server that went
+  away never marks every remaining row `failed`.
+- `apply --stop-after N` carries on past failed rows until N have
+  failed, then stops (`--stop-after 1` is the default stop).
+  `apply --only KEY,KEY` applies just the changes with those keys (the
+  `key` each change carries in `plan.json`); the rest are
+  `not_attempted` and are not checked for staleness. Together they are
+  how a big plan is worked in parts and one row retried.
+- `resume --journal J` reads the journal and the `plan.json` beside it
+  and plans the changes whose outcome was `failed` or `not_attempted`
+  (not the holds and skips), in their original order with their keys.
+  The before-image of each write is read again from the server: a row
+  whose record changed since planning is held `stale` in the new plan,
+  so one changed row does not block the rest. A `$ref` to a record the
+  first run created becomes its id; a create keeps `unique_by`, so a
+  row the failed attempt left behind is found and skipped. The plan
+  notes and carries (`params.resumes`) the journal it resumes; apply it
+  like any plan. `Runner->resume_plan($ctx, $journal)` is the same call
+  for a program.
 - Every plan puts each input row in exactly one bucket; bucket counts
   sum to the input. Held rows (`hold`) wait for a person.
 - A result counts `verified` (done changes read back and matching)
@@ -42,6 +65,21 @@ oom-ops show <run-id> --conf C              the record, its files, the plan's no
 - `revert` undoes creates (unlink) and writes (write back the
   before-image); deletes and sends are held as irreversible. Unlinking
   a lead needs Sales Manager rights in Odoo.
+- A `custom` change is undone by its operation: the class method
+  `undo_custom($journal_entry)` returns a change (a `custom` change of
+  the same handler, or a plain write or unlink) or `(undef, $reason)`,
+  and `revert` adds the change or holds the row with the reason.
+  Today: a stock transfer (`stock.net`, `stock.relocate`) is undone by
+  the opposite transfer; `stock.dispatch` and `stock.link-stranded` are
+  held "undone by a return picking - plan one with stock.return";
+  `core.configure` settings, chart and language installs are held (no
+  inverse); any other handler without `undo_custom` is held. The revert
+  plan carries `params.reverts` (the journal) and each undo names the
+  journal entry it undoes (`undoes`). The 16 package rule applies to
+  the opposite transfer too: where the original left a package split,
+  Odoo 16 refuses the undo at apply and the change's reason says so.
+  `reverse=<journal>` on `stock.net` and `stock.relocate` is the same
+  code behind a parameter.
 
 ### Runs and approval
 
@@ -311,8 +349,10 @@ creates the picking, stages the line with its done quantity (never
 the wizard's guess), validates, refuses any wizard, posts a note and
 reads the quants back. `reverse=<journal>` plans the opposite
 transfers - where Odoo allows them: undoing a mirror netting
-recreates a package in two places, which 16 refuses. Live on 16 and
-19 (t/94, which seeds its own anomalies).
+recreates a package in two places, which 16 refuses. It is the same
+code as `oom-ops revert --journal J` (see the cycle above). Live on 16 and
+19 (t/94, which seeds its own anomalies; a `stock.relocate` journal
+reverted through `oom-ops revert` and `oom-ops apply`).
 
 ## Stock dispatch (`stock.dispatch`, `stock.link-stranded`)
 

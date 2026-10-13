@@ -17,6 +17,21 @@ libodoo-oom-perl (0.09) UNRELEASED; urgency=medium
     LIST_DB, profile and behaviour validation, probes, modules, write
     readiness, the newest run - each check ok, warn, fail or skipped,
     exit 0, 1 or 2, JSON with --json, and no secret in it.
+  * Revert for custom changes, resume, and a queue over rows. An
+    operation may implement undo_custom($journal_entry), returning the
+    change that undoes a custom change or (undef, reason); revert_plan
+    asks it for every done custom entry, newest first, and each undo
+    names the entry it undoes (undoes) with the journal on the plan
+    (params.reverts). A stock transfer (stock.net, stock.relocate) is
+    undone by the opposite transfer, its reason carrying the 16
+    package rule; stock.dispatch and stock.link-stranded say they are
+    undone by a return picking; reverse=<journal> is a thin wrapper
+    over the same code. Runner->resume_plan and oom-ops resume plan
+    the failed and not-attempted changes of a journal with fresh
+    before-images (a changed row is held stale, not refused wholesale),
+    keeping keys and unique_by. apply tells a refused row from a dead
+    connection (a transport fault stops the run even with
+    --continue-on-error) and gains --stop-after N and --only KEY,KEY.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 20:00:00 +0100
 
