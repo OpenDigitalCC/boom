@@ -7,6 +7,7 @@ use File::Temp qw(tempdir);
 use MIME::Base64 ();
 use lib 't/lib';
 
+use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Config;
 use Odoo::Ops::Context;
@@ -33,6 +34,8 @@ sub make_fake (%extra) {
     $fields->{'mail.message'} = { map { $_ => { type => 'char', store => 1 } } qw(model res_id subject message_type body) };
     $fields->{'crm.lead'}{is_blacklisted}{store} = 1;    # so the fake keeps it; Odoo computes it
     $fields->{'ir.attachment'} = { map { $_ => { type => 'char', store => 1 } } qw(name datas res_model res_id mimetype) };
+    $fields->{q(mail.mail)} = { mail_message_id => { type => q(many2one), relation => q(mail.message), store => 1 }, state => { type => q(char), store => 1 } };
+    my $modern = ( $extra{series} // 16 ) >= 17;
     my %composer;
     my $fake;
     $fake = Odoo::Test::FakeOdoo->new(
@@ -53,9 +56,37 @@ sub make_fake (%extra) {
                 { id => 5, name => 'L5', contact_name => 'Ed',  email_from => 'ed@five.example', tag_ids => [1] },
                 { id => 6, name => 'L6', contact_name => 'Fay', email_from => 'fay@six.example', tag_ids => [2] },
             ],
-            'mail.message' => [ { model => 'crm.lead', res_id => 5, subject => 'Hello Ed from Expo', message_type => 'email' } ],
+            'mail.message' => [ { model => 'crm.lead', res_id => 5, subject => 'Hello Ed from Expo', message_type => $modern ? q(email_outgoing) : q(email) } ],
         },
-        methods => {
+        methods => $modern ? {
+            # 17+ composer (probed live on 18 and 19): no auto_delete_message and
+            # no res_id; the record is in res_ids, a text holding a list; the
+            # copy in the history is an email_outgoing message and the queue
+            # holds a mail.mail pointing at it
+            'mail.compose.message.create' => sub ($f, $args, $kw) {
+                my $v = $args->[0];
+                for my $gone (qw(auto_delete_message res_id)) {
+                    Odoo::Error->throw( kind => q(fault), fault_class => q(builtins.ValueError), message => "Invalid field '$gone' on model 'mail.compose.message'" ) if exists $v->{$gone};
+                }
+                Odoo::Error->throw( kind => q(fault), fault_class => q(builtins.ValueError), message => 'res_ids must be a text holding a list' )
+                    if ( $v->{res_ids} // '' ) !~ /\A\[\d+(?:, ?\d+)*\]\z/;
+                my $id = 1 + keys %composer;
+                $composer{$id} = { %$v, context => $kw->{context} };
+                return $id;
+            },
+            'mail.compose.message.action_send_mail' => sub ($f, $args, $kw) {
+                for my $wid ( @{ $args->[0] } ) {
+                    my $w = $composer{$wid};
+                    my ($ids) = $w->{res_ids} =~ /\[(.*)\]/;
+                    for my $rid ( split /, ?/, $ids ) {
+                        my $mid = $f->insert( 'mail.message', { model => $w->{model}, res_id => $rid,
+                            subject => $w->{subject}, body => $w->{body}, message_type => 'email_outgoing' } );
+                        $f->insert( 'mail.mail', { mail_message_id => $mid, state => $w->{force_send} ? 'sent' : 'outgoing' } );
+                    }
+                }
+                return { type => 'ir.actions.act_window_close' };
+            },
+        } : {
             'mail.compose.message.create' => sub ($f, $args, $kw) {
                 my $id = 1 + keys %composer;
                 $composer{$id} = { %{ $args->[0] }, context => $kw->{context} };
@@ -539,10 +570,48 @@ is( scalar @{ $fake->object_calls('create') }, 0, 'render created nothing' );
     is_deeply( $replan->buckets, { 'already-sent' => 2 }, 're-planning the old render sends nothing twice' );
 }
 
+# --- comms.send on 17+ (V15) --------------------------------------------------------
+# 18 and 19 live 2026-10-13; 17 from the 17.0 composer source.
+
+for my $series ( 17, 18, 19 ) {
+    my $f = make_fake( series => $series );
+    my $rp = run_op( $f, 'comms.render', tag => 'Odoo Expo 2026', template => $tpl );
+    is( $rp->{counts}{rendered}, 2, "series $series: rendered, the earlier email_outgoing message counts as sent" );
+    is( $rp->{counts}{'already-sent'}, 1, "series $series: already-sent sees an email_outgoing copy" );
+
+    my $test = run_op( $f, 'comms.send', messages => $rp->{messages}, test => 1 );
+    my $note = grep { /not probed live/ } @{ $test->{notes} };
+    is( $note ? 1 : 0, $series == 17 ? 1 : 0, "series $series: the plan " . ( $series == 17 ? 'says' : 'does not say' ) . ' the shape is from source' );
+    ok( apply( $f, $test )->ok, "series $series: test send applied" );
+    my $w = $f->{composer}{1};
+    is( $w->{composition_mode}, 'mass_mail', "series $series: composer in mass_mail mode" );
+    is( $w->{res_ids}, '[7]', "series $series: the record in res_ids, as a text" );
+    ok( !exists $w->{auto_delete_message} && !exists $w->{res_id}, "series $series: neither of the fields the 17+ composer lost" );
+    is( $w->{force_send}, JSON::PP::false, "series $series: force_send off, the mail waits in the queue" );
+    ok( !defined $w->{context}, "series $series: no active_ids context" );
+
+    $f->record( 'crm.lead', $_ )->{user_id} = 5 for 1, 2;
+    my $plan = run_op( $f, 'comms.send', messages => $rp->{messages} );
+    is_deeply( $plan->buckets, { send => 2 }, "series $series: two sends planned" );
+    my $r = apply( $f, $plan );
+    ok( $r->ok, "series $series: sent" );
+    is( $r->verified, 2, "series $series: each send found in the lead history" );
+    my ($last) = map { $f->{composer}{$_} } sort { $b <=> $a } keys %{ $f->{composer} };
+    is( $last->{email_from}, '"Sam Sales" <sam@ours.example>', "series $series: the composer got the salesperson as sender" );
+    my @queued = grep { $_->{state} eq 'outgoing' } map { $f->record( 'mail.mail', $_ ) } @{ $f->all_ids('mail.mail') };
+    is( scalar @queued, 3, "series $series: a mail.mail queued for each send, the test included" );
+    my $jtext = do { open my $jh, '<', $r->to_hash->{journal} or die; local $/; <$jh> };
+    is( scalar( () = $jtext =~ /"mail_state":"outgoing"/g ), 2, "series $series: the journal records the queued mail of each send" );
+
+    my $again = run_op( $f, 'comms.send', messages => $rp->{messages} );
+    is_deeply( $again->buckets, { 'already-sent' => 2 }, "series $series: re-planning sends nothing twice" );
+}
+
 {
-    my $f17 = make_fake( series => 17 );
-    my $err = caught { run_op( $f17, 'comms.send', messages => $rep->{messages} ) };
-    ok( $err && $err->code eq 'series', 'unprobed series refused by name' );
+    my $e20 = make_fake( series => 20 );
+    my $err = caught { run_op( $e20, 'comms.send', messages => $rep->{messages} ) };
+    ok( $err && $err->code eq 'series', 'an unprobed series is refused by name' );
+    like( $err->message, qr/16, 17, 18, 19/, 'naming the series that are implemented' );
 }
 
 done_testing;
