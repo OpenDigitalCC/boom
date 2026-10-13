@@ -83,6 +83,15 @@ in and out with checksums); `oom-ops doctor`. The vocabulary each
 exposes settles in use; what they give the user interface is the
 run as a record and every write behind approval.
 
+## 0.10 — accounts
+
+`oom-accounts` (provision, probe, rotate, handover, list over one
+accounts file; secrets to 0600 files, every stage a `core.user` plan
+through the approval gate), two-factor through Odoo's own wizard with
+the TOTP code computed in Perl, `core.whoami`/`session_groups`, and
+`is_no_session` (category `second_factor`) - lazysite's two asks of
+2026-10-13. Live on 16, 18, 19.
+
 ## Later milestones
 
 - **Stock pack** (`inbox/archive/…/2026-10-13-a-stock-ops-pack…`):

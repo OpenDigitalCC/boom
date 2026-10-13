@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.10) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.10) trixie; urgency=medium
 
   * oom-accounts, and two session items. bin/oom-accounts (with a man
     page) keeps the accounts an instance should hold from one YAML file,
@@ -28,7 +28,7 @@ libodoo-oom-perl (0.10) UNRELEASED; urgency=medium
     password without reading the message. Live on 16, 18 and 19
     (t/87-accounts-live.t); 17 not probed.
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 22:00:00 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 23:30:00 +0100
 
 libodoo-oom-perl (0.09) trixie; urgency=medium
 
