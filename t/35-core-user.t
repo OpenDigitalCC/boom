@@ -117,7 +117,7 @@ sub ctx_for ($fake, %conf) {
         credential => { login => 'tester', api_key => 'k' }, transport => $fake, retries => [0] );
 }
 sub run_op ($fake, %params) { $reg->class_for('core.user')->new( ctx => ctx_for($fake), params => \%params )->run }
-sub apply ($fake, $plan) { Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1 ), $plan, dir => tempdir( DIR => $tmp ) ) }
+sub apply ($fake, $plan) { Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1, approval => 'none' ), $plan, dir => tempdir( DIR => $tmp ) ) }
 sub journal ($result) { ( Odoo::Ops::Journal->read( $result->to_hash->{journal} ) )[1] }
 
 ok( $reg->class_for('core.user'), 'core.user is registered' );

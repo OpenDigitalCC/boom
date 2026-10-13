@@ -50,7 +50,7 @@ sub ctx_for ($fake, %conf) {
         credential => { login => 'tester', api_key => 'k' }, transport => $fake, retries => [0] );
 }
 sub run_op ($fake, $op, %params) { $reg->class_for($op)->new( ctx => ctx_for($fake), params => \%params )->run }
-sub apply ($fake, $plan) { Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1 ), $plan, dir => tempdir( DIR => $tmp ) ) }
+sub apply ($fake, $plan) { Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1, approval => 'none' ), $plan, dir => tempdir( DIR => $tmp ) ) }
 sub atts ($fake) { map { $fake->record( 'ir.attachment', $_ ) } @{ $fake->all_ids('ir.attachment') } }
 
 ok( $reg->class_for($_), "$_ is registered" ) for qw(core.attach core.fetch crm.attach);
