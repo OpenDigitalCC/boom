@@ -10,6 +10,7 @@ use YAML::PP ();
 
 use Odoo::Error;
 use Odoo::Ops;
+use Odoo::Ops::Credential;
 use Odoo::Commands qw(x2m_set);
 
 use parent 'Odoo::Ops::Operation';
@@ -47,6 +48,17 @@ configured (administrator) user.
       - login: old@acme.example
         active: false
     languages: [en_GB, fr_FR]
+    ldap:                           # auth_ldap's server list (0.08)
+      - name: corporate             # a label for the plan; Odoo stores none
+        server: ldap.acme.example
+        port: 389                   # default 389
+        base: "OU=Users,DC=acme,DC=example"
+        filter: "(sAMAccountName=%s)"   # default (objectClass=*)
+        bind_user: "CN=odoo,OU=Service,DC=acme,DC=example"
+        bind_password_file: /srv/secrets/odoo-ldap.pw   # owner-only; never a value
+        create_user: true           # default true
+        user_template: default.user # a login (archived included)
+        company: ACME Ltd           # by name; default the first company
 
 Sections are optional; each entry is one input row with one bucket:
 C<unchanged>, or the change it needs. Modules install through
@@ -60,6 +72,44 @@ without a password (set one with the instance tool) and never deleted
 here, only deactivated. Unknown modules, groups, countries, currencies
 or languages refuse the plan by name.
 
+Three additions in 0.08:
+
+=over 4
+
+=item modules
+
+When a named module is not found, C<ir.module.module.update_list> is
+called once and the search repeated, so an addon mounted since the last
+update is seen; one still absent is C<unknown-module>. That call runs at
+planning, so it is in the read scope: it refreshes the list only (it
+installs and removes nothing) and is idempotent, but it is a call a
+read-only configuration also makes.
+
+=item params
+
+A value of C<~> (null) means the parameter must not exist: a present one
+is planned as C<param-unset> (an C<unlink> carrying the key and value as
+its before-image; a deleted record is held as irreversible by C<revert>),
+an absent one as C<unchanged>.
+
+=item ldap
+
+A list of servers for C<res.company.ldap> (Odoo's model; the module is
+C<auth_ldap>). Odoo keeps no name on a server, so a server is recognised
+by its company and C<server>; C<name> is only the label in the plan. The
+bind password is read at apply from C<bind_password_file> (mode 0600) and
+is neither in the plan nor in the journal; it is compared with the stored
+one, so a second run plans C<unchanged>. Buckets: C<ldap-create>,
+C<ldap-write>, C<unchanged>, and the holds C<module-missing> (C<auth_ldap>
+neither installed nor in this file's C<modules.install>),
+C<unknown-template> (no user with that login, archived ones included),
+C<unknown-company> and C<ambiguous> (two records for that company and
+host). A template user created by the same file is not yet there when
+the file is planned: apply, then plan again. An unreachable host is not
+an error; Odoo stores the record and checks the host at login.
+
+=back
+
 =cut
 
 sub op_name ($class) { 'core.configure' }
@@ -69,7 +119,8 @@ sub params ($class) {
     {   file => { type => 'path', required => 1, help => 'desired state, YAML or JSON' } };
 }
 sub read_scope ($class) {
-    {   'ir.module.module'    => [qw(search_read read)],
+    {   'ir.module.module'    => [qw(search_read read update_list)],    # update_list: see "modules" above
+        'res.company.ldap'    => [qw(search search_read read)],
         'ir.config_parameter' => [qw(search_read read)],
         'res.company'         => [qw(search_read read)],
         'res.users'           => [qw(search_read read)],
@@ -85,7 +136,8 @@ sub read_scope ($class) {
 }
 sub write_scope ($class) {
     {   'ir.module.module'       => ['button_immediate_install'],
-        'ir.config_parameter'    => [qw(create write)],
+        'ir.config_parameter'    => [qw(create write unlink)],
+        'res.company.ldap'       => [qw(create write)],
         'res.company'            => ['write'],
         'res.users'              => [qw(create write)],
         'res.config.settings'    => [qw(create execute)],
@@ -104,6 +156,10 @@ sub plan ($self) {
     $n += $self->_plan_company( $plan, $want->{company} )  if $want->{company};
     $n += $self->_plan_users( $plan, $want->{users} )      if $want->{users};
     $n += $self->_plan_languages( $plan, $want->{languages} ) if $want->{languages};
+    if ( $want->{ldap} ) {
+        my $installing = grep { $_ eq 'auth_ldap' } @{ $want->{modules}{install} // [] };
+        $n += $self->_plan_ldap( $plan, $want->{ldap}, $installing );
+    }
     $plan->set_input_count($n);
     return $plan;
 }
@@ -112,7 +168,7 @@ sub _load ($self, $path) {
     my $data = eval { YAML::PP->new( schema => ['Core'] )->load_file($path) }
         // Odoo::Error->throw( kind => 'config', message => "cannot load $path: $@" );
     Odoo::Error->throw( kind => 'config', message => "$path: expected a map of sections" ) if ref $data ne 'HASH';
-    my %known = map { $_ => 1 } qw(modules params settings company users languages);
+    my %known = map { $_ => 1 } qw(modules params settings company users languages ldap);
     for my $k ( sort keys %$data ) {
         Odoo::Error->throw( kind => 'config', message => "$path: unknown section '$k'" ) if !$known{$k};
     }
@@ -124,7 +180,14 @@ sub _load ($self, $path) {
 sub _plan_modules ($self, $plan, $spec) {
     my @names = @{ $spec->{install} // [] };
     return 0 if !@names;
-    my $rows = $self->model('ir.module.module')->search_read( [ [ 'name', 'in', \@names ] ], [qw(name state)] );
+    my $mods = $self->model('ir.module.module');
+    my $rows = $mods->search_read( [ [ 'name', 'in', \@names ] ], [qw(name state)] );
+    if ( @$rows < keys %{ { map { $_ => 1 } @names } } ) {
+        # a freshly mounted addon is not in the list until the list is
+        # updated (idempotent; the one call here that is not a read)
+        $mods->call( 'update_list', [] );
+        $rows = $mods->search_read( [ [ 'name', 'in', \@names ] ], [qw(name state)] );
+    }
     my %m = map { $_->{name} => $_ } @$rows;
     for my $name (@names) {
         my $key = "module:$name";
@@ -145,6 +208,112 @@ sub _plan_modules ($self, $plan, $spec) {
     return scalar @names;
 }
 
+# --- ldap servers (auth_ldap's res.company.ldap) ----------------------------
+
+my %LDAP_KNOWN = map { $_ => 1 } qw(name server port base filter bind_user bind_password_file create_user user_template company);
+
+# Odoo has no name on an LDAP server record: a server is recognised by its
+# company and host. The password is never put in the plan (a plan is a file
+# on disk): the change carries the path of the file, read at apply.
+sub _plan_ldap ($self, $plan, $spec, $installing) {
+    Odoo::Error->throw( kind => 'config', message => 'ldap must be a list of servers' ) if ref $spec ne 'ARRAY';
+    return 0 if !@$spec;
+    my $mods  = $self->model('ir.module.module');
+    my ($mod) = @{ $mods->search_read( [ [ 'name', '=', 'auth_ldap' ] ], [qw(name state)] ) };
+    my $have  = $mod && $mod->{state} eq 'installed';
+    my $ldap  = $have ? $self->model('res.company.ldap') : undef;
+    my @ids;
+    for my $w (@$spec) {
+        Odoo::Error->throw( kind => 'config', message => 'ldap: each entry is a map' ) if ref $w ne 'HASH';
+        Odoo::Error->throw( kind => 'config', message => "ldap: '" . ( $w->{server} // '?' ) . "': a bind password is never a value here; name bind_password_file" )
+            if exists $w->{bind_password} || exists $w->{password};
+        my @bad = grep { !$LDAP_KNOWN{$_} } sort keys %$w;
+        Odoo::Error->throw( kind => 'config', message => "ldap: unknown field(s) " . join( ', ', @bad ) . ' (known: ' . join( ', ', sort keys %LDAP_KNOWN ) . ')' ) if @bad;
+        for my $req (qw(server base)) {
+            Odoo::Error->throw( kind => 'config', message => "ldap: each server needs '$req'" ) if !defined $w->{$req} || $w->{$req} eq '';
+        }
+    }
+    my $companies = $self->model('res.company');
+    my $n = 0;
+    for my $w (@$spec) {
+        $n++;
+        my $label = $w->{name} // $w->{server};
+        my $key   = "ldap:$label";
+        if ( !$have && !$installing ) {
+            $plan->add( bucket => 'module-missing', action => 'hold', key => $key,
+                reason => 'auth_ldap is not installed; add it to modules.install in this file (or install it) and plan again' );
+            next;
+        }
+        # the password file is checked now so a plan never fails on it at apply
+        Odoo::Ops::Credential->secret_file( $w->{bind_password_file}, 'bind_password_file' ) if defined $w->{bind_password_file};
+
+        my $cid;
+        if ( defined $w->{company} ) {
+            my $rows = $companies->search_read( [ [ 'name', '=', $w->{company} ] ], ['id'] );
+            if ( @$rows != 1 ) {
+                $plan->add( bucket => 'unknown-company', action => 'hold', key => $key, reason => "no single company named '$w->{company}'" );
+                next;
+            }
+            $cid = $rows->[0]{id};
+        }
+        else {
+            $cid = $companies->search_read( [], ['id'], limit => 1, order => 'id' )->[0]{id};
+        }
+        my $uid;
+        if ( defined $w->{user_template} ) {
+            my $rows = $self->model('res.users')->search_read(
+                [ [ 'login', '=', $w->{user_template} ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ], ['id'] );
+            if ( @$rows != 1 ) {
+                $plan->add( bucket => 'unknown-template', action => 'hold', key => $key,
+                    reason => "no user with login '$w->{user_template}' (archived users included) to use as the template" );
+                next;
+            }
+            $uid = $rows->[0]{id};
+        }
+        my %want = (
+            company => $cid, ldap_server => "$w->{server}", ldap_server_port => 0 + ( $w->{port} // 389 ),
+            ldap_base => "$w->{base}", ldap_filter => $w->{filter} // '(objectClass=*)',
+            ldap_binddn => $w->{bind_user} // '',
+            create_user => ( $w->{create_user} // 1 ) ? JSON::PP::true : JSON::PP::false,
+            ( defined $uid ? ( user => $uid ) : () ),
+        );
+        my $cur;
+        if ($ldap) {
+            my $found = $ldap->search_read( [ [ 'company', '=', $cid ], [ 'ldap_server', '=', "$w->{server}" ] ],
+                [ keys %want, 'ldap_password' ] );
+            if ( @$found > 1 ) {
+                $plan->add( bucket => 'ambiguous', action => 'hold', key => $key,
+                    reason => scalar(@$found) . " LDAP servers for $w->{server} on that company already; remove the duplicates first" );
+                next;
+            }
+            $cur = $found->[0];
+        }
+        my $pw_differs = 0;
+        if ( defined $w->{bind_password_file} ) {
+            my $pw = Odoo::Ops::Credential->secret_file( $w->{bind_password_file}, 'bind_password_file' );
+            $pw_differs = !$cur || ( $cur->{ldap_password} // '' ) ne $pw;
+        }
+        if ( !$cur ) {
+            $plan->add( bucket => 'ldap-create', action => 'custom', model => 'res.company.ldap', handler => $self->op_name,
+                kind => 'ldap', key => $key, vals => \%want, password_file => $w->{bind_password_file},
+                reason => 'creates the server record; not revertable here (the password is read from its file at apply)' );
+            next;
+        }
+        my ( %set, %before );
+        for my $f ( sort keys %want ) {
+            if ( !_same( $cur->{$f}, $want{$f} ) ) { $set{$f} = $want{$f}; $before{$f} = $cur->{$f} }
+        }
+        if ( !%set && !$pw_differs ) {
+            $plan->add( bucket => 'unchanged', action => 'skip', id => $cur->{id}, key => $key );
+            next;
+        }
+        $plan->add( bucket => 'ldap-write', action => 'custom', model => 'res.company.ldap', id => $cur->{id}, handler => $self->op_name,
+            kind => 'ldap', key => $key, vals => \%set, before => \%before, password_file => ( $pw_differs ? $w->{bind_password_file} : undef ),
+            reason => 'changes the server record' . ( $pw_differs ? ' (the bind password differs from its file)' : '' ) . '; not revertable here' );
+    }
+    return $n;
+}
+
 # --- system parameters ----------------------------------------------------
 
 sub _plan_params ($self, $plan, $spec) {
@@ -154,8 +323,18 @@ sub _plan_params ($self, $plan, $spec) {
     my $rows = $self->model('ir.config_parameter')->search_read( [ [ 'key', 'in', \@keys ] ], [qw(key value)] );
     my %p = map { $_->{key} => $_ } @$rows;
     for my $k (@keys) {
-        my $v   = "$spec->{$k}";
         my $key = "param:$k";
+        if ( !defined $spec->{$k} ) {
+            # ~ means "this parameter is not set": a present one is removed
+            # (the before-image keeps the value), an absent one is done
+            if ( $p{$k} ) {
+                $plan->add( bucket => 'param-unset', action => 'unlink', model => 'ir.config_parameter', id => $p{$k}{id}, key => $key,
+                    before => { key => $k, value => $p{$k}{value} } );
+            }
+            else { $plan->add( bucket => 'unchanged', action => 'skip', key => $key, reason => 'absent and wanted unset' ) }
+            next;
+        }
+        my $v = "$spec->{$k}";
         if ( !$p{$k} ) {
             $plan->add( bucket => 'param-create', action => 'create', model => 'ir.config_parameter', key => $key,
                 vals => { key => $k, value => $v }, unique_by => 'key' );
@@ -396,6 +575,24 @@ sub apply_custom ($class, $client, $c) {
         $w->call( 'lang_install', [ [$id] ] );
         my $after = $client->model('res.lang')->read_one( $c->{vals}{lang_id}, ['active'] );
         return { id => $c->{vals}{lang_id}, after => ( $after->{active} ? $after : undef ) };
+    }
+    if ( $kind eq 'ldap' ) {
+        my $ldap = $client->model('res.company.ldap');
+        my %vals = %{ $c->{vals} };
+        $vals{ldap_password} = Odoo::Ops::Credential->secret_file( $c->{password_file}, 'bind_password_file' ) if defined $c->{password_file};
+        my $id = $c->{id};
+        if ( !$id ) {
+            # planned as a create: a record made since planning is reused, not doubled
+            my $co = $vals{company};
+            my $dup = $ldap->search( [ [ 'company', '=', $co ], [ 'ldap_server', '=', $vals{ldap_server} ] ], limit => 1 );
+            $id = $dup->[0] if @$dup;
+        }
+        if ($id) { $ldap->write( [$id], \%vals ) if %vals }
+        else     { $id = $ldap->create( \%vals ) }
+        my $after = $ldap->read_one( $id, [ grep { $_ ne 'ldap_password' } keys %vals ] );
+        my $ok = 1;
+        for my $f ( keys %$after ) { $ok = 0 if exists $c->{vals}{$f} && !_same( $after->{$f}, $c->{vals}{$f} ) }
+        return { id => $id, after => ( $ok ? $after : undef ) };
     }
     Odoo::Error->throw( kind => 'usage', message => "core.configure cannot apply kind '$kind'" );
 }

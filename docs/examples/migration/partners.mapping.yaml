@@ -5,6 +5,19 @@
 #   oom-ops run core.import --conf site.conf --set mapping=partners.mapping.yaml \
 #       --set 'lookup={"country_id":"code"}' --set create_missing=res.partner.category \
 #       --set on_match=overwrite
+#
+# The legacy ledger here is a CSV. Read from the database itself and
+# only the reader changes (credential: a 600-mode file of dsn, user,
+# password lines, never written in this file):
+#
+#   reader:
+#     kind: dbi
+#     credential: legacy-ledger
+#     sql: "SELECT * FROM CUS_TBL WHERE CUS_CODE > 0 ORDER BY CUS_CODE"
+#     key: CUS_CODE
+#
+# Start a mapping for another model with
+#   oom-ops mapping-skeleton --conf site.conf --set model=res.partner
 source: legacy-ledger
 target: res.partner
 reader:
@@ -13,12 +26,9 @@ reader:
   key: CUST_CODE
 match:
   keys: [ref]
-hold_when:
-  - if: "EMAIL and not EMAIL.search('@')"
-    reason: email is not an address
 fields:
   ref:        { from: CUST_CODE, transform: [trim] }
-  name:       { from: INV_NAME, transform: [trim, collapse] }
+  name:       { from: INV_NAME, transform: [trim, collapse, title_case], require: present }
   street:     { from: ADDR1, transform: [trim] }
   street2:    { from: ADDR2, transform: [trim, blank_undef] }
   city:       { from: TOWN, transform: [trim] }
@@ -31,9 +41,12 @@ fields:
       untied kingdom: GB
       uk: GB
       france: FR
-  phone:      { from: TEL, transform: [trim, blank_undef] }
-  email:      { from: EMAIL, transform: [trim, lower, blank_undef] }
+  phone:      { from: TEL, transform: [trim, "phone:44"] }   # +CC form; a short or empty number is dropped
+  email:      { from: EMAIL, transform: [trim, lower], require: email }   # a bad address holds the row
   vat:        { from: VAT_NO, transform: [trim, upper, blank_undef] }
+  # For a ledger of one country, check the number as well:
+  #   vat: { from: VAT_NO, transform: ["vat:GB"] }
+  # an unknown-country or mistyped number then holds the row as rule:vat invalid:vat
   is_company: { const: true }
   customer_rank: { const: 1 }
   category_id:

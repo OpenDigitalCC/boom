@@ -222,6 +222,25 @@ is( ( $mp->changes )->[0]{vals}{country_id}, 5, 'mapped and transformed value re
         or diag explain $r3->counts;
 }
 
+# --- 0.08: a require: hold reaches the import as held-rule -----------------------------
+{
+    spew( "$tmp/rq.csv", "CODE,NAME,MAIL\nQ1,Good Co,good\@x.example\nQ2,Bad Mail Co,not-an-address\n" );
+    spew( "$tmp/rq.yaml", <<'YAML' );
+source: rq
+target: res.partner
+reader: { kind: csv, path: rq.csv, key: CODE }
+match: { keys: [ref] }
+fields:
+  ref:   { from: CODE }
+  name:  { from: NAME, transform: [title_case] }
+  email: { from: MAIL, transform: [trim, lower], require: email }
+YAML
+    my $rp = run_op( make_fake(), mapping => "$tmp/rq.yaml" );
+    is_deeply( $rp->buckets, { create => 1, 'held-rule' => 1 }, 'require: a failing row is held-rule, the other created' ) or diag explain $rp->buckets;
+    my ($h) = grep { $_->{action} eq 'hold' } @{ $rp->changes };
+    is( $h->{reason}, 'rule:email email failed', 'with the field and the rule named' );
+}
+
 # --- refusals by name ------------------------------------------------------------------
 like( caught { run_op( $fake, model => 'res.partner', key => ['ref'] ) }, qr/exactly one of records, rows, mapping \(got none\)/, 'no input refused' );
 like( caught { run_op( $fake, %p, rows => "$tmp/p.csv" ) }, qr/got records rows/, 'two inputs refused' );

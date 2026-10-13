@@ -12,3 +12,14 @@ company:
   currency: GBP
   chart: generic
 languages: [en_GB]
+# A directory login for the migrated users (needs auth_ldap in modules.install
+# above or already installed; the password is read from its own file at apply):
+#ldap:
+#  - name: corporate
+#    server: ldap.example.org
+#    base: "OU=Users,DC=example,DC=org"
+#    filter: "(sAMAccountName=%s)"
+#    bind_user: "CN=odoo,DC=example,DC=org"
+#    bind_password_file: /srv/secrets/odoo-ldap.pw
+#    user_template: default.user
+# A parameter that must not exist: set it to ~ under params.

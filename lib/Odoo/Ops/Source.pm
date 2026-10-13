@@ -7,12 +7,15 @@ no warnings 'experimental::signatures';
 
 use File::Basename qw(dirname);
 use File::Spec;
+use Math::BigFloat;
 use Template;
 use Text::CSV_XS;
 use YAML::PP;
 
 use Odoo::Error;
 use Odoo::Ops;
+use Odoo::Ops::Credential;
+use Odoo::Ops::Match;
 
 =head1 NAME
 
@@ -37,7 +40,7 @@ file.
     source: expo-2026                  # a name for reports and plans
     target: lead                       # logical model in the profile
     reader:
-      kind: json-dir                   # json-dir | jsonl | csv
+      kind: json-dir                   # json-dir | jsonl | csv | dbi
       path: ../../opendigital/leads    # a directory (json-dir) or file
       record: data                     # dotted path to the record (json)
       key: source.key                  # dotted path (json) / column (csv)
@@ -63,9 +66,73 @@ file.
 Transforms, applied in order to a scalar or to each element of a
 list: C<trim>, C<lower>, C<upper>, C<collapse> (runs of whitespace to
 one space), C<split:SEP> (scalar to list), C<digits> (keep 0-9 and a
-leading +), C<blank_undef> (empty string to undef). A template is
+leading +), C<blank_undef> (empty string to undef), and, new in 0.08:
+
+=over 4
+
+=item C<title_case>
+
+Each word's first letter upper, the rest lower, on a collapsed string.
+
+=item C<strip_html>
+
+Tags removed (block tags such as C<br> and C<p> become a space),
+C<&amp; &lt; &gt; &quot; &nbsp;> decoded, whitespace collapsed.
+
+=item C<round:N>
+
+A number to N places (0-12), half away from zero, string in and string
+out ("2.675" with C<round:2> is "2.68"); a non-numeric value is left
+as it is.
+
+=item C<regex:PATTERN:REPLACEMENT>
+
+A global substitution. C<\:> in the pattern or the replacement is a
+literal colon; C<$1> or C<\1> in the replacement is a capture. An
+invalid or empty pattern refuses the mapping at load, naming the field.
+
+=item C<vat:CC>
+
+Spaces removed, upper-cased, the country prefix added when absent. A
+number that cannot be a VAT number becomes undef and the row records
+C<invalid:vat> (and is held, see C<require>). GB numbers must be
+C<GB> and nine digits, with the modulus-97 check of the legacy
+C<validate_vat>; other countries are checked for shape only (prefix
+and 2-12 letters or digits).
+
+=item C<phone:CC>
+
+The first number found by L<Odoo::Ops::Match/norm_phones> for the
+country calling code CC (C<phone:44>): digits with a leading C<+>, a
+leading single 0 read as C<+CC>. Nothing usable (fewer than 7 digits)
+gives undef.
+
+=back
+
+A template is
 rendered with the whole record as its variables (plus C<source_key>, the row's source key - Template Toolkit hides names starting with an underscore), and
 its output trimmed.
+
+=head2 The dbi reader
+
+    reader:
+      kind: dbi
+      credential: legacy-ledger        # a file of dsn, user, password lines
+      sql: "SELECT * FROM CUS_TBL WHERE CUS_CODE > 0 ORDER BY CUS_CODE"
+      key: CUS_CODE                    # the column that keys a row (else row<n>)
+
+The result set of one SELECT is the rows; each is a record keyed by the
+column names the driver gives, and the mapping names them as they are.
+C<credential> is a path (relative to the mapping) or a bare name read as
+C<NAME.dsn> beside the mapping or under C<$OOM_CREDENTIALS_DIR>; the
+file is read by L<Odoo::Ops::Credential/dsn> (mode 0600) and a C<dsn>,
+C<user> or C<password> written in the mapping is refused. DBI is loaded
+only when such a reader runs (C<libdbi-perl> and the database's driver
+are Recommends of the package). Tests, and a program that holds its own
+connection, pass the handle: C<< Odoo::Ops::Source->load($path, dbh =>
+$dbh) >>, and no credential is read. Only a SELECT is accepted.
+
+=head2 Holds
 
 Two ways to hold rows, beside source flags:
 
@@ -85,6 +152,24 @@ An override for a key the source does not have is an error (a stale
 decision must not linger silently). C<held> is C<flag:NAME>,
 C<rule:REASON> or C<override:WHAT - WHY>.
 
+A third, per field: C<require> holds the row, by name, when the value
+after the transforms does not satisfy it:
+
+    fields:
+      email: { from: EMAIL, transform: [trim, lower], require: email }
+      vat:   { from: VAT_NO, transform: ["vat:GB"], require: present }
+      zip:   { from: POSTCODE, require: "regex:^[A-Z]{1,2}[0-9][A-Z0-9]? ?[0-9][A-Z]{2}$" }
+
+C<require> is C<present>, C<email> (the shape C<Match::norm_email>
+accepts), C<number>, C<date> (YYYY-MM-DD, a real day) or C<regex:PATTERN>.
+An empty value satisfies none of them: a field that may be empty has no
+C<require>. A failing row is held as C<rule:FIELD REQUIRE failed>; every
+failure is listed in the reason, C<; > between them, and an
+C<invalid:vat> mark from C<vat:> is listed as C<FIELD invalid:vat>. The
+row also carries C<invalid>, the list of marks. A row already held by a
+flag, an override or a C<hold_when> rule keeps that hold. Such rows reach
+C<core.import> and C<crm.import> as C<held-rule>.
+
 Every row comes back - a row that cannot be mapped carries C<error>,
 a held row carries C<held>; nothing is dropped.
 
@@ -97,24 +182,172 @@ my %TRANSFORM = (
     collapse    => sub ($v) { defined $v ? $v =~ s/\s+/ /gr : $v },
     digits      => sub ($v) { defined $v ? ( ( $v =~ /^\s*\+/ ? '+' : '' ) . ( $v =~ s/\D//gr ) ) : $v },
     blank_undef => sub ($v) { defined $v && $v =~ /\S/ ? $v : undef },
+    title_case  => sub ($v) {
+        return $v if !defined $v;
+        return join ' ', map { ucfirst lc } grep { length } split /\s+/, $v;
+    },
+    strip_html  => sub ($v) {
+        return $v if !defined $v;
+        # block-level tags separate words; inline ones vanish
+        $v =~ s{</?(?:br|p|div|li|ul|ol|tr|td|th|table|h[1-6])\b[^>]*>}{ }gi;
+        $v =~ s/<[^>]*>//g;
+        my %ent = ( lt => '<', gt => '>', quot => '"', nbsp => ' ' );
+        $v =~ s/&(lt|gt|quot|nbsp);/$ent{$1}/g;
+        $v =~ s/&amp;/&/g;    # last, so &amp;lt; reads as the text &lt;
+        return $v =~ s/\s+/ /gr =~ s/^ | \z//gr;
+    },
 );
 
-sub load ($class, $path) {
+# Transforms with an argument after the first colon. Each factory gets
+# the argument and the field's name (for a refusal) and returns the
+# function ($value, \@marks) plus a flag: true when it takes the whole
+# value (split makes a list from a scalar) instead of each list element.
+my %TRANSFORM_ARG = (
+    split => sub ($arg, $lf) {
+        my $sep = $arg;
+        return ( sub ($v, $m) { defined $v && !ref $v ? [ split /\Q$sep\E/, $v ] : $v }, 1 );
+    },
+    round => sub ($arg, $lf) {
+        Odoo::Error->throw( kind => 'config', message => "mapping field '$lf': transform 'round:$arg' needs a number of places 0-12" )
+            if $arg !~ /^\d{1,2}\z/ || $arg > 12;
+        return sub ($v, $m) { _round( $v, $arg ) };
+    },
+    regex => sub ($arg, $lf) {
+        my ( $pat, $repl ) = split /(?<!\\):/, $arg, 2;
+        for ( $pat, $repl ) { $_ = '' if !defined; s/\\:/:/g }
+        my $re = eval { qr/$pat/ };
+        Odoo::Error->throw( kind => 'config', message => "mapping field '$lf': transform 'regex:$arg' has an invalid pattern: " . ( $@ =~ s/ at \S+ line \d+.*//sr ) )
+            if !$re || $pat eq '';
+        return sub ($v, $m) {
+            return $v if !defined $v;
+            return $v =~ s{$re}{ _expand( $repl, [ @{^CAPTURE} ] ) }ger;
+        };
+    },
+    vat => sub ($arg, $lf) {
+        Odoo::Error->throw( kind => 'config', message => "mapping field '$lf': transform 'vat:$arg' needs a two-letter country code" )
+            if $arg !~ /^[A-Za-z]{2}\z/;
+        my $cc = uc $arg;
+        return sub ($v, $m) {
+            my $out = _vat( $v, $cc );
+            push @$m, 'invalid:vat' if defined $v && $v =~ /\S/ && !defined $out;
+            return $out;
+        };
+    },
+    phone => sub ($arg, $lf) {
+        Odoo::Error->throw( kind => 'config', message => "mapping field '$lf': transform 'phone:$arg' needs a country calling code (digits, e.g. phone:44)" )
+            if $arg !~ /^\d{1,3}\z/;
+        my $match = Odoo::Ops::Match->new( keys => ['phone'], phone_cc => $arg );
+        return sub ($v, $m) {
+            return $v if !defined $v;
+            my ($first) = $match->norm_phones($v);
+            return $first;
+        };
+    },
+);
+
+# A number rounded half away from zero to N places, as text; anything
+# that is not a plain decimal is returned as it came.
+sub _round ($v, $places) {
+    return $v if !defined $v || ref $v || $v !~ /^\s*([-+]?)(\d+(?:\.\d*)?|\.\d+)\s*\z/;
+    my ( $sign, $num ) = ( $1, $2 );
+    my $scaled = Math::BigFloat->new($num)->bmul( Math::BigFloat->new(10)->bpow($places) )->badd('0.5')->bfloor;
+    my $digits = $scaled->bstr;
+    $digits = '0' x ( $places + 1 - length $digits ) . $digits if length $digits <= $places;
+    my $out = $places ? substr( $digits, 0, -$places ) . '.' . substr( $digits, -$places ) : $digits;
+    return ( $sign eq '-' && $out =~ /[1-9]/ ? '-' : '' ) . $out;
+}
+
+# $1..$9 and \1..\9 in a regex replacement
+sub _expand ($repl, $cap) {
+    return $repl =~ s/(?:\$|\\)(\d)/$cap->[ $1 - 1 ] \/\/ ''/ger;
+}
+
+# A VAT number with its country prefix, or undef when it cannot be one.
+# Only GB is checked beyond shape: nine digits and the modulus-97 rule
+# of the legacy DataTransforms::validate_vat.
+sub _vat ($v, $cc) {
+    return undef if !defined $v || $v !~ /\S/;
+    my $n = uc( $v =~ s/\s+//gr );
+    $n = "$cc$n" if $n !~ /^\Q$cc\E/;
+    return undef if $n !~ /^\Q$cc\E[0-9A-Z]{2,12}\z/;
+    if ( $cc eq 'GB' ) {
+        return undef if $n !~ /^GB([0-9]{9})\z/ || !_gb_vat_ok($1);
+    }
+    return $n;
+}
+
+sub _gb_vat_ok ($d) {
+    return 0 if $d =~ /^00/;
+    my @w = ( 8, 7, 6, 5, 4, 3, 2 );
+    my $sum = 0;
+    $sum += substr( $d, $_, 1 ) * $w[$_] for 0 .. 6;
+    my $r = $sum % 97;
+    return substr( $d, 7, 2 ) eq ( $r ? sprintf( '%02d', 97 - $r ) : '00' );
+}
+
+# Per-field checks that hold a row; each answers whether a value satisfies it.
+my %REQUIRE = (
+    present => sub ($v) { ref $v eq 'ARRAY' ? scalar( grep { defined && /\S/ } @$v ) : ( defined $v && !ref $v && $v =~ /\S/ ) },
+    email   => sub ($v) { defined $v && !ref $v && ( my @e = Odoo::Ops::Match::norm_email($v) ) ? 1 : 0 },
+    number  => sub ($v) { defined $v && !ref $v && $v =~ /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)\s*\z/ ? 1 : 0 },
+    date    => sub ($v) {
+        return 0 if !defined $v || ref $v || $v !~ /^(\d{4})-(\d\d)-(\d\d)\z/;
+        my ( $y, $m, $d ) = ( $1, $2, $3 );
+        my @dim = ( 31, ( $y % 4 == 0 && ( $y % 100 || $y % 400 == 0 ) ? 29 : 28 ), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 );
+        return $m >= 1 && $m <= 12 && $d >= 1 && $d <= $dim[ $m - 1 ] ? 1 : 0;
+    },
+);
+
+sub _compile_require ($lf, $req) {
+    return $REQUIRE{$req} if $REQUIRE{$req};
+    if ( $req =~ /^regex:(.+)\z/s ) {
+        my $re = eval { qr/$1/ }
+            or Odoo::Error->throw( kind => 'config', message => "mapping field '$lf': require '$req' has an invalid pattern: " . ( $@ =~ s/ at \S+ line \d+.*//sr ) );
+        return sub ($v) { defined $v && !ref $v && $v =~ $re ? 1 : 0 };
+    }
+    Odoo::Error->throw( kind => 'config', message => "mapping field '$lf': unknown require '$req' (present, email, number, date, regex:PATTERN)" );
+}
+
+=head2 load($path, %opts)
+
+Reads and checks a mapping. A transform that is unknown, has a bad
+argument, or a C<require> that is unknown or has an invalid pattern,
+refuses the mapping by field name. C<dbh> in C<%opts> is a database
+handle for a C<dbi> reader (see below), used instead of connecting.
+
+=cut
+
+sub load ($class, $path, %opts) {
     my $m = eval { YAML::PP->new( schema => ['Core'] )->load_file($path) }
         or Odoo::Error->throw( kind => 'config', message => "cannot load mapping $path: $@" );
     for my $req (qw(source target reader fields)) {
         Odoo::Error->throw( kind => 'config', message => "mapping $path missing '$req'" )
             if !$m->{$req};
     }
-    my $self = bless { mapping => $m, path => $path, base => dirname( File::Spec->rel2abs($path) ) }, $class;
+    my $self = bless { mapping => $m, path => $path, base => dirname( File::Spec->rel2abs($path) ), dbh => $opts{dbh} }, $class;
     for my $lf ( sort keys %{ $m->{fields} } ) {
         my $spec = $m->{fields}{$lf};
         Odoo::Error->throw( kind => 'config', message => "mapping field '$lf' needs one of from, template, const" )
             if ref $spec ne 'HASH' || !grep { exists $spec->{$_} } qw(from template const);
+        my @chain;
         for my $t ( @{ $spec->{transform} // [] } ) {
-            my ($name) = $t =~ /^([a-z_]+)/;
-            Odoo::Error->throw( kind => 'config', message => "mapping field '$lf': unknown transform '$t'" )
-                if !$TRANSFORM{ $name // '' } && ( $name // '' ) ne 'split';
+            my ( $name, $arg ) = $t =~ /^([a-z_]+)(?::(.*))?\z/s;
+            $name //= '';
+            if ( $TRANSFORM_ARG{$name} && defined $arg ) {
+                push @chain, [ $TRANSFORM_ARG{$name}->( $arg, $lf ) ];
+            }
+            elsif ( $TRANSFORM{$name} && !defined $arg ) {
+                my $fn = $TRANSFORM{$name};
+                push @chain, [ sub ($v, $marks) { $fn->($v) }, 0 ];
+            }
+            else {
+                Odoo::Error->throw( kind => 'config',
+                    message => "mapping field '$lf': " . ( $TRANSFORM_ARG{$name} ? "transform '$name' needs an argument ($name:...)" : "unknown transform '$t'" ) );
+            }
+        }
+        $self->{chain}{$lf} = \@chain;
+        if ( defined $spec->{require} ) {
+            $self->{require}{$lf} = [ $spec->{require}, _compile_require( $lf, $spec->{require} ) ];
         }
     }
     return $self;
@@ -163,6 +396,7 @@ sub _abs ($self, $p) { File::Spec->rel2abs( $p, $self->{base} ) }
 sub _read ($self) {
     my $r    = $self->{mapping}{reader};
     my $kind = $r->{kind} // '';
+    return $self->_read_dbi($r) if $kind eq 'dbi';
     my $path = $self->_abs( $r->{path} // Odoo::Error->throw( kind => 'config', message => 'reader needs path' ) );
     return $self->_read_json_dir( $r, $path ) if $kind eq 'json-dir';
     return $self->_read_jsonl( $r, $path )    if $kind eq 'jsonl';
@@ -222,6 +456,65 @@ sub _read_csv ($self, $r, $file) {
     return @out;
 }
 
+# The result set of one SELECT as records. The handle is injected
+# (load(..., dbh => $dbh)) or opened from the reader's credential file;
+# DBI is loaded here, at run time, so the package does not depend on it.
+sub _read_dbi ($self, $r) {
+    for my $inline (qw(dsn user password)) {
+        Odoo::Error->throw( kind => 'config',
+            message => "reader.$inline inline is refused; put dsn, user and password in a credential file and name it with 'credential'" )
+            if exists $r->{$inline};
+    }
+    my $sql = $r->{sql} // Odoo::Error->throw( kind => 'config', message => 'dbi reader needs sql' );
+    Odoo::Error->throw( kind => 'config', message => 'dbi reader sql must be one SELECT (or WITH ... SELECT); Source never writes to a database' )
+        if $sql !~ /^\s*(?:select|with)\b/i || $sql =~ /;\s*\S/;
+    my ( $dbh, $own ) = ( $self->{dbh}, 0 );
+    if ( !$dbh ) {
+        my $name = $r->{credential} // Odoo::Error->throw( kind => 'config', message => 'dbi reader needs credential (a file of dsn, user, password lines)' );
+        my $c = Odoo::Ops::Credential->dsn( $self->_credential_path($name) );
+        eval { require DBI; 1 }
+            or Odoo::Error->throw( kind => 'config', message => 'the dbi reader needs the DBI module and a DBD driver (apt install libdbi-perl and the driver for the database)' );
+        $dbh = eval { DBI->connect( $c->{dsn}, $c->{user}, $c->{password}, { RaiseError => 1, PrintError => 0, AutoCommit => 1 } ) };
+        if ( !$dbh ) {
+            my $why = $@ =~ s/\s+at \S+ line \d+.*//sr;
+            $why =~ s/\Q$c->{password}\E/REMOVED/g if length( $c->{password} // '' );
+            Odoo::Error->throw( kind => 'config', message => "dbi reader cannot connect to '$c->{dsn}': $why" );
+        }
+        $own = 1;
+    }
+    my @out;
+    my $ok = eval {
+        my $sth = $dbh->prepare($sql);
+        $sth->execute;
+        my $n = 0;
+        while ( my $row = $sth->fetchrow_hashref('NAME') ) {
+            $n++;
+            Odoo::Error->throw( kind => 'config', message => "dbi reader: key column '$r->{key}' is not in the result set (columns: " . join( ', ', sort keys %$row ) . ')' )
+                if defined $r->{key} && !exists $row->{ $r->{key} };
+            my $key = defined $r->{key} ? $row->{ $r->{key} } : undef;
+            push @out, { key => ( defined $key && length $key ? $key : "row$n" ), record => {%$row}, flags => [] };
+        }
+        $sth->finish;
+        1;
+    };
+    my $err = $@;
+    $dbh->disconnect if $own;
+    if ( !$ok ) {
+        die $err if ref $err;
+        Odoo::Error->throw( kind => 'config', message => 'dbi reader query failed: ' . ( $err =~ s/\s+at \S+ line \d+.*//sr ) );
+    }
+    return @out;
+}
+
+# a credential is a path (relative to the mapping) or a bare name:
+# NAME.dsn beside the mapping, else under $OOM_CREDENTIALS_DIR
+sub _credential_path ($self, $name) {
+    return $self->_abs($name) if $name =~ m{/};
+    my @try = ( $self->_abs("$name.dsn"), ( defined $ENV{OOM_CREDENTIALS_DIR} ? File::Spec->catfile( $ENV{OOM_CREDENTIALS_DIR}, "$name.dsn" ) : () ) );
+    for my $p (@try) { return $p if -e $p }
+    return $try[0];
+}
+
 sub _read_json ($file) {
     open my $fh, '<:raw', $file or Odoo::Error->throw( kind => 'config', message => "cannot read $file: $!" );
     my $raw = do { local $/; <$fh> };
@@ -267,21 +560,33 @@ sub _map_row ($self, $in, $ovr = undef) {
             if ( $out eq '1' ) { $row{held} = "rule:$rule->{reason}"; last }
         }
     }
-    my %values;
+    my ( %values, @why, @marks );
     for my $lf ( sort keys %{ $m->{fields} } ) {
         my $spec = $m->{fields}{$lf};
-        my $v = eval { $self->_value( $spec, $rec, $row{key} ) };
+        my @fm;
+        my $v = eval { $self->_value( $lf, $spec, $rec, $row{key}, \@fm ) };
         if ( !defined $v && $@ ) {
             $row{error} = "field $lf: " . ( $@ =~ s/\s+\z//r );
             last;
         }
         $values{$lf} = $v;
+        for my $mark (@fm) {
+            push @marks, $mark if !grep { $_ eq $mark } @marks;
+            push @why, "$lf $mark";
+        }
+        if ( my $req = $self->{require}{$lf} ) {
+            push @why, "$lf $req->[0] failed" if !$req->[1]->($v);
+        }
     }
     $row{values} = \%values;
+    $row{invalid} = \@marks if @marks;
+    # a mapping-level hold never replaces a person's or a source's: it
+    # only holds a row nothing else held, and lists every failure
+    $row{held} = 'rule:' . join( '; ', @why ) if @why && !$row{held} && !defined $row{error};
     return \%row;
 }
 
-sub _value ($self, $spec, $rec, $key) {
+sub _value ($self, $lf, $spec, $rec, $key, $marks = []) {
     my $v;
     if    ( exists $spec->{const} ) { $v = $spec->{const} }
     elsif ( exists $spec->{from} )  { $v = _dig( $rec, $spec->{from} ) }
@@ -292,14 +597,9 @@ sub _value ($self, $spec, $rec, $key) {
             or die $tt->error . "\n";
         $v = $out =~ s/^\s+|\s+\z//gr;
     }
-    for my $t ( @{ $spec->{transform} // [] } ) {
-        if ( $t =~ /^split:(.+)\z/s ) {
-            my $sep = $1;
-            $v = defined $v && !ref $v ? [ split /\Q$sep\E/, $v ] : $v;
-            next;
-        }
-        my $fn = $TRANSFORM{$t};
-        $v = ref $v eq 'ARRAY' ? [ map { $fn->($_) } @$v ] : $fn->($v);
+    for my $step ( @{ $self->{chain}{$lf} // [] } ) {
+        my ( $fn, $whole ) = @$step;
+        $v = ref $v eq 'ARRAY' && !$whole ? [ map { $fn->( $_, $marks ) } @$v ] : $fn->( $v, $marks );
     }
     if ( ref $v eq 'ARRAY' ) {
         my $map = $spec->{map} // {};

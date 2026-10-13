@@ -212,3 +212,44 @@ moved from the 17 instance to the 18 one between the runs.
   `dbfilter_from_header` on server-tools 20.0 and no `helpdesk_mgmt` on
   helpdesk 20.0 yet, so both are left out); the build waits for disk on
   this host (four series images of ~4.8 GB each are already present).
+
+## 2026-10-13 — migration leftovers (0.08): dbi reader, transforms, holds, ldap, skeleton
+
+Offline: the suite is 31 files (7 gated, skipped), 1,009 checks, green. New: t/22
+(58 checks: the six transforms, `require`, the dbi reader on DBD::SQLite
+and on a fake handle), t/23 (28: the skeleton), additions to t/16
+(64 checks now: `update_list`, parameter unset, ldap) and t/17 (a
+`require` hold arriving as `held-rule`).
+
+Live: t/24-migration-leftovers-live.t (gated like t/96: an ops config
+with `allow_writes = 1` plus `ODOO_OOM_LIVE_IMPORT=1`; `auth_ldap`
+installed with `odoo-instance.sh module-install <domain> auth_ldap`),
+39 checks on each of 16, 18 and 19, all passing; 17 not probed. t/96
+re-run on 16 and 19 after the Source change: 31/31 each.
+
+- skeleton: `res.partner` on each series lists the relations with
+  their comodel and lookup, the selection values and no magic
+  columns; with `pack=crm` the logical names; `oom-ops mapping-skeleton`
+  prints it.
+- core.configure: `auth_ldap` already installed is `unchanged`; a
+  missing addon name drives one `update_list` and is then held
+  `unknown-module`; a parameter created, then `~` plans `param-unset`
+  (applied, gone in Odoo), an absent one `unchanged`.
+- ldap: a server planned `ldap-create`, applied and read back (port
+  389, filter, template user resolved by login, `create_user` on, the
+  stored password equal to the file); the password is not in the plan;
+  a second run `unchanged`; a changed port plans `ldap-write`; an absent
+  template login is held `unknown-template`. The host is a `.invalid`
+  name: Odoo stores the record without contacting it.
+- dbi into core.import: a SQLite file of three customers read through a
+  `dsn` credential file; one created (title-cased name, lower-cased
+  email, `+447700900123` phone, stripped HTML, country by code), one held
+  `rule:vat invalid:vat`, one held `rule:email email failed`; a re-run
+  is `unchanged` for the one that landed and the same two holds.
+
+Findings: the server model is `res.company.ldap` on all three series
+(MAPPER-SPEC section 9), not the `ldap.server` the old tool's notes
+name, and it has no name field. The GB VAT rule is the old
+`validate_vat` one (check digits equal 97 minus the weighted sum mod
+97). HMRC documents a second variant (remainder 55) that this rule does
+not accept; that was not probed here, against Odoo or otherwise.

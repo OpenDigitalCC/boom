@@ -24,6 +24,8 @@ Depends:
  libgetopt-long-descriptive-perl,
  libtemplate-perl,
  libtext-csv-xs-perl,
+Recommends:
+ libdbi-perl,
 Description: introspection-first Odoo object mapper and operations layer for Perl
  Runtime access to the whole Odoo object tree with no generated
  classes and no pre-knowledge of the schema: field metadata comes

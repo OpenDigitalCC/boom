@@ -27,6 +27,8 @@ use Odoo::Ops::Runner;
 #   oom-ops run <op> --conf F [--set k=v ...]      report, or plan only
 #   oom-ops apply --conf F --plan P                 writes; needs allow_writes = 1
 #   oom-ops revert --conf F --journal J             plans an undo (not applied)
+#   oom-ops mapping-skeleton --conf F --set model=M [--set pack=P]
+#                                                   prints a commented Source mapping
 #
 # Exit: 0 ok, 1 refused/failed, 2 usage, 3 apply stopped before the end.
 
@@ -38,13 +40,14 @@ my %COMMAND = (
     run      => \&cmd_run,
     apply    => \&cmd_apply,
     revert   => \&cmd_revert,
+    'mapping-skeleton' => \&cmd_mapping_skeleton,
 );
 
 my $cmd = shift @ARGV // '';
 if ( $cmd eq '--version' ) { say "oom-ops $Odoo::Ops::VERSION"; exit 0 }
 my $impl = $COMMAND{$cmd};
 if ( !$impl ) {
-    print STDERR "usage: oom-ops {list|describe|run|apply|revert} ...  (oom-ops <command> --help)\n";
+    print STDERR "usage: oom-ops {list|describe|run|apply|revert|mapping-skeleton} ...  (oom-ops <command> --help)\n";
     exit( $cmd eq '--help' || $cmd eq 'help' ? 0 : 2 );
 }
 
@@ -139,6 +142,26 @@ sub cmd_run () {
     return 0;
 }
 
+# core.skeleton, with the mapping text on stdout (a file to redirect)
+sub cmd_mapping_skeleton () {
+    my $opt = options(
+        'mapping-skeleton %o',
+        [ 'conf|c=s', 'connection config', { required => 1 } ],
+        [ 'set|s=s@', 'model=res.partner (required) and pack=crm (optional)' ],
+    );
+    my %params;
+    for my $kv ( @{ $opt->set // [] } ) {
+        my ( $k, $v ) = $kv =~ /^([\w.-]+)=(.*)\z/s
+            or die Odoo::Error->new( kind => 'usage', message => "--set expects name=value, got '$kv'" );
+        $params{$k} = $v;
+    }
+    my $class  = Odoo::Ops::Registry->new->class_for('core.skeleton');
+    my $params = $class->check_params( \%params );
+    my $op     = $class->new( ctx => context( $opt->conf ), params => $params );
+    print $op->run->{mapping};
+    return 0;
+}
+
 sub cmd_apply () {
     my $opt = options(
         'apply %o',
@@ -189,6 +212,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops run <op> --conf F [--set k=v ...]
   oom-ops apply --conf F --plan P
   oom-ops revert --conf F --journal J
+  oom-ops mapping-skeleton --conf F --set model=res.partner [--set pack=crm]
 
 =head1 DESCRIPTION
 
@@ -197,7 +221,9 @@ libodoo-oom-perl. A read operation produces a report; a write
 operation produces a plan and writes nothing. C<apply> carries a plan
 out once, through a journal, reads its writes back and reports
 C<verified> and C<not_verified> counts; C<revert> plans the undo from
-a journal. The config file (key = value) names the instance, the
+a journal. C<mapping-skeleton> prints a commented L<Odoo::Ops::Source>
+mapping written from a model's fields (the C<core.skeleton> operation).
+The config file (key = value) names the instance, the
 credential file and C<allow_writes = 1> where writes are permitted.
 
 The full guide is F</usr/share/doc/libodoo-oom-perl/OPS.md>.

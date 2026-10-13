@@ -29,6 +29,10 @@ Strategies:
              (0.03).
     cookie   reserved; a consumer that replays a per-user credential
              from a cookie turns it into a session first.
+    dsn      not an Odoo login: the database a Source dbi reader reads.
+             A file of dsn, user and password lines (see L</dsn>),
+             owner-only, never inline in a mapping or config. Shipped
+             (0.08).
 
 A reserved strategy dies as kind C<config>, by name, rather than
 falling back to anything.
@@ -66,6 +70,63 @@ sub _file ($config) {
     Odoo::Error->throw( kind => 'config', message => "api_key_file $path is empty" )
         if !defined $key || $key eq '';
     return ( login => $config->get('login'), api_key => $key );
+}
+
+=head2 secret_file($path, $what)
+
+The first line of an owner-only file, for a secret kept apart from the
+configuration (an LDAP bind password). Refuses a file readable by group
+or other, a missing one and an empty one, naming the file and never
+the value.
+
+=cut
+
+sub secret_file ($class, $path, $what = 'secret file') {
+    my $text = _owner_only_text( $path, $what );
+    my ($line) = split /\n/, $text, 2;
+    Odoo::Error->throw( kind => 'config', message => "$what $path is empty" )
+        if !defined $line || $line eq '';
+    return $line;
+}
+
+=head2 dsn($path)
+
+The credential of a database for a Source C<dbi> reader: a file of
+C<key = value> lines (comments with C<#>, blank lines ignored) naming
+C<dsn> (required), C<user> and C<password>. Mode must deny group and
+other. Returns C<< { dsn, user, password } >>; the password is never
+part of an error message.
+
+=cut
+
+sub dsn ($class, $path) {
+    my $text = _owner_only_text( $path, 'dsn credential' );
+    my %c;
+    for my $line ( split /\n/, $text ) {
+        next if $line =~ /^\s*(?:#|\z)/;
+        my ( $k, $v ) = $line =~ /^\s*(\w+)\s*=\s*(.*?)\s*\z/
+            or Odoo::Error->throw( kind => 'config', message => "dsn credential $path: expected key = value" );
+        Odoo::Error->throw( kind => 'config', message => "dsn credential $path: unknown key '$k' (dsn, user, password)" )
+            if $k !~ /^(?:dsn|user|password)\z/;
+        $c{$k} = $v;
+    }
+    Odoo::Error->throw( kind => 'config', message => "dsn credential $path has no dsn line" )
+        if !defined $c{dsn} || $c{dsn} eq '';
+    return \%c;
+}
+
+sub _owner_only_text ($path, $what) {
+    my @st = stat $path
+        or Odoo::Error->throw( kind => 'config', message => "cannot stat $what $path: $!" );
+    Odoo::Error->throw(
+        kind    => 'config',
+        message => sprintf( '%s %s is mode %04o; it must deny group and other (chmod 600)', $what, $path, $st[2] & 07777 ),
+    ) if $st[2] & 077;
+    open my $fh, '<', $path
+        or Odoo::Error->throw( kind => 'config', message => "cannot read $what $path: $!" );
+    my $text = do { local $/; <$fh> };
+    close $fh;
+    return $text // '';
 }
 
 sub _session ($config) {
