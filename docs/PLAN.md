@@ -66,6 +66,10 @@ Notes in the same plan (owner's rule of 2026-10-02).
   decide the seam after 0.02 — behaviour notes per logical model in
   the profile plus overlay classes, so each live lesson lands once.
 - `/json/2` transport: gated on probe V5 as before.
+- **`core.import`** (`docs/MIGRATION-TOOLS.md`): one keyed load
+  operation over any model, a `dbi` Source reader, a few transforms
+  and an `ldap` configure section, so the next migration runs as
+  plans and journals and the old `odoo-manager`/`etl` tools retire.
 
 ## Test Odoo
 
@@ -73,6 +77,16 @@ The odoo-cluster on this host is a disposable Odoo: `demo.localhost`
 on Odoo 19 today (write-capable, `allow_writes = 1` is safe there),
 and an Odoo 16 stack once `build/odoo16` exists. TEST-PLAN P1–P5 can
 start on it; the reference clone stays the read-only series-16 reference.
+
+## Status 2026-10-13
+
+0.02, 0.03, 0.04 and 0.05 shipped (`debian/changelog`); the use-case
+suite and `core.configure` run live on 16 and 19 in the local
+cluster. Every filing received up to 2026-10-13 is answered in place
+and archived under `inbox/archive/2026-10-13-answered/`; the open
+milestones they asked for (stock pack, model-behaviour layer) are the
+"Later milestones" above, and SM747's brief is the reference for the
+mapper seam, read from the archive.
 
 ## Filing hygiene
 
