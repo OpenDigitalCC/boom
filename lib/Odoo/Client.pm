@@ -23,7 +23,7 @@ Odoo::Client - session and RPC plumbing for the Odoo mapper
         db           => 'example-db',
         login        => 'integration-user',
         api_key_file => '/path/to/key',      # or api_key => '...'
-        transport    => 'xmlrpc',            # default 'jsonrpc'
+        transport    => 'xmlrpc',            # default 'jsonrpc'; or 'json2' (19+)
         context      => { lang => 'en_GB' },
     );
 
@@ -48,8 +48,7 @@ C<password> is accepted as a synonym for C<api_key>.
 =head2 new(%args)
 
 Required: C<url>, C<db>, C<login>, and one of C<api_key>,
-C<password>, C<api_key_file>. Optional: C<transport> ('jsonrpc',
-'xmlrpc', or an object with a C<call> method), C<context> (hashref
+C<password>, C<api_key_file>. Optional: C<transport> ('jsonrpc', 'xmlrpc', 'json2' (19+, API key), or an object with a C<call> method), C<context> (hashref
 merged into every call, call-site context winning), C<timeout>
 (seconds, default 120), C<ssl_ca_file> (a private CA to trust),
 C<ssl_verify> (0 only in a lab), C<max_response_bytes> (cap on one answer;
@@ -128,6 +127,7 @@ sub new ($class, %args) {
         my %backend = (
             jsonrpc => 'Odoo::Transport::JSONRPC',
             xmlrpc  => 'Odoo::Transport::XMLRPC',
+            json2   => 'Odoo::Transport::JSON2',
         );
         my $pkg = $backend{$transport}
             or Odoo::Error->throw(
