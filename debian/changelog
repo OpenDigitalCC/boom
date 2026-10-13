@@ -1,3 +1,9 @@
+libodoo-oom-perl (0.08) UNRELEASED; urgency=medium
+
+  * (bullets are added by each piece of docs/specs/ as it lands)
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 18:00:00 +0100
+
 libodoo-oom-perl (0.07) trixie; urgency=medium
 
   * Stock pack: a stock profile (16; 17+ with one quantity and a
