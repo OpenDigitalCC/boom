@@ -1,6 +1,5 @@
-libodoo-oom-perl (0.08) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.08) trixie; urgency=medium
 
-  * (bullets are added by each piece of docs/specs/ as it lands)
   * Migration leftovers. Source gains a dbi reader (kind: dbi, a
     credential file of dsn/user/password lines read by the new
     Odoo::Ops::Credential->dsn, one SELECT, a dbh accepted for tests),
@@ -98,7 +97,7 @@ libodoo-oom-perl (0.08) UNRELEASED; urgency=medium
     validation wizards, delivered quantity from done moves and the
     stand-alone move a line added to a done pick makes.
 
- --Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 18:00:00 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 19:30:00 +0100
 
 libodoo-oom-perl (0.07) trixie; urgency=medium
 

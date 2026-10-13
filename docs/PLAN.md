@@ -56,6 +56,19 @@ feedback; cancel) under plan/apply with before-images; default shape
 one-line `note` + optional `brief` appended to the lead's Internal
 Notes in the same plan (owner's rule of 2026-10-02).
 
+## 0.08 — the filed items, built from docs/specs/
+
+Five specifications (`docs/specs/`), each built by an implementing
+agent on its own branch and merged on 2026-10-13: `stock.dispatch`
+and `stock.link-stranded` (live on 16, 18, 19); the behaviour layer's
+second half (files for every series, invariants around apply, routes
+consulted, res.partner learned); the migration leftovers (dbi reader,
+transforms, `require:` holds, `ldap` section, parameter unset,
+`mapping-skeleton`); the series probes (json2 transport on 19,
+properties, read_group, the 17+ sender, crm profiles 18/19); a
+Source for lazysite data tables. Every live suite passes on 16 and
+19 together after the merges; 18 per piece; 17 unreachable.
+
 ## Later milestones
 
 - **Stock pack** (`inbox/archive/…/2026-10-13-a-stock-ops-pack…`):
