@@ -7,6 +7,7 @@ no warnings 'experimental::signatures';
 
 use File::Basename qw(dirname);
 use File::Spec;
+use JSON::PP ();
 use Math::BigFloat;
 use Template;
 use Text::CSV_XS;
@@ -16,6 +17,7 @@ use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Credential;
 use Odoo::Ops::Match;
+use Odoo::Ops::Source::Lazysite;
 
 =head1 NAME
 
@@ -40,7 +42,7 @@ file.
     source: expo-2026                  # a name for reports and plans
     target: lead                       # logical model in the profile
     reader:
-      kind: json-dir                   # json-dir | jsonl | csv | dbi
+      kind: json-dir                   # json-dir | jsonl | csv | dbi | lazysite-table
       path: ../../opendigital/leads    # a directory (json-dir) or file
       record: data                     # dotted path to the record (json)
       key: source.key                  # dotted path (json) / column (csv)
@@ -107,6 +109,12 @@ country calling code CC (C<phone:44>): digits with a leading C<+>, a
 leading single 0 read as C<+CC>. Nothing usable (fewer than 7 digits)
 gives undef.
 
+=item C<json>
+
+Text to a structure (JSON decoded), for a template that builds a list of
+records; an empty value stays undef and text that is not JSON makes the
+row an error naming the field.
+
 =back
 
 A template is
@@ -131,6 +139,92 @@ only when such a reader runs (C<libdbi-perl> and the database's driver
 are Recommends of the package). Tests, and a program that holds its own
 connection, pass the handle: C<< Odoo::Ops::Source->load($path, dbh =>
 $dbh) >>, and no credential is read. Only a SELECT is accepted.
+
+=head2 The lazysite-table reader
+
+    reader:
+      kind: lazysite-table
+      api: https://site.example/cgi-bin/lazysite-manager-api.pl
+      credential: recon-portal         # a Credential of kind lazysite_token
+      table: recon_so                  # the rows of this table are the records
+      key: so                          # the column that keys a row (else row<n>)
+      where: { status: ready }         # optional, client-side equality (a list is any-of)
+      also: { questions: recon_question, answers: recon_answer }
+
+A lazysite site's data tables are read through its manager API,
+C<POST api?action=data-export&table=NAME>, by L<Odoo::Ops::Source::Lazysite>
+(the one place that speaks the protocol; nothing is written back). The
+token is a JSON file C<{ "partner", "token", "expires" }>, mode 0600,
+read by L<Odoo::Ops::Credential/lazysite_token>: C<credential> is a path
+or a bare name read as C<NAME.json> beside the mapping or under
+C<$OOM_CREDENTIALS_DIR>. A C<token>, C<partner> or C<password> written in
+the mapping is refused at load, and an expired token is a refusal
+naming the file (rotation is not done here). An C<ok: false> answer is
+an L<Odoo::Error> of kind C<fault>, category C<lazysite>, with the site's
+own words, and is not retried; a transport failure is retried on a short
+ladder and then dies as kind C<transport>. C<ssl_ca_file>, C<ssl_verify>
+and C<timeout> may be given in the reader, as the Odoo connection takes
+them. Tests pass the HTTP object: C<< Odoo::Ops::Source->load($path, http
+=> $fake) >>.
+
+=head3 A joined read
+
+C<also> names further tables; they are fetched with the first and every
+template and C<hold_when> rule sees them as C<tables.NAME>, a list of
+hashes, with the reader's own table row as the record. There is no join
+language: Template Toolkit loops and filters. This builds the input of
+C<stock.dispatch> (one row per sale order: C<order>, C<date>, C<lines>
+each with C<product>, C<qty> and C<lots>, and C<note>) from the four
+tables of the dispatch portal for each order whose C<recon_so> row is
+ready:
+
+    source: recon-portal
+    target: stock.dispatch
+    reader:
+      kind: lazysite-table
+      api: https://site.example/manager-api
+      credential: portal
+      table: recon_so
+      key: so
+      where: { status: ready }
+      also: { questions: recon_question, answers: recon_answer, picks: recon_pick }
+    fields:
+      order: { from: so }
+      date:                            # the pick of the order's delivery
+        template: |
+          [% done = 0 %]
+          [% FOREACH q IN tables.questions.sort('qid') %][% NEXT UNLESS q.sale_order == so %]
+          [% FOREACH p IN tables.picks %][% IF NOT done AND p.delivery == q.delivery AND p.dispatch_date %][% p.dispatch_date %][% done = 1 %][% END %][% END %]
+          [% END %]
+        require: [present, date]
+      lines:                           # answers "L1=70;L2=50"; a bare "L3" is the whole quantity
+        template: |
+          [% n = 0 %][
+          [% FOREACH q IN tables.questions.sort('qid') %][% NEXT UNLESS q.sale_order == so AND q.kind == 'undispatched' %]
+          [% FOREACH a IN tables.answers %][% NEXT UNLESS a.qid == q.qid %][% IF n %],[% END %][% n = n + 1 %]
+          {"product":"[% q.product_code %]","qty":[% q.qty %],"lots":{[% m = 0 %][% FOREACH pair IN a.answer.split(';') %][% kv = pair.split('=') %][% IF m %],[% END %][% m = m + 1 %]"[% kv.0.trim %]":[% kv.1.defined ? kv.1.trim : q.qty %][% END %]}}
+          [% END %][% END %]
+          ]
+        transform: [json]
+        require: present
+      note: { template: "Loading sheet [% so %], answered on the dispatch portal" }
+      check:                           # a question unanswered or UNKNOWN holds the order
+        template: |
+          [% bad = [] %][% FOREACH q IN tables.questions.sort('qid') %][% NEXT UNLESS q.sale_order == so AND q.kind == 'undispatched' %]
+          [% got = '' %][% FOREACH a IN tables.answers %][% IF a.qid == q.qid %][% got = a.answer %][% END %][% END %]
+          [% bad.push(q.qid) IF got == '' OR got.upper == 'UNKNOWN' %]
+          [% END %][% bad.size ? 'unanswered ' _ bad.join(',') : 'ok' %]
+        require: "regex:^ok$"
+
+For order S00123 (two undispatched questions answered C<L1=70;L2=50> and
+C<L3>, a pick dated 2026-09-07) the row's values are C<< order =>
+'S00123', date => '2026-09-07', lines => [ {product => 'C40', qty =>
+120, lots => {L1 => 70, L2 => 50}}, {product => 'P30', qty => 10, lots
+=> {L3 => 10}} ] >> and the note; an order with no answers, an UNKNOWN
+answer or no pick date comes back held, every reason listed. C<check>
+is an extra value the consumer ignores. The mapping is the one run in
+C<t/27-source-lazysite.t>; the dates are ISO in the pick table (a site
+that keeps C<dd/mm/yyyy> adds a C<regex:> transform).
 
 =head2 Holds
 
@@ -161,9 +255,14 @@ after the transforms does not satisfy it:
       zip:   { from: POSTCODE, require: "regex:^[A-Z]{1,2}[0-9][A-Z0-9]? ?[0-9][A-Z]{2}$" }
 
 C<require> is C<present>, C<email> (the shape C<Match::norm_email>
-accepts), C<number>, C<date> (YYYY-MM-DD, a real day) or C<regex:PATTERN>.
-An empty value satisfies none of them: a field that may be empty has no
-C<require>. A failing row is held as C<rule:FIELD REQUIRE failed>; every
+accepts), C<number>, C<date> (YYYY-MM-DD, a real day) or C<regex:PATTERN>,
+or a list of them. An empty value (undef, blank, an empty list) passes
+every check except C<present>, so C<require: email> alone means "optional,
+but valid when given" and C<require: [present, email]> means "mandatory
+and valid"; a list is checked check by check and each failure is named.
+(Before the list form an empty value failed every check; a mapping that
+relied on that adds C<present>.) A failing row is held as
+C<rule:FIELD REQUIRE failed>; every
 failure is listed in the reason, C<; > between them, and an
 C<invalid:vat> mark from C<vat:> is listed as C<FIELD invalid:vat>. The
 row also carries C<invalid>, the list of marks. A row already held by a
@@ -182,6 +281,15 @@ my %TRANSFORM = (
     collapse    => sub ($v) { defined $v ? $v =~ s/\s+/ /gr : $v },
     digits      => sub ($v) { defined $v ? ( ( $v =~ /^\s*\+/ ? '+' : '' ) . ( $v =~ s/\D//gr ) ) : $v },
     blank_undef => sub ($v) { defined $v && $v =~ /\S/ ? $v : undef },
+    # text to a structure, for a template that builds a list of records;
+    # empty stays undef, anything else that is not JSON is a row error
+    json        => sub ($v) {
+        return $v if !defined $v || ref $v;
+        return undef if $v !~ /\S/;
+        my $d = eval { JSON::PP->new->decode($v) };
+        die 'transform json: not valid JSON (' . ( $@ =~ s/\s+at \S+ line \d+.*//sr ) . ")\n" if $@;
+        return $d;
+    },
     title_case  => sub ($v) {
         return $v if !defined $v;
         return join ' ', map { ucfirst lc } grep { length } split /\s+/, $v;
@@ -298,6 +406,25 @@ my %REQUIRE = (
     },
 );
 
+# A require is one check or a list of them. Returns [ [name, fn], ... ].
+# An empty value passes every check but 'present', so a field that is
+# optional-but-valid-when-given is one check, and mandatory-and-valid is
+# the list [present, email].
+sub _compile_requires ($lf, $spec) {
+    my @names = ref $spec eq 'ARRAY' ? @$spec : ($spec);
+    Odoo::Error->throw( kind => 'config', message => "mapping field '$lf': require is empty" ) if !@names;
+    return [ map {
+        Odoo::Error->throw( kind => 'config', message => "mapping field '$lf': require must be a name or a list of names" ) if ref $_ || !length;
+        [ $_, _compile_require( $lf, $_ ) ]
+    } @names ];
+}
+
+sub _is_empty ($v) {
+    return 1 if !defined $v;
+    return !grep { defined && /\S/ } @$v if ref $v eq 'ARRAY';
+    return !ref $v && $v !~ /\S/;
+}
+
 sub _compile_require ($lf, $req) {
     return $REQUIRE{$req} if $REQUIRE{$req};
     if ( $req =~ /^regex:(.+)\z/s ) {
@@ -324,7 +451,9 @@ sub load ($class, $path, %opts) {
         Odoo::Error->throw( kind => 'config', message => "mapping $path missing '$req'" )
             if !$m->{$req};
     }
-    my $self = bless { mapping => $m, path => $path, base => dirname( File::Spec->rel2abs($path) ), dbh => $opts{dbh} }, $class;
+    _check_lazysite_reader( $m->{reader} ) if ref $m->{reader} eq 'HASH' && ( $m->{reader}{kind} // '' ) eq 'lazysite-table';
+    my $self = bless { mapping => $m, path => $path, base => dirname( File::Spec->rel2abs($path) ),
+        map { exists $opts{$_} ? ( $_ => $opts{$_} ) : () } qw(dbh http retries now) }, $class;
     for my $lf ( sort keys %{ $m->{fields} } ) {
         my $spec = $m->{fields}{$lf};
         Odoo::Error->throw( kind => 'config', message => "mapping field '$lf' needs one of from, template, const" )
@@ -347,7 +476,7 @@ sub load ($class, $path, %opts) {
         }
         $self->{chain}{$lf} = \@chain;
         if ( defined $spec->{require} ) {
-            $self->{require}{$lf} = [ $spec->{require}, _compile_require( $lf, $spec->{require} ) ];
+            $self->{require}{$lf} = _compile_requires( $lf, $spec->{require} );
         }
     }
     return $self;
@@ -397,6 +526,7 @@ sub _read ($self) {
     my $r    = $self->{mapping}{reader};
     my $kind = $r->{kind} // '';
     return $self->_read_dbi($r) if $kind eq 'dbi';
+    return $self->_read_lazysite($r) if $kind eq 'lazysite-table';
     my $path = $self->_abs( $r->{path} // Odoo::Error->throw( kind => 'config', message => 'reader needs path' ) );
     return $self->_read_json_dir( $r, $path ) if $kind eq 'json-dir';
     return $self->_read_jsonl( $r, $path )    if $kind eq 'jsonl';
@@ -506,11 +636,67 @@ sub _read_dbi ($self, $r) {
     return @out;
 }
 
+# Checked at load so a mapping that carries a secret is refused before
+# anything runs, whichever reader it names.
+sub _check_lazysite_reader ($r) {
+    for my $inline (qw(token partner password user)) {
+        Odoo::Error->throw( kind => 'config',
+            message => "reader.$inline inline is refused; put partner, token and expires in a credential file (JSON, mode 600) and name it with 'credential'" )
+            if exists $r->{$inline};
+    }
+    for my $need (qw(api credential table)) {
+        Odoo::Error->throw( kind => 'config', message => "lazysite-table reader needs $need" )
+            if !defined $r->{$need} || ref $r->{$need} || $r->{$need} eq '';
+    }
+    Odoo::Error->throw( kind => 'config', message => "lazysite-table reader: where must map column names to values" )
+        if defined $r->{where} && ref $r->{where} ne 'HASH';
+    Odoo::Error->throw( kind => 'config', message => "lazysite-table reader: also must map a name to a table" )
+        if defined $r->{also} && ( ref $r->{also} ne 'HASH' || grep { !defined || ref } values %{ $r->{also} } );
+    Odoo::Error->throw( kind => 'config', message => "lazysite-table reader: also name '$_' is not a plain word (letters, digits, _)" )
+        for grep { !/^[A-Za-z]\w*\z/ } keys %{ $r->{also} // {} };
+    return;
+}
+
+# One data-export per table (the reader's own, then each `also`); the
+# reader's rows are the records and the other tables ride along as
+# $self->{tables}, which templates and hold_when see as `tables`.
+sub _read_lazysite ($self, $r) {
+    _check_lazysite_reader($r);
+    my $cred = Odoo::Ops::Credential->lazysite_token( $self->_credential_path( $r->{credential}, 'json' ), ( $self->{now} ? ( now => $self->{now} ) : () ) );
+    my $site = Odoo::Ops::Source::Lazysite->new(
+        api        => $r->{api},
+        credential => $cred,
+        http       => $self->{http},
+        ( defined $self->{retries} ? ( retries => $self->{retries} ) : () ),
+        ( map { defined $r->{$_} ? ( $_ => $r->{$_} ) : () } qw(ssl_ca_file ssl_verify timeout) ),
+    );
+    my $rows = $site->rows( $r->{table} );
+    my %also = %{ $r->{also} // {} };
+    $self->{tables} = { map { ( $_ => $site->rows( $also{$_} ) ) } sort keys %also };
+    my %where = %{ $r->{where} // {} };
+    my ( @out, $n );
+    for my $row (@$rows) {
+        $n++;
+        next if ref $row ne 'HASH';
+        next if grep {
+            my ( $col, $want ) = ( $_, $where{$_} );
+            my $have = $row->{$col};
+            my @ok = ref $want eq 'ARRAY' ? @$want : ($want);
+            !( defined $have && grep { defined && "$have" eq "$_" } @ok );
+        } sort keys %where;
+        Odoo::Error->throw( kind => 'config', message => "lazysite-table reader: key column '$r->{key}' is not in table '$r->{table}' (columns: " . join( ', ', sort keys %$row ) . ')' )
+            if defined $r->{key} && !exists $row->{ $r->{key} };
+        my $key = defined $r->{key} ? $row->{ $r->{key} } : undef;
+        push @out, { key => ( defined $key && length $key ? $key : "row$n" ), record => {%$row}, flags => [] };
+    }
+    return @out;
+}
+
 # a credential is a path (relative to the mapping) or a bare name:
-# NAME.dsn beside the mapping, else under $OOM_CREDENTIALS_DIR
-sub _credential_path ($self, $name) {
+# NAME.EXT beside the mapping, else under $OOM_CREDENTIALS_DIR
+sub _credential_path ($self, $name, $ext = 'dsn') {
     return $self->_abs($name) if $name =~ m{/};
-    my @try = ( $self->_abs("$name.dsn"), ( defined $ENV{OOM_CREDENTIALS_DIR} ? File::Spec->catfile( $ENV{OOM_CREDENTIALS_DIR}, "$name.dsn" ) : () ) );
+    my @try = ( $self->_abs("$name.$ext"), ( defined $ENV{OOM_CREDENTIALS_DIR} ? File::Spec->catfile( $ENV{OOM_CREDENTIALS_DIR}, "$name.$ext" ) : () ) );
     for my $p (@try) { return $p if -e $p }
     return $try[0];
 }
@@ -555,7 +741,7 @@ sub _map_row ($self, $in, $ovr = undef) {
         for my $rule ( @{ $m->{hold_when} // [] } ) {
             my $out = '';
             my $tt  = $self->{tt} //= Template->new( { ENCODING => 'utf8' } );
-            $tt->process( \"[% IF ($rule->{if}) %]1[% END %]", {%$rec}, \$out )
+            $tt->process( \"[% IF ($rule->{if}) %]1[% END %]", { %$rec, ( $self->{tables} ? ( tables => $self->{tables} ) : () ) }, \$out )
                 or Odoo::Error->throw( kind => 'config', message => "hold_when '$rule->{if}': " . $tt->error );
             if ( $out eq '1' ) { $row{held} = "rule:$rule->{reason}"; last }
         }
@@ -574,8 +760,10 @@ sub _map_row ($self, $in, $ovr = undef) {
             push @marks, $mark if !grep { $_ eq $mark } @marks;
             push @why, "$lf $mark";
         }
-        if ( my $req = $self->{require}{$lf} ) {
-            push @why, "$lf $req->[0] failed" if !$req->[1]->($v);
+        for my $req ( @{ $self->{require}{$lf} // [] } ) {
+            my ( $rname, $fn ) = @$req;
+            next if $rname ne 'present' && _is_empty($v);
+            push @why, "$lf $rname failed" if !$fn->($v);
         }
     }
     $row{values} = \%values;
@@ -593,7 +781,7 @@ sub _value ($self, $lf, $spec, $rec, $key, $marks = []) {
     else {
         my $out = '';
         my $tt  = $self->{tt} //= Template->new( { ENCODING => 'utf8' } );
-        $tt->process( \$spec->{template}, { %$rec, source_key => $key }, \$out )
+        $tt->process( \$spec->{template}, { %$rec, source_key => $key, ( $self->{tables} ? ( tables => $self->{tables} ) : () ) }, \$out )
             or die $tt->error . "\n";
         $v = $out =~ s/^\s+|\s+\z//gr;
     }

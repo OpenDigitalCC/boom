@@ -39,6 +39,8 @@ it into the distinctions an application acts on:
     session     SessionExpiredException - re-authenticate
     validation  ValidationError, UserError - the data was refused
     missing     MissingError  - the record is gone
+    lazysite    a lazysite manager API answered ok:false (fault_class
+                'lazysite', raised by Odoo::Ops::Source::Lazysite)
     other       anything else, or no class on the wire
 
 =cut
@@ -50,6 +52,7 @@ my %CATEGORY = (
     'odoo.exceptions.ValidationError'      => 'validation',
     'odoo.exceptions.UserError'            => 'validation',
     'odoo.exceptions.MissingError'         => 'missing',
+    'lazysite'                             => 'lazysite',
 );
 
 sub new ($class, %args) {

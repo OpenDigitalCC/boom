@@ -5,6 +5,9 @@ use warnings;
 use feature qw(signatures);
 no warnings 'experimental::signatures';
 
+use JSON::PP ();
+use Time::Local ();
+
 use Odoo::Error;
 
 =head1 NAME
@@ -33,6 +36,11 @@ Strategies:
              A file of dsn, user and password lines (see L</dsn>),
              owner-only, never inline in a mapping or config. Shipped
              (0.08).
+    lazysite_token
+             not an Odoo login: the token of a lazysite site's manager
+             API, read by a Source lazysite-table reader. A JSON file of
+             partner, token and expires, owner-only (see
+             L</lazysite_token>). Shipped (0.08).
 
 A reserved strategy dies as kind C<config>, by name, rather than
 falling back to anything.
@@ -113,6 +121,51 @@ sub dsn ($class, $path) {
     Odoo::Error->throw( kind => 'config', message => "dsn credential $path has no dsn line" )
         if !defined $c{dsn} || $c{dsn} eq '';
     return \%c;
+}
+
+=head2 lazysite_token($path, %opts)
+
+The credential of a lazysite site's manager API: a JSON file
+C<< { "partner": "...", "token": "...", "expires": "..." } >> (mode must
+deny group and other). C<partner> and C<token> are required. C<expires>
+is optional: an ISO 8601 date-time (C<2026-10-14T09:00:00Z>) or epoch
+seconds. A token past it is refused as kind C<config> naming the file,
+because rotation is not done here. C<< now => $epoch >> overrides the
+clock for tests. The token is never part of an error message.
+
+=cut
+
+sub lazysite_token ($class, $path, %opts) {
+    my $text = _owner_only_text( $path, 'lazysite_token credential' );
+    my $c = eval { JSON::PP->new->utf8->decode($text) };
+    Odoo::Error->throw( kind => 'config', message => "lazysite_token credential $path is not a JSON object" )
+        if ref $c ne 'HASH';
+    for my $k (qw(partner token)) {
+        Odoo::Error->throw( kind => 'config', message => "lazysite_token credential $path has no $k" )
+            if !defined $c->{$k} || ref $c->{$k} || $c->{$k} eq '';
+    }
+    if ( defined $c->{expires} && $c->{expires} ne '' ) {
+        my $at = _epoch( $c->{expires} );
+        Odoo::Error->throw( kind => 'config', message => "lazysite_token credential $path: cannot read expires '$c->{expires}' (ISO 8601 date-time or epoch seconds)" )
+            if !defined $at;
+        Odoo::Error->throw( kind => 'config', message => "lazysite_token credential $path has expired ($c->{expires}); it needs a fresh pairing, rotation is not done here" )
+            if $at <= ( $opts{now} // time );
+    }
+    return { partner => $c->{partner}, token => $c->{token}, expires => $c->{expires} };
+}
+
+sub _epoch ($v) {
+    return $v + 0 if $v =~ /^\d+(?:\.\d+)?\z/;
+    my ( $y, $mo, $d, $h, $mi, $s, $z ) =
+        $v =~ /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?(?:\.\d+)?\s*(Z|[-+]\d\d:?\d\d)?\z/
+        or return undef;
+    my $t = Time::Local::timegm( $s // 0, $mi, $h, $d, $mo - 1, $y );
+    if ( $z && $z ne 'Z' ) {
+        my ( $sg, $zh, $zm ) = $z =~ /^([-+])(\d\d):?(\d\d)\z/;
+        my $off = $zh * 3600 + $zm * 60;
+        $t -= $sg eq '+' ? $off : -$off;
+    }
+    return $t;
 }
 
 sub _owner_only_text ($path, $what) {

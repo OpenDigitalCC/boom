@@ -36,8 +36,19 @@ libodoo-oom-perl (0.08) UNRELEASED; urgency=medium
     17+. crm: profiles/crm/19.yaml (crm.lead.mobile is gone on 19);
     crm.inspect and crm.export run on 16, 18 and 19. Live tests t/91
     (comms), t/92 (properties), t/93 (json2).
+  * Source reads lazysite data tables. Reader kind lazysite-table
+    (Odoo::Ops::Source::Lazysite) posts data-export to a site's manager
+    API with a new Credential kind lazysite_token (600-mode JSON of
+    partner, token, expires; inline tokens refused, an expired token
+    refused by file name); ok:false is a fault of category lazysite,
+    never retried. A reader can name also: tables that templates and
+    hold_when see as tables.NAME, which joins the dispatch portal's
+    tables into the stock.dispatch input; a json transform turns
+    template text into a list of records. require: now takes a list
+    ([present, email]) and an empty value passes every check but
+    present. Offline only (t/27); no run against a live site.
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 18:00:00 +0100
+ --Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 18:00:00 +0100
 
 libodoo-oom-perl (0.07) trixie; urgency=medium
 
