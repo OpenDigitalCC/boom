@@ -1,3 +1,9 @@
+libodoo-oom-perl (0.09) UNRELEASED; urgency=medium
+
+  * (opened for the pieces of docs/specs/: run-registry, revert-and-queue, core-user-and-attach, doctor)
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 20:00:00 +0100
+
 libodoo-oom-perl (0.08) trixie; urgency=medium
 
   * Migration leftovers. Source gains a dbi reader (kind: dbi, a
