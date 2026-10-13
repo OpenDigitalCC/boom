@@ -137,7 +137,7 @@ sub run_op ($fake, $name, %params) {
 
 sub apply ($fake, $plan) {
     my $dir = tempdir( DIR => $tmp );
-    return Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1 ), $plan, dir => $dir );
+    return Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1, approval => 'none' ), $plan, dir => $dir );
 }
 
 # --- crm.tag ------------------------------------------------------------------------
@@ -496,7 +496,7 @@ sub apply ($fake, $plan) {
         'relational fields refused' );
     like( caught { run_op( $fake, 'crm.set', ids => '1', values => '{"shoe":1}' ) }, qr/not in the crm profile/,
         'unknown field refused' );
-    my $wctx = ctx_for( $fake, allow_writes => 1 );
+    my $wctx = ctx_for( $fake, allow_writes => 1, approval => 'none' );
     my $undo = $wctx->guard->with_scope( {}, 'revert', sub { Odoo::Ops::Runner->revert_plan( $wctx, $r->to_hash->{journal} ) } );
     apply( $fake, $undo );
     is( $fake->record( 'crm.lead', 1 )->{probability}, 93.4, 'revert restores the old value' );
@@ -623,7 +623,7 @@ is( scalar @{ $fake->object_calls('create') }, 0, 'render created nothing' );
     my ($last) = map { $fake->{composer}{$_} } sort { $b <=> $a } keys %{ $fake->{composer} };
     is( $last->{email_from}, '"Sam Sales" <sam@ours.example>', 'the composer got the salesperson as sender' );
 
-    my $wctx = ctx_for( $fake, allow_writes => 1 );
+    my $wctx = ctx_for( $fake, allow_writes => 1, approval => 'none' );
     my $undo = $wctx->guard->with_scope( {}, 'revert',
         sub { Odoo::Ops::Runner->revert_plan( $wctx, $r->to_hash->{journal} ) } );
     is_deeply( $undo->buckets, { irreversible => 2 }, 'a sent email is held as irreversible, never "undone"' );

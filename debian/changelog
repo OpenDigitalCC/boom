@@ -1,6 +1,16 @@
 libodoo-oom-perl (0.09) UNRELEASED; urgency=medium
 
   * (opened for the pieces of docs/specs/: run-registry, revert-and-queue, core-user-and-attach, doctor)
+  * Run registry and approval. Odoo::Ops::Runs reads a runs_dir as
+    records (a run.json beside each plan, rebuilt from the files when
+    missing): list by op, state, instance or date, get, record, approve,
+    mark_applied, mark_reverted. States planned, approved, applied,
+    reverted, with expired (plan_ttl, default 24 hours) and superseded
+    worked out on reading. New oom-ops approve, runs and show. apply, and
+    Runner->apply for programs, now refuse a plan that is not approved
+    (unapproved), was approved as another plan (approval-stale) or is past
+    its time (expired); the config key approval = none turns the
+    approval requirement off, required is the default.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 20:00:00 +0100
 

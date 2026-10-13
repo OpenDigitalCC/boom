@@ -15,6 +15,7 @@ use Odoo::Ops::Journal;
 use Odoo::Ops::Plan;
 use Odoo::Ops::Registry;
 use Odoo::Ops::Result;
+use Odoo::Ops::Runs;
 
 =head1 NAME
 
@@ -39,6 +40,13 @@ login);
 
 =item * the run directory already holds a journal - a plan is applied
 once;
+
+=item * the run is past its C<expires> (C<expired>), or - unless the
+config says C<approval = none> - is not approved (C<unapproved>) or was
+approved for a different plan (C<approval-stale>); see
+L<Odoo::Ops::Runs>. A program approves with
+C<< Odoo::Ops::Runs->approve_plan($dir, $plan, by => ...) >> first.
+After the journal, the run's C<run.json> records the apply.
 
 =item * any write or unlink's before-image no longer matches the live
 record (stale plan): nothing is sent, and the refusal lists the
@@ -82,6 +90,9 @@ sub apply ($class, $ctx, $plan, %opts) {
         code    => 'applied',
         message => "$journal_path exists: this plan has already been applied from here",
     ) if -e $journal_path;
+
+    # after the applied check, so a second apply says "applied", not "unapproved"
+    Odoo::Ops::Runs->check_apply( $dir, $plan, approval => $ctx->approval, now => $ctx->now );
 
     my $client  = $ctx->client;
     my $started = $ctx->now;
@@ -189,7 +200,7 @@ sub apply ($class, $ctx, $plan, %opts) {
         my $finished = $ctx->now;
         $journal->footer( finished => Odoo::Ops::iso_time($finished), counts => \%counts,
             ( @inv_rows ? ( invariants => \@inv_rows ) : () ), ( $inv_failed ? ( invariants_failed => $inv_failed ) : () ) );
-        return Odoo::Ops::Result->new(
+        my $result = Odoo::Ops::Result->new(
             op               => $plan->op,
             plan_fingerprint => $plan->fingerprint,
             total            => scalar @{ $plan->changes },
@@ -204,6 +215,9 @@ sub apply ($class, $ctx, $plan, %opts) {
             invariants       => \@inv_rows,
             invariants_failed => $inv_failed,
         );
+        # the run record follows the journal; a folder that cannot take it does not undo the apply
+        eval { Odoo::Ops::Runs->record_applied( $dir, $result, by => $ctx->actor, now => $finished, plan => $plan ) };
+        return $result;
     } );
 }
 

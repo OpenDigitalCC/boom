@@ -54,6 +54,10 @@ Every write goes through a named operation: the page builds the operation's inpu
 
 A lazysite site's own data tables are a Source: the `lazysite-table` reader reads them through the platform's manager API (`data-export`, read only) with a token kept in a 600-mode file, and several tables can be joined in a mapping so an operation such as `stock.dispatch` plans from what the site's users recorded. The manager API is the protocol and the only coupling; OOM holds no copy of the tables and writes nothing back.
 
+## A page lists the runs
+
+Every run is a record the platform can read without a database: `Odoo::Ops::Runs->new( dir => $runs_dir )->list( state => 'planned' )` answers the plans waiting, with the operation, the bucket counts, who planned each and when it expires, and `get` one run with the paths of its plan, journal and result. A page that shows a plan for confirmation calls `approve` with the signed-in person as `by` and a note, then applies; an apply of a plan nobody approved, approved as a different plan or left past its time is refused by code (`unapproved`, `approval-stale`, `expired`), so the page can say which. The registry is the page's list; the journal stays the audit.
+
 ## Configuration
 
 One config per site or per tenant: `url`, `db`, `login`, `api_key_file`, `ssl_ca_file` where the certificate authority is private, `allow_writes` only where writing is intended, `runs_dir` for plans and journals. The platform never holds a password for Odoo; the key is minted for the service user and rotated by replacing the file. A config pointing at a production instance without `allow_writes` is a safe default for every read-only page.

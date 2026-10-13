@@ -60,7 +60,7 @@ sub ctx_for ($fake, %conf) {
         credential => { login => 'tester', api_key => 'k' }, transport => $fake, retries => [0] );
 }
 sub run_op ($fake, %params) { Odoo::Ops::Core::Import->new( ctx => ctx_for($fake), params => \%params )->run }
-sub apply ($fake, $plan) { Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1 ), $plan, dir => tempdir( DIR => $tmp ) ) }
+sub apply ($fake, $plan) { Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1, approval => 'none' ), $plan, dir => tempdir( DIR => $tmp ) ) }
 
 ok( $reg->class_for('core.import'), 'core.import is registered' );
 
@@ -193,7 +193,7 @@ is( ( $mp->changes )->[0]{vals}{country_id}, 5, 'mapped and transformed value re
     # a record created by someone else since planning is found by the batch's one search
     $f2->insert( 'res.partner', { ref => 'b004', name => 'Someone else made it', active => 1 } );
     my $before = scalar @{ $f2->calls };
-    my $br = Odoo::Ops::Runner->apply( ctx_for( $f2, allow_writes => 1 ), $bp, dir => tempdir( DIR => $tmp ), batch => 5 );
+    my $br = Odoo::Ops::Runner->apply( ctx_for( $f2, allow_writes => 1, approval => 'none' ), $bp, dir => tempdir( DIR => $tmp ), batch => 5 );
     ok( $br->ok, 'batch apply ok' ) or do { open my $jf, '<', $br->to_hash->{journal} or die; diag $_ for grep { /"failed"/ } <$jf> };
     is( $br->counts->{done}, 7, 'seven created' );
     is( $br->counts->{skipped}, 2, 'the unchanged row and the one someone else made are skipped' );
@@ -217,7 +217,7 @@ is( ( $mp->changes )->[0]{vals}{country_id}, 5, 'mapped and transformed value re
         die Odoo::Error->new( kind => 'fault', message => "F2 is bad" ) if $v->{ref} eq 'F2';
         return $fk->_create( 'res.partner', $v );
     };
-    my $r3 = Odoo::Ops::Runner->apply( ctx_for( $f3, allow_writes => 1 ), $p3, dir => tempdir( DIR => $tmp ), batch => 10 );
+    my $r3 = Odoo::Ops::Runner->apply( ctx_for( $f3, allow_writes => 1, approval => 'none' ), $p3, dir => tempdir( DIR => $tmp ), batch => 10 );
     is_deeply( [ @{ $r3->counts }{qw(done failed not_attempted)} ], [ 1, 1, 1 ], 'retried singly: F1 done, F2 failed and named, F3 not attempted' )
         or diag explain $r3->counts;
 }

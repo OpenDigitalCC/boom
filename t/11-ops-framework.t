@@ -51,7 +51,7 @@ sub conf_file ($name, %extra) {
 
     ok( !Odoo::Ops::Config->load( conf_file( 'b.conf', allow_writes => 'yes' ) )->allow_writes,
         'allow_writes other than 1 is off' );
-    ok( Odoo::Ops::Config->load( conf_file( 'c.conf', allow_writes => 1 ) )->allow_writes,
+    ok( Odoo::Ops::Config->load( conf_file( 'c.conf', allow_writes => 1, approval => 'none' ) )->allow_writes,
         'allow_writes = 1 is on' );
 
     like( caught { Odoo::Ops::Config->load( conf_file( 'd.conf', alow_writes => 1 ) ) },
@@ -278,7 +278,7 @@ sub make_ctx (%a) {
     my $err = caught { Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir ) };
     ok( $err && $err->code eq 'read-only', 'apply refused without allow_writes' );
 
-    my ( $wctx ) = make_ctx( fake => $fake, conf => { allow_writes => 1 } );
+    my ( $wctx ) = make_ctx( fake => $fake, conf => { allow_writes => 1, approval => 'none' } );
     my $other = Odoo::Ops::Plan->new( op => 'x', instance => { url => 'https://elsewhere', db => 'testdb', login => 'tester' } )->finalize;
     $err = caught { Odoo::Ops::Runner->apply( $wctx, $other, dir => $dir ) };
     ok( $err && $err->code eq 'instance', 'plan for another instance refused' );
@@ -333,7 +333,7 @@ sub make_ctx (%a) {
         fail    => { 'x.item.create' => Odoo::Error->new( kind => 'fault', message => 'nope',
                 fault_class => 'odoo.exceptions.ValidationError' ) },
     );
-    my ( $ctx ) = make_ctx( fake => $fake, conf => { allow_writes => 1 } );
+    my ( $ctx ) = make_ctx( fake => $fake, conf => { allow_writes => 1, approval => 'none' } );
     my $plan = Odoo::Ops::Plan->new( op => 'x', instance => $ctx->instance, input_count => 3,
         scope => { 'x.item' => [qw(create read write)] } );
     $plan->add( bucket => 'b', action => 'create', model => 'x.item', vals => { name => 'n' } );

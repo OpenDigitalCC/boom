@@ -453,3 +453,23 @@ direct quant create, a customer, confirmed sale orders) and passes
   offline only.
 - Offline: t/23 (99 checks) and t/24 (41 checks) on the extended stock
   fixture; the whole suite 1027 checks, 31 files.
+
+## 2026-10-13 — run registry and approval (0.09), live on 16, 18 and 19
+
+The approval gate is on for every live run: the ops configs do not set
+`approval`, so it is `required`, and each live test approves through
+`Odoo::Ops::Runs->approve_plan` before `Runner->apply`; `t/96` also
+drives `oom-ops apply` (refused `unapproved`), `oom-ops approve`, then
+`oom-ops apply` (one create done) against the instance.
+
+- Offline: t/31 (56 checks: the registry over a temp runs dir with
+  planned, approved, applied, failed, expired and superseded runs on an
+  injected clock, filters, every refusal code, `run.json` rebuilt from
+  the files, `plan_ttl`) and t/32 (22 checks: `oom-ops runs`, `show`,
+  `approve`, and `apply` refused `unapproved`, by invoking the script);
+  the whole suite 1480 checks, 44 files.
+- Live, approval required: t/96 33 checks on 16, 18 and 19; t/94 and
+  t/88 (stock) on 19, 77 checks; t/89 (migration leftovers) 39 checks on
+  19; t/91 (comms) 16 checks on 19. 17 not probed (unreachable).
+- The offline tests that apply set `approval = none` in the test config;
+  the live tests do not.

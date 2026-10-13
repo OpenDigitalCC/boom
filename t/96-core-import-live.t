@@ -20,6 +20,7 @@ plan skip_all => 'set ODOO_OOM_LIVE_IMPORT=1 to run the live import' if ( $ENV{O
 use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Runner;
+use Odoo::Ops::Runs;
 use Odoo::Ops::Core::Import;
 
 my $cfg = Odoo::Ops::Config->load($conf_path);
@@ -28,7 +29,11 @@ my $runs = $cfg->get('runs_dir') or plan skip_all => 'config has no runs_dir';
 
 sub ctx () { Odoo::Ops::Context->new( config => $cfg ) }
 sub run_op (%params) { Odoo::Ops::Core::Import->new( ctx => ctx(), params => \%params )->run }
-sub apply ($plan) { Odoo::Ops::Runner->apply( ctx(), $plan, dir => tempdir( 'import-XXXX', DIR => $runs ) ) }
+sub apply ($plan) {
+    my $dir = tempdir( 'import-XXXX', DIR => $runs );
+    Odoo::Ops::Runs->approve_plan( $dir, $plan, by => "live-test" );    # the gate stays on: approval is required
+    return Odoo::Ops::Runner->apply( ctx(), $plan, dir => $dir );
+}
 
 use Odoo::Client;
 # unguarded, for the checks: an operation's client refuses reads outside its scope
@@ -111,6 +116,10 @@ my $out = qx(perl -Ilib bin/oom-ops run core.import --conf $conf_path --set mode
 my $j = eval { JSON::PP->new->decode($out) };
 ok( $j && $j->{plan}, 'oom-ops run core.import wrote a plan' ) or diag $out;
 is_deeply( $j->{buckets}, { create => 1, unchanged => 1 }, 'csv: one new, one already there' ) or diag explain $j->{buckets};
+my $refused = qx(perl -Ilib bin/oom-ops apply --conf $conf_path --plan $j->{plan} 2>&1);
+like( $refused, qr{refused/unapproved}, 'oom-ops apply refuses a plan nobody approved' ) or diag $refused;
+my $appr = qx(perl -Ilib bin/oom-ops approve --conf $conf_path --plan $j->{plan} --note live 2>/dev/null);
+is( eval { JSON::PP->new->decode($appr)->{state} }, 'approved', 'oom-ops approve records the approval' ) or diag $appr;
 my $ap = qx(perl -Ilib bin/oom-ops apply --conf $conf_path --plan $j->{plan} 2>/dev/null);
 my $aj = eval { JSON::PP->new->decode($ap) };
 ok( $aj && $aj->{counts}{done} == 1, 'oom-ops apply did the one create' ) or diag $ap;

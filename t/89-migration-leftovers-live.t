@@ -24,6 +24,7 @@ use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Registry;
 use Odoo::Ops::Runner;
+use Odoo::Ops::Runs;
 
 my $cfg = Odoo::Ops::Config->load($conf_path);
 plan skip_all => 'config does not set allow_writes = 1' if !$cfg->allow_writes;
@@ -32,7 +33,11 @@ my $runs = $cfg->get('runs_dir') or plan skip_all => 'config has no runs_dir';
 my $reg = Odoo::Ops::Registry->new;
 sub ctx () { Odoo::Ops::Context->new( config => $cfg ) }
 sub run_op ($name, %params) { $reg->class_for($name)->new( ctx => ctx(), params => \%params )->run }
-sub apply ($plan) { Odoo::Ops::Runner->apply( ctx(), $plan, dir => tempdir( 'mig-XXXX', DIR => $runs ) ) }
+sub apply ($plan) {
+    my $dir = tempdir( 'mig-XXXX', DIR => $runs );
+    Odoo::Ops::Runs->approve_plan( $dir, $plan, by => "live-test" );    # the gate stays on: approval is required
+    return Odoo::Ops::Runner->apply( ctx(), $plan, dir => $dir );
+}
 sub spew ($path, $text, $mode = 0644) { open my $fh, '>:utf8', $path or die $!; print {$fh} $text; close $fh; chmod $mode, $path }
 sub failed_lines ($r) { open my $jf, '<', $r->to_hash->{journal} or return; return grep { /"outcome":"failed"/ } <$jf> }
 
