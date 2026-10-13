@@ -33,6 +33,7 @@ my $odoo = Odoo::Client->new(
     login        => $conf{login},
     api_key      => $conf{api_key},
     api_key_file => $conf{api_key_file},
+    ssl_ca_file  => $conf{ssl_ca_file},
     transport    => $conf{transport} // 'xmlrpc',
     context      => { lang => $conf{lang} // 'en_GB' },
 );
@@ -121,8 +122,13 @@ is( $rec->id, $ids->[0], 'browse is free' );
 ok( defined $rec->name, 'field accessor loads the row' );
 my ($row0) = grep { $_->{id} == $ids->[0] } @$rows;
 is( $rec->name, $row0->{name}, 'accessor agrees with search_read' );
-ok( !defined $rec->dt('date') || $rec->dt('create_date'),
-    'dt inflates when a value is present' );
+# res.partner.date exists on 16 and is gone on 19: ask the schema first
+if ( grep { $_ eq 'date' } $partner->field_names ) {
+    ok( !defined $rec->dt('date') || $rec->dt('date'), 'dt inflates when a value is present' );
+}
+else {
+    pass('series has no res.partner.date; skipped');
+}
 isa_ok( $rec->dt('create_date'), 'Time::Piece', 'create_date inflates' );
 
 my $children = $rec->child_ids;
@@ -150,9 +156,10 @@ ok( length $labels->[0][1], 'name_get pair label' );
 my $defaults = $partner->defaults;
 is( ref $defaults, 'HASH', 'defaults returns a hashref' );
 
-# a model the schema knows but we never declared anywhere
-my $stock = $odoo->model('stock.move');
-ok( $stock->describe('product_id')->{relation},
-    'stock.move introspects without any declared class' );
+# a model the schema knows but we never declared anywhere (one every
+# database has, so the check holds without optional apps installed)
+my $users = $odoo->model('res.users');
+ok( $users->describe('company_id')->{relation},
+    'res.users introspects without any declared class' );
 
 done_testing;

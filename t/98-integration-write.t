@@ -33,6 +33,7 @@ my $odoo = Odoo::Client->new(
     login        => $conf{login},
     api_key      => $conf{api_key},
     api_key_file => $conf{api_key_file},
+    ssl_ca_file  => $conf{ssl_ca_file},
     transport    => $conf{transport} // 'xmlrpc',
     context      => { lang => $conf{lang} // 'en_GB' },
 );
@@ -56,10 +57,13 @@ my $ok = eval {
     is( scalar @{ $row->{child_ids} }, 1, 'x2m_create made the child' );
     push @cleanup, @{ $row->{child_ids} };
 
-    # write scalar field + x2many set
-    ok( $partner->write( $id, { comment => 'updated' } ), 'write' );
-    is( $partner->read_one( $id, ['comment'] )->{comment},
+    # write scalar field + x2many set (a char field: an html field such
+    # as comment comes back wrapped in <p> on 17+, live 2026-10-13 on 19)
+    ok( $partner->write( $id, { ref => 'updated' } ), 'write' );
+    is( $partner->read_one( $id, ['ref'] )->{ref},
         'updated', 'write visible on re-read' );
+    like( $partner->read_one( $id, ['comment'] )->{comment}, qr/safe to delete/,
+        'html field keeps its text (markup may be normalised by the series)' );
 
     ok( $partner->write( $id, { child_ids => [ x2m_set( [] ) ] } ),
         'x2m_set([]) detaches children' );

@@ -501,18 +501,22 @@ sub unlink ($self, $ids, %opts) {
 =head2 copy($id, \%defaults, %opts)
 
 Duplicates one record, optionally overriding fields, and returns the
-new id.
+new id. Odoo 18 and later answer C<copy> with a list of ids (the method
+became multi-record, live 2026-10-13 on 19.0); a single-id copy still
+returns one id here on every series.
 
 =cut
 
 sub copy ($self, $id, $defaults = undef, %opts) {
     my $kw = _kwargs(\%opts);
     $kw->{default} = $defaults if $defaults;
-    return $self->{client}->execute_kw(
+    my $ret = $self->{client}->execute_kw(
         $self->{name}, 'copy',
         [ _ids($id) ],
         $kw,
     );
+    return $ret->[0] if ref $ret eq 'ARRAY' && @$ret == 1 && !ref $id;
+    return $ret;
 }
 
 sub _ids ($ids) {
