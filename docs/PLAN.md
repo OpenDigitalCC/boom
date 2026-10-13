@@ -29,7 +29,8 @@ surface.
      keyed by row key), starting with `crm.inspect`/`crm.export`.
    - Result honesty: `not_verified` beside `verified`; `call`-action
      read-back for `crm.activity` so `verified == done` when it landed.
-6. Publish to `/srv/projects/packages/`; record the stable surface in
+6. Publish to `dist/` under the project (every deb and its build
+   artefacts live there, git-ignored); record the stable surface in
    `debian/changelog` discipline (constructor args, config keys,
    registry discovery, plan seal, runner refusals, error kinds, audit
    fields: any change is named in the changelog).
