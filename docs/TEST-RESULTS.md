@@ -108,3 +108,29 @@ both local instances (`tmp/ops-local16.conf`, `tmp/ops-local19.conf`).
   en_GB, user, currency held; apply done 3, held 1; second plan: 10
   unchanged + the held currency.
 - Offline: t/16-core-configure.t, 30 checks against the fake Odoo.
+
+## 2026-10-13 — core.import (0.06), live on 16 and 19
+
+t/96-core-import-live.t (gated: an ops config with `allow_writes = 1`
+plus `ODOO_OOM_LIVE_IMPORT=1`), 31 checks on each series, in-process
+records first (the middleware case), then the CLI from a CSV.
+
+- res.partner keyed by `ref`: four records in - two created (country
+  by code, case-insensitive; a tag created as a support row then
+  linked; boolean; html paragraphs), one held by the caller with its
+  reason, one held `unresolved` (country `ZZ`). Apply: every done
+  change read back. Re-run: 2 unchanged + the two holds. Overwrite:
+  one update with the live name as before-image.
+- product.template keyed by `default_code`: two created (price,
+  category by name, `type: consu`, `sale_ok`); re-run unchanged. Then
+  product.product by the same key: two updates writing the barcode,
+  which lives on the variant.
+- `oom-ops run core.import --set rows=partners.csv`: one create, one
+  unchanged; `oom-ops apply`: done 1.
+- Finding (MAPPER-SPEC §9): the root product category is `All` on 16
+  and `Goods` on 19 - a category named in a mapping must be the
+  series' own.
+- Finding: related fields with an inverse (`product.product.name`,
+  `type`) report `store: false, readonly: false` and are writable;
+  the refusal is for read-only non-stored fields only.
+- Offline: t/17-core-import.t, 54 checks against the fake Odoo.

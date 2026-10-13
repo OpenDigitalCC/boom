@@ -1,0 +1,4 @@
+{"key":"legacy-1001","values":{"ref":"1001","name":"ACME Ltd","country_id":"GB","category_id":"Trade; Garden","is_company":"yes","customer_rank":"1","comment":"Loaded from the legacy ledger"}}
+{"key":"legacy-1002","values":{"ref":"1002","name":"Beta SARL","country_id":"FR","email":"hello@beta.example"}}
+{"key":"legacy-1003","values":{"ref":"1003","name":"Gamma"},"held":"rule:no trading address in the source"}
+{"ref":"1004","name":"Delta (flat record)","_key":"legacy-1004"}
