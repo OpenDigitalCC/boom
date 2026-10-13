@@ -1,3 +1,24 @@
+libodoo-oom-perl (0.05) trixie; urgency=medium
+
+  * core.configure: bring an instance to a desired state from one YAML
+    (or JSON) file - modules to install, system parameters, settings
+    (res.config.settings), the company (fields, country, currency,
+    chart of accounts), users (create, rename, groups by xml id,
+    deactivate; never delete, never a password) and languages. The
+    plan is the difference from the live instance, applied like any
+    plan; a second run finds everything unchanged. Unknown modules are
+    held; unknown groups, countries, currencies, languages, settings
+    fields and sections refuse by name; a currency change is held
+    when journal items already exist. Live on 16 and 19.
+  * Model->call($method, \@args, %kwargs): any model method (button
+    actions, wizard steps, message_post) beside the named ones.
+  * A verified call may name the ids to read back (verify->{ids}).
+  * t/95-usecases.t: the headless-ERP use cases (CRM lead with a
+    scanned card, basket to paid order, expense from a receipt, portal
+    self-service over the session transport), live on 16 and 19.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 14:00:00 +0100
+
 libodoo-oom-perl (0.04) trixie; urgency=medium
 
   * crm.activity: rows carry an action. schedule (default) gains an

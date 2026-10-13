@@ -75,6 +75,27 @@ Selecting leads (`crm.tag`, `crm.assign`, `comms.render`): `tag=NAME`,
 `domain=JSON`, `run=path/journal.jsonl` (the leads a run created or
 wrote), `ids=1,2,3` — at least one, combined with AND.
 
+## Configuration as code (`core.configure`)
+
+One desired-state file (`docs/examples/configure.yaml`), one plan that
+is the difference from the live instance, one apply:
+
+    oom-ops run   core.configure --conf site.conf --set file=configure.yaml
+    oom-ops apply --conf site.conf --plan runs/<stamp>-core.configure/plan.json
+
+Sections: `modules.install`, `params`, `settings` (the Settings page's
+switches, compared through `default_get` and applied as one executed
+`res.config.settings` record), `company` (plain fields, `country` and
+`currency` by code, `chart: generic` to load a chart where there is
+none - a module on 16, a template on 17+), `users` (login, name,
+groups by xml id, `active: false` to deactivate; created without a
+password - set one with the instance tool), `languages`. A second run
+plans nothing. Parameters and company and user writes carry
+before-images and revert; module, settings, chart and language
+installs are held as irreversible. The serving container of a
+consumer still needs its restart after a module install (the cluster's
+module-install does that).
+
 ## Activities (`crm.activity`)
 
 One JSON line per lead with an `action`: `schedule` (default: summary,

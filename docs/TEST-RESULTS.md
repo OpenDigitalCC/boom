@@ -93,3 +93,18 @@ modules installed through the cluster's instance tool. Config
 - Probe, corrected: API keys minted AS THE USER authenticate over RPC
   on 16 and 19; `/web/session/authenticate` refuses a key on both. The
   earlier "refused over RPC" was a key minted as the superuser.
+
+## 2026-10-13 — core.configure (0.05), live on 16 and 19 through oom-ops
+
+`docs/examples/configure.yaml` planned and applied with the CLI against
+both local instances (`tmp/ops-local16.conf`, `tmp/ops-local19.conf`).
+
+- 19: plan 5 changes (module base_geolocalize, 2 parameters, company,
+  user) + 5 unchanged; apply done 5, verified 5; second plan: 10
+  unchanged.
+- 16: first apply refused the currency change because journal items
+  existed (Odoo validation) and stopped; the pre-check was added
+  (`currency-locked` hold with the reason); re-plan: company, language
+  en_GB, user, currency held; apply done 3, held 1; second plan: 10
+  unchanged + the held currency.
+- Offline: t/16-core-configure.t, 30 checks against the fake Odoo.
