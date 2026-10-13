@@ -132,6 +132,12 @@ unprobed one.
 | `res.partner.date` | present | — | — | absent, live 2026-10-13 | — |
 | read/write/unlink/x2m commands/verify_credentials (t/98, t/99) | live (reference clone) | — | — | live 2026-10-13 | — |
 | session transport: authenticate, call_kw, identity, destroy, expiry (t/97) | — | — | — | live 2026-10-13: 17/17 | — |
+| sale: basket as draft order, lines by x2m commands, action_confirm, invoice via `sale.advance.payment.inv` + `create_invoices`, `action_post`, payment via `account.payment.register` + `action_create_payments` (t/95) | — | — | — | live 2026-10-13: paid | — |
+| chart of accounts on a fresh db: `account.chart.template.try_loading('generic_coa', company=)` | — | — | — | live 2026-10-13 | — |
+| crm.lead create + ir.attachment (image) + message_post note (t/95) | — | — | — | live 2026-10-13 | — |
+| hr.expense submit | report (`hr.expense.sheet`) | — | — | no sheet: `hr.expense.action_submit`, result in `approval_state` (auto-approved when the submitter is the approver), live 2026-10-13 | — |
+| portal user writes their own res.partner over RPC | — | — | — | REFUSED (access) live 2026-10-13: the app verifies the session identity (`partner_id`) and applies through its service connection, as Odoo's portal controller does | — |
+| portal user reads crm.lead | — | — | — | refused (access), live | — |
 | API key accepted at `/web/session/authenticate` | — | — | — | live 2026-10-13: REFUSED (credential); the same key (scope rpc, minted by `res.users.apikeys._generate`) was also refused at `common.authenticate` on 19, so the 19 key path itself is unprobed - passwords work on both routes | — |
 | read_group row count key `<field>_count` | live (crm.inspect) | — | — | — | — |
 | API key minted over the web session (make_key → identitycheck → run_check), then password spent | live 2026-09-28 | — | — | — | — |

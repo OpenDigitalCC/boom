@@ -454,6 +454,25 @@ sub create ($self, $vals, %opts) {
     );
 }
 
+=head2 call($method, \@args, %kwargs)
+
+Any model method over RPC, for the long tail the named methods do
+not cover (a button action such as C<action_confirm>, a wizard step,
+C<message_post>): positional C<@args> (the ids first when the method
+expects a recordset) and keyword arguments as given; C<context> is
+merged with the client's as everywhere.
+
+    $so->call( 'action_confirm', [$id] );
+    $lead->call( 'message_post', [$id], body => 'Called back', message_type => 'comment' );
+
+=cut
+
+sub call ($self, $method, $args = undef, %kwargs) {
+    Odoo::Error->throw( kind => 'usage', message => 'call takes an arrayref of positional args' )
+        if defined $args && ref $args ne 'ARRAY';
+    return $self->{client}->execute_kw( $self->{name}, $method, $args // [], \%kwargs );
+}
+
 =head2 create_record(\%vals, %opts)
 
 C<create> followed by C<browse>: returns the new row as a lazy

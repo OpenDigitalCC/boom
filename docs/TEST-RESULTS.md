@@ -44,3 +44,31 @@ the activity is gone); cancel by summary; holds for no or several
 matches; unknown edit fields refused by name. Live on 16 pending: the
 CRM module is not on the local 19 demo and the live CRM is the
 crm-ops's production instance.
+
+## 2026-10-13 — Odoo 19.0, headless-ERP use cases (t/95-usecases.t)
+
+Modules installed on the demo through the cluster's instance tool: crm,
+sale_management, account, hr_expense, contacts, portal (hr, product,
+sale, payment came along). `usecases = 1` in the live config. All data
+created by the test through the mapper: 7/7 subtests, 44 checks.
+
+- Seed: generic chart of accounts loaded on the fresh company; two
+  products (consumable, service); a customer company.
+- CRM: lead from an event with contact details, a PNG business card as
+  ir.attachment (image, counted by Odoo), an internal note on the
+  chatter, record accessors.
+- E-commerce: draft order as the basket, lines added with the x2many
+  command grammar, action_confirm, invoice through the sale advance
+  payment wizard, posted, payment registered: invoice paid. Payment
+  providers (online checkout) are a separate consideration: the
+  headless flow records what an external PSP confirmed.
+- Expenses: employee for the user, expense with a receipt PNG, submit.
+  Series finding: 19 has no expense sheet; `action_submit` on the
+  expense, approval in `approval_state` (auto-approved for an
+  approver).
+- Portal: a portal user created with a password, signs in over the
+  session transport, reads their contact; a direct RPC write on it is
+  refused (access), the app checks `partner_id` in the session identity
+  and applies the change through the service connection; the person
+  reads it back; crm.lead is refused to them; portal rules decide what
+  else they see; sign out.

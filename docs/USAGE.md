@@ -64,6 +64,18 @@ error. Under the operations layer, pass `credential => 'session'` and
 `session => $sid` to `Odoo::Ops::Config->new` (in memory; a config
 file may not carry a session).
 
+## Worked use cases
+
+`t/95-usecases.t` is a runnable, live walk through the headless-ERP
+shapes on a disposable Odoo (`usecases = 1` in the live config): a
+CRM lead with a scanned business card and a chatter note; a basket
+as a draft sale order through confirmation, invoice and payment; an
+expense from a receipt photo to submission; a portal customer signing
+in over the session transport and maintaining their own address
+(verified identity, change applied through the service connection,
+as Odoo's own portal does). Each creates what it needs through the
+mapper; read it as the pattern book for an application.
+
 ## Configuring the client
 
 ```perl
