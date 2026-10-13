@@ -453,3 +453,121 @@ direct quant create, a customer, confirmed sale orders) and passes
   offline only.
 - Offline: t/23 (99 checks) and t/24 (41 checks) on the extended stock
   fixture; the whole suite 1027 checks, 31 files.
+
+## 2026-10-13 - oom-ops doctor (core.doctor, 0.09), live on 16 and 19
+
+`oom-ops doctor --conf ops-local16.conf` and `ops-local19.conf` on the
+local cluster (17 not probed: unreachable; 18 not run). Offline: t/37
+(109 checks); the whole suite 1510 checks, 43 files. The output below was
+searched for both key files' contents before it was pasted: neither
+appears.
+
+Series 16 (`demo16`), exit 1:
+
+```
+ok      config.file                loaded /srv/projects/odoo/oom/tmp/ops-local16.conf
+ok      config.keys                every key is known
+ok      config.url                 https://ai-dev:8443
+ok      config.fields              db demo16, login admin
+ok      config.transport           jsonrpc
+ok      config.runs_dir            /srv/projects/odoo/oom/tmp/runs16 exists and is writable
+ok      config.writes              allow_writes = 1: apply is permitted on this instance
+ok      credential.key_file        /srv/projects/odoo/oom/tmp/live-admin16.key, mode 0600
+ok      tls.ca                     /srv/projects/odoo/oom/tmp/proxy-ca.pem, /CN=Caddy Local Authority - 2026 ECC Root
+warn    tls.chain                  verifies; expires 2026-10-13T23:57:58Z (0 days)
+ok      reach.version              server_version 16.0, series 16
+ok      reach.login_page           /web/login answers 200
+ok      reach.clock                server clock ahead of this host by 0 s
+ok      db.list                    db/list is refused: LIST_DB is closed (the good case)
+ok      auth.transport             jsonrpc on series 16
+ok      auth.login                 'admin' authenticates as uid 2
+ok      auth.user                  Administrator, email admin@example.com
+ok      auth.groups                system yes, user yes, portal no
+ok      db.served                  database demo16 is the one served; 1 company record(s) readable
+ok      profile.crm                series 16, 9 model(s), 50 field(s); every mapped field exists
+ok      behaviour.crm.lead         series 16, 5 effect(s), 1 invariant(s)
+ok      behaviour.res.partner      series 16, 15 effect(s), 0 invariant(s)
+ok      profile.stock              series 16, 12 model(s), 88 field(s); every mapped field exists
+ok      behaviour.stock.move.line  series 16, 2 effect(s), 0 invariant(s)
+ok      behaviour.stock.picking    series 16, 9 effect(s), 0 invariant(s)
+ok      behaviour.stock.quant      series 16, 0 effect(s), 1 invariant(s)
+ok      behaviour.unfiled          no behaviour file, so nothing is claimed, for: crm.stage, crm.tag, crm.team, res.country, sale.order, sale.order.line, stock.backorder.confirmation, stock.immediate.transfer, stock.location, stock.lot, stock.move, stock.picking.type, stock.quant.package, utm.campaign, utm.medium, utm.source
+ok      probe.acting_user_email    the acting user has an email address
+ok      probe.module:base_install_request module base_install_request: uninstalled (a behaviour effect depends on it)
+ok      probe.module:base_vat      module base_vat: installed (a behaviour effect depends on it)
+ok      probe.module:contacts      module contacts: installed (a behaviour effect depends on it)
+ok      probe.module:crm_iap_mine  module crm_iap_mine: uninstalled (a behaviour effect depends on it)
+ok      probe.module:product_expiry module product_expiry: installed (a behaviour effect depends on it)
+ok      probe.module:stock_account module stock_account: installed (a behaviour effect depends on it)
+ok      modules                    crm installed; sale_management installed; account installed; stock installed; hr_expense installed; portal installed; product_expiry installed; base_vat installed; mail installed
+ok      write.base_url             web.base.url https://ai-dev:8443 is this config's host
+ok      write.catchall             mail.catchall.domain example.com
+warn    write.mail_server          no outgoing mail server: a message the apply queues is not sent
+ok      write.notification_type    the acting user's notification_type is email
+ok      runs                       newest run 20261013162934-core.doctor: report; no plan in it to compare the instance
+summary: 38 ok, 2 warn, 0 fail, 0 skipped, series 16, uid 2, exit 1
+```
+
+Series 19 (`demo19__202610061502`), exit 1:
+
+```
+ok      config.file                loaded /srv/projects/odoo/oom/tmp/ops-local19.conf
+ok      config.keys                every key is known
+ok      config.url                 https://localhost:8443
+ok      config.fields              db demo19__202610061502, login admin
+ok      config.transport           jsonrpc
+ok      config.runs_dir            /srv/projects/odoo/oom/tmp/runs19 exists and is writable
+ok      config.writes              allow_writes = 1: apply is permitted on this instance
+ok      credential.key_file        /srv/projects/odoo/oom/tmp/live-admin.key, mode 0600
+ok      tls.ca                     /srv/projects/odoo/oom/tmp/proxy-ca.pem, /CN=Caddy Local Authority - 2026 ECC Root
+warn    tls.chain                  verifies; expires 2026-10-13T21:49:38Z (0 days)
+ok      reach.version              server_version 19.0, series 19
+ok      reach.login_page           /web/login answers 200
+ok      reach.clock                server clock ahead of this host by 0 s
+ok      db.list                    db/list is refused: LIST_DB is closed (the good case)
+ok      auth.transport             jsonrpc on series 19
+ok      auth.login                 'admin' authenticates as uid 2
+ok      auth.user                  Administrator, email admin@oom-probe.invalid
+ok      auth.groups                system yes, user yes, portal no
+ok      db.served                  database demo19__202610061502 is the one served; 1 company record(s) readable
+ok      profile.crm                series 19, 9 model(s), 49 field(s); every mapped field exists
+ok      behaviour.crm.lead         series 19, 5 effect(s), 1 invariant(s)
+ok      behaviour.res.partner      series 19, 12 effect(s), 0 invariant(s)
+ok      profile.stock              series 19, 11 model(s), 85 field(s); every mapped field exists
+ok      behaviour.stock.move.line  series 19, 2 effect(s), 0 invariant(s)
+ok      behaviour.stock.picking    series 19, 8 effect(s), 0 invariant(s)
+ok      behaviour.stock.quant      series 19, 0 effect(s), 1 invariant(s)
+ok      behaviour.unfiled          no behaviour file, so nothing is claimed, for: crm.stage, crm.tag, crm.team, res.country, sale.order, sale.order.line, stock.backorder.confirmation, stock.location, stock.lot, stock.move, stock.package, stock.picking.type, utm.campaign, utm.medium, utm.source
+ok      probe.acting_user_email    the acting user has an email address
+ok      probe.module:base_install_request module base_install_request: uninstalled (a behaviour effect depends on it)
+ok      probe.module:base_vat      module base_vat: installed (a behaviour effect depends on it)
+ok      probe.module:contacts      module contacts: installed (a behaviour effect depends on it)
+ok      probe.module:crm_iap_mine  module crm_iap_mine: uninstalled (a behaviour effect depends on it)
+ok      probe.module:product_expiry module product_expiry: installed (a behaviour effect depends on it)
+ok      probe.module:stock_account module stock_account: installed (a behaviour effect depends on it)
+ok      modules                    crm installed; sale_management installed; account installed; stock installed; hr_expense installed; portal installed; product_expiry installed; base_vat installed; mail installed
+ok      write.base_url             web.base.url https://localhost:8443 is this config's host
+ok      write.catchall             mail.catchall.domain example.com
+ok      write.mail_server          1 outgoing mail server(s)
+ok      write.notification_type    the acting user's notification_type is email
+ok      runs                       newest run 20261013162940-revert: applied; same instance as this config
+summary: 39 ok, 1 warn, 0 fail, 0 skipped, series 19, uid 2, exit 1
+```
+
+- Finding (16, 19): the proxy's certificate expires within the day
+  (the local CA issues short-lived leaf certificates), so `tls.chain`
+  warns on both. The chain verifies against `tmp/proxy-ca.pem`.
+- Finding (16): no outgoing mail server is configured, so
+  `write.mail_server` warns; on 19 one exists.
+- Finding (16, 19): `db/list` is refused on both (LIST_DB closed).
+- Finding (16, 19): the behaviour probes report `crm_iap_mine` and
+  `base_install_request` uninstalled; they are informational, not
+  warnings.
+- Finding: `res.users.has_group` is a model method on 16 (called with the
+  group only) and a record method on 19 (called with the uid in ids); the
+  check tries the first form and then the second (MAPPER-SPEC section 9).
+- `oom-ops run core.doctor --conf ops-local16.conf` ran under its declared
+  scope and produced the same 40 checks.
+- Not run live: a failing key file, a CA that does not verify, an open
+  `db/list`, a clock skew, `json2` on a series before 19: these run
+  offline in t/37 against stubs.

@@ -1,6 +1,12 @@
 libodoo-oom-perl (0.09) UNRELEASED; urgency=medium
 
   * (opened for the pieces of docs/specs/: run-registry, revert-and-queue, core-user-and-attach, doctor)
+  * oom-ops doctor (core.doctor, a read operation): one report on whether a
+    config can do what it claims - config keys, key file mode, TLS chain
+    and expiry, reachability and clock skew, authentication and groups,
+    LIST_DB, profile and behaviour validation, probes, modules, write
+    readiness, the newest run - each check ok, warn, fail or skipped,
+    exit 0, 1 or 2, JSON with --json, and no secret in it.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 20:00:00 +0100
 

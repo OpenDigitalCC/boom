@@ -64,6 +64,7 @@ person through the same Guard, scopes, plan, journal and audit.
 | Op | Kind | What |
 |---|---|---|
 | `core.check` | read | version, identity; `--set pack=crm` validates the profile |
+| `core.doctor` | read | one report on whether the config can do what it claims (`oom-ops doctor`) |
 | `crm.inspect` | read | profile check, modules, lead counts by stage/tag/source/team/type — aggregates only |
 | `crm.export` | read | leads as JSON lines under logical names (take one before writing) |
 | `crm.import` | write | a mapped source → create / update (fill-only) / hold, by exact email/phone match |
@@ -79,6 +80,61 @@ op may touch; the guard refuses anything else before it leaves.
 Selecting leads (`crm.tag`, `crm.assign`, `comms.render`): `tag=NAME`,
 `domain=JSON`, `run=path/journal.jsonl` (the leads a run created or
 wrote), `ids=1,2,3` — at least one, combined with AND.
+
+## First thing to run (`oom-ops doctor`)
+
+`oom-ops doctor --conf F [--json]` (the read operation `core.doctor`,
+which also runs as `oom-ops run core.doctor`) checks a config end to end
+and writes nothing. Each check reports `ok`, `warn`, `fail` or
+`skipped` with one line a person acts on; the report ends with a
+summary line and the exit code: 0 all ok, 1 a warning, 2 a failure.
+`--json` prints `{ checks: [ { name, status, detail } ], summary, series, uid }`.
+
+The checks run in this order, and a failure skips only what cannot run
+after it (a skipped check says which failure it waits on):
+
+- `config.*`: the file loads, every key is known (an unknown key is a
+  `config.keys` failure, not a thrown error), `url` is `http(s)://host`,
+  `db` and `login` are present, `transport` is known, `runs_dir` exists
+  and is writable, `allow_writes` is stated (a warning when it is not:
+  the config reads only).
+- `credential.key_file`: the key file exists, is a regular file, is
+  mode 0600 or stricter, and is not empty. The file is named, never
+  its content. A failure here skips authentication and everything that
+  needs the key; the TLS and reachability checks still run.
+- `tls.ca`, `tls.chain`: `ssl_ca_file` holds a certificate; the server's
+  certificate verifies against it (one TLS connection); its subject and
+  expiry (a warning under 14 days). The local cluster's proxy issues
+  short-lived certificates, so this warns there.
+- `reach.*`: `common.version` answers (the series), `/web/login`
+  answers 200, and the server clock against the `Date` header (a warning
+  over 60 seconds).
+- `auth.*`: `json2` is served on 19 only; the login authenticates (the
+  uid); the user's name and email (a warning when the email is empty,
+  which the behaviour files of `crm.lead` and `stock.picking` tie to
+  mail-sending actions); membership of `base.group_system`,
+  `base.group_user` and `base.group_portal`.
+- `db.*`: the configured database is the one served (`res.company`
+  readable); `db/list` refused is the good case (`LIST_DB` closed), open is
+  a warning.
+- `profile.<pack>`, `behaviour.<model>`, `probe.*`: every pack under
+  `profiles/` validated against the server (missing fields by name,
+  "using N" fallbacks as warnings), every behaviour file of the pack's
+  models with its warnings, and the behaviour probes as `core.check`
+  runs them. Models without a behaviour file are named on one line.
+- `modules`: installed state of `crm sale_management account stock
+  hr_expense portal product_expiry base_vat mail` (informational).
+- `write.*` (only with `allow_writes = 1`): `web.base.url` against the
+  config's host (a warning when they differ: mails carry the wrong
+  links), `mail.catchall.domain`, outgoing mail servers (a warning when
+  there are none), the acting user's `notification_type`.
+- `runs`: the newest folder under `runs_dir`, its state (planned,
+  applied, a journal with no result), and a warning when its plan was
+  made against another instance.
+
+No secret appears in the report. The unauthenticated checks run even
+when the key file is the fault, so the first report of a new site
+names the credential and still says whether the server answers.
 
 ## Configuration as code (`core.configure`)
 

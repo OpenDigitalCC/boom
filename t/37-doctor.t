@@ -1,0 +1,302 @@
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+use Test::More;
+use File::Temp qw(tempdir);
+use JSON::PP ();
+use POSIX ();
+use lib 't/lib';
+
+use Odoo::Test::FakeOdoo;
+use Odoo::Ops::Config;
+use Odoo::Ops::Core::Doctor;
+use Odoo::Ops::Profile;
+use Odoo::Ops::Registry;
+
+my $tmp    = tempdir( CLEANUP => 1 );
+my $SECRET = 'k3y-VALUE-that-must-never-print-9f2c';
+my $NOW    = 1_790_000_000;
+my $JSON   = JSON::PP->new->utf8->canonical;
+
+sub spew ($path, $text, $mode = 0600) {
+    open my $fh, '>', $path or die "$path: $!";
+    print {$fh} $text;
+    close $fh;
+    chmod $mode, $path;
+    return $path;
+}
+
+# a CA certificate, when openssl is here to make one
+my $ca = "$tmp/ca.pem";
+my $have_ssl = !system( 'openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+    '-keyout', "$tmp/ca.key", '-out', $ca, '-days', '30', '-subj', '/CN=Doctor Test CA', '-batch' ) && -s $ca;
+if ( !$have_ssl ) { spew( $ca, "-----BEGIN CERTIFICATE-----\nnot a certificate\n-----END CERTIFICATE-----\n", 0644 ) }
+
+my $key = spew( "$tmp/key", "$SECRET\n" );
+mkdir "$tmp/runs";
+
+# a fake whose profile models answer fields_get with every mapped field
+my %fields = (
+    'res.company'        => { name => { type => 'char', store => 1 } },
+    'ir.module.module'   => { name => { type => 'char', store => 1 }, state => { type => 'char', store => 1 } },
+    'ir.config_parameter' => { key => { type => 'char', store => 1 }, value => { type => 'char', store => 1 } },
+    'ir.mail_server'     => { name => { type => 'char', store => 1 } },
+);
+for my $pack (qw(crm stock)) {
+    my $p = Odoo::Ops::Profile->load( pack => $pack, series => 16 );
+    for my $lm ( $p->models ) {
+        $fields{ $p->model_name($lm) } = { map { $_ => { type => 'char', store => 1 } } @{ $p->physical_fields($lm) } };
+    }
+}
+
+sub user_row (%over) {
+    return { id => 2, login => 'tester', name => 'Test User', email => 'tester@ours.example', notification_type => 'email', %over };
+}
+
+sub fake (%o) {
+    my $user = $o{user} // user_row();
+    return Odoo::Test::FakeOdoo->new(
+        series => $o{series} // 16,
+        fields => \%fields,
+        records => {
+            'ir.module.module' => [ map { { name => $_, state => 'installed' } } qw(crm sale_management account stock hr_expense portal product_expiry base_vat mail contacts stock_account) ],
+            'ir.config_parameter' => [
+                { key => 'web.base.url',         value => $o{base_url} // 'https://odoo.example' },
+                { key => 'mail.catchall.domain', value => 'odoo.example' },
+            ],
+        },
+        methods => {
+            'res.users.read'       => sub ( $f, $a, $k ) { [$user] },
+            'res.users.has_group'  => sub ( $f, $a, $k ) { $a->[0] eq 'base.group_portal' ? 0 : 1 },
+            'res.company.search_count' => sub ( $f, $a, $k ) { 1 },
+            'ir.mail_server.search_count' => sub ( $f, $a, $k ) { $o{mail_servers} // 1 },
+        },
+    );
+}
+
+# stubs for the two things that leave the process
+package StubHttp {
+    sub new ( $c, %a ) { bless {%a}, $c }
+    sub get ( $s, $url ) {
+        return { success => 1, status => $s->{login_status} // 200, reason => 'x', content => '',
+            headers => { date => POSIX::strftime( '%a, %d %b %Y %H:%M:%S GMT', gmtime( $NOW + ( $s->{skew} // 0 ) ) ) } };
+    }
+    sub post ( $s, $url, $o ) {
+        return { success => 1, status => 200, reason => 'OK',
+            content => $s->{dblist} // '{"jsonrpc":"2.0","id":1,"error":{"code":200,"data":{"name":"odoo.exceptions.AccessDenied"}}}' };
+    }
+}
+package main;
+
+sub tls_ok ( $host, $port, $cafile ) { return { verified => 1, subject => '/CN=odoo.example', not_after => $NOW + 90 * 86400 } }
+
+sub conf (%o) {
+    my $name = $o{name} // 'site';
+    my @lines = (
+        'url = https://odoo.example', 'db = d1', 'login = tester',
+        "api_key_file = " . ( $o{key} // $key ), "ssl_ca_file = " . ( $o{ca} // $ca ),
+        "runs_dir = " . ( $o{runs} // "$tmp/runs" ),
+        ( exists $o{writes} ? ( $o{writes} ? ("allow_writes = $o{writes}") : () ) : ('allow_writes = 1') ),
+        ( $o{transport} ? ("transport = $o{transport}") : () ),
+        @{ $o{extra} // [] },
+    );
+    return spew( "$tmp/$name.conf", join( "\n", @lines ) . "\n" );
+}
+
+sub examine ( $path, %o ) {
+    return Odoo::Ops::Core::Doctor->examine(
+        $path,
+        now       => sub { $NOW },
+        transport => $o{fake} // fake(),
+        http      => StubHttp->new( %{ $o{http} // {} } ),
+        tls       => $o{tls} // \&tls_ok,
+    );
+}
+
+sub by_name ($r) { return { map { $_->{name} => $_ } @{ $r->{checks} } } }
+sub status ( $r, $n ) { my $c = by_name($r)->{$n}; return $c ? $c->{status} : 'absent' }
+sub nonok ($r) { return join ',', map { "$_->{name}=$_->{status}" } grep { $_->{status} ne 'ok' } @{ $r->{checks} } }
+
+# the operation is registered and is a read operation
+my $reg = Odoo::Ops::Registry->new;
+is( $reg->class_for('core.doctor'), 'Odoo::Ops::Core::Doctor', 'core.doctor is registered' );
+ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' );
+
+# --- a healthy config -------------------------------------------------------
+{
+    my $r = examine( conf() );
+    is( nonok($r), $have_ssl ? '' : 'tls.ca=fail', 'every check ok on a healthy config' ) if $have_ssl;
+    is( $r->{summary}{exit}, 0, 'exit 0: all ok' ) if $have_ssl;
+    is( $r->{series}, 16, 'series reported' );
+    is( $r->{uid}, 2, 'uid reported' );
+    for my $n (qw(config.file config.keys config.url config.fields config.transport config.runs_dir config.writes credential.key_file
+        tls.ca tls.chain reach.version reach.login_page reach.clock db.list auth.transport auth.login auth.user auth.groups
+        db.served profile.crm profile.stock behaviour.crm.lead behaviour.stock.picking probe.acting_user_email modules
+        write.base_url write.catchall write.mail_server write.notification_type runs)) {
+        isnt( status( $r, $n ), 'absent', "check $n is present" );
+    }
+    like( by_name($r)->{'tls.chain'}{detail}, qr/subject \/CN=odoo\.example; expires 2026-\d\d-\d\dT.* \(90 days\)/, 'TLS subject and expiry reported' );
+    like( by_name($r)->{'db.list'}{detail}, qr/refused.*closed/, 'a refused db/list is the good case' );
+    like( by_name($r)->{modules}{detail}, qr/crm installed.*mail installed/, 'modules listed with state' );
+
+    # no secret anywhere, in either form
+    my $text = Odoo::Ops::Core::Doctor->format_text($r);
+    unlike( $text, qr/\Q$SECRET\E/, 'the key value is not in the human output' );
+    unlike( $JSON->encode($r), qr/\Q$SECRET\E/, 'the key value is not in the JSON' );
+    like( $text, qr/^summary: .*exit \d$/m, 'the human form ends with a summary line' );
+    like( $text, qr/^ok\s+config\.file\s/m, 'one line per check, status first' );
+
+    # JSON shape
+    is_deeply( [ sort keys %$r ], [qw(checks series summary uid)], 'JSON top-level keys' );
+    ok( !( grep { join( ',', sort keys %$_ ) ne 'detail,name,status' } @{ $r->{checks} } ), 'each check is { name, status, detail }' );
+    ok( !( grep { $_->{status} !~ /^(?:ok|warn|fail|skipped)\z/ } @{ $r->{checks} } ), 'statuses are ok, warn, fail, skipped' );
+    is_deeply( [ sort keys %{ $r->{summary} } ], [qw(exit fail ok skipped text warn)], 'summary keys' );
+}
+
+# --- each fault in turn -----------------------------------------------------
+{
+    my $r = examine( conf( key => "$tmp/nosuch.key" ) );
+    is( status( $r, 'credential.key_file' ), 'fail', 'a missing key file fails' );
+    like( by_name($r)->{'credential.key_file'}{detail}, qr/nosuch\.key/, '... naming the file' );
+    is( status( $r, 'auth.login' ), 'skipped', '... and authentication is skipped' );
+    is( status( $r, 'reach.version' ), 'ok', '... while the unauthenticated checks still run' );
+    is( status( $r, 'profile' ), 'skipped', '... and so are the profile checks' );
+    is( $r->{summary}{exit}, 2, 'exit 2 on a failure' );
+}
+{
+    my $loose = spew( "$tmp/loose.key", "$SECRET\n", 0644 );
+    my $r = examine( conf( key => $loose ) );
+    is( status( $r, 'credential.key_file' ), 'fail', 'a 0644 key file fails' );
+    like( by_name($r)->{'credential.key_file'}{detail}, qr/mode 0644.*chmod 600/, '... saying the mode' );
+    unlike( Odoo::Ops::Core::Doctor->format_text($r), qr/\Q$SECRET\E/, '... without printing the key' );
+    is( status( $r, 'auth.login' ), 'skipped', '... and authentication is skipped' );
+}
+{
+    my $empty = spew( "$tmp/empty.key", '' );
+    is( status( examine( conf( key => $empty ) ), 'credential.key_file' ), 'fail', 'an empty key file fails' );
+    is( status( examine( conf( key => $tmp ) ), 'credential.key_file' ), 'fail', 'a directory as key file fails' );
+}
+{
+    my $r = examine( conf( ca => "$tmp/nosuch-ca.pem" ) );
+    is( status( $r, 'tls.ca' ), 'fail', 'a bad CA path fails' );
+    like( by_name($r)->{'tls.ca'}{detail}, qr/nosuch-ca\.pem/, '... naming the file' );
+    is( status( $r, 'tls.chain' ), 'skipped', '... the chain is skipped' );
+    is( status( $r, 'reach.version' ), 'skipped', '... and so is reachability' );
+    is( status( $r, 'auth.login' ), 'skipped', '... and authentication' );
+    is( status( $r, 'config.file' ), 'ok', '... while the config checks stand' );
+
+    my $junk = spew( "$tmp/junk.pem", "hello\n" );
+    is( status( examine( conf( ca => $junk ) ), 'tls.ca' ), 'fail', 'a CA file with no certificate fails' );
+}
+{
+    my $r = examine( conf(), tls => sub { { verified => 0, error => 'certificate verify failed' } } );
+    is( status( $r, 'tls.chain' ), 'fail', 'a chain that does not verify fails' );
+    like( by_name($r)->{'tls.chain'}{detail}, qr/certificate verify failed/, '... with the reason' );
+    is( status( $r, 'reach.version' ), 'skipped', '... and reachability is skipped' );
+
+    my $warn = examine( conf( extra => ['ssl_verify = 0'] ), tls => sub { { verified => 0, error => 'x' } } );
+    is( status( $warn, 'tls.chain' ), 'warn', 'ssl_verify = 0 makes an unverified chain a warning' );
+    is( status( $warn, 'reach.version' ), 'ok', '... and the run goes on' );
+
+    my $soon = examine( conf(), tls => sub { { verified => 1, subject => '/CN=x', not_after => $NOW + 5 * 86400 } } );
+    is( status( $soon, 'tls.chain' ), 'warn', 'a certificate under 14 days from expiry warns' );
+}
+{
+    my $r = examine( conf( extra => ['nonsense = 1'] ) );
+    is( status( $r, 'config.keys' ), 'fail', 'an unknown key fails' );
+    like( by_name($r)->{'config.keys'}{detail}, qr/unknown key 'nonsense'/, '... naming it' );
+    is( status( $r, 'reach.version' ), 'skipped', '... and the rest is skipped' );
+    is( $r->{summary}{exit}, 2, '... exit 2' );
+    is( status( examine("$tmp/absent.conf"), 'config.file' ), 'fail', 'a missing config file fails' );
+}
+{
+    my $r = examine( conf( writes => 0 ) );
+    is( status( $r, 'config.writes' ), 'warn', 'allow_writes absent warns' );
+    is( status( $r, 'write.base_url' ), 'absent', '... and write readiness is not examined' );
+    is( $r->{summary}{exit}, 1, '... exit 1' );
+    is( status( examine( conf( writes => 1, extra => [] ), ), 'config.writes' ), 'ok', 'allow_writes = 1 is ok' );
+    is( status( examine( conf( writes => 'yes' ) ), 'config.writes' ), 'warn', 'allow_writes = yes is read as off, and warns' );
+}
+{
+    my $r = examine( conf( runs => "$tmp/no/such/runs" ) );
+    is( status( $r, 'config.runs_dir' ), 'fail', 'a runs_dir whose parent is missing fails' );
+    my $r2 = examine( conf( runs => "$tmp/newruns" ) );
+    is( status( $r2, 'config.runs_dir' ), 'warn', 'a runs_dir that can be created warns' );
+}
+{
+    my $r = examine( conf( extra => ['url = ftp://x'] ) );
+    # a repeated key: the last wins, so the url is now not http(s)
+    is( status( $r, 'config.url' ), 'fail', 'a url that is not http(s) fails' );
+}
+
+# --- the live checks --------------------------------------------------------
+{
+    my $r = examine( conf( transport => 'json2' ) );
+    is( status( $r, 'auth.transport' ), 'fail', 'json2 on series 16 fails' );
+    like( by_name($r)->{'auth.transport'}{detail}, qr/19 only.*series 16/, '... saying why' );
+    is( status( $r, 'auth.login' ), 'skipped', '... and authentication is skipped' );
+
+    my $r19 = examine( conf( transport => 'json2' ), fake => fake( series => 19 ) );
+    is( status( $r19, 'auth.transport' ), 'ok', 'json2 on series 19 is served' );
+}
+{
+    my $r = examine( conf(), fake => fake( user => user_row( email => '' ) ) );
+    is( status( $r, 'auth.user' ), 'warn', 'a user with no email warns' );
+    is( status( $r, 'probe.acting_user_email' ), 'warn', '... and so does the behaviour probe' );
+}
+{
+    my $r = examine( conf(), http => { skew => 300 } );
+    is( status( $r, 'reach.clock' ), 'warn', 'a clock 300 s out warns' );
+    my $r2 = examine( conf(), http => { login_status => 404 } );
+    is( status( $r2, 'reach.login_page' ), 'warn', '/web/login answering 404 warns' );
+    my $r3 = examine( conf(), http => { dblist => '{"jsonrpc":"2.0","id":1,"result":["d1","d2"]}' } );
+    is( status( $r3, 'db.list' ), 'warn', 'an open db/list warns' );
+}
+{
+    my $r = examine( conf(), fake => fake( base_url => 'https://elsewhere.example', mail_servers => 0 ) );
+    is( status( $r, 'write.base_url' ), 'warn', 'web.base.url on another host warns' );
+    like( by_name($r)->{'write.base_url'}{detail}, qr/elsewhere\.example.*wrong links/, '... saying what it breaks' );
+    is( status( $r, 'write.mail_server' ), 'warn', 'no outgoing mail server warns' );
+}
+{
+    my $f = fake();
+    $f->{fields}{'crm.lead'} = { name => { type => 'char', store => 1 } };    # drops every other mapped field
+    my $r = examine( conf(), fake => $f );
+    is( status( $r, 'profile.crm' ), 'fail', 'a profile with fields missing on the server fails' );
+    like( by_name($r)->{'profile.crm'}{detail}, qr/missing on the server: .*crm\.lead\./, '... naming them' );
+}
+{
+    my $f = fake();
+    my $r = examine( conf(), fake => $f );
+    is( scalar( grep { $_->[0] eq 'object' && $_->[6] =~ /^(?:create|write|unlink)\z/ } @{ $f->calls } ), 0, 'nothing is written' );
+}
+
+# --- runs -------------------------------------------------------------------
+{
+    mkdir "$tmp/runs/20261013100000-crm.export";
+    my $plan = "$tmp/runs/20261013100000-crm.export/plan.json";
+    spew( $plan, $JSON->encode( { op => 'crm.export', instance => { url => 'https://other.example', db => 'd9', login => 'x' } } ), 0644 );
+    my $r = examine( conf() );
+    is( status( $r, 'runs' ), 'warn', 'a newest run from another instance warns' );
+    like( by_name($r)->{runs}{detail}, qr/other\.example.*not this config/, '... naming it' );
+    spew( $plan, $JSON->encode( { op => 'crm.export', instance => { url => 'https://odoo.example', db => 'd1', login => 'tester' } } ), 0644 );
+    like( by_name( examine( conf() ) )->{runs}{detail}, qr/same instance/, 'a run from this instance says so' );
+}
+
+# --- the command line, without a network ------------------------------------
+{
+    my $bad = conf( name => 'bad', extra => ['nonsense = 1'] );
+    my $out = `$^X bin/oom-ops doctor --conf $bad 2>&1`;
+    is( $? >> 8, 2, 'oom-ops doctor exits 2 on a failure' );
+    like( $out, qr/^fail\s+config\.keys\s.*unknown key 'nonsense'/m, '... printing the check' );
+    my $j = `$^X bin/oom-ops doctor --conf $bad --json 2>&1`;
+    my $d = eval { $JSON->decode($j) };
+    is( ref $d->{checks}, 'ARRAY', '--json prints the report' );
+    is( $d->{summary}{exit}, 2, '... with the exit code in its summary' );
+    my $missing = `$^X bin/oom-ops doctor --conf $tmp/absent.conf 2>&1`;
+    is( $? >> 8, 2, 'a missing config file exits 2' );
+    like( $missing, qr/^fail\s+config\.file/m, '... and is a check' );
+}
+
+done_testing;
