@@ -34,3 +34,13 @@ destroy, after which the carried id is refused as a session fault.
   The minted key (scope rpc, no expiry) was refused at common.authenticate
   too, so what 19 expects of an API key over RPC is still open; the
   password path works on both routes. Recorded in MAPPER-SPEC section 9.
+
+## 2026-10-13 — crm.activity actions (0.04), offline only
+
+Verified against the fake Odoo (t/14): brief appended once to the lead
+body as a supporting change; edit by summary with before-image and
+read-back; done through action_feedback (reported not_verified because
+the activity is gone); cancel by summary; holds for no or several
+matches; unknown edit fields refused by name. Live on 16 pending: the
+CRM module is not on the local 19 demo and the live CRM is the
+crm-ops's production instance.

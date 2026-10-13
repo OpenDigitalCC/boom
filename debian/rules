@@ -12,7 +12,7 @@ override_dh_auto_test:
 	ODOO_OOM_TEST_CONF=/nonexistent prove -l t/
 
 override_dh_auto_build:
-	pod2man --section=1 --center="libodoo-oom-perl" --release="0.03" bin/oom-ops debian/oom-ops.1
+	pod2man --section=1 --center="libodoo-oom-perl" --release="0.04" bin/oom-ops debian/oom-ops.1
 
 override_dh_auto_clean:
 	rm -f debian/oom-ops.1

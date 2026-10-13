@@ -75,6 +75,17 @@ Selecting leads (`crm.tag`, `crm.assign`, `comms.render`): `tag=NAME`,
 `domain=JSON`, `run=path/journal.jsonl` (the leads a run created or
 wrote), `ids=1,2,3` — at least one, combined with AND.
 
+## Activities (`crm.activity`)
+
+One JSON line per lead with an `action`: `schedule` (default: summary,
+one-line note, due, user, type, and an optional `brief` that goes into
+the lead's Internal Notes in the same plan), `edit` (`set` of summary,
+note, due, user; before-image kept), `done` (`feedback`; Odoo's own
+action_feedback, the activity goes and the feedback stays in the
+chatter), `cancel` (unlink). Name the activity by `activity` id or by
+`summary`; none or several match → held. Odoo allows the creator or
+the assignee to edit or cancel.
+
 ## Sources and mappings (`crm.import`)
 
 A mapping file per source says where rows are (`json-dir`, `jsonl`,

@@ -10,7 +10,7 @@ use Scalar::Util qw(blessed looks_like_number);
 use Odoo::Error;
 use Odoo::Model;
 
-our $VERSION = '0.03';
+our $VERSION = '0.04';
 
 =head1 NAME
 

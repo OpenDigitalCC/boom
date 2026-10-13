@@ -1,3 +1,19 @@
+libodoo-oom-perl (0.04) trixie; urgency=medium
+
+  * crm.activity: rows carry an action. schedule (default) gains an
+    optional brief, appended to the lead's Internal Notes in the same
+    plan unless already there (a supporting change), while the
+    activity note stays the one-liner - the owner's rule of 2026-10-02.
+    edit writes summary, note, due and user on an existing activity
+    with a before-image (revertable, read back); done marks it done
+    through Odoo's action_feedback with the feedback text; cancel
+    unlinks it. An activity is named by its id or by the summary of the
+    lead's open activity; none or several are held (no-activity,
+    ambiguous). Write scope: mail.activity write, unlink,
+    action_feedback; lead write.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 13:30:00 +0100
+
 libodoo-oom-perl (0.03) trixie; urgency=medium
 
   * Session transport (Odoo::Transport::Session): authenticate once at
