@@ -76,7 +76,13 @@ ok( ( grep { $_ eq 'crm.export' } $reg->names ),  'crm.export registered' );
     my $fake = Odoo::Test::FakeOdoo->new( fields => crm_fields(), records => \%records );
     my $ctx  = ctx_for($fake);
     my $r    = $reg->class_for('crm.export')->new( ctx => $ctx, params => { archived => 1 } )->run;
-    is( $r->{rows}, 5, 'archived included on request' );
+    is( $r->{count}, 5, 'archived included on request' );
+    ok( !exists $r->{rows}, 'rows stay in the file unless asked inline' );
+    is( $r->{fields}{type}{portable_type}, 'enum', 'descriptor carries a portable type' );
+    is_deeply( $r->{fields}{type}{values}, [qw(lead opportunity)], 'enum values from the selection keys' );
+    is( $r->{fields}{type}{labels}{opportunity}, 'Opportunity', 'and their labels' );
+    is( $r->{fields}{title}{portable_type}, 'text', 'char reads as text' );
+    ok( !exists $r->{fields}{stage}{portable_type}, 'many2one has no portable reading unless the profile says' );
     ok( -s $r->{file}, 'export file written' );
     unlike( Odoo::Ops::json()->encode($r), qr/example/, 'report carries no lead data' );
 
@@ -93,8 +99,13 @@ ok( ( grep { $_ eq 'crm.export' } $reg->names ),  'crm.export registered' );
 
     my $r2 = $reg->class_for('crm.export')->new( ctx => ctx_for($fake),
         params => { fields => 'title,email', out => "$tmp/x.jsonl" } )->run;
-    is( $r2->{rows}, 4, 'active only by default' );
-    is_deeply( $r2->{fields}, [qw(title email)], 'explicit field list' );
+    is( $r2->{count}, 4, 'active only by default' );
+    is_deeply( [ sort keys %{ $r2->{fields} } ], [qw(email title)], 'explicit field list: descriptors of just those' );
+
+    my $r3 = $reg->class_for('crm.export')->new( ctx => ctx_for($fake),
+        params => { fields => 'title,type', out => "$tmp/y.jsonl", inline => 1 } )->run;
+    is( scalar @{ $r3->{rows} }, 4, 'inline: rows returned beside fields' );
+    ok( exists $r3->{rows}[0]{title} && exists $r3->{fields}{title}, 'row keys match descriptor keys' );
 }
 
 {

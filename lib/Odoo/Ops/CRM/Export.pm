@@ -41,6 +41,7 @@ sub params ($class) {
         fields   => { type => 'list', help => 'logical lead fields (default: all mapped, stored)' },
         archived => { type => 'bool', default => 0, help => 'include archived leads' },
         out      => { type => 'path', help => 'output file (default: run dir export.jsonl)' },
+        inline   => { type => 'bool', default => 0, help => 'also return the rows in the report (for display)' },
     };
 }
 sub read_scope ($class) {
@@ -75,6 +76,7 @@ sub report ($self) {
         // File::Spec->catfile( $self->ctx->run_dir( $self->op_name ), 'export.jsonl' );
     open my $fh, '>', $out
         or Odoo::Error->throw( kind => 'config', message => "cannot write $out: $!" );
+    my @inline;
     for my $row (@$rows) {
         my %rec = ( id => $row->{id} );
         for my $lf (@lf) {
@@ -92,9 +94,17 @@ sub report ($self) {
             $rec{$lf} = $v;
         }
         print {$fh} Odoo::Ops::json()->encode( \%rec ), "\n";
+        push @inline, \%rec if $self->param('inline');
     }
     close $fh or Odoo::Error->throw( kind => 'config', message => "cannot write $out: $!" );
-    return { rows => scalar @$rows, file => $out, fields => \@lf, archived_included => $self->param('archived') };
+    # the display shape: rows (when inline) beside their descriptors
+    return {
+        count             => scalar @$rows,
+        file              => $out,
+        fields            => $self->fields_for( lead => @lf ),
+        archived_included => $self->param('archived'),
+        ( $self->param('inline') ? ( rows => \@inline ) : () ),
+    };
 }
 
 sub _default_fields ($self) {

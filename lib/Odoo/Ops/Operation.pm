@@ -157,6 +157,23 @@ hashref, or the finalized L<Odoo::Ops::Plan> carrying its apply scope.
 
 =cut
 
+=head2 fields_for($logical_model, @logical_fields)
+
+The descriptors of the named logical fields (all mapped fields when
+none are named), keyed by logical name, with their portable types -
+what a display read returns beside its C<rows> so a consumer can draw
+them without Odoo knowledge. Validates the profile on first use.
+
+=cut
+
+sub fields_for ($self, $lm, @lf) {
+    my $p = $self->profile;
+    $p->validate( $self->client ) if !$p->validated;
+    my $all = $p->descriptors($lm);
+    @lf = sort keys %$all if !@lf;
+    return { map { $_ => $all->{$_} } grep { $all->{$_} } @lf };
+}
+
 sub run ($self) {
     my $scope = $self->scope_for('read');
     return $self->{ctx}->guard->with_scope( $scope, $self->op_name, sub {

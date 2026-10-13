@@ -121,6 +121,14 @@ my $pdir = 't/data/profiles';
     is( $v->{models}, 2, 'model count reported' );
     is( $p->descriptor( item => 'title' )->{string}, 'Title', 'descriptor under logical name' );
     is( $p->descriptor( item => 'title' )->{name}, 'name', 'descriptor carries physical name' );
+    is( $p->descriptor( item => 'title' )->{portable_type}, 'text', 'and a portable type' );
+    ok( !exists $p->descriptor( item => 'owner' )->{portable_type}, 'a many2one has no portable type by default' );
+    is( $p->descriptor( item => 'owner_label' )->{portable_type}, 'text',
+        'the profile map form overrides it per field' );
+    is( $p->descriptor( item => 'owner_label' )->{name}, 'user_id', 'map form still maps the physical name' );
+    like( caught { Odoo::Ops::Profile->new( pack => 'x', series => 15,
+        models => { m => { model => 'x', fields => { f => { name => 'f', portable_type => 'blob' } } } } ) },
+        qr/portable_type 'blob' is not one of/, 'an unknown portable type is refused at load' );
 }
 
 # --- guard via context -------------------------------------------------------------

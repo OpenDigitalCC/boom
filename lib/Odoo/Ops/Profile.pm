@@ -9,6 +9,7 @@ use File::Basename qw(dirname);
 use File::Spec;
 use Scalar::Util qw(blessed);
 use YAML::PP;
+use Odoo::Portable;
 
 use Odoo::Error;
 
@@ -50,8 +51,12 @@ to write it is refused by name, reading it yields nothing.
 
 After C<validate>, C<descriptor> returns the server's field metadata
 (type, string, required, readonly, relation, selection, help) under the
-logical name - the field-descriptor shape SM747 wants compared with
-the lazysite data extension's.
+logical name, plus a portable reading of the type for consumers that
+know nothing of Odoo: C<portable_type> (one of text integer decimal
+boolean date datetime enum, see L<Odoo::Portable>), with C<values> and
+C<labels> for an enum and C<places> for a decimal. A type with no
+single portable reading carries none; a profile overrides per field
+with the map form C<< logical: { name: physical, portable_type: text } >>.
 
 Roots searched, in order: C<dirs> passed in, C<$ENV{ODOO_OOM_PROFILES}>,
 the source tree's C<profiles/>, C</usr/share/odoo-oom/profiles>.
@@ -101,20 +106,45 @@ sub new ($class, %data) {
         Odoo::Error->throw( kind => 'config', message => "profile missing '$req'" )
             if !defined $data{$req};
     }
+    my %opts;
     for my $lm ( keys %{ $data{models} } ) {
         my $m = $data{models}{$lm};
         Odoo::Error->throw( kind => 'config', message => "profile model '$lm' needs model and fields" )
             if ref $m ne 'HASH' || !$m->{model} || ref $m->{fields} ne 'HASH';
+        # a field may be written as the physical name, ~ (known-absent),
+        # or a map { name: physical, portable_type: text } with options
+        for my $lf ( keys %{ $m->{fields} } ) {
+            my $v = $m->{fields}{$lf};
+            next if ref $v ne 'HASH';
+            Odoo::Error->throw( kind => 'config', message => "profile field $lm.$lf: map form needs 'name'" )
+                if !defined $v->{name};
+            Odoo::Error->throw( kind => 'config',
+                message => "profile field $lm.$lf: portable_type '$v->{portable_type}' is not one of "
+                    . join( ' ', Odoo::Portable::portable_types() ) )
+                if defined $v->{portable_type} && !Odoo::Portable::is_portable_type( $v->{portable_type} );
+            $opts{$lm}{$lf} = { map { $_ => $v->{$_} } grep { $_ ne 'name' } keys %$v };
+            $m->{fields}{$lf} = $v->{name};
+        }
     }
     return bless {
         pack             => $data{pack},
         series           => 0 + $data{series},
         requested_series => 0 + $data{series},
         models           => $data{models},
+        field_opts       => \%opts,
         path             => $data{_path},
         warnings         => [],
     }, $class;
 }
+
+=head2 field_opts($lm, $lf)
+
+The options given for a field in its map form (e.g. C<portable_type>),
+or an empty hash.
+
+=cut
+
+sub field_opts ($self, $lm, $lf) { $self->{field_opts}{$lm}{$lf} // {} }
 
 sub pack             ($self) { $self->{pack} }
 sub series           ($self) { $self->{series} }
@@ -191,7 +221,9 @@ sub validate ($self, $client) {
         for my $lf ( sort keys %$f ) {
             $nf++;
             if ( my $d = $live->{ $f->{$lf} } ) {
-                $desc{$lm}{$lf} = { %$d, name => $f->{$lf} };
+                # the server's metadata, a portable reading of its type,
+                # and the profile's per-field override on top
+                $desc{$lm}{$lf} = { %$d, Odoo::Portable::describe($d), name => $f->{$lf}, %{ $self->field_opts( $lm, $lf ) } };
             }
             else {
                 push @missing, "$lm.$lf -> $pm.$f->{$lf}";

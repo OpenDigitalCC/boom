@@ -11,6 +11,9 @@ models:
       note: description
       tags: tag_ids
       owner: user_id
+      owner_label:                 # map form: a per-field override
+        name: user_id
+        portable_type: text
       legacy: ~
   tag:
     model: x.tag
