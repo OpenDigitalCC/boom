@@ -24,6 +24,8 @@ built and tested offline; live verification on Odoo 16 pending.
 - `lib/Odoo/Transport/JSONRPC.pm` — default backend, core modules only
 - `lib/Odoo/Transport/XMLRPC.pm` — alternative backend
   (XML::LibXML codec); use where a proxy gates `/jsonrpc`
+- `lib/Odoo/Transport/JSON2.pm` — Odoo 19's `/json/2` (API key as
+  bearer); same `execute_kw` surface
 - `lib/Odoo/Record.pm` — one record: schema-driven field accessors,
   lazy loading (lean default read, on-demand fetch for
   binary/x2many/non-stored fields), relation traversal, dirty

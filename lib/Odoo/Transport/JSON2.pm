@@ -52,7 +52,7 @@ C<search_read>, C<search_count>, C<read>, C<create>, C<write>,
 C<unlink>, C<copy>, C<fields_get>, C<read_group>, C<name_search>,
 C<name_create>, C<default_get>; names checked against the 19.0
 signatures). For any other method the only positional argument allowed is
-the list of ids, first; everything else must be a keyword argument
+the ids, first (a list, or one bare integer); everything else must be a keyword argument
 (C<< $model->call($method, [$ids], key => value) >>). A call that cannot
 be named dies as kind C<usage>, naming the method - it is never guessed.
 C<create> with one hashref is sent as a list of one and answers one id,
@@ -193,6 +193,8 @@ sub _execute ($self, $db, $key, $model, $method, $args, $kwargs) {
     else {
         if (@args) {
             my $ids = shift @args;
+            # execute_kw callers pass one id as a bare integer; /json/2 wants the list
+            $ids = [$ids] if defined $ids && !ref $ids && $ids =~ /^\d+\z/;
             Odoo::Error->throw( kind => 'usage',
                 message => "json2 cannot send $model.$method: its first positional argument must be the list of ids" )
                 if ref $ids ne 'ARRAY' || grep { ref $_ || !defined $_ || $_ !~ /^\d+\z/ } @$ids;

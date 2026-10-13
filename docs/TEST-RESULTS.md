@@ -212,3 +212,67 @@ moved from the 17 instance to the 18 one between the runs.
   `dbfilter_from_header` on server-tools 20.0 and no `helpdesk_mgmt` on
   helpdesk 20.0 yet, so both are left out); the build waits for disk on
   this host (four series images of ~4.8 GB each are already present).
+
+## 2026-10-13 — series probes V3, V5, V14, V15 and the crm checks (16, 18, 19; 17 not probed)
+
+Local cluster, writes allowed, configs `tmp/live-local{16,18,19}.conf`
+and `ops-local{16,18,19}.conf`. Seeded under fresh stamps (two tagged
+leads with `.invalid` addresses per series; teams, leads and mail
+rows from the live tests are removed by them).
+
+- V5 `/json/2`: present on 19 only. 16 answers a 404 HTML page; 18
+  redirects (303) the unauthenticated request to the login page and
+  its source has no `json/2`. On 19: API key as a bearer works (the
+  password as bearer, no header and the web session cookie are each a
+  401); the database comes from `X-Odoo-Database` (optional with one
+  database); errors are an HTTP status plus `{name, message,
+  arguments, context, debug}`; the body is keyword arguments by name
+  plus `ids` and `context`. 18 was not probed with a key: minting one
+  there was not permitted in this run, so the bearer behaviour on 18
+  is not probed (the route is absent, which the redirect shows
+  without a credential). Implemented `Odoo::Transport::JSON2`.
+  Offline: t/26, 47 checks on a fake HTTP. Live: t/93 18/18 on 19
+  (a wrong key refused, create/write/read/copy/count/read_group/unlink,
+  missing record, bad domain, unknown model, no traceback in a
+  message), 1/1 on 16 and on 18 (refused by name, series). The
+  existing live suites over `transport = json2` on 19: t/99 + t/98
+  45/45 and t/95 7/7 (t/95 needed one bare-integer id accepted as a
+  list of one); `crm.inspect` and `comms.send` (t/91 16/16) through
+  `oom-ops` over json2 pass.
+- V3 `properties`: `crm.lead.lead_properties` exists on 16, 18 and 19
+  (type `properties`, stored; the definition is on
+  `crm.team.lead_properties_definition`, type `properties_definition`).
+  Nothing faulted anywhere: `Portable::describe` returns no type, the
+  default read keeps the field, `search_read`, `find` and a Record
+  return a list of definition hashes each with its `value`. A domain
+  on `lead_properties.<name>` faults on 16 and works on 18 and 19;
+  writing a dict replaces the whole set. No code change was needed;
+  `default_fields` documents the decision. Offline: t/27, 12 checks
+  (the fake declares both types). Live: t/92 11/11 on 16, 18 and 19.
+  `project.task` is not installed on any of them.
+- V14 `read_group`: all three series return `<field>_count` for a
+  lazy grouping and `__count` for `lazy=false` (crm.lead by type, tag,
+  stage). The key is not a series difference; `crm.inspect` already
+  read both and now has a test against each shape (the fake's
+  `count_key`). `crm.inspect` live: 16 (9 leads), 18 (6), 19 (12), tags
+  counted, no fault.
+- V15 `comms.send`: composer fields recorded per series
+  (MAPPER-SPEC 9). Implemented for 17 (source), 18 and 19; 16 as it
+  was; any other series refused by name. Finding: the re-render guard
+  `sent_before` searched `message_type = 'email'`, which is
+  `email_outgoing` on 17+, so a campaign could have been sent twice on
+  18 and 19 - fixed. Live t/91 16/16 on 16, 18 and 19: render, test
+  send to the user's own contact (queued as a `mail.mail` against
+  `res.partner`, nothing in the leads' history), send to two leads
+  (a `mail.mail` per lead, a copy in each history, re-plan all
+  `already-sent`). 16's mail is in state `exception` (it sends at
+  once and the instance has no outgoing server); 18 and 19 leave it
+  `outgoing` in the queue. 19's administrator has no email address
+  (as noted before); the test gave it one.
+- crm checks: `core.check --set pack=crm` 16: 43/43; 18: 43/43 with
+  the 16 profile; 19: `crm.lead.mobile` missing, `profiles/crm/19.yaml`
+  added, 42/42. `crm.export` returns rows plus descriptors with
+  portable types on all three (31, 31 and 30 fields; 12 fields with no
+  portable type on each: the relations and html).
+- Offline suite: `./scripts/run-tests.sh` 1009 checks in 33 files, all
+  green (live files skip without a config).

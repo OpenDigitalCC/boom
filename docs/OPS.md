@@ -41,7 +41,11 @@ oom-ops revert --conf C --journal J         plans the undo (apply it like any pl
 ## Configuration
 
 `key = value` file (`perldoc Odoo::Ops::Config`); unknown keys are
-refused, so a typo cannot silently change behaviour. The API key lives
+refused, so a typo cannot silently change behaviour. `transport` is `jsonrpc` (default), `xmlrpc` or `json2` (Odoo 19
+and later, `/json/2`; the key file must hold an API key, a password is
+refused, and the transport refuses a server older than 19 before sending
+any credential). Over json2 a `Model->call` with positional arguments
+beyond the ids is refused by name: pass them as keywords. The API key lives
 in its own file, mode 600, referenced by `api_key_file`. `runs_dir`
 is where each run gets its folder (`<UTC stamp>-<op>/`), holding the
 plan, journal, result and `audit.jsonl` — one line per RPC call,
@@ -241,9 +245,12 @@ oom-ops apply ...
 
 Leads without email, blacklisted, or already holding an email with the
 same subject are set aside; a campaign cannot be sent twice. Sending
-uses Odoo's own mail composer on each lead (series 16 implemented;
-others refuse until probed), so Odoo addresses, blacklists, queues and
-keeps a copy in the lead's history. One-to-one follow-up only — bulk
+uses Odoo's own mail composer on each lead (series 16, 18 and 19 probed
+live; 17 written from the composer source and said so in the plan; any
+other series refuses by name), so Odoo addresses, blacklists, queues and
+keeps a copy in the lead's history. From 17 the composer is told the lead
+in `res_ids` and not to send at once, so each mail waits in Odoo's queue
+for its cron; on 16 the composer sends at once. One-to-one follow-up only — bulk
 marketing belongs in Odoo mass mailing with its unsubscribe handling.
 
 ## Series

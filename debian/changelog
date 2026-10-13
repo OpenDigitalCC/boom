@@ -1,6 +1,24 @@
 libodoo-oom-perl (0.08) UNRELEASED; urgency=medium
 
   * (bullets are added by each piece of docs/specs/ as it lands)
+  * Series probes (docs/specs/series-probes.md), run on 16, 18 and 19
+    (17 not probed). V5: /json/2 is present on 19 only (API key as
+    bearer, database in X-Odoo-Database, keyword arguments); new
+    transport => 'json2' (Odoo::Transport::JSON2) over the same
+    execute_kw surface, naming the positional arguments of the methods
+    the mapper uses, refusing other positional arguments by method
+    name, refusing a server older than 19 before a credential is
+    sent. V3: properties fields read and write without a fault on 16,
+    18 and 19 and have no portable type; recorded, no code change. V14:
+    read_group answers <field>_count (lazy) or __count (lazy=false) on
+    every series; crm.inspect reads both and is tested against each.
+    V15: comms.send for 17 (from source), 18 and 19 through the
+    composer's res_ids with force_send off (the mail waits in the
+    queue); the already-sent guard now also sees message_type
+    email_outgoing, without which a campaign could be sent twice on
+    17+. crm: profiles/crm/19.yaml (crm.lead.mobile is gone on 19);
+    crm.inspect and crm.export run on 16, 18 and 19. Live tests t/91
+    (comms), t/92 (properties), t/93 (json2).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 18:00:00 +0100
 

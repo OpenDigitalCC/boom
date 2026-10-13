@@ -90,6 +90,9 @@ sub mk ( $http, %extra ) {
     $odoo->model('sale.order')->call( 'action_confirm', [[7]], context => { x => 1 } );
     is_deeply( $http->last_req->{body}, { ids => [7], context => { x => 1 } }, 'a button: ids and context only' );
 
+    $odoo->model('sale.order')->call( 'action_confirm', [7] );
+    is_deeply( $http->last_req->{body}, { ids => [7] }, 'one bare integer id is taken as a list of one' );
+
     my $e = caught { $odoo->model('sale.order')->call( 'some_method', [ [7], 'positional' ] ) };
     ok( $e && $e->kind eq 'usage' && $e->message =~ /some_method/, 'an unnameable positional argument is refused by name' ) or diag $e;
     $e = caught { $odoo->model('sale.order')->call( 'some_method', [ { a => 1 } ] ) };

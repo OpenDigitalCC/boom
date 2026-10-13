@@ -75,9 +75,9 @@ parse both (V10 covers this).
 |-----|-------|----------------|-------------------|
 | V1  | `name_get` on res.partner | 17+ removed it | fallback engages transparently; `[id,label]` shape identical; one failed attempt max per client (already unit-tested, prove live) |
 | V2  | `read_group` basic aggregate | 18+ deprecation churn | passthrough keeps working; if signature drifts, pin kwargs accordingly |
-| V3  | `properties` field type in `fields_get` | 17+ | metadata and values pass through both codecs as plain data; excluded from nothing (stored scalar) — verify reads don't fault |
+| V3  | `properties` field type in `fields_get` | 17+ | metadata and values pass through both codecs as plain data; excluded from nothing (stored scalar) — verify reads don't fault. **Done 2026-10-13 (16, 18, 19; 17 not probed):** no fault, no code change; see MAPPER-SPEC 9, TEST-RESULTS |
 | V4  | password RPC login policy | 19+ | document actual server response; adjust `verify_credentials` POD/USAGE if refusal shape differs from wrong-password refusal |
-| V5  | `/json/2/` endpoint present | 19+ | availability recorded; implementing a third transport is its own later milestone, gated on this probe |
+| V5  | `/json/2/` endpoint present | 19+ | availability recorded; implementing a third transport is its own later milestone, gated on this probe. **Done 2026-10-13:** present on 19 only (16, 18 absent; 17 not probed); `Odoo::Transport::JSON2` implemented and live on 19 (t/93); 18 bearer behaviour not probed |
 | V6  | `fields_get` with `attributes` filter | all | filtered attribute set honoured; unknown attribute names ignored silently |
 | V7  | x2many command triplets on write | all | all seven commands accepted (S3 covers 0/3/4/6; probe adds 1/2/5) |
 | V8  | `search`/`search_read` offset+limit+order | all | paging stable; `all()` id-walk returns every row exactly once while a concurrent insert happens (manual two-session check, once per series) |
@@ -86,8 +86,8 @@ parse both (V10 covers this).
 | V11 | fault shape for access errors | all | `Odoo::Error` fault kind, message carries the server's group hint; restricted user's lean default read still succeeds (the two milestone-3 findings hold on every series) |
 | V12 | `copy` semantics | 18+ | single-id copy returns one id; if multi-copy semantics change, `copy()` stays single-record by contract |
 | V13 | crm profile (`core.check --set pack=crm`) | all | zero missing fields, or a new `profiles/crm/<n>.yaml` naming the renames (e.g. `mobile`, `is_blacklisted`) |
-| V14 | `read_group` row count key | 17+ | `<field>_count` on 16, `__count` later — `crm.inspect` reads both; confirm |
-| V15 | composer send on one crm.lead (`comms.send`, test first) | all | 16: mass_mail composer, lead history keeps a copy; 17+: composer fields changed (`res_ids`) — implement a sender per series only after probing |
+| V14 | `read_group` row count key | 17+ | `<field>_count` on 16, `__count` later — `crm.inspect` reads both; confirm. **Done 2026-10-13 (16, 18, 19; 17 not probed):** `<field>_count` lazy, `__count` for lazy=false on every series; nothing to fix |
+| V15 | composer send on one crm.lead (`comms.send`, test first) | all | 16: mass_mail composer, lead history keeps a copy; 17+: composer fields changed (`res_ids`) — implement a sender per series only after probing. **Done 2026-10-13:** sender for 18 and 19 live (t/91), 17 the same shape graded source (not probed); 16 unchanged; other series refused |
 | V16 | `mail.message` search by model/res_id/subject for a restricted user | all | readable for leads the user can read (used to refuse a second send) |
 
 ## 4. Expected deltas by series (write results against these)
@@ -120,6 +120,6 @@ parse both (V10 covers this).
 
 ## 6. Out of scope
 
-Load/soak testing, Odoo.sh peculiarities, multi-database routing,
-and the `/json/2` transport implementation (gated on V5, planned as
-its own milestone).
+Load/soak testing, Odoo.sh peculiarities and multi-database routing.
+The `/json/2` transport shipped in 0.08 (V5); the matrix above does not yet
+run its cells, only the live checks named in TEST-RESULTS.
