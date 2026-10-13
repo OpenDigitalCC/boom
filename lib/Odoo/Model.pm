@@ -367,6 +367,11 @@ the moment something asks for them:
 So a lean default read succeeds for restricted users, and an access
 error can only come from a field the caller actually touched.
 
+A stored C<properties> field (C<crm.lead.lead_properties> from Odoo 16's
+CRM on) stays in the default read: probed live on 16, 18 and 19, it
+reads without a fault and answers a list of definition hashes, each with
+its C<value>. It has no portable type (see L<Odoo::Portable>).
+
 =cut
 
 my %ON_DEMAND_TYPE = map { $_ => 1 } qw(binary one2many many2many);

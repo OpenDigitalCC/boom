@@ -70,6 +70,39 @@ ok( ( grep { $_ eq 'crm.export' } $reg->names ),  'crm.export registered' );
     is( scalar @{ $fake->object_calls('write') }, 0, 'inspect wrote nothing' );
 }
 
+# --- series 19: crm.lead has no mobile (core.check live 2026-10-13) ---------------
+
+{
+    my $fields = crm_fields();
+    delete $fields->{'crm.lead'}{mobile};
+    my $fake = Odoo::Test::FakeOdoo->new( series => 19, fields => $fields, records => \%records );
+    my $r    = $reg->class_for('crm.inspect')->new( ctx => ctx_for($fake) )->run;
+    is( $r->{profile}{series}, 19, 'a 19 server gets the 19 crm profile' );
+    ok( $r->{profile}{validation}{ok}, 'which validates without mobile' );
+    is_deeply( $r->{profile}{warnings}, [], 'and with no fallback warning' );
+    my $e = $reg->class_for('crm.export')->new( ctx => ctx_for($fake), params => { out => "$tmp/z.jsonl" } )->run;
+    ok( !exists $e->{fields}{mobile}, 'export carries no mobile descriptor on 19' );
+}
+
+# --- read_group count key (V14) ---------------------------------------------------
+# Live 2026-10-13 on 16, 18 and 19: a lazy grouping answers <field>_count and
+# lazy=false answers __count. The reader takes either, or both.
+
+for my $shape (qw(default field __count both)) {
+    my $fake = Odoo::Test::FakeOdoo->new( fields => crm_fields(), records => \%records, count_key => $shape );
+    my $r    = $reg->class_for('crm.inspect')->new( ctx => ctx_for($fake) )->run;
+    is_deeply( $r->{by}{stage}, { New => 3, Qualified => 1 }, "by stage with count key '$shape'" );
+    is_deeply( $r->{by}{tags}, { 'Expo 2026' => 1, 'OXP 2025' => 2, '(none)' => 2 }, "by tag with count key '$shape'" );
+}
+{
+    my $fake = Odoo::Test::FakeOdoo->new( fields => crm_fields(), records => \%records );
+    my $rows = $fake->call( 'object', 'execute_kw', 'd', 2, 'k', 'crm.lead', 'read_group',
+        [ [], ['type'], ['type'] ], { lazy => JSON::PP::false } );
+    ok( exists $rows->[0]{__count} && !exists $rows->[0]{type_count}, 'the fake answers __count for lazy=false, as probed' );
+    $rows = $fake->call( 'object', 'execute_kw', 'd', 2, 'k', 'crm.lead', 'read_group', [ [], ['type'], ['type'] ], { lazy => 1 } );
+    ok( exists $rows->[0]{type_count} && !exists $rows->[0]{__count}, 'and <field>_count for a lazy grouping' );
+}
+
 # --- export ----------------------------------------------------------------------
 
 {

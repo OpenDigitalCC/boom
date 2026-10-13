@@ -30,6 +30,11 @@ sub new ($class, %args) {
         calls   => [],
         fail    => $args{fail} // {},     # "model.method" => Odoo::Error
         methods => $args{methods} // {},  # "model.method" => sub ($fake, $ids, @args)
+        # which key read_group rows carry the group size under: "default" is
+        # what 16, 18 and 19 were probed to do (live 2026-10-13: <field>_count
+        # for a lazy grouping, __count for lazy=false); "field", "__count" and
+        # "both" force a shape so a reader is tested against each
+        count_key => $args{count_key} // q(default),
     }, $class;
     for my $m ( keys %{ $args{records} // {} } ) {
         $self->insert( $m, $_ ) for @{ $args{records}{$m} };
@@ -104,7 +109,7 @@ sub call ($self, $service, $method, @args) {
             my $val = $k eq '' ? 0
                 : $type =~ /^many2/ ? [ $k, $self->{data}{ $f->{$g}{relation} }{$k}{name} // "#$k" ]
                 : $k;
-            +{ $g => $val, "${g}_count" => $n{$k} }
+            +{ $g => $val, $self->_count_keys( $kw, $g, $n{$k} ) }
         } sort keys %n ];
     }
     if ( $m eq 'read' ) {
@@ -129,6 +134,13 @@ sub call ($self, $service, $method, @args) {
         return 1;
     }
     _fault( 'UserError', "fake has no method $model.$m" );
+}
+
+sub _count_keys ($self, $kw, $g, $n) {
+    my $shape = $self->{count_key};
+    $shape = ( !exists $kw->{lazy} || $kw->{lazy} ) ? q(field) : q(__count) if $shape eq q(default);
+    return ( ( $shape eq q(field) || $shape eq q(both) ? ( "${g}_count" => $n ) : () ),
+        ( $shape eq q(__count) || $shape eq q(both) ? ( __count => $n ) : () ) );
 }
 
 sub _create ($self, $model, $vals) {
