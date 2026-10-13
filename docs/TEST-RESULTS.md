@@ -221,7 +221,7 @@ and on a fake handle), t/23 (28: the skeleton), additions to t/16
 (64 checks now: `update_list`, parameter unset, ldap) and t/17 (a
 `require` hold arriving as `held-rule`).
 
-Live: t/24-migration-leftovers-live.t (gated like t/96: an ops config
+Live: t/89-migration-leftovers-live.t (gated like t/96: an ops config
 with `allow_writes = 1` plus `ODOO_OOM_LIVE_IMPORT=1`; `auth_ldap`
 installed with `odoo-instance.sh module-install <domain> auth_ldap`),
 39 checks on each of 16, 18 and 19, all passing; 17 not probed. t/96
