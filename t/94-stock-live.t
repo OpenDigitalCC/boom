@@ -19,6 +19,8 @@ my $conf_path = $ENV{ODOO_OOM_OPS_CONF} // '';
 plan skip_all => 'set ODOO_OOM_OPS_CONF to an ops config for a disposable Odoo' if !-r $conf_path;
 plan skip_all => 'set ODOO_OOM_LIVE_STOCK=1 to run the live stock pack' if ( $ENV{ODOO_OOM_LIVE_STOCK} // '' ) ne '1';
 
+use FindBin ();
+use Odoo::Ops::Plan;
 use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Registry;
@@ -129,9 +131,27 @@ my $rlr = apply($rl);
 ok( $rlr->ok, 'relocated' ) or diag failed_lines($rlr);
 is( $rlr->verified, 1, 'read back: the output quant at zero' );
 is_deeply( run_op( 'stock.relocate', from => 'WH/Output', to => 'WH/Stock/Bay A', product => "$stamp-C40", reason => 'again' )->buckets, {}, 'nothing left in output for the product' );
-my $rlb = apply( run_op( 'stock.relocate', from => 'WH/Output', to => 'WH/Stock/Bay A', reason => 'put it back for the test', reverse => $rlr->to_hash->{journal} ) );
-ok( $rlb->ok, 'and back again from the journal' ) or diag failed_lines($rlb);
-is_deeply( lot_totals(), $before, 'lot totals unchanged by relocation' );
+
+# --- the relocation undone through the front door: oom-ops revert, then oom-ops apply -------------------
+# (no reverse= parameter: the handler's undo_custom is what revert_plan asks)
+sub oom ($cmd, @args) {
+    my $bin = "$FindBin::Bin/../bin/oom-ops";
+    my $out = qx{$^X $bin $cmd --conf $conf_path @args 2>/dev/null};
+    return ( $? >> 8, eval { JSON::PP::decode_json($out) } );
+}
+my ( $rc, $rv ) = oom( 'revert', '--journal', $rlr->to_hash->{journal} );
+is( $rc, 0, 'oom-ops revert planned' );
+is_deeply( $rv->{buckets}, { reverse => 1 }, 'one undo, from the handler\'s undo_custom' ) or diag explain $rv;
+my $revplan = Odoo::Ops::Plan->load( $rv->{plan} );
+is( $revplan->changes->[0]{handler}, 'stock.relocate', 'a custom change of the relocate handler' );
+is( $revplan->to_hash->{params}{reverts}, $rlr->to_hash->{journal}, 'which says what it reverts' );
+my ( $arc, $ar ) = oom( 'apply', '--plan', $rv->{plan} );
+is( $arc, 0, 'oom-ops apply of the revert exits 0' ) or diag explain $ar;
+is( $ar->{counts}{done}, 1, 'one change done' );
+is( $ar->{verified}, 1, 'read back' );
+my ($back) = grep { $_->{package_id} && $_->{package_id}[0] == $pal[4] && $_->{location_id}[0] == $output } @{ $quant->search_read( [ [ 'package_id', '=', $pal[4] ] ], [ 'location_id', 'package_id', 'quantity' ] ) };
+is( $back && $back->{quantity}, 8, 'the pallet is back in output' );
+is_deeply( lot_totals(), $before, 'lot totals unchanged by relocation and its revert' );
 
 # --- reverse the same-place netting from its journal, then net it again -----------------------
 # (the mirror's reversal would put the package back in two places; Odoo 16 refuses that as a move)

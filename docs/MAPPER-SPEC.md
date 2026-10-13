@@ -133,6 +133,8 @@ unprobed one.
 | html field written as plain text reads back wrapped in `<p>` | verbatim | — | — | live 2026-10-13 | — |
 | `res.partner.date` | present | — | — | absent, live 2026-10-13 | — |
 | read/write/unlink/x2m commands/verify_credentials (t/98, t/99) | live (reference clone; local cluster 16.0 2026-10-13) | — | — | live 2026-10-13 | — |
+| a pallet moved into `WH/Output` by a validated internal transfer reads fully reserved | not seen: the relocate-and-return test ran clean (t/94, 2026-10-13) | not probed | not probed | observed 2026-10-13 (t/94): `reserved_quantity` 8 of 8 after the transfer; cause not isolated | — |
+| the opposite transfer of a transfer that left a package split is refused (a package in two places) | refusal reproduced offline only (t/33, the stock fixture); the live mirror undo was not run in this piece; the relocate undo applied live 2026-10-13 (t/94) | not probed | not probed | the relocate undo applied live 2026-10-13 (t/94); the mirror undo not run live | — |
 | session transport: authenticate, call_kw, identity, destroy, expiry (t/97) | live 2026-10-13: 17/17 | — | — | live 2026-10-13: 17/17 | — |
 | sale: basket as draft order, lines by x2m commands, action_confirm, invoice via `sale.advance.payment.inv` + `create_invoices`, `action_post`, payment via `account.payment.register` + `action_create_payments` (t/95) | live 2026-10-13: paid | — | — | live 2026-10-13: paid | — |
 | chart of accounts on a fresh db | `l10n_generic_coa` is a module: `ir.module.module.button_immediate_install` over RPC loads the chart for a company without one; `res.company.chart_template_id` says so (live 2026-10-13) | — | — | `account.chart.template.try_loading('generic_coa', company=)`; `res.company.chart_template` (live 2026-10-13) | — |

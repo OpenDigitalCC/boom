@@ -8,6 +8,7 @@ no warnings 'experimental::signatures';
 use JSON::PP ();
 use Odoo::Error;
 use Odoo::Commands qw(x2m_create);
+use Odoo::Ops::Journal;
 
 =head1 NAME
 
@@ -61,8 +62,72 @@ sub change ($op, %t) {
             note       => $t{note},
             expect     => $t{expect} // [],    # [ { quant => id, quantity => after } ]
         },
-        irreversible => 'a validated transfer is undone by the opposite transfer (stock.net reverse=1)',
+        irreversible => 'a validated transfer is undone by the opposite transfer (oom-ops revert, or reverse=<journal>)',
     };
+}
+
+=head2 undo_change($journal_entry)
+
+The undo of one done transfer, as the C<undo_custom> of the operations
+that plan transfers returns it: the opposite transfer as a C<custom>
+change of the same handler (the destination back to the source, the
+result package back to the source package), carrying C<undoes>, or
+C<(undef, $reason)> for an entry that is no transfer.
+
+Series caveat, said in the reason: Odoo 16 refuses a move that puts a
+package in two places, so a package that the original transfer left in
+two places (a partial take) cannot go back by a move there, and the
+apply will refuse where Odoo does.
+
+=cut
+
+sub undo_change ($class, $e) {
+    my $v = $e->{vals};
+    return ( undef, "journal entry $e->{seq} is not a transfer: nothing to undo" )
+        if ref $v ne 'HASH' || !$v->{from} || !$v->{to};
+    my $pkg = $v->{package} || $v->{result_package};
+    return (
+        {   bucket => 'reverse', action => 'custom', handler => $e->{handler}, kind => 'transfer',
+            model  => $e->{model}, key => 'reverse:' . ( $e->{key} // $e->{seq} ),
+            reason => "undo $e->{key}: $v->{quantity} back from $v->{to_name} to $v->{from_name}"
+                . ( $pkg ? '; package rule: Odoo 16 refuses a move that puts a package in two places, so on 16 this is refused where the original left the package split' : '' ),
+            vals => {
+                product => $v->{product}, product_name => $v->{product_name},
+                lot     => $v->{lot},     lot_name     => $v->{lot_name},
+                from    => $v->{to},      from_name    => $v->{to_name},
+                to      => $v->{from},    to_name      => $v->{from_name},
+                package => $v->{result_package}, package_name => $v->{result_package_name},
+                result_package => $v->{package}, result_package_name => $v->{package_name},
+                quantity => $v->{quantity},
+                note     => 'Reversal of ' . ( $e->{returned} // $e->{key} // "change $e->{seq}" ),
+                expect   => [],
+            },
+            irreversible => 'a validated transfer is undone by the opposite transfer (oom-ops revert, or reverse=<journal>)',
+            undoes       => $e->{seq},
+        },
+    );
+}
+
+=head2 reverse_plan($op, $journal_path, $note_suffix)
+
+The plan behind C<reverse=<journal>>: the C<undo_change> of every done
+transfer of C<$op>'s handler in the journal, newest first. The same
+code C<oom-ops revert> reaches through C<undo_custom>.
+
+=cut
+
+sub reverse_plan ($class, $op, $path, $suffix = undef) {
+    my ( undef, $entries ) = Odoo::Ops::Journal->read($path);
+    my @done = grep { ( $_->{action} // '' ) eq 'custom' && ( $_->{handler} // '' ) eq $op->op_name && ( $_->{outcome} // '' ) eq 'done'
+        && ref $_->{vals} eq 'HASH' && $_->{vals}{from} } @$entries;
+    my $plan = $op->new_plan( input_count => scalar @done );
+    $plan->note( "reverse of $path: " . scalar(@done) . ' done transfers' );
+    for my $e ( reverse @done ) {
+        my ($undo) = $class->undo_change($e);
+        $undo->{vals}{note} .= ": $suffix" if defined $suffix;
+        $plan->add(%$undo);
+    }
+    return $plan;
 }
 
 # --- apply -----------------------------------------------------------------

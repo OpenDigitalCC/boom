@@ -239,33 +239,13 @@ sub plan ($self) {
     return $plan;
 }
 
-# the opposite of every done transfer in a journal
+# reverse=<journal> is a thin wrapper over undo_custom, the code oom-ops revert reaches
 sub _plan_reverse ($self) {
-    my $path = $self->param('reverse');
-    open my $fh, '<', $path or Odoo::Error->throw( kind => 'config', message => "cannot read $path: $!" );
-    my @done;
-    while ( my $line = <$fh> ) {
-        my $e = eval { Odoo::Ops::json()->decode($line) } or next;
-        next if ( $e->{action} // '' ) ne 'custom' || ( $e->{handler} // '' ) ne 'stock.net' || ( $e->{outcome} // '' ) ne 'done';
-        next if ref $e->{vals} ne 'HASH' || !$e->{vals}{from};
-        push @done, $e;
-    }
-    close $fh;
-    my $plan = $self->new_plan( input_count => scalar @done );
-    $plan->note( "reverse of $path: " . scalar(@done) . ' done transfers' );
-    for my $e ( reverse @done ) {
-        my $v = $e->{vals};
-        $plan->add( %{ Odoo::Ops::Stock::Transfer::change( $self,
-            bucket => 'reverse', key => "reverse:$e->{key}", reason => "undo $e->{key}: $v->{quantity} back from $v->{to_name} to $v->{from_name}",
-            product => $v->{product}, product_name => $v->{product_name}, lot => $v->{lot}, lot_name => $v->{lot_name},
-            from => $v->{to}, from_name => $v->{to_name}, to => $v->{from}, to_name => $v->{from_name},
-            package => $v->{result_package}, package_name => $v->{result_package_name},
-            result_package => $v->{package}, result_package_name => $v->{package_name},
-            quantity => $v->{quantity}, note => "Reversal of $e->{returned}" , expect => [],
-        ) } );
-    }
-    return $plan;
+    return Odoo::Ops::Stock::Transfer->reverse_plan( $self, $self->param('reverse') );
 }
+
+# how one done transfer is undone (Runner->revert_plan): the opposite transfer
+sub undo_custom ($class, $entry) { return Odoo::Ops::Stock::Transfer->undo_change($entry) }
 
 sub models_touched ($class, $c) { Odoo::Ops::Stock::Transfer->models_touched($c) }
 
