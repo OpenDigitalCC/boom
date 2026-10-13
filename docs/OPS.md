@@ -96,6 +96,63 @@ installs are held as irreversible. The serving container of a
 consumer still needs its restart after a module install (the cluster's
 module-install does that).
 
+## Loading records (`core.import`)
+
+Records already in a model's own field names, keyed, planned as the
+difference, applied once. The mapping from wherever the data came
+from is the caller's - middleware, a `Source` mapping, a spreadsheet;
+this operation owns everything after it: types, relations by name,
+matching, before-images, read-back, journal, revert.
+
+    oom-ops run   core.import --conf site.conf --set model=res.partner \
+        --set key=ref --set rows=partners.csv \
+        --set 'lookup={"country_id":"code"}' \
+        --set create_missing=res.partner.category
+    oom-ops apply --conf site.conf --plan runs/<stamp>-core.import/plan.json
+
+Three ways in, one per run: `records` (in-process, for a program),
+`rows` (a `.jsonl`, `.json` list or `.csv` with field names as its
+header), `mapping` (a `Source` mapping whose `target` is the model;
+its `match.keys` may name the key). A record is `{ key, values,
+held?, error? }` - the shape `Source` rows have - or a flat
+`{ field => value }`; a caller that has judged a row bad passes it
+`held` with a reason and the plan carries the hold.
+
+The middleware case, in Perl:
+
+    my $plan = Odoo::Ops::Core::Import->new(
+        ctx    => $ctx,            # Odoo::Ops::Context from the site config
+        params => {
+            model   => 'res.partner',
+            key     => ['ref'],
+            records => \@rows,     # { key, values } or { field => value }
+            lookup  => { country_id => 'code' },
+            create_missing => ['res.partner.category'],
+            on_match => 'overwrite',
+        },
+    )->run;                        # plans; nothing written
+    my $result = Odoo::Ops::Runner->apply( $ctx, $plan, dir => $run_dir );
+
+Values are in the field's terms: relations by name (or by the field
+`lookup` names; `id` to pass ids), many2many as a list or a `;`/`,`
+string, booleans as true/false/yes/no/1/0, selections by value or
+label, dates `YYYY-MM-DD`, html from plain text. An empty value is
+never written and never clears. Buckets: `create`, `update`,
+`unchanged`, `no-key`, `ambiguous`, `duplicate-in-source`,
+`matches-archived` (`archived=update` to update), `unresolved`
+(a related name that does not exist and is not in `create_missing`),
+`invalid` (a value that does not fit its type, named), `held-*`.
+Unknown, one2many and read-only computed fields refuse the plan by
+name before anything is read. A re-run after apply is all
+`unchanged`: that is the test that the load is keyed. Writes carry
+`tracking_disable` and the mail-silencing context (`quiet`), so a
+load leaves no chatter.
+
+Variants: `product.template` keyed by `default_code` creates the
+templates and their variants; a second import on `product.product`
+with the same key writes what lives on the variant (barcode). Live on
+16 and 19 (t/96).
+
 ## Activities (`crm.activity`)
 
 One JSON line per lead with an `action`: `schedule` (default: summary,

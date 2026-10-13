@@ -1,3 +1,34 @@
+libodoo-oom-perl (0.06) trixie; urgency=medium
+
+  * core.import: a keyed load of records into any model. Records come
+    already in the model's field names - in-process from a program
+    (the middleware case: a separate project does the mapping and
+    hands OOM the rows), from a .jsonl/.json/.csv file, or through a
+    Source mapping targeting the model. A record is { key, values,
+    held?, error? } or a flat map; a caller's hold travels with its
+    reason. Values in the field's terms: relations by name (lookup
+    names the field, id passes ids), many2many as a list or string,
+    booleans, selections by value or label, dates, html from text; an
+    empty value never writes and never clears. Rows match existing
+    records (archived included) on the key, case-insensitively, and
+    land in one bucket each: create, update, unchanged, no-key,
+    ambiguous, duplicate-in-source, matches-archived (archived=update
+    to update), unresolved (create_missing names the models whose
+    missing names are created as support rows), invalid (the value
+    and field named), held-*. Field policies fill (default),
+    overwrite, append, add, ignore - per field (policy, or a
+    mapping's on_match) or for all (on_match=overwrite for a source
+    that is the truth). Unknown, one2many and read-only computed
+    fields refuse the plan by name before anything is read. Writes
+    carry tracking_disable and the mail-silencing context (quiet).
+    A re-run after apply is all unchanged. Live on 16 and 19 (t/96):
+    partners, product templates, variant barcodes, the CLI from CSV.
+  * docs/MIGRATION-TOOLS.md: the old odoo-manager/etl migration tools
+    read and mapped onto OOM; what remains open is small (a dbi
+    Source reader, transforms, an ldap configure section).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 13 Oct 2026 16:30:00 +0100
+
 libodoo-oom-perl (0.05) trixie; urgency=medium
 
   * core.configure: bring an instance to a desired state from one YAML
