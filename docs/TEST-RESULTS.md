@@ -381,7 +381,7 @@ comms.send.
 Targets: the local cluster instances 16 (`demo16.localhost`), 18
 (`demo18.localhost`) and 19 (`demo.localhost`), `ops-local16/18/19.conf`,
 `allow_writes = 1`. Series 17 not probed: it shares the host's one
-spare name with 18 and was not reachable. t/93-stock-dispatch-live.t
+spare name with 18 and was not reachable. t/88-stock-dispatch-live.t
 seeds its own data under a fresh stamp (warehouse set to
 `pick_ship`, a lot-tracked product, four lots, stock in the bay by
 direct quant create, a customer, confirmed sale orders) and passes
