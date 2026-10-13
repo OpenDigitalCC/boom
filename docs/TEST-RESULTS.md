@@ -72,3 +72,24 @@ created by the test through the mapper: 7/7 subtests, 44 checks.
   and applies the change through the service connection; the person
   reads it back; crm.lead is refused to them; portal rules decide what
   else they see; sign out.
+
+## 2026-10-13 — Odoo 16.0, local odoo-cluster stack odoo16 (demo16, writes allowed)
+
+A 16 stack added to the local cluster (`build/odoo16`, OCB 16.0 at
+2026-10-13), instance demo16.localhost aliased to the host name,
+modules installed through the cluster's instance tool. Config
+`tmp/live-local16.conf`.
+
+- t/99 read path, t/98 write path, t/97 session transport: all PASS
+  unchanged (the series-aware checks took the 16 branches).
+- t/95 use cases: 7/7, 47 checks. Differences from 19, all recorded in
+  MAPPER-SPEC section 9: the generic chart is a module on 16 (installed
+  over RPC by the seed, which loads the chart); expenses travel in a
+  report (`hr.expense.sheet`, `action_submit_sheet`); the portal user
+  is refused a direct write on their contact on 16 exactly as on 19.
+- Finding: after an external `odoo -i`, the serving slot did not know
+  the new models until restarted; the instance tool's module-install
+  now restarts the owning slot.
+- Probe, corrected: API keys minted AS THE USER authenticate over RPC
+  on 16 and 19; `/web/session/authenticate` refuses a key on both. The
+  earlier "refused over RPC" was a key minted as the superuser.

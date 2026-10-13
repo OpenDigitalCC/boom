@@ -126,19 +126,22 @@ unprobed one.
 | Behaviour | 16 | 17 | 18 | 19 | 20 |
 |---|---|---|---|---|---|
 | crm profile | live 2026-09-28 (16.0-20250909): 42/42 fields, restricted CRM user | — | — | not installed on the test instance | — |
-| `/jsonrpc` + `execute_kw`, API-key auth | live | — | — | live 2026-10-13 (19.0, odoo-cluster) | — |
+| `/jsonrpc` + `execute_kw`, API-key auth | live (reference clone; local cluster 16.0 2026-10-13) | — | — | live 2026-10-13 (19.0, odoo-cluster) | — |
 | `copy` answers a list of ids (multi-record since 18) | single id | — | — | live 2026-10-13: `Model->copy` returns one id for one id on every series | — |
 | html field written as plain text reads back wrapped in `<p>` | verbatim | — | — | live 2026-10-13 | — |
 | `res.partner.date` | present | — | — | absent, live 2026-10-13 | — |
-| read/write/unlink/x2m commands/verify_credentials (t/98, t/99) | live (reference clone) | — | — | live 2026-10-13 | — |
-| session transport: authenticate, call_kw, identity, destroy, expiry (t/97) | — | — | — | live 2026-10-13: 17/17 | — |
-| sale: basket as draft order, lines by x2m commands, action_confirm, invoice via `sale.advance.payment.inv` + `create_invoices`, `action_post`, payment via `account.payment.register` + `action_create_payments` (t/95) | — | — | — | live 2026-10-13: paid | — |
-| chart of accounts on a fresh db: `account.chart.template.try_loading('generic_coa', company=)` | — | — | — | live 2026-10-13 | — |
-| crm.lead create + ir.attachment (image) + message_post note (t/95) | — | — | — | live 2026-10-13 | — |
-| hr.expense submit | report (`hr.expense.sheet`) | — | — | no sheet: `hr.expense.action_submit`, result in `approval_state` (auto-approved when the submitter is the approver), live 2026-10-13 | — |
-| portal user writes their own res.partner over RPC | — | — | — | REFUSED (access) live 2026-10-13: the app verifies the session identity (`partner_id`) and applies through its service connection, as Odoo's portal controller does | — |
-| portal user reads crm.lead | — | — | — | refused (access), live | — |
-| API key accepted at `/web/session/authenticate` | — | — | — | live 2026-10-13: REFUSED (credential); the same key (scope rpc, minted by `res.users.apikeys._generate`) was also refused at `common.authenticate` on 19, so the 19 key path itself is unprobed - passwords work on both routes | — |
+| read/write/unlink/x2m commands/verify_credentials (t/98, t/99) | live (reference clone; local cluster 16.0 2026-10-13) | — | — | live 2026-10-13 | — |
+| session transport: authenticate, call_kw, identity, destroy, expiry (t/97) | live 2026-10-13: 17/17 | — | — | live 2026-10-13: 17/17 | — |
+| sale: basket as draft order, lines by x2m commands, action_confirm, invoice via `sale.advance.payment.inv` + `create_invoices`, `action_post`, payment via `account.payment.register` + `action_create_payments` (t/95) | live 2026-10-13: paid | — | — | live 2026-10-13: paid | — |
+| chart of accounts on a fresh db | `l10n_generic_coa` is a module: `ir.module.module.button_immediate_install` over RPC loads the chart for a company without one; `res.company.chart_template_id` says so (live 2026-10-13) | — | — | `account.chart.template.try_loading('generic_coa', company=)`; `res.company.chart_template` (live 2026-10-13) | — |
+| crm.lead create + ir.attachment (image) + message_post note (t/95) | live 2026-10-13 | — | — | live 2026-10-13 | — |
+| hr.expense submit | report: `hr.expense.sheet` create + `action_submit_sheet`, state `submit` (live 2026-10-13) | — | — | no sheet: `hr.expense.action_submit`, result in `approval_state` (auto-approved when the submitter is the approver), live 2026-10-13 | — |
+| portal user writes their own res.partner over RPC | REFUSED (access) live 2026-10-13, same pattern | — | — | REFUSED (access) live 2026-10-13: the app verifies the session identity (`partner_id`) and applies through its service connection, as Odoo's portal controller does | — |
+| portal user reads crm.lead | refused (access), live | — | — | refused (access), live | — |
+| API key at `common.authenticate` (RPC) | live 2026-10-13: ACCEPTED (key minted as the user; an earlier probe minted as the superuser was refused and misreported) | — | — | live 2026-10-13: ACCEPTED (same correction) | — |
+| API key accepted at `/web/session/authenticate` | live 2026-10-13: REFUSED (credential) - a web session needs the password; "key once, then session" does not exist | — | — | live 2026-10-13: REFUSED (credential) | — |
+| module enable over RPC (`button_immediate_install`), `ir.config_parameter.set_param`, `res.config.settings` create + `execute` | live 2026-10-13 (l10n_generic_coa) | — | — | live 2026-10-13 (survey; group_multi_currency; a parameter) | — |
+| serving slot after an external module install | needs a restart to see new models (live 2026-10-13); the cluster's module-install does it | — | — | same | — |
 | read_group row count key `<field>_count` | live (crm.inspect) | — | — | — | — |
 | API key minted over the web session (make_key → identitycheck → run_check), then password spent | live 2026-09-28 | — | — | — | — |
 | send via composer (mass_mail on one lead) | source | — | — | — | — |
