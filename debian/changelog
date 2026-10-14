@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.11) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.11) trixie; urgency=medium
 
   * Roles: an external app declares the Odoo rights its user needs, and
     oom-accounts applies them. core.access (new write operation) reads a
@@ -27,7 +27,7 @@ libodoo-oom-perl (0.11) UNRELEASED; urgency=medium
     docs/examples/accounts.yaml. Live on 16, 18 and 19 (t/86-roles-live.t);
     17 not probed.
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 14 Oct 2026 10:00:00 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 14 Oct 2026 09:30:00 +0100
 
 libodoo-oom-perl (0.10) trixie; urgency=medium
 
