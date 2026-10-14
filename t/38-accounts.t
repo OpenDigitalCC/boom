@@ -271,4 +271,151 @@ for my $series ( 16, 18, 19 ) {
     ok( ref $e && $e->kind eq 'refused' && $e->code eq 'unapproved', 'the fixture config is gated: an unapproved apply is refused' );
 }
 
+# --- roles: stage 0, probe against the table, upgrade, handover, list -------------------------------------
+my $role_text = <<'YAML';
+role: lazysite-connection
+name: lazysite connection
+implied: [base.group_user]
+access:
+  - { model: product.product, read: true }
+  - { model: sale.order, read: true, create: true, write: true }
+  - { model: sale.order.line, read: true, create: true, write: true, unlink: true }
+  - { model: res.partner, read: true }
+rules:
+  - label: own-draft-quotations
+    model: sale.order
+    domain: "[('create_uid', '=', user.id), ('state', 'in', ['draft', 'sent'])]"
+    read: true
+    write: true
+    create: true
+    unlink: false
+YAML
+sub spew ($path, $text) { open my $fh, '>', $path or die "$path: $!"; print {$fh} $text; close $fh }
+
+{
+    my $tmp = tempdir( CLEANUP => 1 );
+    my $s = sub (%o) { return { secrets_dir => "$tmp/secrets", roles => ["$tmp/roles"], accounts => [
+        { login => 'rconn@oom.example', name => 'Role connection', role => 'lazysite-connection', password => 'generate', api_key => { name => 'r key', duration => 90 } },
+        { login => 'rperson@oom.example', name => 'Role person', role => 'lazysite-connection', password => 'generate' },
+        { login => 'plain@oom.example', name => 'No role', password => 'generate' }, ], %o } };
+    mkdir "$tmp/roles";
+    spew( "$tmp/roles/lazysite-connection.yaml", $role_text );
+    my $ok = Odoo::Accounts->check_spec( $s->(), 'x' );
+    is_deeply( [ map { $_->{role} } @{ $ok->{roles} } ], ['lazysite-connection'], 'the file lists a role' );
+    is( $ok->{accounts}[0]{role}, 'lazysite-connection', 'an account names its role' );
+    my $bad = sub ($why, $mut, $re) {
+        my $y = $s->();
+        $mut->($y);
+        my $e = caught { Odoo::Accounts->check_spec( $y, 'x' ) };
+        ok( ref $e && $e->kind eq 'config' && "$e" =~ $re, "refused: $why" ) or diag "$e";
+    };
+    $bad->( 'an unknown role', sub { $_[0]{accounts}[0]{role} = 'nope' }, qr/rconn\@oom\.example: role 'nope' is not in the roles the file lists \(lazysite-connection\)/ );
+    $bad->( 'a role on a portal user', sub { $_[0]{accounts}[0]{kind} = 'portal'; delete $_[0]{accounts}[0]{api_key} }, qr/role is for internal users/ );
+    $bad->( 'a missing roles path', sub { $_[0]{roles} = ["$tmp/gone"] }, qr/gone does not exist/ );
+    $bad->( 'a role with no file listed', sub { delete $_[0]{roles} }, qr/role 'lazysite-connection' is not in the roles the file lists \(it lists none\)/ );
+    # relative paths resolve beside the accounts file
+    spew( "$tmp/acc.yaml", "secrets_dir: $tmp/secrets2\nroles: [roles]\naccounts:\n  - login: a\@oom.example\n    name: A\n    role: lazysite-connection\n    password: generate\n" );
+    is( Odoo::Accounts->load_file("$tmp/acc.yaml")->{accounts}[0]{role}, 'lazysite-connection', 'a relative roles path is read beside the accounts file' );
+
+    for my $series ( 16, 18, 19 ) {
+        subtest "roles on series $series" => sub {
+            my $runs = "$tmp/runs$series";
+            my $fake = make_instance($series);
+            my $dir  = "$tmp/secrets";
+            spew( "$tmp/roles/lazysite-connection.yaml", $role_text );
+            system( 'rm', '-rf', $dir );
+            my ( $out, $err ) = ( '', '' );
+            my $new = sub (%o) {
+                $out = $err = '';
+                open my $oh, '>', \$out or die;
+                open my $eh, '>', \$err or die;
+                return Odoo::Accounts->new(
+                    spec => Odoo::Accounts->check_spec( $s->(), 'x' ), config => Odoo::Ops::Config->new( url => 'https://odoo.example', db => 'd', login => 'tester' ),
+                    context => sub { ctx_for( $fake, $runs ) }, out => $oh, err => $eh,
+                    client_for => sub ( $login, $kf ) {
+                        Odoo::Client->new( url => 'https://odoo.example', db => 'd', login => $login, api_key_file => $kf, transport => $fake, retries => [0] ) },
+                    now => sub { 1_800_000_000 }, %o );
+            };
+            my $g = $series >= 19 ? 'group_ids' : 'groups_id';
+
+            is( $new->( yes => 1 )->provision, 0, 'provision exits 0' ) or diag "$out\n$err";
+            like( $out, qr/stage 0 \(roles\): .*access-create 4.*role-create 1.*rule-create 1/, 'stage 0 brings the role' ) or diag $out;
+            like( $out, qr/stage 1 \(create users\): create 3/, 'stage 1 follows' );
+            my ($grp) = grep { ( $_->{name} // '' ) eq 'lazysite connection' } map { $fake->record( 'res.groups', $_ ) } @{ $fake->all_ids('res.groups') };
+            ok( $grp, 'the role group exists' );
+            my %us = map { $_->{login} => $_ } map { $fake->record( 'res.users', $_ ) } @{ $fake->all_ids('res.users') };
+            ok( ( grep { $_ == $grp->{id} } @{ $us{'rconn@oom.example'}{$g} } ), 'the connection user holds the role group' );
+            ok( ( grep { $_ == $grp->{id} } @{ $us{'rperson@oom.example'}{$g} } ), 'and so does the person' );
+            ok( !( grep { $_ == $grp->{id} } @{ $us{'plain@oom.example'}{$g} // [] } ), 'the account with no role does not' );
+            is( scalar( grep { $_->{name} =~ /\A(?:access|rule|role)_/ && $_->{module} eq '__oom__' } map { $fake->record( 'ir.model.data', $_ ) } @{ $fake->all_ids('ir.model.data') } ), 6, 'six xml ids for the group, the rows and the rule' );
+            is( scalar( () = Odoo::Ops::Runs->new( dir => $runs )->list ), 3, 'three runs: roles, create, set up' );
+
+            # a re-run and an upgrade of an unchanged file are quiet
+            is( $new->( yes => 1 )->provision, 0, 're-run exits 0' );
+            like( $out, qr/stage 0 \(roles\): unchanged 6\n\s+nothing to do/, 're-run: stage 0 unchanged throughout' ) or diag $out;
+            is( $new->( yes => 1 )->upgrade, 0, 'upgrade exits 0' );
+            like( $out, qr/stage 0 \(roles\): unchanged 6\n\s+nothing to do/, 'upgrade: the same file is quiet' );
+            unlike( $out, qr/applied:/, 'upgrade: nothing applied' );
+            is( scalar( () = Odoo::Ops::Runs->new( dir => $runs )->list ), 3, 'no new run' );
+
+            # probe: the table is the expectation
+            is( $new->()->probe, 0, 'probe exits 0' ) or diag $out;
+            like( $out, qr/rconn\@oom\.example\n\s+key: connects as uid \d+; administrator no/, 'the connection by key' );
+            like( $out, qr/product\.product\s+read allowed create refused write refused unlink refused/, 'products: read only' );
+            like( $out, qr/sale\.order\.line\s+read allowed create allowed write allowed unlink allowed/, 'lines: all four' );
+            like( $out, qr/res\.users\s+read refused create refused write refused unlink refused/, 'a canary model refuses create' );
+            like( $out, qr/rperson\@oom\.example\n\s+sign-in: signed in as uid \d+.*\n(?:.*\n)*?\s+product\.product\s+read allowed create refused/, 'the person is proved over its own session' );
+            unlike( $out, qr/MISMATCH/, 'nothing disagrees' );
+
+            # someone widens a right in Odoo: the probe says which
+            my ($acc) = grep { ( $_->{name} // '' ) eq 'oom:lazysite-connection:product.product' } map { $fake->record( 'ir.model.access', $_ ) } @{ $fake->all_ids('ir.model.access') };
+            $acc->{perm_create} = JSON::PP::true;
+            is( $new->()->probe, 1, 'probe exits 1 when Odoo grants more than the file' );
+            like( $out, qr/MISMATCH: product\.product create is allowed and role 'lazysite-connection' says refused/, 'and names the model, the operation and the role' );
+            $acc->{perm_create} = JSON::PP::false;
+            my ($lines) = grep { ( $_->{name} // '' ) eq 'oom:lazysite-connection:sale.order.line' } map { $fake->record( 'ir.model.access', $_ ) } @{ $fake->all_ids('ir.model.access') };
+            $lines->{perm_unlink} = JSON::PP::false;
+            is( $new->()->probe, 1, 'probe exits 1 when Odoo grants less than the file' );
+            like( $out, qr/MISMATCH: sale\.order\.line unlink is refused and role 'lazysite-connection' says allowed/, 'named' );
+            $lines->{perm_unlink} = JSON::PP::true;
+            is( $new->()->probe, 0, 'probe is clean again' );
+
+            # the file changes: res.partner dropped, a rule added: upgrade applies it, quietly after
+            my $v2 = $role_text =~ s/  - \{ model: res\.partner, read: true \}\n//r;
+            $v2 .= "  - label: lines\n    model: sale.order.line\n    domain: \"[('order_id.create_uid', '=', user.id)]\"\n";
+            spew( "$tmp/roles/lazysite-connection.yaml", $v2 );
+            is( $new->( yes => 1 )->upgrade, 0, 'upgrade after the file changed exits 0' ) or diag "$out\n$err";
+            like( $out, qr/stage 0 \(roles\): .*access-remove 1.*rule-create 1/, 'stage 0: the dropped row is removed, the new rule made' ) or diag $out;
+            like( $out, qr/stage 1 .*nothing to do/, 'users: nothing to do' );
+            ok( !grep( { ( $_->{name} // '' ) eq 'oom:lazysite-connection:res.partner' } map { $fake->record( 'ir.model.access', $_ ) } @{ $fake->all_ids('ir.model.access') } ), 'res.partner access is gone from Odoo' );
+            is( $new->()->probe, 0, 'probe agrees with the new file' ) or diag $out;
+            unlike( $out, qr/MISMATCH/, 'no mismatch' );
+            is( $new->( yes => 1 )->upgrade, 0, 'and a second upgrade' );
+            like( $out, qr/stage 0 \(roles\): unchanged 6\n\s+nothing to do/, 'is quiet' ) or diag $out;
+
+            # list: the role as Odoo holds it, and an orphan
+            $fake->insert( 'ir.model.data', { module => '__oom__', name => 'access_gone_somewhere', model => 'ir.model.access', res_id => 999 } );
+            is( $new->()->list, 0, 'list exits 0' );
+            like( $out, qr/role lazysite-connection\s+group \d+ "lazysite connection" implies Internal User/, 'list: the group and what it implies' );
+            like( $out, qr/access sale\.order\.line\s+RCWU/, 'list: an access row as Odoo holds it' );
+            like( $out, qr/access product\.product\s+R---/, 'list: read only' );
+            like( $out, qr/rule\s+oom:lazysite-connection:own-draft-quotations .*RCW-\s+\[\('create_uid'/, 'list: a rule with its domain' );
+            like( $out, qr/orphan access_gone_somewhere \(ir\.model\.access 999\)/, 'list: an xml id no file names is an orphan' );
+            unlike( $out, qr/orphan role_|orphan category_external/, 'and the ones the files name are not' );
+
+            # handover: the role's table is the rights summary
+            is( $new->()->handover( for => 'lazysite', out => "$tmp/handover$series.md" ), 0, 'handover exits 0' );
+            open my $hf, '<', "$tmp/handover$series.md" or die;
+            my $h = do { local $/; <$hf> };
+            like( $h, qr/^# Role lazysite-connection$/m, 'the sheet has the role' );
+            like( $h, qr/`sale\.order\.line` \| yes \| yes \| yes \| yes/, 'its access table' );
+            like( $h, qr/`product\.product` \| yes \| - \| - \| -/, 'read only rows' );
+            like( $h, qr/`own-draft-quotations` \| `sale\.order` \| `\[\('create_uid', '=', user\.id\)[^`]*` \| read, create, write/, 'its rules' );
+            like( $h, qr/`rconn\@oom\.example` \| internal, role lazysite-connection \|/, 'the account names its role' );
+            my @v = map { first_line($_) } grep { -f && !/\.json\z/ } glob("$dir/*");
+            ok( !grep( { index( $h, $_ ) >= 0 } @v ), 'the sheet holds no secret value' );
+        };
+    }
+}
+
 done_testing;

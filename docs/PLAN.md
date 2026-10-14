@@ -92,6 +92,13 @@ the TOTP code computed in Perl, `core.whoami`/`session_groups`, and
 `is_no_session` (category `second_factor`) - lazysite's two asks of
 2026-10-13. Live on 16, 18, 19.
 
+## 0.11 - roles
+
+`core.access` (an app's groups, model access and record rules from a
+role file it ships) and `oom-accounts` stage 0, `upgrade`, probe against the
+role's table, handover and list of roles (docs/specs/roles.md). Live on
+16, 18, 19.
+
 ## Later milestones
 
 - **Stock pack** (`inbox/archive/…/2026-10-13-a-stock-ops-pack…`):

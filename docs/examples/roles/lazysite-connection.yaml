@@ -1,0 +1,28 @@
+# The Odoo rights an external application's service user needs, written by whoever
+# builds the application and shipped with it. oom-accounts applies it (core.access):
+#   oom-accounts provision --conf <ops config> --accounts accounts.yaml
+# and again, the same command, at every upgrade of the application.
+role: lazysite-connection           # stable id; xml id __oom__.role_lazysite_connection
+name: lazysite connection           # the group's name as Odoo shows it
+implied: [base.group_user]          # an internal user (base.group_portal for a portal user)
+access:                             # ir.model.access rows; a model not listed is not granted
+  - { model: product.product, read: true }
+  - { model: product.template, read: true }
+  - { model: sale.order, read: true, create: true, write: true }
+  - { model: sale.order.line, read: true, create: true, write: true, unlink: true }
+  - { model: res.partner, read: true }
+rules:                              # ir.rule rows for this group; a flag left out applies (as in Odoo)
+  - label: own-draft-quotations
+    model: sale.order
+    domain: "[('create_uid', '=', user.id), ('state', 'in', ['draft', 'sent'])]"
+    read: true
+    write: true
+    create: true
+    unlink: false
+  - label: own-quotation-lines
+    model: sale.order.line
+    domain: "[('order_id.create_uid', '=', user.id)]"
+    read: true
+    write: true
+    create: true
+    unlink: true

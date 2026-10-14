@@ -1,3 +1,34 @@
+libodoo-oom-perl (0.11) UNRELEASED; urgency=medium
+
+  * Roles: an external app declares the Odoo rights its user needs, and
+    oom-accounts applies them. core.access (new write operation) reads a
+    role file (YAML: role id, name, implied groups, ir.model.access rows,
+    ir.rule rows with domains) or a directory of them and plans the
+    difference: the group (xml id __oom__.role_<role>; grouped by
+    category_id on 16 and 18, by privilege_id on 19), each access row and
+    each rule found by its __oom__ xml id and created, brought to the file
+    or, when the file dropped it, removed with its before-image so a revert
+    recreates it. Buckets role-create/update, access-create/update/remove,
+    rule-create/update/remove, unchanged, and the holds unknown-model,
+    unknown-implied-group, invalid-domain (a screen made at planning; Odoo
+    checks again at the write) and role-held; two roles with one id are
+    refused by name. An administrator cannot create an ir.module.category
+    on 16, 18 or 19, so the group is made without one (the plan says so).
+    oom-accounts: the accounts file gains roles: [files or directories]
+    and an account's role:; provision runs core.access as stage 0 before
+    the user stages, and upgrade is an alias of provision (the path for a
+    changed role file, quiet when nothing changed); probe holds a role
+    account to the role's access table (read/create/write/unlink per model,
+    and create refused on a model the file does not grant, over the key or
+    the account's own session; a disagreement is named, exit 1); handover
+    prints each role's access table and rules; list shows each role's group,
+    rows and rules as Odoo holds them and any __oom__ xml id no file names
+    (orphan). Examples: docs/examples/roles/lazysite-connection.yaml and
+    docs/examples/accounts.yaml. Live on 16, 18 and 19 (t/86-roles-live.t);
+    17 not probed.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 14 Oct 2026 10:00:00 +0100
+
 libodoo-oom-perl (0.10) trixie; urgency=medium
 
   * oom-accounts, and two session items. bin/oom-accounts (with a man

@@ -1,0 +1,12 @@
+# The accounts an instance should hold, and the role files that give them their rights.
+#   oom-accounts provision --conf ops.conf --accounts accounts.yaml
+#   oom-accounts probe     --conf ops.conf --accounts accounts.yaml
+secrets_dir: /srv/site/secrets          # created 0700; one 0600 file per secret, <login>.<kind>
+roles:                                  # role files or directories of them, beside this file or absolute
+  - roles/lazysite-connection.yaml
+accounts:
+  - login: connection@site.example
+    name: site connection (service)
+    role: lazysite-connection           # its group joins the account's groups
+    password: generate                  # generate | keep | file:<path>
+    api_key: { name: site connection key, duration: 90 }

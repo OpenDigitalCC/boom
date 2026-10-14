@@ -744,3 +744,59 @@ runs directory and its own logins.
 - Offline: t/38-accounts.t 38 checks (275 counting the per-series subtests; 16, 18, 19, declined, keep and
   file:), t/39-totp.t 28 (RFC 6238 vectors, the wizard flow, revoke),
   t/40-session-groups.t 16; the whole suite is green (1858 checks in 55 files, the live files skipping).
+
+## 2026-10-14 — roles: core.access and oom-accounts stage 0 (0.11), live on 16, 18 and 19
+
+Targets: the local cluster's demo16, demo18 and demo19__202610061502,
+`allow_writes = 1`, the approval gate on (stage 0 of every provision and
+upgrade approved with `Odoo::Ops::Runs` before the Runner applied it; the
+revert of the upgrade approved the same way). Series 17: not probed (the
+host's spare name is shared with 18; `ops-local17.conf` is not reachable).
+Each run used a fresh stamp (`oomr<digits>`), its own role id
+(`<stamp>-connection`), its own secrets directory under the runs directory
+and its own logins; the lazysite hand-over accounts and their secret files
+were not touched.
+
+- t/86-roles-live.t: 62 of 62 on 16, 62 of 62 on 18, 65 of 65 on 19 (19 adds
+  the privilege checks). The example role (`docs/examples/roles/lazysite-connection.yaml`
+  under the stamp) and two connection users holding it: stage 0 made the
+  group, five access rows and two rules (verified), stage 1 the users,
+  stage 2 their passwords and keys. A re-run and an `upgrade` of the same
+  file: every row unchanged, nothing applied. The probe held the users to the
+  table: product.product read only, sale.order read, create, write,
+  sale.order.line all four, res.partner read only, res.users create refused;
+  exit 0. The rights used for real as the connection user: reads products and
+  a partner; creates a draft quotation and a line on it and edits the quotation;
+  the other user does not find it (search empty), cannot read nor write it; the
+  owner cannot delete it; creating a product is refused (access denied). The
+  file then changed (res.partner dropped, unlink given on sale.order): `upgrade`
+  planned access-remove 1 and access-update 1, applied, the xml id of the
+  dropped row went, the probe agreed with the new file and the owner then
+  deleted its draft quotation; a second upgrade was quiet. The upgrade was
+  reverted through `Odoo::Ops::Runner->revert_plan`, approved and applied
+  (undo-remove 1, undo-write 1): the res.partner row came back with its xml id,
+  the first file proved again (quotations unlink refused, partners read only)
+  and an upgrade with the first file was quiet. `list` showed the role and no
+  orphan. The unreadable domain was held at planning (`invalid-domain`) with
+  nothing written. No secret value appeared in the printed output, the plans,
+  the journals or the audit files. Cleaned up: the rules, access rows and
+  group removed (Odoo took their xml ids with them), users archived.
+- Findings (details in MAPPER-SPEC section 9): groups are grouped by
+  `category_id` on 16 and 18 and by `privilege_id` on 19; an administrator's
+  `ir.model.data` create is accepted on all three; an administrator cannot
+  create an `ir.module.category` on any of them (19: "You are not allowed to
+  create 'Application' (ir.module.category) records"), so the groups are made
+  with no category, and on 19 in a privilege made without one; Odoo refuses
+  an unreadable rule domain at create with "Invalid domain: ..." (messages per
+  series in section 9); a quotation line on 16 needs `product_id`.
+- t/87-accounts-live.t re-run with the changed library: 63 of 63 on each of
+  16, 18 and 19.
+- Offline: t/41-core-access.t (215 checks counting subtests: the role file,
+  the domain screen, every bucket on 16, 18 and 19, the removal of a row the
+  file dropped, the hand-made row left alone, holds, quiet re-run, revert
+  recreating a removed row, revert of a whole run, an administrator who may
+  not create a category, a directory of roles), t/38-accounts.t extended
+  (432 checks counting subtests: the roles stage, probe against the table
+  with both kinds of mismatch, the upgrade alias, list with an orphan,
+  handover with the role's table); the whole suite is green (1931 checks in
+  57 files, the live files skipping).
