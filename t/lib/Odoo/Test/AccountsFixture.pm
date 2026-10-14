@@ -34,8 +34,22 @@ sub fields_for ($series) {
             active => { type => 'boolean' }, share => { type => 'boolean' }, totp_enabled => { type => 'boolean' },
             partner_id => { type => 'many2one', relation => 'res.partner' }, company_id => { type => 'many2one', relation => 'res.company' },
             company_ids => { type => 'many2many', relation => 'res.company' }, $g => { type => 'many2many', relation => 'res.groups' } },
-        'res.groups'    => { name => $c->(), full_name => $c->(), display_name => $c->() },
-        'ir.model.data' => { module => $c->(), name => $c->(), model => $c->(), res_id => { type => 'integer' } },
+        'res.groups'    => { name => $c->(), full_name => $c->(), display_name => $c->(), implied_ids => { type => 'many2many', relation => 'res.groups' },
+            ( $series >= 19 ? ( privilege_id => { type => 'many2one', relation => 'res.groups.privilege' } )
+                            : ( category_id => { type => 'many2one', relation => 'ir.module.category' } ) ) },
+        'ir.module.category' => { name => $c->() },
+        ( $series >= 19 ? ( 'res.groups.privilege' => { name => $c->(), category_id => { type => 'many2one', relation => 'ir.module.category' } } ) : () ),
+        'ir.model'        => { model => $c->(), name => $c->() },
+        'ir.model.access' => { name => $c->(), model_id => { type => 'many2one', relation => 'ir.model' }, group_id => { type => 'many2one', relation => 'res.groups' },
+            active => { type => 'boolean' }, map { ( "perm_$_" => { type => 'boolean' } ) } qw(read create write unlink) },
+        'ir.rule' => { name => $c->(), model_id => { type => 'many2one', relation => 'ir.model' }, domain_force => $c->(),
+            groups => { type => 'many2many', relation => 'res.groups' }, active => { type => 'boolean' },
+            map { ( "perm_$_" => { type => 'boolean' } ) } qw(read create write unlink) },
+        'sale.order'      => { name => $c->(), state => $c->(), create_uid => { type => 'many2one', relation => 'res.users' } },
+        'sale.order.line' => { name => $c->(), order_id => { type => 'many2one', relation => 'sale.order' } },
+        'product.product' => { name => $c->() },
+        'product.template' => { name => $c->() },
+        'ir.model.data' => { module => $c->(), name => $c->(), model => $c->(), res_id => { type => 'integer' }, noupdate => { type => 'boolean' } },
         'res.partner'   => { name => $c->(), email => $c->() },
         'res.company'   => { name => $c->() },
         'res.users.apikeys' => { name => $c->(), user_id => { type => 'many2one', relation => 'res.users' },
@@ -63,6 +77,8 @@ sub make_instance ($series = 16, %opt) {
                 { id => 12, name => 'Portal',        full_name => 'User types / Portal' },
                 { id => 13, name => 'User: Own Documents Only', full_name => 'Sales / User: Own Documents Only' },
             ],
+            'ir.model' => [ map { +{ id => $_->[0], model => $_->[1], name => $_->[1] } }
+                [ 1, 'product.product' ], [ 2, 'product.template' ], [ 3, 'sale.order' ], [ 4, 'sale.order.line' ], [ 5, 'res.partner' ] ],
             'ir.model.data' => [
                 { module => 'base',       name => 'group_user',   model => 'res.groups', res_id => 10 },
                 { module => 'base',       name => 'group_system', model => 'res.groups', res_id => 11 },
@@ -160,14 +176,51 @@ sub make_instance ($series = 16, %opt) {
         'sale.order.line'  => { read => 1, create => 1, write => 1, unlink => 1 },
         'res.partner'      => { read => 1, create => 1, write => 1 },
     );
-    for my $m ( keys %table ) {
+    # a user holding a role group (an __oom__ xml id) has what the access rows of its groups
+    # and the groups they imply say; otherwise the table above
+    my $role_groups = sub ($fk) { map { $_->{res_id} } grep { $_->{module} eq '__oom__' && $_->{model} eq 'res.groups' } map { $fk->record( 'ir.model.data', $_ ) } @{ $fk->all_ids('ir.model.data') } };
+    my $closure = sub ($fk, @gids) {
+        my %set = map { $_ => 1 } @gids;
+        my @todo = @gids;
+        while ( defined( my $x = shift @todo ) ) {
+            my $grp = $fk->record( 'res.groups', $x ) or next;
+            for my $i ( @{ $grp->{implied_ids} // [] } ) { push @todo, $i if !$set{$i}++ }
+        }
+        return %set;
+    };
+    for my $m ( keys %table, qw(res.users ir.rule product.template) ) {
         $f->{methods}{"$m.check_access_rights"} = sub ( $fk, $args, $kw ) {
             my $u = $fk->record( 'res.users', $fk->{caller_uid} // $fk->{session_user_id} // 0 );
             my $groups = $u ? $u->{$g} // [] : [];
-            return 0 if !grep { $_ == 13 || $_ == 11 } @$groups;
+            my %set = $closure->( $fk, @$groups );
+            if ( grep { $set{$_} } $role_groups->($fk) ) {
+                my ($mid) = map { $_->{id} } grep { $_->{model} eq $m } map { $fk->record( 'ir.model', $_ ) } @{ $fk->all_ids('ir.model') };
+                return 0 if !$mid;
+                for my $aid ( @{ $fk->all_ids('ir.model.access') } ) {
+                    my $row = $fk->record( 'ir.model.access', $aid );
+                    next if !$row->{active} || !$set{ $row->{group_id} // 0 } || ( $row->{model_id} // 0 ) != $mid;
+                    return 1 if $row->{"perm_$kw->{operation}"};
+                }
+                return 0;
+            }
+            return 0 if !$table{$m} || !grep { $_ == 13 || $_ == 11 } @$groups;
             return $table{$m}{ $kw->{operation} } ? 1 : 0;
         };
     }
+    # a deleted record takes its xml id with it, as Odoo does
+    for my $m ( 'res.groups', 'ir.model.access', 'ir.rule', 'ir.module.category', 'res.groups.privilege' ) {
+        next if !$f->{fields}{$m};
+        $f->{methods}{"$m.unlink"} = sub ( $fk, $args, $kw ) {
+            for my $id ( @{ $args->[0] } ) {
+                delete $fk->{data}{$m}{$id};
+                for my $d ( map { $fk->record( 'ir.model.data', $_ ) } @{ $fk->all_ids('ir.model.data') } ) {
+                    delete $fk->{data}{'ir.model.data'}{ $d->{id} } if $d->{model} eq $m && $d->{res_id} == $id;
+                }
+            }
+            return 1;
+        };
+    }
+    $f->{methods}{'ir.module.category.check_access_rights'} = sub { $opt{deny_category} ? 0 : 1 };
     $f->{methods}{'res.users.has_group'} = sub ( $fk, $args, $kw ) {
         my $u = $fk->record( 'res.users', $fk->{caller_uid} // 0 );
         return ( $u && grep { $_ == 11 } @{ $u->{$g} // [] } ) ? 1 : 0;

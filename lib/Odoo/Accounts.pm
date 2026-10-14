@@ -20,6 +20,7 @@ use Odoo::Ops;
 use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Credential;
+use Odoo::Ops::Core::Access;
 use Odoo::Ops::Core::User;
 use Odoo::Ops::Journal;
 use Odoo::Ops::Plan;
@@ -35,7 +36,8 @@ Odoo::Accounts - the accounts an instance should hold, provisioned, proved, rota
 =head1 SYNOPSIS
 
     my $acc = Odoo::Accounts->new( conf => 'ops.conf', file => 'accounts.yaml' );
-    $acc->provision;      # create, password, key, two-factor, active: each stage a plan, approved, applied
+    $acc->provision;      # roles, then create, password, key, two-factor, active: each stage a plan, approved, applied
+    $acc->upgrade;        # the same: the file applied again brings roles and accounts to it
     $acc->probe;          # what each account can do, from the consumer's side
     $acc->rotate( login => 'svc@oom.example', api_key => 1 );
     $acc->handover( for => 'lazysite', out => 'handover.md' );
@@ -48,17 +50,20 @@ an instance should hold:
 
     secrets_dir: /srv/projects/oom/tmp/site      # 0700; <login>.<kind> files, 0600
     models: [product.product, sale.order]        # what probe checks rights on
+    roles: [roles/]                              # role files (or directories of them): see Odoo::Ops::Core::Access
     accounts:
       - login: svc@oom.example
         name: Service connection
         kind: internal                           # internal (default) | portal
+        role: lazysite-connection                # one role of the files above: its group joins the account's groups
         groups: [sales_team.group_sale_salesman]
         password: generate                       # generate | keep | file:<path>
         api_key: { name: connection key, duration: 90 }
         two_factor: on                           # on | off
         active: true                             # default true
 
-Every change to Odoo is a L<Odoo::Ops::Core::User> plan. Each stage is
+Every change to Odoo is a L<Odoo::Ops::Core::Access> (the roles) or
+L<Odoo::Ops::Core::User> (the accounts) plan. Each stage is
 printed (buckets, held rows with their reasons) and confirmed before
 anything is written (C<yes> skips the question), recorded as approved by
 the actor in the runs registry with L<Odoo::Ops::Runs/approve_plan> and
@@ -120,15 +125,23 @@ sub load_file ($class, $path) {
     Odoo::Error->throw( kind => 'config', message => "accounts file $path does not exist" ) if !-e $path;
     my $y = eval { YAML::PP->new->load_file($path) };
     Odoo::Error->throw( kind => 'config', message => "accounts file $path: $@" ) if !defined $y;
-    return $class->check_spec( $y, $path );
+    return $class->check_spec( $y, $path, base => dirname($path) );
 }
 
-sub check_spec ($class, $y, $what = 'accounts file') {
+sub check_spec ($class, $y, $what = 'accounts file', %o) {
     my $bad = sub ($m) { Odoo::Error->throw( kind => 'config', message => "$what: $m" ) };
     $bad->('a map was expected') if ref $y ne 'HASH';
     my $dir = $y->{secrets_dir};
     $bad->('secrets_dir is required (a directory for the secret files, mode 0700)') if !defined $dir || $dir eq '';
     $bad->('accounts: a list was expected') if ref $y->{accounts} ne 'ARRAY' || !@{ $y->{accounts} };
+    my @roles;
+    if ( defined $y->{roles} ) {
+        my @paths = ref $y->{roles} eq 'ARRAY' ? @{ $y->{roles} } : ( $y->{roles} );
+        $bad->('roles: a list of role files or directories was expected') if grep { !defined || ref || $_ eq '' } @paths;
+        my $base = $o{base};
+        @roles = @{ Odoo::Ops::Core::Access->load_roles( paths => [ map { m{\A/} || !defined $base ? $_ : "$base/$_" } @paths ] ) };
+    }
+    my %role = map { $_->{role} => $_ } @roles;
     my ( %seen, @acc );
     for my $a ( @{ $y->{accounts} } ) {
         $bad->('an account is not a map') if ref $a ne 'HASH';
@@ -140,6 +153,13 @@ sub check_spec ($class, $y, $what = 'accounts file') {
         $bad->("$login: name is required") if !defined $a->{name} || $a->{name} eq '';
         my %c = ( login => $login, name => $a->{name}, kind => $kind, groups => $a->{groups} // [] );
         $bad->("$login: groups must be a list of group xml ids") if ref $c{groups} ne 'ARRAY';
+        if ( defined $a->{role} ) {
+            $bad->("$login: role is the id of one role") if ref $a->{role} || $a->{role} eq '';
+            $bad->("$login: role is for internal users") if $kind ne 'internal';
+            $bad->("$login: role '$a->{role}' is not in the roles the file lists (" . ( @roles ? join( ', ', map { $_->{role} } @roles ) : 'it lists none' ) . ')')
+                if !$role{ $a->{role} };
+            $c{role} = $a->{role};
+        }
         $c{email} = $a->{email} if defined $a->{email};
         $c{partner} = $a->{partner} if defined $a->{partner};
         my $pw = $a->{password};
@@ -169,7 +189,7 @@ sub check_spec ($class, $y, $what = 'accounts file') {
     }
     my $models = $y->{models} // [qw(product.product sale.order sale.order.line res.partner)];
     $bad->('models: a list of model names was expected') if ref $models ne 'ARRAY';
-    return { secrets_dir => $dir, models => $models, accounts => \@acc };
+    return { secrets_dir => $dir, models => $models, accounts => \@acc, roles => \@roles, role => \%role };
 }
 
 sub _flag ($v) {
@@ -252,31 +272,34 @@ sub _keys_of ($self, $ctx, $uid) {
 # { applied, held, failed, nothing } for the caller to fold into an exit code.
 sub _stage ($self, $label, $rows, %o) {
     my $ctx  = $o{ctx} // $self->ctx;
-    my $op   = Odoo::Ops::Core::User->new( ctx => $ctx, params => { records => $rows } );
+    my $class = $o{class} // 'Odoo::Ops::Core::User';
+    my $op   = $class->new( ctx => $ctx, params => $o{params} // { records => $rows } );
     my $plan = $op->run;
     my $h    = $plan->to_hash;
     my @act  = grep { $_->{action} ne 'skip' && $_->{action} ne 'hold' } @{ $plan->changes };
     my @held = grep { $_->{action} eq 'hold' } @{ $plan->changes };
     my $unch = grep { $_->{bucket} eq 'unchanged' } @{ $plan->changes };
     $self->_p( "== $label: " . join( ', ', map { "$_ $h->{buckets}{$_}" } sort keys %{ $h->{buckets} } ) );
-    for my $c (@act) { $self->_p( '   ' . $c->{bucket} . ' ' . ( $c->{key} // '' ) ) }
+    my @shown = grep { !$_->{support} } @act;
+    for my $c (@shown) { $self->_p( '   ' . $c->{bucket} . ' ' . ( $c->{key} // '' ) ) }
+    $self->_p( '   (+' . ( @act - @shown ) . ' supporting row(s): the shared category, xml ids)' ) if @act > @shown;
     for my $c (@held) {
         my $key = $c->{key} // '';
         $key =~ s/^src:row(\d+)\z/row $1/;
         my $who = defined $c->{row_login} ? $c->{row_login} : ( $o{logins} && $key =~ /^row (\d+)\z/ ? $o{logins}[ $1 - 1 ] // '' : $key );
         $self->_p( "   HELD $c->{bucket} ($who): " . ( $c->{reason} // '' ) );
     }
-    my $res = { applied => 0, held => scalar @held, failed => 0, nothing => !@act };
-    if ( !@act ) {
+    my $res = { applied => 0, held => scalar @held, failed => 0, nothing => !@shown };
+    if ( !@shown ) {
         $self->_p( '   nothing to do' . ( $unch ? " ($unch unchanged)" : '' ) );
         return $res;
     }
-    if ( !$self->_confirmed( "Apply $label (" . scalar(@act) . ' change' . ( @act == 1 ? '' : 's' ) . ')?' ) ) {
+    if ( !$self->_confirmed( "Apply $label (" . scalar(@shown) . ' change' . ( @shown == 1 ? '' : 's' ) . ')?' ) ) {
         $self->_p('   not confirmed; nothing was written');
         $res->{declined} = 1;
         return $res;
     }
-    my $dir = $ctx->run_dir('core.user');
+    my $dir = $ctx->run_dir( $class->op_name );
     $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
     Odoo::Ops::Runs->index_plan( $dir, $plan, now => $ctx->now, ttl => $ctx->plan_ttl, by => $ctx->actor );
     Odoo::Ops::Runs->approve_plan( $dir, $plan, by => $ctx->actor, note => $o{note} // "oom-accounts $label", ttl => $ctx->plan_ttl );
@@ -286,6 +309,7 @@ sub _stage ($self, $label, $rows, %o) {
         . "; verified $r->{verified}, not verified $r->{not_verified}" );
     $res->{applied} = 1;
     $res->{result}  = $result;
+    $self->{journals}{$label} = $r->{journal};
     if ( !$result->ok ) {
         $res->{failed} = 1;
         my ( undef, $changes ) = Odoo::Ops::Journal->read( $r->{journal} );
@@ -295,6 +319,16 @@ sub _stage ($self, $label, $rows, %o) {
     }
     return $res;
 }
+
+=head2 stage_journal($label)
+
+The journal of the last applied stage with that label (for example
+C<stage 0 (roles)>), so a program can plan its revert with
+L<Odoo::Ops::Runner/revert_plan>. Undef when the stage applied nothing.
+
+=cut
+
+sub stage_journal ($self, $label) { $self->{journals}{$label} }
 
 sub _confirmed ($self, $question) {
     return 1 if $self->{yes};
@@ -307,7 +341,10 @@ sub _confirmed ($self, $question) {
 
 =head2 provision
 
-Stage 1 creates the users the file names that Odoo lacks. Stage 2 brings
+Stage 0, when the file lists roles, brings the roles to their files
+(L<Odoo::Ops::Core::Access>: the group, access rows and rules of each), so
+that an account's group list resolves to C<__oom__.role_E<lt>roleE<gt>> once it
+exists. Stage 1 creates the users the file names that Odoo lacks. Stage 2 brings
 every account to the file: active again where it was archived, groups
 added, the password from its file (generated where the setting is
 C<generate> and no file exists), a key where C<api_key> is given and its
@@ -318,10 +355,32 @@ declined.
 
 =cut
 
+# the groups an account is created with and kept in: its own, and its role's
+sub _groups_of ($self, $a) {
+    return [ @{ $a->{groups} }, ( $a->{role} ? Odoo::Ops::Core::Access->role_xmlid( $a->{role} ) : () ) ];
+}
+
+=head2 upgrade
+
+An alias of C<provision>: the same file applied again brings the roles and
+the accounts to it. It is quiet when nothing changed, and that is the
+upgrade path for an app whose role file changed.
+
+=cut
+
+sub upgrade ($self) { $self->provision }
+
 sub provision ($self) {
     my $spec = $self->{spec};
     my @acc  = @{ $spec->{accounts} };
     my $bad  = 0;
+
+    # stage 0: the roles
+    if ( @{ $spec->{roles} } ) {
+        my $r = $self->_stage( 'stage 0 (roles)', undef, class => 'Odoo::Ops::Core::Access', params => { roles => $spec->{roles} } );
+        return 1 if $r->{declined} || $r->{failed};
+        $bad ||= $r->{held};
+    }
 
     # stage 1: the users that are missing
     my $have = $self->_users( $self->ctx );
@@ -330,7 +389,7 @@ sub provision ($self) {
         next if $have->{ lc $a->{login} };
         push @rows, {
             action => 'create', login => $a->{login}, name => $a->{name}, kind => $a->{kind},
-            ( @{ $a->{groups} } ? ( groups => $a->{groups} ) : () ),
+            ( @{ $self->_groups_of($a) } ? ( groups => $self->_groups_of($a) ) : () ),
             ( defined $a->{email} ? ( email => $a->{email} ) : () ),
             ( defined $a->{partner} ? ( partner => $a->{partner} ) : () ),
         };
@@ -359,7 +418,7 @@ sub provision ($self) {
         my $pwf = $self->_password_path($a);
         my $row = sub (%r) { push @rows, { login => $a->{login}, %r }; push @logins, $a->{login} };
         $row->( action => 'activate' ) if $a->{active} && !$cur->{active};
-        $row->( action => 'groups', add => $a->{groups} ) if $a->{kind} eq 'internal' && @{ $a->{groups} };
+        $row->( action => 'groups', add => $self->_groups_of($a) ) if $a->{kind} eq 'internal' && @{ $self->_groups_of($a) };
         if ( defined $pwf ) {
             my $mode = $a->{password};
             if ( $mode eq 'generate' ) {
@@ -492,7 +551,49 @@ sub list ($self) {
         next if $in{$login} || $login !~ /\@(.+)\z/ || !$dom{ lc $1 };
         $self->_p( sprintf '%-40s extra (not in the file)  active %s', $have->{$login}{login}, $have->{$login}{active} ? 'yes' : 'no' );
     }
+    $bad = 1 if @{ $self->{spec}{roles} } && $self->_list_roles($ctx);
     return $bad;
+}
+
+# Each role's group, access rows and rules as Odoo holds them, and what is under
+# __oom__ that no role file names (orphan). Returns 1 when a role's group is missing.
+sub _list_roles ($self, $ctx) {
+    my $client = $ctx->client;
+    my $spec   = $self->{spec};
+    my $scope  = { map { $_ => ['search_read'] } qw(ir.model.data res.groups ir.model.access ir.rule ir.model ir.module.category res.groups.privilege) };
+    return $self->_read( $ctx, 'list-roles', $scope, sub {
+        my $imd = $client->model('ir.model.data')->search_read( [ [ 'module', '=', '__oom__' ] ], [qw(name model res_id)] );
+        my %by_name = map { $_->{name} => $_ } @$imd;
+        my %named;
+        my $bad = 0;
+        my %flag = ( read => 'R', create => 'C', write => 'W', unlink => 'U' );
+        for my $r ( @{ $spec->{roles} } ) {
+            $named{$_} = 1 for Odoo::Ops::Core::Access->xml_names($r);
+            my $gx = $by_name{ 'role_' . Odoo::Ops::Core::Access->slug( $r->{role} ) };
+            my $g  = $gx ? $client->model('res.groups')->search_read( [ [ 'id', '=', $gx->{res_id} ] ], [qw(name implied_ids)] )->[0] : undef;
+            if ( !$g ) { $self->_p( sprintf 'role %-30s missing (no group)', $r->{role} ); $bad = 1; next }
+            my @implied = @{ $g->{implied_ids} } ? map { $_->{name} } @{ $client->model('res.groups')->search_read( [ [ 'id', 'in', $g->{implied_ids} ] ], ['name'] ) } : ();
+            $self->_p( sprintf 'role %-30s group %d "%s"%s', $r->{role}, $g->{id}, $g->{name}, @implied ? ' implies ' . join( ', ', sort @implied ) : '' );
+            my $acc = $client->model('ir.model.access')->search_read( [ [ 'group_id', '=', $g->{id} ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ],
+                [qw(name model_id perm_read perm_create perm_write perm_unlink active)] );
+            my %mn = map { $_->{id} => $_->{model} } @{ @$acc ? $client->model('ir.model')->search_read( [ [ 'id', 'in', [ map { $_->{model_id}[0] } @$acc ] ] ], ['model'] ) : [] };
+            for my $x ( sort { $mn{ $a->{model_id}[0] } cmp $mn{ $b->{model_id}[0] } } @$acc ) {
+                $self->_p( sprintf '   access %-24s %s%s', $mn{ $x->{model_id}[0] } // '?', join( '', map { $x->{"perm_$_"} ? $flag{$_} : '-' } qw(read create write unlink) ),
+                    $x->{active} ? '' : ' (archived)' );
+            }
+            my $rules = $client->model('ir.rule')->search_read( [ [ 'groups', 'in', [ $g->{id} ] ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ],
+                [qw(name model_id domain_force perm_read perm_create perm_write perm_unlink active)] );
+            for my $x ( sort { $a->{name} cmp $b->{name} } @$rules ) {
+                $self->_p( sprintf '   rule   %-24s %s  %s  %s%s', $x->{name}, $x->{model_id}[1], join( '', map { $x->{"perm_$_"} ? $flag{$_} : '-' } qw(read create write unlink) ),
+                    $x->{domain_force}, $x->{active} ? '' : ' (archived)' );
+            }
+        }
+        $named{category_external} = $named{privilege_external} = 1;
+        for my $n ( sort grep { !$named{$_} } keys %by_name ) {
+            $self->_p( sprintf 'orphan %s (%s %s): under __oom__ and named by no role file', $n, $by_name{$n}{model}, $by_name{$n}{res_id} );
+        }
+        return $bad;
+    } );
 }
 
 sub _expiry ($key) {
@@ -557,16 +658,11 @@ sub probe ($self) {
                 else {
                     my $admin = eval { $c->model('res.users')->call( 'has_group', ['base.group_system'] ) } ? 1 : 0;
                     $self->_p( "   key: connects as uid $uid; administrator " . ( $admin ? 'YES' : 'no' ) );
-                    my %rights;
-                    for my $m ( @{ $self->{spec}{models} } ) {
-                        for my $op (qw(read create write unlink)) {
-                            my $ok = eval { $c->model($m)->call( 'check_access_rights', [], operation => $op, raise_exception => JSON::PP::false ) };
-                            $rights{$m}{$op} = defined $ok ? ( $ok ? 1 : 0 ) : undef;
-                        }
-                        $self->_p( sprintf '   %-18s %s', $m, join( ' ', map { "$_ " . ( !defined $rights{$m}{$_} ? 'n/a' : $rights{$m}{$_} ? 'allowed' : 'refused' ) } qw(read create write unlink) ) );
-                    }
-                    $r{key} = { ok => 1, uid => $uid, administrator => $admin, rights => \%rights };
+                    my $rights = $self->_probe_rights( $c, $self->_models_for($a) );
+                    $r{key} = { ok => 1, uid => $uid, administrator => $admin, rights => $rights };
+                    $r{rights_by} = 'key';
                     push @wrong, 'the key connects as an administrator' if $admin;
+                    push @wrong, $self->_judge_rights( $a, $rights ) if $a->{role};
                 }
                 my $keys = eval { $self->_keys_of( $ctx, $cur->{id} ) } // [];
                 my @mine = grep { $_->{name} eq $a->{api_key}{name} } @$keys;
@@ -585,13 +681,18 @@ sub probe ($self) {
                 my $web = $client->web_session;
                 my $id  = eval { $web->authenticate( $client->db, $a->{login}, $pw ) };
                 if ($id) {
-                    my $g = eval {
-                        my $t = Odoo::Client->new( url => $client->url, db => $client->db, transport => $web, retries => [0] );
-                        $t->session_groups_report( xmlids => 0 );
-                    };
+                    my $t = Odoo::Client->new( url => $client->url, db => $client->db, transport => $web, retries => [0] );
+                    my $g = eval { $t->session_groups_report( xmlids => 0 ) };
                     my $gn = $g ? scalar @{ $g->{groups} } : undef;
                     $self->_p( "   sign-in: signed in as uid $id->{uid}" . ( $g ? ( $g->{groups_readable} ? ", $gn group(s)" : ', groups not readable' ) : '' ) );
                     $r{signin} = { result => 'signed-in', uid => $id->{uid}, ( $g ? ( groups => $gn, groups_readable => $g->{groups_readable} ) : () ) };
+                    if ( $a->{role} && !$r{rights_by} ) {
+                        # no key to prove the rights with: the person's own session does
+                        my $rights = $self->_probe_rights( $t, $self->_models_for($a) );
+                        $r{rights} = $rights;
+                        $r{rights_by} = 'session';
+                        push @wrong, $self->_judge_rights( $a, $rights );
+                    }
                     eval { $web->destroy };
                     push @wrong, 'two-factor is on and a password signs in' if $a->{two_factor};
                     push @wrong, 'the account is archived and signs in' if !$a->{active};
@@ -608,6 +709,7 @@ sub probe ($self) {
                 }
             }
         }
+        $self->_p("   rights: not proved against role '$a->{role}' (no key, and no password session to ask as)") if $a->{role} && !$r{rights_by};
         if (@wrong) { $self->_p("   MISMATCH: $_") for @wrong; $bad = 1 }
         else { $self->_p('   as the file says') }
         $r{wrong} = \@wrong;
@@ -628,6 +730,54 @@ sub _key_client ($self, $login, $kf) {
     my %http = map { defined $c->get($_) ? ( $_ => $c->get($_) ) : () } qw(url ssl_ca_file);
     return Odoo::Client->new( %http, db => $c->get('db'), login => $login, api_key_file => $kf,
         transport => $c->get('transport') // 'jsonrpc', retries => [0] );
+}
+
+# models a role's account is probed on: the file's models, the role's table, and two
+# models no external role should create in (the table says so by not naming them)
+my @CANARY = qw(res.users ir.rule);
+
+sub _models_for ($self, $a) {
+    my @m = @{ $self->{spec}{models} };
+    if ( $a->{role} ) {
+        my %have = map { $_ => 1 } @m;
+        for my $x ( ( map { $_->{model} } @{ $self->{spec}{role}{ $a->{role} }{access} } ), @CANARY ) { push @m, $x if !$have{$x}++ }
+    }
+    return \@m;
+}
+
+# check_access_rights as the connected user, per model and operation; undef where the model cannot be asked
+sub _probe_rights ($self, $c, $models) {
+    my %rights;
+    for my $m (@$models) {
+        for my $op (qw(read create write unlink)) {
+            my $ok = eval { $c->model($m)->call( 'check_access_rights', [], operation => $op, raise_exception => JSON::PP::false ) };
+            $rights{$m}{$op} = defined $ok ? ( $ok ? 1 : 0 ) : undef;
+        }
+        $self->_p( sprintf '   %-18s %s', $m, join( ' ', map { "$_ " . ( !defined $rights{$m}{$_} ? 'n/a' : $rights{$m}{$_} ? 'allowed' : 'refused' ) } qw(read create write unlink) ) );
+    }
+    return \%rights;
+}
+
+# the role's table is the expectation: every model in it agrees with the file on all four
+# operations; a model it does not name must refuse create. Returns the disagreements, named.
+sub _judge_rights ($self, $a, $rights) {
+    my $role = $self->{spec}{role}{ $a->{role} };
+    my %row  = map { $_->{model} => $_ } @{ $role->{access} };
+    my @wrong;
+    for my $m ( sort keys %$rights ) {
+        my $got = $rights->{$m};
+        if ( my $want = $row{$m} ) {
+            for my $op (qw(read create write unlink)) {
+                if ( !defined $got->{$op} ) { push @wrong, "$m $op cannot be checked and role '$role->{role}' says " . ( $want->{$op} ? 'allowed' : 'refused' ); next }
+                push @wrong, "$m $op is " . ( $got->{$op} ? 'allowed' : 'refused' ) . " and role '$role->{role}' says " . ( $want->{$op} ? 'allowed' : 'refused' )
+                    if $got->{$op} != $want->{$op};
+            }
+        }
+        elsif ( $got->{create} ) {
+            push @wrong, "$m create is allowed and role '$role->{role}' does not grant $m";
+        }
+    }
+    return @wrong;
 }
 
 sub _why ($e) {
@@ -674,7 +824,7 @@ sub handover ($self, %o) {
     );
     for my $a ( @{ $self->{spec}{accounts} } ) {
         my $p = $by{ $a->{login} };
-        my @is = ( $a->{kind}, ( $a->{active} ? () : 'archived' ), ( $a->{two_factor} ? 'two-factor on' : () ) );
+        my @is = ( $a->{kind}, ( $a->{role} ? "role $a->{role}" : () ), ( $a->{active} ? () : 'archived' ), ( $a->{two_factor} ? 'two-factor on' : () ) );
         my @rights;
         if ( !$p ) { push @rights, 'not probed' }
         else {
@@ -689,6 +839,12 @@ sub handover ($self, %o) {
                     push @rights, "`$m` " . join( '', map { $r->{$_} ? uc( substr $_, 0, 1 ) : '-' } qw(read create write unlink) );
                 }
             }
+            elsif ( $p->{rights} ) {
+                for my $m ( sort keys %{ $p->{rights} } ) {
+                    my $r = $p->{rights}{$m};
+                    push @rights, "`$m` " . join( '', map { $r->{$_} ? uc( substr $_, 0, 1 ) : '-' } qw(read create write unlink) );
+                }
+            }
         }
         my @files = ( defined $a->{password} ? '`' . $self->_password_path($a) . '`' : (), ( $a->{api_key} ? '`' . $self->path_for( $a->{login}, 'key' ) . '`' : () ) );
         push @out, join( ' | ', "`$a->{login}`", join( ', ', @is ), join( '; ', @rights ), join( '; ', @files ) || 'none' );
@@ -696,6 +852,23 @@ sub handover ($self, %o) {
     push @out, '```', '',
         'The rights column reads R for read, C for create, W for write and U for unlink; a dash is refused.',
         'No secret value is on this sheet; each file holds one secret on its first line.', '';
+    my %used = map { ( $_->{role} // '' ) => 1 } @{ $self->{spec}{accounts} };
+    for my $role ( grep { $used{ $_->{role} } } @{ $self->{spec}{roles} } ) {
+        push @out, "# Role $role->{role}", '',
+            "The group \"$role->{name}\" holds what the role file declares; nothing outside this table is granted by it.", '';
+        push @out, '```datatable', 'columns: Model | Read | Create | Write | Delete', 'widths: X | 1.6cm | 1.6cm | 1.6cm | 1.6cm', 'bold: 1', '---',
+            ( map { join( ' | ', "`$_->{model}`", map { $_ ? 'yes' : '-' } @{$_}{qw(read create write unlink)} ) } @{ $role->{access} } ), '```', ''
+            if @{ $role->{access} };
+        if ( @{ $role->{rules} } ) {
+            push @out, 'Record rules, which narrow the rows the group reaches:', '',
+                '```datatable', 'columns: Rule | Model | Domain | Applies to', 'widths: 3.4cm | 3.4cm | X | 3cm', 'bold: 1', '---',
+                ( map {
+                    my $r = $_;
+                    ( my $d = $r->{domain} ) =~ s/\|/\\|/g;
+                    join( ' | ', "`$r->{label}`", "`$r->{model}`", "`$d`", join( ', ', grep { $r->{$_} } qw(read create write unlink) ) || 'nothing' )
+                } @{ $role->{rules} } ), '```', '';
+        }
+    }
     my $text = join( "\n", @out );
     if ( defined $o{out} ) {
         open my $fh, '>', $o{out} or Odoo::Error->throw( kind => 'config', message => "cannot write $o{out}: $!" );

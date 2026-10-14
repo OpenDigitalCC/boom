@@ -52,6 +52,10 @@ A display read answers `rows` beside `fields`: for every column, a portable type
 
 Every write goes through a named operation: the page builds the operation's input, OOM plans, the platform shows the plan (buckets, holds with reasons, before-images) or applies it at once where the operation is small and the person has already confirmed. The journal is the platform's audit of what it did to Odoo; `revert` is available for the operations that allow it. A page never calls `execute_kw` with a method name of its own - the guard refuses a call outside the operation's declared scope, which is the property the platform relies on.
 
+## An app ships the Odoo rights its user needs
+
+An application that consumes OOM ships its role file or files with it - the groups, model access and record rules its Odoo user needs, as one YAML per role (`docs/examples/roles/lazysite-connection.yaml` is the example: a service user that reads products and partners, creates and edits its own draft quotations and their lines, and sees no one else's). Its installer or its README tells the operator to run `oom-accounts provision --conf <site config> --accounts <accounts file>` as the Odoo administrator, once at setup and again, the same command, at every upgrade of the application: stage 0 brings the role to the file (a changed file is a changed group, a dropped row is a removed row, nothing else is touched), the accounts that name the role hold its group, and `oom-accounts probe` proves from the account's side that it has exactly the file's table. Nobody sets permissions in Odoo, and an upgrade is quiet when the file did not change. The role file belongs to the application; OOM ships only the example.
+
 ## A site's data tables feed an operation
 
 A lazysite site's own data tables are a Source: the `lazysite-table` reader reads them through the platform's manager API (`data-export`, read only) with a token kept in a 600-mode file, and several tables can be joined in a mapping so an operation such as `stock.dispatch` plans from what the site's users recorded. The manager API is the protocol and the only coupling; OOM holds no copy of the tables and writes nothing back.

@@ -152,6 +152,7 @@ person through the same Guard, scopes, plan, journal and audit.
 | `crm.import` | write | a mapped source → create / update (fill-only) / hold, by exact email/phone match |
 | `core.skeleton` | read | a commented Source mapping for a model (`oom-ops mapping-skeleton`) |
 | `core.user` | write | users and portal users through Odoo's flows: create, password and API key from files, reset, activate, groups |
+| `core.access` | write | an app's groups, model access and record rules from its role file (see "Roles"), the stage 0 of `oom-accounts provision` |
 | `core.whoami` | read | the identity the connection acts as and the groups that user holds, by name (see "The groups a session holds") |
 | `core.attach` | write | files onto any record (path and checksum in the plan, never the bytes); `replace` swaps one of the same name |
 | `core.fetch` | read | a record's attachments written to files (0600), checksums compared |
@@ -420,9 +421,11 @@ account from the consumer's side.
 
     secrets_dir: /srv/site/secrets          # created 0700; one 0600 file per secret
     models: [product.product, sale.order]   # what probe checks rights on
+    roles: [roles/]                         # role files, or directories of them (see "Roles")
     accounts:
       - login: svc@oom.example
         name: Service connection
+        role: lazysite-connection           # one role; groups: may add built-in groups beside it
         groups: [sales_team.group_sale_salesman]
         password: generate                  # generate | keep | file:<path>
         api_key: { name: connection key, duration: 90 }
@@ -436,6 +439,7 @@ account from the consumer's side.
         active: false
 
     oom-accounts provision --conf C --accounts F [--yes]
+    oom-accounts upgrade   --conf C --accounts F [--yes]
     oom-accounts probe     --conf C --accounts F
     oom-accounts rotate    --conf C --accounts F --login L [--password] [--api-key] [--forget]
     oom-accounts handover  --conf C --accounts F [--for lazysite] [--out F]
@@ -449,7 +453,12 @@ folder per stage, visible in `oom-ops runs`. A secret is a file under
 `secrets_dir` named `<login>.password` or `<login>.key`; no command
 prints one and none is in a plan or journal (the plan names the file).
 
-`provision` has two stages. Stage 1 creates the users Odoo lacks. Stage
+`provision` has three stages. Stage 0 (only when the file lists `roles`)
+brings the roles to their files with `core.access`; an account's `role`
+adds the role's group (`__oom__.role_<role>`) to its groups, so it
+resolves once stage 0 has run. `upgrade` is an alias of `provision`: the
+same file applied again brings roles and accounts to it, quiet when
+nothing changed. Stage 1 creates the users Odoo lacks. Stage
 2 acts on every account, in an order that keeps each step possible:
 activate, add groups, set the password (a `generate` setting writes a
 24-character file when none exists, as the stage is planned; it stays if
@@ -472,7 +481,14 @@ an account is not as the file says: a password account that cannot sign
 in, a `two_factor: on` account that can (or whose Odoo flag is off), an
 `active: false` account that can, a key that does not connect or
 connects as an administrator, a missing key file. The result, without
-secrets, is kept as `probe.last.json` in `secrets_dir`.
+secrets, is kept as `probe.last.json` in `secrets_dir`. An account with a
+`role` is held to the role's table: for every model in it,
+`check_access_rights` as the account (by its key, else over its own
+password session) must agree with the file on read, create, write and
+unlink, and a model the file does not grant - `res.users` and `ir.rule`
+as canaries, and the file's `models` - must refuse create; a
+disagreement is named (`MISMATCH: product.product create is allowed and
+role 'x' says refused`) and the exit code is 1.
 
 `rotate` writes a new generated password to `<login>.password.new`, sets
 it through `core.user`, proves it, and moves the files (the old one
@@ -488,16 +504,87 @@ which is why revocation runs as the user.
 
 `handover` writes the sheet for the people who will use the accounts, in
 house markdown (a `datatable` of the instance's URL, database and CA file,
-and one of logins with the rights from the last probe and the
-secret-file paths). `list` shows the accounts as Odoo has them against
+one of logins with the rights from the last probe and the
+secret-file paths, and for each role in use its access table and record
+rules as the rights summary). `list` shows the accounts as Odoo has them against
 the file: present or missing, active, two-factor, keys with expiry, and
 `extra` - users in the same mail domain as a login of the file that the
-file does not name.
+file does not name; and for each role its group, access rows and rules as
+Odoo holds them, and each xml id under `__oom__` that no role file names
+(`orphan`).
 
 Two-factor off needs the connection to be an administrator whose secret
 is a password (the web login refuses an API key on 16, 18 and 19). Live
 on 16, 18 and 19 (`t/87-accounts-live.t`); 17 not probed. Offline:
 `t/38-accounts.t`, `t/39-totp.t`.
+
+## Roles (`core.access`)
+
+An external application ships the Odoo rights its user needs as a role
+file (`docs/examples/roles/lazysite-connection.yaml`); the administrator
+runs `oom-accounts provision` (or `oom-ops run core.access --set
+file=...`) once at setup and again at every upgrade, and nobody opens
+Odoo to set permissions.
+
+    role: lazysite-connection        # stable id; xml id __oom__.role_lazysite_connection
+    name: lazysite connection        # the group's name as Odoo shows it
+    implied: [base.group_user]       # groups it implies, by xml id (base.group_portal for a portal user)
+    access:                          # a model not listed is not granted by this role
+      - { model: sale.order, read: true, create: true, write: true }
+    rules:
+      - label: own-draft-quotations
+        model: sale.order
+        domain: "[('create_uid', '=', user.id), ('state', 'in', ['draft', 'sent'])]"
+        read: true
+        write: true
+        create: true
+        unlink: false
+
+`core.access` takes `file` (one role file), `dir` (every `*.yaml` in it)
+or, in-process, `roles` (parsed). It plans the difference for each role:
+the group (`res.groups` by xml id `__oom__.role_<role>`), each access row
+(`ir.model.access`, `__oom__.access_<role>_<model>`, name
+`oom:<role>:<model>`) and each rule (`ir.rule`, `__oom__.rule_<role>_<label>`,
+name `oom:<role>:<label>`, the role's group only, never global); dots and
+dashes in the ids become underscores. A role is the truth for what it
+names: an access row or rule that carries the role's group and an
+`__oom__` xml id but is no longer in the file is removed, with its
+before-image in the journal so `oom-ops revert` recreates it; nothing
+without an `__oom__` xml id is touched. Rights flags on an access row
+default to refused; on a rule they default to applying (Odoo's default).
+
+Buckets: `role-create`, `role-update`, `access-create`, `access-update`,
+`access-remove`, `rule-create`, `rule-update`, `rule-remove`, `unchanged`;
+holds `unknown-model`, `unknown-implied-group`, `invalid-domain` (with the
+reason) and `role-held` (the rows of a role whose group is held). They sum to
+the groups, access rows and rules the files name plus the removals; the
+shared category or privilege and every `ir.model.data` row are
+supporting changes, not counted. Two roles with one `role` id in a run are
+refused by name, as are two ids that map to one xml id.
+
+Odoo checks a rule's domain when the rule is written. Planning cannot write,
+so `core.access` holds a domain it can see Odoo would refuse (not a list,
+an unclosed bracket or string, a field the model lacks - followed through
+relations - an operator Odoo does not know, a name Odoo's evaluation
+context does not provide) as `invalid-domain` with that reason; a domain
+this check passes and Odoo still refuses stops the run at that change with
+Odoo's own message. The check is a screen, not a parser: it is checked
+live against what Odoo says (MAPPER-SPEC section 9).
+
+Where the series groups groups: 16 and 18 hold `res.groups.category_id`
+(`ir.module.category`); 19 holds `res.groups.privilege_id`
+(`res.groups.privilege`) and has no `category_id`. The shared grouping is
+`__oom__.category_external` ("External applications", 16 and 18) and
+`__oom__.privilege_external` (19). An administrator has read only on
+`ir.module.category` on all three series, so `core.access` asks
+`check_access_rights` and, where create is refused, makes no category: the
+group is created without one (16 and 18: no category, shown under "Other"
+on the user form; 19: the privilege is made, with no category), and the
+plan says so in a note.
+
+`oom-accounts probe` proves a role from the consumer's side and `list`
+shows it as Odoo holds it (see "Accounts"). Offline: `t/41-core-access.t`,
+`t/38-accounts.t`; live: `t/86-roles-live.t` on 16, 18 and 19.
 
 ## The groups a session holds (`core.whoami`, `session_groups`)
 

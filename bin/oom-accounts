@@ -19,6 +19,7 @@ use Odoo::Accounts;
 
 my %COMMAND = (
     provision => \&cmd_provision,
+    upgrade   => \&cmd_upgrade,
     probe     => \&cmd_probe,
     rotate    => \&cmd_rotate,
     handover  => \&cmd_handover,
@@ -29,7 +30,7 @@ my $cmd = shift @ARGV // '';
 if ( $cmd eq '--version' ) { say "oom-accounts $Odoo::Accounts::VERSION"; exit 0 }
 my $impl = $COMMAND{$cmd};
 if ( !$impl ) {
-    print STDERR "usage: oom-accounts {provision|probe|rotate|handover|list} --conf C --accounts F ...  (oom-accounts <command> --help)\n";
+    print STDERR "usage: oom-accounts {provision|upgrade|probe|rotate|handover|list} --conf C --accounts F ...  (oom-accounts <command> --help)\n";
     exit( $cmd eq '--help' || $cmd eq 'help' ? 0 : 2 );
 }
 
@@ -61,6 +62,11 @@ sub accounts ($opt, %extra) {
 sub cmd_provision () {
     my $opt = options( 'provision %o', [ 'yes|y', 'apply each stage without asking (the plan is still printed and recorded as approved)' ] );
     return accounts( $opt, yes => $opt->yes )->provision;
+}
+
+sub cmd_upgrade () {
+    my $opt = options( 'upgrade %o', [ 'yes|y', 'apply each stage without asking (the plan is still printed and recorded as approved)' ] );
+    return accounts( $opt, yes => $opt->yes )->upgrade;
 }
 
 sub cmd_probe () {
@@ -104,6 +110,7 @@ oom-accounts - provision, prove, rotate and hand over the accounts an Odoo insta
 =head1 SYNOPSIS
 
   oom-accounts provision --conf C --accounts F [--yes]
+  oom-accounts upgrade   --conf C --accounts F [--yes]
   oom-accounts probe     --conf C --accounts F
   oom-accounts rotate    --conf C --accounts F --login L [--password] [--api-key] [--forget] [--yes]
   oom-accounts handover  --conf C --accounts F [--for NAME] [--out FILE]
@@ -120,10 +127,12 @@ confirmed (or C<--yes>), recorded as approved by the actor in the runs
 registry and applied.
 
   secrets_dir: /srv/site/secrets          # created 0700; one 0600 file per secret
+  roles: [roles/lazysite-connection.yaml] # role files, or directories of them (see "roles" below)
   models: [product.product, sale.order]   # rights probe checks (this is the default set, with sale.order.line and res.partner)
   accounts:
     - login: svc@oom.example
       name: Service connection
+      role: lazysite-connection           # one role of the files above; groups: may add built-in groups beside it
       groups: [sales_team.group_sale_salesman]
       password: generate                  # generate | keep | file:<path>
       api_key: { name: connection key, duration: 90 }
@@ -140,9 +149,41 @@ Secrets are files named C<< <login>.password >> and C<< <login>.key >>
 under C<secrets_dir>. No command prints a secret value; plans and
 journals name files only.
 
+=head2 roles
+
+A role file is the Odoo rights an external application needs, written by
+whoever builds the application and shipped with it: a group, the model
+access it grants (read, create, write, unlink per model) and the record
+rules that narrow it. One file per role:
+
+  role: lazysite-connection            # stable id; xml id __oom__.role_lazysite_connection
+  name: lazysite connection            # the group's name as Odoo shows it
+  implied: [base.group_user]           # groups it implies, by xml id
+  access:                              # a model not listed is not granted by this role
+    - { model: product.product, read: true }
+    - { model: sale.order, read: true, create: true, write: true }
+  rules:
+    - label: own-draft-quotations
+      model: sale.order
+      domain: "[('create_uid', '=', user.id), ('state', 'in', ['draft', 'sent'])]"
+      read: true
+      write: true
+      create: true
+      unlink: false
+
+The file is the truth for what it names: an access row or rule that
+carries the role's xml id but is no longer in the file is removed; nothing
+without an __oom__ xml id is touched. Nobody sets permissions in Odoo; the
+administrator runs this tool. See L<Odoo::Ops::Core::Access>
+(C<core.access> in L<oom-ops>) for the buckets and the holds.
+
 =head2 provision
 
-Stage 1 creates the users Odoo lacks. Stage 2 activates, adds groups,
+Stage 0 (when the file lists roles) brings the roles to their files: the
+group, its access rows and its rules, each a bucket of one C<core.access>
+plan (role-create, role-update, access-create, access-update,
+access-remove, rule-create, rule-update, rule-remove, unchanged; held:
+unknown-model, unknown-implied-group, invalid-domain). Stage 1 creates the users Odoo lacks. Stage 2 activates, adds groups,
 sets passwords (generating a file where the setting is C<generate> and
 none exists; C<keep> leaves an existing file's password alone), mints a
 key where C<api_key> is given and its file is absent, turns two-factor
@@ -150,6 +191,13 @@ on or off through Odoo's own wizard as the user, and archives where
 C<active> is false. A stage with nothing to do is skipped; a second run is
 every row C<unchanged>. Exit 1 if a row was held, an apply failed or a
 stage was declined.
+
+=head2 upgrade
+
+An alias of C<provision>. The same file applied again brings the roles and
+the accounts to it: that is the upgrade path when an application ships a
+changed role file. It is quiet when nothing changed (every row
+C<unchanged>), and a run is undone with C<oom-ops revert>.
 
 =head2 probe
 
@@ -160,8 +208,14 @@ refused as C<second_factor>, which means the password was right and no
 session was opened), and the key's expiry. Exit 1 when an account does
 not behave as the file says: a password account that cannot sign in, a
 C<two_factor: on> account that can, an C<active: false> account that
-can, a key that does not connect or connects as an administrator. The
-result, without secrets, is kept in C<probe.last.json> in C<secrets_dir>.
+can, a key that does not connect or connects as an administrator. For an
+account with a C<role>, the role's access table is the expectation: for
+every model in it C<check_access_rights> as the account (by its key, else
+over its own password session) must agree with the file on read, create,
+write and unlink, and a model the file does not grant (a canary such as
+C<res.users> and C<ir.rule>, and the file's C<models>) must refuse create;
+a disagreement is named and the exit code is 1. The result, without
+secrets, is kept in C<probe.last.json> in C<secrets_dir>.
 
 =head2 rotate
 
@@ -176,14 +230,17 @@ two-factor on can rotate its password, not its key.
 =head2 handover
 
 Writes the hand-over sheet in house markdown: URL, database, CA file,
-each login with its rights from the last probe and the secret-file paths.
-Never a secret value.
+each login with its rights from the last probe and the secret-file paths,
+then, for each role in use, its access table and record rules as the rights
+summary. Never a secret value.
 
 =head2 list
 
 The accounts as Odoo has them against the file: present or missing,
 active, two-factor, keys with expiry, and users in the same mail domain
-that the file does not name.
+that the file does not name; and for each role its group, its access rows and
+its rules as Odoo holds them, and each xml id under C<__oom__> that no role
+file names (C<orphan>).
 
 =head1 EXIT STATUS
 
@@ -192,6 +249,6 @@ declined; 2 usage or configuration.
 
 =head1 SEE ALSO
 
-L<oom-ops>, L<Odoo::Accounts>, L<Odoo::Ops::Core::User>.
+L<oom-ops>, L<Odoo::Accounts>, L<Odoo::Ops::Core::User>, L<Odoo::Ops::Core::Access>.
 
 =cut
