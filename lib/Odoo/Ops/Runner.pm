@@ -6,6 +6,7 @@ use feature qw(signatures);
 no warnings 'experimental::signatures';
 
 use File::Spec;
+use JSON::PP ();
 use Scalar::Util qw(blessed);
 
 use Odoo::Error;
@@ -69,7 +70,16 @@ for staleness - how a big plan is worked in parts and one row retried.
 
 C<revert_plan> reads a journal and returns a new plan (not applied)
 that undoes its creates (unlink) and writes (write the before-image
-back). A C<custom> change is undone by what its handler's class method
+back). It first reads the live records: a create is undone only while
+the record is as it was made and a write only while the fields it set
+are as it left them, otherwise the row is held C<changed-since> with
+the differing fields named (the comparison leaves out C<write_date>,
+C<write_uid>, C<__last_update>, C<message_ids>, C<activity_ids>). An
+undo-create of a record that others point at carries C<effects> naming
+them (found through C<ir.model.fields>), and one with a C<restrict>
+reference is held C<referenced>. An unlink is read back as absence and
+is C<verified>; a C<unique_by> is C<'field'> (exact) or C<< { field =>
+'email', fold => 1 } >> (case-insensitive, wildcards escaped). A C<custom> change is undone by what its handler's class method
 C<undo_custom($journal_entry)> returns: a change (the opposite
 transfer, say) or C<(undef, $reason)>, which becomes a hold. Deletes
 and method calls are held as irreversible. Each undo carries the
@@ -115,13 +125,20 @@ sub apply ($class, $ctx, $plan, %opts) {
         # a plan worked in parts (only) is checked for the rows it will touch
         my $only = $opts{only} ? { map { $_ => 1 } @{ $opts{only} } } : undef;
         my $wanted = sub ($c) { !$only || ( defined $c->{key} && $only->{ $c->{key} } ) };
-        my @stale = $class->_stale_changes( $client, [ grep { $wanted->($_) } @{ $plan->changes } ] );
-        Odoo::Error->throw(
-            kind    => 'refused',
-            code    => 'stale',
-            message => 'plan is stale: live data differs from the before-image of change(s) '
-                . join( ', ', @stale ) . ' - re-plan',
-        ) if @stale;
+        my $detail = $class->_stale_detail( $client, [ grep { $wanted->($_) } @{ $plan->changes } ] );
+        if ( my @stale = sort { $a <=> $b } keys %$detail ) {
+            my %by_seq = map { $_->{seq} => $_ } @{ $plan->changes };
+            my @what   = map { _stale_words( $by_seq{$_}, $detail->{$_} ) } @stale;
+            Odoo::Error->throw(
+                kind    => 'refused',
+                code    => 'stale',
+                message => 'plan is stale: live data differs from the before-image of change(s) '
+                    . join( ', ', @stale ) . ' (' . join( '; ', @what ) . ') - re-plan',
+                fix => $plan->op eq 'revert'
+                    ? 'plan the revert again: a record that moved on since is held as changed-since, not undone'
+                    : 'plan again (oom-ops run): the record changed between planning and applying',
+            );
+        }
 
         my $journal = Odoo::Ops::Journal->create($journal_path);
         $journal->header(
@@ -199,7 +216,7 @@ sub apply ($class, $ctx, $plan, %opts) {
                 {
                     # Another plan (or a person) created it since planning.
                     $entry{id}     = $have;
-                    $entry{reason} = "already exists by $c->{unique_by}; reused";
+                    $entry{reason} = 'already exists by ' . ( _unique($c) )[0] . '; reused';
                     $outcome       = 'skipped';
                     $refs{ $c->{ref} } = $have if defined $c->{ref};
                 }
@@ -254,7 +271,7 @@ sub _scope_reads ($plan, $model) {
 sub _entry ($c) {
 
     return map { $_ => $c->{$_} } grep { exists $c->{$_} }
-        qw(seq bucket action kind model id method handler before vals key ref support context);
+        qw(seq bucket action kind model id method handler before vals key ref support context reason);
 }
 
 # a plain create: no reference to an earlier change's id, nothing narrowing the read-back
@@ -264,7 +281,7 @@ sub _batchable ($c) {
 
 sub _same_batch ($a, $b) {
     return $a->{model} eq $b->{model}
-        && ( $a->{unique_by} // '' ) eq ( $b->{unique_by} // '' )
+        && Odoo::Ops::json()->encode( $a->{unique_by} // '' ) eq Odoo::Ops::json()->encode( $b->{unique_by} // '' )
         && Odoo::Ops::json()->encode( $a->{context} // {} ) eq Odoo::Ops::json()->encode( $b->{context} // {} );
 }
 
@@ -280,16 +297,18 @@ sub _apply_batch ($class, $client, $run, $refs, $record, $fail) {
     my @ctx   = $first->{context} ? ( context => $first->{context} ) : ();
     my ( $verified, $not_verified ) = ( 0, 0 );
     my ( @to_create, %pending );    # seq -> [ entry, outcome ], journalled in plan order at the end
-    if ( my $f = $first->{unique_by} ) {
-        # the same comparison as the single path (=ilike), as one OR
-        my @terms  = map { [ $f, '=ilike', $_->{vals}{$f} ] } @$run;
+    if ( $first->{unique_by} ) {
+        # the same comparison as the single path, as one OR
+        my ( $f, $fold ) = _unique($first);
+        my $key    = sub ($v) { $fold ? lc( $v // '' ) : ( $v // '' ) };
+        my @terms  = map { _unique_term( $f, $fold, $_->{vals}{$f} ) } @$run;
         my @domain = ( ('|') x ( @terms - 1 ), @terms );
         my %have;
         for my $row ( @{ $model->search_read( \@domain, [$f] ) } ) {
-            $have{ lc $row->{$f} } //= $row->{id};
+            $have{ $key->( $row->{$f} ) } //= $row->{id};
         }
         for my $c (@$run) {
-            if ( defined( my $id = $have{ lc $c->{vals}{$f} } ) ) {
+            if ( defined( my $id = $have{ $key->( $c->{vals}{$f} ) } ) ) {
                 $pending{ $c->{seq} } = [ { _entry($c), id => $id, reason => "already exists by $f; reused" }, 'skipped' ];
             }
             else { push @to_create, $c }
@@ -338,10 +357,29 @@ sub _same ($got, $want) {
     return "$got" eq "$want";
 }
 
+# A create's unique_by as (field, fold): the plain string means an exact
+# match; { field => 'email', fold => 1 } means case-insensitive.
+sub _unique ($c) {
+    my $u = $c->{unique_by};
+    return ref $u eq 'HASH' ? ( $u->{field}, $u->{fold} ? 1 : 0 ) : ( $u, 0 );
+}
+
+# One term of the lookup. =ilike reads its value as a LIKE pattern, where
+# _ and % are wildcards and a backslash escapes (Odoo hands the value to
+# SQL ILIKE: proved on 16, t/84), so a folded value has all three escaped
+# and first_last@x.com never matches firstXlast@x.com. An exact match
+# uses =, which has no wildcards and does not fold case.
+sub _unique_term ($f, $fold, $value) {
+    return [ $f, '=', $value ] if !$fold;
+    my $esc = $value // '';
+    $esc =~ s/([\\_%])/\\$1/g;
+    return [ $f, '=ilike', $esc ];
+}
+
 # The id of a record matching a create's unique_by field, if any.
 sub _existing ($class, $client, $c) {
-    my $f    = $c->{unique_by};
-    my $rows = $client->model( $c->{model} )->search_read( [ [ $f, '=ilike', $c->{vals}{$f} ] ], ['id'], limit => 1 );
+    my ( $f, $fold ) = _unique($c);
+    my $rows = $client->model( $c->{model} )->search_read( [ _unique_term( $f, $fold, $c->{vals}{$f} ) ], ['id'], limit => 1 );
     return @$rows ? $rows->[0]{id} : undef;
 }
 
@@ -375,11 +413,32 @@ sub _do_change ($class, $client, $c, $entry) {
     }
     if ( $action eq 'write' ) {
         $model->write( $c->{id}, $c->{vals}, @ctx );
-        return $entry->{after} = $class->_read_back( $model, $c->{id}, $c->{vals} );
+        my $after = $class->_read_back( $model, $c->{id}, $c->{vals} );
+        $entry->{after} = $after;
+        # an undo says what it meant to put back (restores): the read-back
+        # is compared with it, and a field that did not take is named
+        if ( my $want = $c->{restores} ) {
+            my @bad = map { $_->[0] } _diffs( $want, $after );
+            if (@bad) { $entry->{unrestored} = \@bad; return undef }
+        }
+        return $after;
     }
     if ( $action eq 'unlink' ) {
         $model->unlink( $c->{id} );
-        return undef;
+        # Absence is the read-back. It is a read, not a count, because every
+        # operation that unlinks already declares read on the model (a
+        # search_count would be refused by the scope of an older operation);
+        # Odoo 16 answers a read of a deleted id with no row, or with
+        # MissingError, and either is "gone". The field asked for matters:
+        # a read of 'id' alone is answered without touching the database
+        # (live, 2026-10-15, t/84), so display_name is read, which every
+        # model has.
+        my $rows = eval { $model->read( [ $c->{id} ], ['display_name'] ) };
+        my $err  = $@;
+        my $gone = !$err ? !@{ $rows // [] }
+            : ( blessed($err) && $err->isa('Odoo::Error') && ( $err->fault_category // '' ) eq 'missing' );
+        die $err if $err && !$gone;
+        return $gone ? ( $entry->{after} = { id => $c->{id}, absent => JSON::PP::true } ) : undef;
     }
     if ( $action eq 'custom' ) {
         # The operation that planned it knows how to carry it out.
@@ -425,14 +484,52 @@ sub _read_back ($class, $model, $id, $vals) {
     return $row;
 }
 
-sub _stale_changes ($class, $client, $changes) {
+# Fields Odoo moves on its own, or that other people's activity moves:
+# never compared when deciding whether a record changed since a journal or
+# a plan, or a revert would be refused over a timestamp.
+my %MOVES_ALONE = map { $_ => 1 } qw(id write_date write_uid __last_update message_ids activity_ids);
+
+# The fields where a wanted image and a live row differ, as
+# [ field, was, now ], sorted by field. Only fields the image holds are
+# compared, or only those in $only when given.
+sub _diffs ($want, $live, $only = undef) {
+    my @f = $only ? @$only : keys %$want;
+    return map { [ $_, $want->{$_}, $live->{$_} ] }
+        sort grep { !$MOVES_ALONE{$_} && exists $want->{$_} && _norm( $want->{$_} ) ne _norm( $live->{$_} ) } @f;
+}
+
+# a value as a person reads it in a difference: ids as [8], empties as []
+# or false, a many2one as its id
+sub _show ($v) {
+    return 'false' if !defined $v || ( !ref $v && ( $v eq '0' || $v eq '' ) );
+    if ( ref $v eq 'ARRAY' ) {
+        return $v->[0] if @$v == 2 && !ref $v->[0] && defined $v->[1] && $v->[1] !~ /^-?\d+\z/;
+        return '[' . join( ', ', sort { $a <=> $b } grep { !ref } @$v ) . ']';
+    }
+    return Odoo::Ops::json()->encode($v) if ref $v;
+    return "$v";
+}
+
+sub _diff_words ($diffs) {
+    return join ', ', map { "$_->[0]: " . _show( $_->[1] ) . ' -> ' . _show( $_->[2] ) } @$diffs;
+}
+
+sub _stale_words ($c, $d) {
+    my $what = "$c->{model} $c->{id}";
+    return "$what is gone" if $d->{gone};
+    return "$what: " . _diff_words( $d->{diffs} );
+}
+
+# The changes whose before-image no longer matches the live record, as
+# seq => { gone => 1 } or seq => { diffs => [[field, was, now], ...] }.
+sub _stale_detail ($class, $client, $changes) {
     my %by_model;
     for my $c (@$changes) {
         next if $c->{action} !~ /^(write|unlink|custom|call)\z/;
         next if ref $c->{before} ne 'HASH' || !$c->{id};
         push @{ $by_model{ $c->{model} } }, $c;
     }
-    my @stale;
+    my %stale;
     for my $m ( sort keys %by_model ) {
         my @cs = @{ $by_model{$m} };
         my %fields;
@@ -442,16 +539,16 @@ sub _stale_changes ($class, $client, $changes) {
         my %live = map { $_->{id} => $_ } @$rows;
         for my $c (@cs) {
             my $now = $live{ $c->{id} };
-            if ( !$now ) { push @stale, $c->{seq}; next }
-            for my $f ( grep { $_ ne 'id' } keys %{ $c->{before} } ) {
-                if ( _norm( $c->{before}{$f} ) ne _norm( $now->{$f} ) ) {
-                    push @stale, $c->{seq};
-                    last;
-                }
-            }
+            if ( !$now ) { $stale{ $c->{seq} } = { gone => 1 }; next }
+            my @d = _diffs( $c->{before}, $now );
+            $stale{ $c->{seq} } = { diffs => \@d } if @d;
         }
     }
-    return sort { $a <=> $b } @stale;
+    return \%stale;
+}
+
+sub _stale_changes ($class, $client, $changes) {
+    return sort { $a <=> $b } keys %{ $class->_stale_detail( $client, $changes ) };
 }
 
 # Comparable form of a read value: many2one [id, label] -> id (labels
@@ -491,23 +588,68 @@ sub revert_plan ($class, $ctx, $journal_path) {
         actor       => $ctx->actor,
     );
     my %scope;
+
+    # What the records are now, against what the journal says the run left:
+    # a create is undone only while the record is as it was made, a write
+    # only while the fields it set are as it left them. Read once per model,
+    # in a scope that names exactly these reads.
+    my %moved = $class->_moved_since( $ctx, \@done );
+
+    # Who points at the records about to be unlinked (item 12): found
+    # through ir.model.fields, counted per referencing field.
+    my %undo_ids;
     for my $c (@done) {
+        $undo_ids{ $c->{model} }{ $c->{id} } = 1 if $c->{action} eq 'create' && !$moved{ $c->{seq} };
+    }
+    my $inbound = $class->_inbound( $ctx, \%undo_ids );
+    my ( $ref_rows, $ref_records ) = ( 0, 0 );
+
+    for my $c (@done) {
+        if ( $c->{action} eq 'create' || $c->{action} eq 'write' ) {
+            if ( my $m = $moved{ $c->{seq} } ) {
+                my $what = $m->{gone} ? "$c->{model} $c->{id} is already gone"
+                    : "$c->{model} $c->{id} has moved on since (" . _diff_words( $m->{diffs} ) . ')';
+                $plan->add(
+                    bucket => 'changed-since', action => 'hold', model => $c->{model}, id => $c->{id},
+                    of_seq => $c->{seq}, undoes => $c->{seq},
+                    reason => "changed-since: $what. A create is undone only while the record is as it was made; "
+                        . 'a write only while the fields it set are as it left them.',
+                );
+                next;
+            }
+        }
         if ( $c->{action} eq 'create' ) {
+            my $refs = $inbound->{refs}{ $c->{model} }{ $c->{id} } // [];
+            my @effects = map { { effect => _inbound_words($_), suppressed => 0, evidence => 'ir.model.fields', references => $_ } } @$refs;
+            my ($restrict) = grep { $_->{on_delete} eq 'restrict' } @$refs;
+            if (@$refs) { $ref_records++; $ref_rows += $_->{count} for @$refs }
+            if ($restrict) {
+                $plan->add(
+                    bucket => 'referenced', action => 'hold', model => $c->{model}, id => $c->{id},
+                    of_seq => $c->{seq}, undoes => $c->{seq}, effects => \@effects,
+                    reason => "referenced: $restrict->{count} $restrict->{model} row(s) point at $c->{model} $c->{id} through "
+                        . "$restrict->{field} with ondelete restrict, so Odoo would refuse the delete; remove or repoint them first",
+                );
+                next;
+            }
             $plan->add(
                 bucket => 'undo-create', action => 'unlink', model => $c->{model},
                 id => $c->{id}, before => $c->{after}, of_seq => $c->{seq}, undoes => $c->{seq},
+                ( @effects ? ( effects => \@effects ) : () ),
             );
             $scope{ $c->{model} }{$_} = 1 for qw(read unlink);
         }
         elsif ( $c->{action} eq 'write' ) {
             my $types = $ctx->client->model( $c->{model} )->fields;
-            my %back;
+            my ( %back, %restores );
             for my $f ( keys %{ $c->{vals} } ) {
-                $back{$f} = _writable( $c->{before}{$f}, $types->{$f}{type} // '' );
+                $back{$f}     = _writable( $c->{before}{$f}, $types->{$f}{type} // '' );
+                $restores{$f} = $c->{before}{$f};
             }
             $plan->add(
                 bucket => 'undo-write', action => 'write', model => $c->{model},
                 id => $c->{id}, vals => \%back, before => $c->{after}, of_seq => $c->{seq}, undoes => $c->{seq},
+                restores => \%restores,
             );
             $scope{ $c->{model} }{$_} = 1 for qw(read write);
         }
@@ -546,8 +688,147 @@ sub revert_plan ($class, $ctx, $journal_path) {
     my $ps = { map { $_ => [ sort keys %{ $scope{$_} } ] } keys %scope };
     Odoo::Ops::Invariant->add_scope( $ps, Odoo::Ops::Invariant->for_models( $ctx, keys %scope ), Odoo::Ops::Invariant->for_plan( $ctx, $plan ) );
     $plan->note("reverts $journal_path");
+    $plan->note( 'compared before undoing: the fields the journal image holds (a create) or the write set (a write), '
+            . 'not ' . join( ', ', grep { $_ ne 'id' } sort keys %MOVES_ALONE ) )
+        if grep { $_->{action} eq 'create' || $_->{action} eq 'write' } @done;
+    $plan->note("inbound references: $ref_rows row(s) point at $ref_records record(s) about to be deleted (see effects on each change)")
+        if $ref_rows;
+    $plan->note( 'inbound references not counted (this user cannot read): ' . join( ', ', sort keys %{ $inbound->{unknown} } ) )
+        if %{ $inbound->{unknown} };
     $plan->set_scope($ps);
     return $plan->finalize;
+}
+
+# seq => { diffs => [...] } or { gone => 1 } for every done create and write
+# whose live record no longer matches what the journal says the run left.
+# A create compares every field its after-image holds; a write only the
+# fields it set. An entry with no after-image cannot be compared and is
+# left to the stale check at apply.
+sub _moved_since ($class, $ctx, $done) {
+    my ( %want, %fields );
+    for my $c (@$done) {
+        next if $c->{action} !~ /^(create|write)\z/ || ref $c->{after} ne 'HASH';
+        my @f = $c->{action} eq 'write' ? keys %{ $c->{vals} // {} } : keys %{ $c->{after} };
+        @f = grep { !$MOVES_ALONE{$_} && exists $c->{after}{$_} } @f;
+        $want{ $c->{seq} } = [ $c, \@f ];
+        $fields{ $c->{model} }{$_} = 1 for @f;
+    }
+    return () if !%want;
+    my %live;
+    my $scope = { map { $_ => ['read'] } keys %fields };
+    $ctx->guard->with_scope( $scope, 'revert', sub {
+        for my $m ( sort keys %fields ) {
+            my @ids = map { $_->[0]{id} } grep { $_->[0]{model} eq $m } values %want;
+            $live{$m} = { map { $_->{id} => $_ } @{ $ctx->client->model($m)->read( \@ids, [ sort keys %{ $fields{$m} } ] ) } };
+        }
+    } );
+    my %moved;
+    for my $seq ( keys %want ) {
+        my ( $c, $f ) = @{ $want{$seq} };
+        my $now = $live{ $c->{model} }{ $c->{id} };
+        if ( !$now ) { $moved{$seq} = { gone => 1 }; next }
+        my @d = _diffs( $c->{after}, $now, $f );
+        $moved{$seq} = { diffs => \@d } if @d;
+    }
+    return %moved;
+}
+
+# Stored many2one and many2many fields of other models that target a
+# model, and the many2one_reference fields (res_model/res_id pairs: they
+# carry no relation in ir.model.fields, so they are found by type and
+# counted for the model by name). Models that only keep notes about every
+# record (messages, followers, attachments) are left out: Odoo cleans them
+# up itself and they would drown the rows that matter.
+my %NOISE = map { $_ => 1 } qw(mail.message mail.followers mail.activity ir.attachment ir.model.data mail.mail);
+
+# { refs => { model => { id => [ {model field ttype on_delete count} ] } },
+#   unknown => { model => 1 } }
+# One ir.model.fields search per model being unlinked, one search_read per
+# referencing field for all its ids at once (so the cost is the number of
+# referencing fields, not records times fields). A referencing model this
+# user cannot read is counted unknown. Rows that are themselves being
+# unlinked by this revert are not "others".
+sub _inbound ($class, $ctx, $undo_ids) {
+    my %out = ( refs => {}, unknown => {} );
+    return \%out if !%$undo_ids;
+    my $client = $ctx->client;
+    my $T      = JSON::PP::true;
+    my %fields_of;
+    # a user who cannot read ir.model.fields (or a server without it) learns
+    # nothing about references; say so rather than stop the revert
+    my $looked = eval { $ctx->guard->with_scope( { 'ir.model.fields' => ['search_read'] }, 'revert', sub {
+        for my $m ( sort keys %$undo_ids ) {
+            my $f = $client->model('ir.model.fields');
+            my $rel = $f->search_read(
+                [ [ 'relation', '=', $m ], [ 'ttype', 'in', [qw(many2one many2many)] ], [ 'store', '=', $T ] ],
+                [qw(model name ttype on_delete)] );
+            my $ref = $f->search_read( [ [ 'ttype', '=', 'many2one_reference' ], [ 'store', '=', $T ] ], [qw(model name ttype)] );
+            $fields_of{$m} = [ grep { !$NOISE{ $_->{model} } } @$rel, @$ref ];
+        }
+        1;
+    } ) };
+    if ( !$looked ) {
+        my $e = $@;
+        die $e if !( blessed($e) && $e->isa('Odoo::Error') && $e->kind eq 'fault' );
+        $out{unknown}{'ir.model.fields'} = 1;
+        return \%out;
+    }
+    for my $m ( sort keys %$undo_ids ) {
+        my @ids = sort { $a <=> $b } keys %{ $undo_ids->{$m} };
+        for my $rf ( @{ $fields_of{$m} } ) {
+            my ( $rm, $name, $ttype ) = @$rf{qw(model name ttype)};
+            my $scope = { $rm => ['search_read'] };
+            my @domain = ( [ $name, 'in', \@ids ] );
+            my $mfield;
+            if ( $ttype eq 'many2one_reference' ) {
+                # the field holding the target model's name sits beside res_id
+                my $types = eval { $ctx->guard->with_scope( {}, 'revert', sub { $client->model($rm)->fields } ) } // {};
+                ($mfield) = grep { ( $types->{$_}{type} // '' ) eq 'char' } qw(res_model model);
+                next if !$mfield;
+                push @domain, [ $mfield, '=', $m ];
+            }
+            my $rows = eval {
+                $ctx->guard->with_scope( $scope, 'revert', sub {
+                    $client->model($rm)->search_read( \@domain, [$name], limit => 5000, context => { active_test => JSON::PP::false } );
+                } );
+            };
+            if ( !$rows ) {
+                my $e = $@;
+                # a model this user cannot read (or that is not there) is unknown, never a reason to stop
+                die $e if !( blessed($e) && $e->isa('Odoo::Error') && $e->kind eq 'fault' );
+                $out{unknown}{$rm} = 1;
+                next;
+            }
+            my %n;
+            for my $row (@$rows) {
+                next if $undo_ids->{$rm} && $undo_ids->{$rm}{ $row->{id} };
+                my $v = $row->{$name};
+                my @targets = ref $v eq 'ARRAY' ? ( @$v == 2 && !ref $v->[0] && defined $v->[1] && $v->[1] !~ /^-?\d+\z/ ? ( $v->[0] ) : @$v ) : ( $v ? ($v) : () );
+                $n{$_}++ for grep { $undo_ids->{$m}{$_} } @targets;
+            }
+            for my $id ( keys %n ) {
+                push @{ $out{refs}{$m}{$id} }, {
+                    model => $rm, field => $name, ttype => $ttype, count => $n{$id},
+                    on_delete => ( $rf->{on_delete} || 'set null' ), ( $mfield ? ( model_field => $mfield ) : () ),
+                };
+            }
+        }
+    }
+    return \%out;
+}
+
+# what a reference means for the person reading the plan
+sub _inbound_words ($r) {
+    my $n = "$r->{count} $r->{model} row" . ( $r->{count} == 1 ? '' : 's' );
+    return "$n link to it through $r->{field} (many2many): the links are removed with it" if $r->{ttype} eq 'many2many';
+    return "$n point here ($r->{field}, with $r->{model_field} = this model): Odoo does not follow this pointer, so they will keep it pointing at nothing"
+        if $r->{ttype} eq 'many2one_reference';
+    my %then = (
+        'set null' => 'they will keep their other values and lose this link',
+        cascade    => 'they will be deleted with it',
+        restrict   => 'Odoo will refuse the delete',
+    );
+    return "$n point here ($r->{field}), ondelete $r->{on_delete}: " . ( $then{ $r->{on_delete} } // 'Odoo decides what becomes of them' );
 }
 
 # What the handler of a done custom entry says about undoing it:

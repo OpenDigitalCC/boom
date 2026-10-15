@@ -261,7 +261,7 @@ sub _decide ($self, $p, $mode, $row, $n, $lid, $make, $contacts, $subs, $black, 
         );
         return +{ main => {
             bucket => 'contact-create', action => 'create', model => $p->model_name('contact'), key => $key, vals => \%vals,
-            unique_by => $f->( contact => 'email' ), context => $QUIET->(),
+            unique_by => { field => $f->( contact => 'email' ), fold => 1 }, context => $QUIET->(),
             reason => "no contact has the address $e",
         } };
     }

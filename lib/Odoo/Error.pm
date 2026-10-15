@@ -66,6 +66,7 @@ sub new ($class, %args) {
         message     => $args{message} // 'unknown error',
         code        => $args{code},
         fault_class => $args{fault_class},
+        fix         => $args{fix},
     }, $class;
 }
 
@@ -75,6 +76,7 @@ sub kind        ($self) { $self->{kind} }
 sub message     ($self) { $self->{message} }
 sub code        ($self) { $self->{code} }
 sub fault_class ($self) { $self->{fault_class} }
+sub fix         ($self) { $self->{fix} }    # one line: what to do about it
 
 sub is_fault     ($self) { $self->{kind} eq 'fault' }
 sub is_transport ($self) { $self->{kind} eq 'transport' }

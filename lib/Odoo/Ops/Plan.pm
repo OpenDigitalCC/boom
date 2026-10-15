@@ -48,10 +48,14 @@ in exactly one bucket. Changes marked C<< support => 1 >> - a tag or
 source the rows need created first - are outside that sum.
 
 A create may carry C<< unique_by => 'field' >>: at apply the runner
-first looks for a record whose field matches the planned value and, if
-one exists, reuses it (outcome C<skipped>, its id bound to the ref)
-instead of creating a duplicate - so two plans made side by side cannot
-both create the same tag.
+first looks for a record whose field equals the planned value exactly
+(C<=>) and, if one exists, reuses it (outcome C<skipped>, its id bound
+to the ref) instead of creating a duplicate - so two plans made side by
+side cannot both create the same tag. For an email or a login, where
+case is not a difference, write C<< unique_by => { field => 'email',
+fold => 1 } >>: the look-up is then C<=ilike> with C<_>, C<%> and C<\>
+escaped, so it ignores case and nothing else (C<first_last@x.com> does
+not match C<firstXlast@x.com>).
 
 A create or write may carry C<context> (a hashref sent with the call,
 e.g. C<< { mail_auto_subscribe_no_notify => 1 } >>), which is part of

@@ -92,7 +92,7 @@ is( $plan->to_hash->{input_count}, 11, 'input rows counted' );
 my %by_key = map { $_->{key} => $_ } @{ $plan->changes };
 my $n1 = $by_key{'src:n1'};
 is( $n1->{action}, 'create', 'new key is created' );
-is( $n1->{unique_by}, 'ref', 'a create is re-checked by its key at apply' );
+is_deeply( $n1->{unique_by}, { field => 'ref', fold => 1 }, 'a create is re-checked by its key at apply (folding case, as planning does)' );
 is( $n1->{vals}{country_id}, 5, 'country resolved by code' );
 is_deeply( $n1->{vals}{category_id}, [ [ 6, 0, [ 1, { '$ref' => 'res.partner.category:garden' } ] ] ], 'tags: one existing, one planned support create' );
 ok( JSON::PP::is_bool( $n1->{vals}{is_company} ) && $n1->{vals}{is_company}, 'yes is a boolean true' );

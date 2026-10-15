@@ -801,6 +801,33 @@ were not touched.
   handover with the role's table); the whole suite is green (1931 checks in
   57 files, the live files skipping).
 
+## 2026-10-15 — runner fixes: exact unique_by, held reverts, changed-since, inbound references (0.13), live on 16
+
+Target: demo16 on the local odoo-cluster (Odoo 16.0), `admin` by key,
+`allow_writes = 1`, config `tmp/ops-local16.conf`. 17, 18 and 19 not probed
+for this piece.
+
+- `t/84-runner-fixes-live.t` (ODOO_OOM_OPS_CONF plus ODOO_OOM_LIVE_RUNNER=1),
+  22 checks, all passing. Under a fresh stamp: `=ilike` treats `_`
+  and `%` as wildcards and a backslash escapes them while case still folds;
+  a `unique_by` with `fold` reuses the other-case real address and not the
+  lookalike, a plain one is exact; a run made a tag and two partners; leads
+  and another contact were added; the revert plan held the renamed partner as
+  `changed-since` (field named), counted the two leads through
+  `ir.model.fields` (`crm.lead.partner_id`, set null) and the tag's one other
+  holder, and the apply verified both unlinks by reading back absence
+  (`verified: 2, not_verified: 0`); the leads lost their partner as the effect
+  said. Cleaned up: nothing under the stamp was left (checked).
+- Findings (MAPPER-SPEC section 9): the LIKE escape; `ir.model.fields` shape
+  and the `many2one_reference` gap; `read` of a deleted id with `['id']`
+  answers a row, so the absence read-back asks for `display_name`. The
+  revert plan could not count `hr.employee.base` (an abstract model that
+  lists stored fields but cannot be read); it is named unknown in the plan
+  note.
+- Offline: `t/45-runner-fixes.t`, 44 checks on the fake taught the LIKE
+  escape, `ir.model.fields`, restrict and set null; the whole suite is green
+  (2262 checks in 62 files, the live files skipping).
+
 ## 2026-10-15 — mailing: lists, contacts, a mailshot, its test, send and progress (0.12), live on 16
 
 Target: demo16 on the local odoo-cluster (Odoo 16.0, OCB 16.0 source read

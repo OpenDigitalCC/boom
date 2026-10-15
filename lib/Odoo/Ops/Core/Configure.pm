@@ -486,7 +486,7 @@ sub _plan_users ($self, $plan, $spec) {
                 next;
             }
             Odoo::Error->throw( kind => 'config', message => "users: $w->{login} needs a name to be created" ) if !$w->{name};
-            $plan->add( bucket => 'user-create', action => 'create', model => 'res.users', key => $key, unique_by => 'login',
+            $plan->add( bucket => 'user-create', action => 'create', model => 'res.users', key => $key, unique_by => { field => 'login', fold => 1 },
                 vals => { login => $w->{login}, name => $w->{name}, ( @gids ? ( $gfield => [ x2m_set( \@gids ) ] ) : () ) },
                 context => { no_reset_password => JSON::PP::true },
                 readback => [ 'login', 'name' ] );

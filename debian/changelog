@@ -1,3 +1,23 @@
+libodoo-oom-perl (0.13) UNRELEASED; urgency=medium
+
+  * Runner fixes (docs/specs/runner-fixes.md): a create's unique_by is exact
+    (=) unless written { field => 'email', fold => 1 }, which looks up with
+    =ilike and escapes _, % and backslash, so first_last@x.com no longer
+    matches firstXlast@x.com (proved on 16); emails and logins fold, names
+    stay exact. A revert applied with only holds no longer marks the run it
+    names reverted: the run keeps its state and the revert records outcome
+    held with the reasons; some applied and some held gives the new state
+    partly-reverted. revert_plan reads the live record: a create or write
+    whose record moved on is held changed-since with the fields named, and
+    the stale refusal at apply names them and carries a fix line; an
+    undo-create of a record others point at lists them as effects (found
+    through ir.model.fields), a restrict reference holds the row as
+    referenced; unlinks are read back as absent and count verified. Odoo::Error
+    gains the fix slot (fix => 'one line', accessor fix; the cli-ergonomics
+    piece adds the same, keep one). t/45 offline, t/84 live (16).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 13:00:00 +0100
+
 libodoo-oom-perl (0.12) trixie; urgency=medium
 
   * Series matrix: matrix.yaml (installed to /usr/share/odoo-oom) records,

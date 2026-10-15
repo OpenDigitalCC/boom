@@ -117,7 +117,7 @@ sub call ($self, $service, $method, @args) {
     return {%$f} if $m eq 'fields_get';
 
     if ( $m eq 'search_read' || $m eq 'search' || $m eq 'search_count' ) {
-        my @ids = $self->_search( $model, $margs->[0] // [] );
+        my @ids = $self->_search( $model, $margs->[0] // [], $kw->{context} );
         @ids = @ids[ ( $kw->{offset} // 0 ) .. $#ids ] if $kw->{offset};
         @ids = @ids[ 0 .. $kw->{limit} - 1 ] if $kw->{limit} && @ids > $kw->{limit};
         return scalar @ids if $m eq 'search_count';
@@ -161,10 +161,42 @@ sub call ($self, $service, $method, @args) {
         return 1;
     }
     if ( $m eq 'unlink' ) {
-        delete $self->{data}{$model}{$_} for @{ $margs->[0] };
+        $self->_unlink( $model, $_ ) for @{ $margs->[0] };
         return 1;
     }
     _fault( 'UserError', "fake has no method $model.$m" );
+}
+
+# What deleting a record does to the rows that point at it, from the
+# ir.model.fields rows a test declares (ttype many2one with on_delete, or
+# many2many): restrict refuses as Odoo does, set null clears the pointer,
+# cascade deletes the referencing row, a many2many link is dropped. A test
+# that seeded no ir.model.fields gets a plain delete.
+sub _unlink ($self, $model, $id) {
+    my @refs = grep { ( $_->{relation} // '' ) eq $model && $self->{fields}{ $_->{model} }{ $_->{name} } }
+        values %{ $self->{data}{'ir.model.fields'} // {} };
+    my $points = sub ($r, $f) { defined $r->{$f} && !ref $r->{$f} && $r->{$f} == $id };
+    for my $ref (@refs) {
+        next if ( $ref->{ttype} // '' ) ne 'many2one' || ( $ref->{on_delete} // '' ) ne 'restrict';
+        for my $rid ( @{ $self->all_ids( $ref->{model} ) } ) {
+            _fault( 'UserError', "Unable to delete this document because it is used as a value in $ref->{model} (field $ref->{name}) with restrict" )
+                if $points->( $self->{data}{ $ref->{model} }{$rid}, $ref->{name} );
+        }
+    }
+    for my $ref (@refs) {
+        my ( $rm, $rf ) = @$ref{qw(model name)};
+        for my $rid ( @{ $self->all_ids($rm) } ) {
+            my $r = $self->{data}{$rm}{$rid} or next;
+            if ( ( $ref->{ttype} // '' ) eq 'many2many' ) {
+                $r->{$rf} = [ grep { $_ != $id } @{ $r->{$rf} // [] } ];
+            }
+            elsif ( $points->( $r, $rf ) ) {
+                if ( ( $ref->{on_delete} // '' ) eq 'cascade' ) { $self->_unlink( $rm, $rid ) }
+                else { $r->{$rf} = undef }
+            }
+        }
+    }
+    delete $self->{data}{$model}{$id};
 }
 
 sub _count_keys ($self, $kw, $g, $n) {
@@ -242,10 +274,12 @@ sub _read_row ($self, $model, $id, $fields) {
     return \%row;
 }
 
-sub _search ($self, $model, $domain) {
+sub _search ($self, $model, $domain, $context = undef) {
     my @ids  = @{ $self->all_ids($model) };
     my @dom  = @$domain;
-    my $has_active = grep { ref $_ eq 'ARRAY' && $_->[0] eq 'active' } @dom;
+    # active_test => false lifts the implicit "active only" filter, as in Odoo
+    my $has_active = ( grep { ref $_ eq 'ARRAY' && $_->[0] eq 'active' } @dom )
+        || ( ref $context eq 'HASH' && exists $context->{active_test} && !$context->{active_test} );
     @dom = ( '&', [ 'active', '=', JSON::PP::true ], @dom ) if !$has_active && exists $self->{fields}{$model}{active} && @dom;
     @dom = ( [ 'active', '=', JSON::PP::true ] ) if !$has_active && exists $self->{fields}{$model}{active} && !@dom;
     # a dotted field ("location_id.usage") is followed through the many2one
@@ -290,6 +324,20 @@ sub _eval_expr ($r, $dom) {
     return _match( $r, @$t );
 }
 
+# a SQL LIKE pattern as an anchored regex
+sub _like_re ($pattern, $fold) {
+    my $re = '';
+    my @c  = split //, $pattern;
+    while (@c) {
+        my $c = shift @c;
+        if    ( $c eq '\\' && @c ) { $re .= quotemeta shift @c }
+        elsif ( $c eq '%' )        { $re .= '.*' }
+        elsif ( $c eq '_' )        { $re .= '.' }
+        else                       { $re .= quotemeta $c }
+    }
+    return $fold ? qr/^$re\z/is : qr/^$re\z/s;
+}
+
 sub _match ($r, $field, $op, $want) {
     my $v = $r->{$field};
     $v = $v->[0] if ref $v eq 'ARRAY' && $op ne 'in';
@@ -303,12 +351,11 @@ sub _match ($r, $field, $op, $want) {
     }
     return $s eq ( $want // '' ) if $op eq '=';
     return $s ne ( $want // '' ) if $op eq '!=';
-    return lc $s eq lc( $want // '' ) if $op eq '=ilike';
-    if ( $op eq '=like' || $op eq 'like' ) {
-        my $re = join '.*', map { quotemeta } split /%/, ( $op eq 'like' ? "%$want%" : $want ), -1;
-        return $s =~ /^$re\z/;
-    }
-    return index( lc $s, lc $want ) >= 0 if $op eq 'ilike';
+    # Like Odoo's SQL LIKE: with =like and =ilike the value is the pattern,
+    # so _ and % are wildcards and a backslash escapes the next character;
+    # like and ilike wrap the value in %...% (unescaped, as Odoo does)
+    return $s =~ _like_re( $want // '', $op eq '=ilike' ) if $op eq '=like' || $op eq '=ilike';
+    return $s =~ _like_re( "%$want%", $op eq 'ilike' ) if $op eq 'like' || $op eq 'ilike';
     return ( $v // 0 ) > $want if $op eq '>';
     return ( $v // 0 ) < $want if $op eq '<';
     if ( $op eq 'in' ) {

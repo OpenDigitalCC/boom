@@ -341,7 +341,8 @@ sub _decide ($self, $model, $f, $keys, $row, $index, $by_id, $seen, $on_match, $
         my $uniq = @$keys == 1 && $f->{ $keys->[0] }{type} eq 'char' ? $keys->[0] : undef;
         return {
             bucket => 'create', action => 'create', model => $model, key => "src:$row->{key}", vals => \%phys,
-            ( defined $uniq ? ( unique_by => $uniq ) : () ),
+            # planning matches keys case-insensitively (_index), so the apply-time look-up folds too
+            ( defined $uniq ? ( unique_by => { field => $uniq, fold => 1 } ) : () ),
         };
     }
 

@@ -181,7 +181,7 @@ like( $hold{'src:row28|held-flag'} // $hold{'src:envelope|held-flag'}, qr/judged
 
 my @changes = @{ $plan->changes };
 my ($create) = grep { $_->{key} eq 'user:new@acme.example' } @changes;
-is( $create->{unique_by}, 'login', 'internal create re-checks the login at apply' );
+is_deeply( $create->{unique_by}, { field => 'login', fold => 1 }, 'internal create re-checks the login at apply' );
 is_deeply( $create->{context}, { no_reset_password => JSON::PP::true }, 'no reset mail on create' );
 is_deeply( $create->{vals}{groups_id}, [ [ 6, 0, [ 10, 11 ] ] ], 'groups by xml id' );
 my ($pw) = grep { $_->{bucket} eq 'password' } @changes;
