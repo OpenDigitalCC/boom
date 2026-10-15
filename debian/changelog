@@ -1,3 +1,12 @@
+libodoo-oom-perl (0.16) UNRELEASED; urgency=medium
+
+  * Documents (docs/specs/report-fetch.md): core.reports lists an
+    instance's reports; core.report brings a rendered report (through the
+    session route) or its stored attachment to a local file, with the
+    multi-host caveat and doctor's wkhtmltopdf line.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 21:00:00 +0100
+
 libodoo-oom-perl (0.15) trixie; urgency=medium
 
   * The agent guide gains section 10, a table of the repository's scripts/
