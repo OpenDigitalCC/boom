@@ -626,7 +626,7 @@ sub revert_plan ($class, $ctx, $journal_path) {
                 $plan->add(
                     bucket => 'changed-since', action => 'hold', model => $c->{model}, id => $c->{id},
                     of_seq => $c->{seq}, undoes => $c->{seq},
-                    reason => "changed-since: $what. A create is undone only while the record is as it was made; "
+                    reason => "$what. A create is undone only while the record is as it was made; "
                         . 'a write only while the fields it set are as it left them.',
                 );
                 next;

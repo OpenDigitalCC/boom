@@ -165,7 +165,7 @@ command line).
 `list` names the operations, that `describe <op>` gives their
 parameters (the `--set` keys of `run`), buckets and holds, and that
 `matrix` says what is known per series, and states the exit codes:
-0 ok; 1 refused or failed; 2 usage; 3 apply stopped before the end
+0 ok; 1 refused or failed; 2 usage or config; 3 apply stopped before the end
 (`doctor` has its own: 0, 1 a warning, 2 a failure). `oom-ops <command>
 --help` prints that command's help and exits 0; the config is read only
 when the command runs.

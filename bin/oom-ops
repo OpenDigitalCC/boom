@@ -27,7 +27,7 @@ use Odoo::Ops::Runs;
 # A subcommand's --help needs no config: the config is loaded only when the
 # subcommand runs.
 #
-# Exit: 0 ok, 1 refused or failed, 2 usage, 3 apply stopped before the end.
+# Exit: 0 ok, 1 refused or failed, 2 usage or config, 3 apply stopped before the end.
 
 my $PRETTY = JSON::PP->new->utf8->canonical->pretty;
 
@@ -115,8 +115,11 @@ my $rc = eval { $impl->(); } // do {
     my $err = $@;
     my $e   = blessed($err) && $err->isa('Odoo::Error') ? $err : undef;
     my $fix = $e ? $e->fix : undef;
+    # a transport error has no fix of its own: the instance, the url or the CA is the place to look
+    $fix = "check the url, the CA file and that the instance answers: oom-ops doctor --conf <conf>" if $e && $e->kind eq q(transport) && !( defined $fix && length $fix );
+    $fix = "check the config file (keys, paths, the key file): oom-ops doctor --conf <conf>" if $e && $e->kind eq q(config) && !( defined $fix && length $fix );
     $fix =~ s/<conf>/$CONF_SEEN/g if defined $fix && defined $CONF_SEEN;
-    my $code = !$e ? 1 : $e->kind eq 'usage' ? 2 : 1;
+    my $code = !$e ? 1 : $e->kind =~ /^(usage|config)\z/ ? 2 : 1;
     if ($WANT_JSON) {
         my %o = $e ? ( kind => $e->kind, code => $e->code, message => $e->message, fix => $fix )
                    : ( kind => 'error', code => undef, message => "$err" =~ s/\n+\z//r, fix => undef );
@@ -781,7 +784,7 @@ The full guide is F</usr/share/doc/libodoo-oom-perl/OPS.md>.
 
 =head1 EXIT STATUS
 
-0 ok; 1 refused or failed; 2 usage; 3 apply stopped before the end.
+0 ok; 1 refused or failed; 2 usage or config; 3 apply stopped before the end.
 C<oom-ops doctor>: 0 all ok, 1 a warning, 2 a failure.
 
 =head1 SEE ALSO

@@ -228,7 +228,7 @@ Words that differ from Odoo's, in one line each (the `fields` block says the sam
 
 # 5. Errors
 
-An error prints on stderr as `oom-ops: kind/code: message`, then `fix: what to do` on the next line. With `--json` it is `{ "error": { "kind", "code", "message", "fix" } }` on stdout. The exit code is 1 for a refusal or a failure, 2 for a usage mistake, 3 for an apply that stopped before the end. A config error (`oom-ops: config: ...`) and a transport error (`oom-ops: transport: ...`) exit 1 and carry no fix line in `oom-ops`; `oom-mailshot` exits 2 for a config error.
+An error prints on stderr as `oom-ops: kind/code: message`, then `fix: what to do` on the next line. With `--json` it is `{ "error": { "kind", "code", "message", "fix" } }` on stdout. The exit code is 1 for a refusal or a failure, 2 for a usage mistake, 3 for an apply that stopped before the end. A config error (`oom-ops: config: ...`) exits 2 in both tools; a transport error (`oom-ops: transport: ...`) exits 1; both carry a fix line pointing at `doctor`.
 
 ```bash
 oom-ops apply --conf $C --plan $P
