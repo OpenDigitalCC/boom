@@ -28,6 +28,13 @@ fi
 export ODOO_OOM_OPS_CONF=$conf
 export ODOO_OOM_LIVE_MAILING=1
 export ODOO_OOM_LIVE_RUNNER=1
+# the documents test needs a password-credential config beside the key one
+session=$repo/tmp/ops-session$series.conf
+[[ -f $session ]] || session=/srv/projects/odoo/oom/tmp/ops-session$series.conf
+if [[ -f $session ]]; then
+    export ODOO_OOM_LIVE_REPORT=1
+    export ODOO_OOM_LIVE_REPORT_CONF=$session
+fi
 
 log=$repo/tmp/live-proof-$series.log
 echo "== live proof on $series: $*"
