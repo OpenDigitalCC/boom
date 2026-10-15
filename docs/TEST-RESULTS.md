@@ -1051,3 +1051,39 @@ in `matrix.yaml`.
   row with no contact and deleting an orphan contact and list outright). The
   whole offline suite is green: 66 files, 2988 tests (the live files
   skipping).
+
+## 2026-10-15 - after the second try-out: the ten items and the seven sentences (0.14), live on 16
+
+- Run: `ODOO_OOM_OPS_CONF=<ops-local16> ODOO_OOM_LIVE_MAILING=1 prove -Ilib -It/lib
+  t/83-mailshot-tool-live.t t/85-mailing-live.t` on demo16 with the catcher at
+  127.0.0.1:8025: 295 checks, all passing (t/83 92, t/85 203). Series 17 not
+  probed (it shares the host's one spare name with 18); 18 and 19 not run for
+  this piece. The new t/83 checks: `doctor` reports `config.mailcatcher` as
+  `info` on the config given and `ok` on a copy with the key appended (the same
+  exit code both ways); a `prepare` after a send makes a new draft and prints
+  `sent before: mailing N (done, <date>) ...`; `audience` of the used list ends
+  with `status --mailing N`; `status` of an unknown mailing fixes with
+  `oom-ops run mailing.status --conf C lists the mailings`; `cleanup` prints a
+  revert's counts (`ok, undone 5, verified 5, not verified 0 (undo-create 5)`);
+  and after a cleanup the sent mailing reads `recipients_now: 0` beside `sent: 5`.
+  A hand run under the stamp `t2b1015` (prepare, test, send, a second prepare,
+  audience, status of a bad id, cleanup) gave the output the guide quotes; its
+  archived mailing and the catcher's mails were removed afterwards.
+- Findings: the mailing's `recipients` (Odoo's `total`) and `recipients_now`
+  both read 0 once the lists are reverted, while `sent` and `expected` keep the
+  count (MAPPER-SPEC section 9, graded as read from the try-out and now
+  asserted by t/83). The effect the runner prints for a revert of a contact is
+  generic ("N mailing.trace rows point here (res_id, with model = this model):
+  Odoo does not clear this pointer: they keep this record's id after it is
+  gone"); the sentence naming the mailing and the email is `mailing.delete`'s.
+  The fake Odoo's mailing fixture now fills `list_ids` on a contact and
+  defaults `active` to true, as Odoo does.
+- Offline: t/37 122 (the catcher line, three outcomes, the `info` status),
+  t/42 381 (the sent-before note, `recipients_now`, the no-mailing fix), t/44
+  190 (usage code, a read with `--check` and with `record_reads = 0`, hints
+  once, approve's streams), t/46 181 (the fix lines parsed and checked, the
+  sent-before note, audience's then, a revert's counts), t/47 173 (every
+  `fix:` line the guide quotes names a command that exists; the guide's cap is
+  now 640 lines, from 600, for the stream table and the corrected sentences).
+  The whole offline suite is green: 67 files, 3220 tests (the live files
+  skipping).
