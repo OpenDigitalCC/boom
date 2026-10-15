@@ -89,6 +89,18 @@ sub body_of ($msg) { JSON::PP::decode_json( $http->get("$catcher/api/v1/message/
 sub status ($id, %o) { run_op( 'mailing.status', mailing => $id, %o ) }
 sub counters ($id) { my $r = status($id)->{rows}[0]; return $r }
 
+# --- an id with no row is a refusal, not a usage error (third try-out item 2) ------------------------------------------
+{
+    my $max = $odoo->model('mailing.mailing')->search( [ [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ], order => 'id desc', limit => 1 )->[0] // 0;
+    my $nowhere = $max + 100000;
+    for my $op (qw(mailing.status mailing.preview)) {
+        my $e = refused { run_op( $op, mailing => $nowhere ) };
+        ok( $e && $e->kind eq 'refused' && $e->code eq 'unknown-mailing' && $e->fix =~ /mailing\.status/, "$op: no mailing $nowhere is refused, unknown-mailing, with a fix" ) or diag $e;
+    }
+    my $e = refused { run_op( 'mailing.contacts', list => $nowhere ) };
+    ok( $e && $e->kind eq 'refused' && $e->code eq 'unknown-list', 'mailing.contacts: no list ' . $nowhere . ' is unknown-list' ) or diag $e;
+}
+
 # --- subscribe five contacts to a new list ------------------------------------------------------
 my $recs = [ map { +{ name => ucfirst($_) . " $stamp", email => uc( $addr{$_} ), company => "$stamp Ltd", tags => "$stamp-tag" } } @who ];
 my ( $plan, $res ) = go( 'mailing.subscribe', list => $lname, records => $recs );
@@ -202,7 +214,24 @@ ok( $e && $e->code eq 'not-draft', 'a sent mailing cannot be sent again' );
     my $after = run_op( 'mailing.preview', mailing => $mid, email => $addr{bob} );
     my $msg = $caught{bob};
     is( $after->{subject}, $msg->{Subject}, 'preview: the subject is the caught mail\'s' );
-    # the sender is not compared: the outgoing server rewrites From (here to notifications@..., from_filter), which is not in the composer's values
+    # the sender: the preview's sent_from is what the caught mail's From header reads (Odoo's rewrite, worked out from the
+    # outgoing servers' from_filter and mail.default.from / mail.catchall.domain; item 9 of the third try-out)
+    {
+        my $f = $msg->{From};
+        my ( $name, $addr ) = $after->{sent_from} =~ /\A"?(.*?)"?\s*<([^>]+)>\z/ ? ( $1, $2 ) : ( '', $after->{sent_from} );
+        is( lc $f->{Address}, lc $addr, "sent_from predicts the caught From address: $after->{sent_from} (from was $after->{from})" ) or diag explain $f;
+        is( $f->{Name}, $name, 'and the name Odoo keeps' ) if length $name;
+        isnt( lc( ( $after->{from} =~ /<([^>]+)>/ ? $1 : $after->{from} ) ), lc $f->{Address}, 'on demo16 this is a rewrite: the author is not the sender' ) if $after->{from} ne $after->{sent_from};
+        like( $after->{from_note}, qr/\S/, "from_note: $after->{from_note}" );
+        my $tm = $got->[0]{From};
+        is( lc $tm->{Address}, lc $f->{Address}, 'the test mail left from the same address' );
+    }
+    my $nohtml = run_op( 'mailing.preview', mailing => $mid, email => $addr{bob}, html => 0 );
+    ok( !exists $nohtml->{html} && length $nohtml->{text} && $nohtml->{unsubscribe_url} && ref $nohtml->{tracked_links} eq 'ARRAY', 'html=0: no html string, the rest stays' );
+    my $inner = run_op( 'mailing.preview', mailing => $mid, email => $addr{bob}, html => 'inner' );
+    like( $inner->{html}, qr{<h1>Autumn news</h1>}, 'html=inner: the mailing body' );
+    unlike( $inner->{html}, qr{/unsubscribe_from_list"}, '... with the unsubscribe anchor rewritten' );
+    ok( length $inner->{html} < length $after->{html}, '... and shorter than the full rendering: no layout wrapper' );
     my $sent = body_of($msg);
     ( my $norm = $sent ) =~ s{<img src="[^"]*/mail/track/[^"]+/blank\.gif"\s*/>}{}g;
     $norm =~ s{href="https?://[^"]*/mailing/$mid/confirm_unsubscribe[^"]*"}{href="UNSUB"}g;
@@ -380,6 +409,7 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
     is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid ] ] ), 5, 'its traces are kept' );
     $e = refused { run_op( 'mailing.status', mailing => $mid ) };
     like( $e && $e->message, qr/archived; pass archived=1/, 'status names it as archived' );
+    ok( $e && $e->kind eq 'refused' && $e->code eq 'archived' && $e->fix =~ /archived=1/, 'a refusal, code archived, with the fix (third try-out item 16)' );
     $res = apply( run_op( 'mailing.archive', mailing => $mid, active => 1 ) );
     ok( $res->ok, 'restored' );
     is( status($mid)->{rows}[0]{active} ? 1 : 0, 1, 'active again' );

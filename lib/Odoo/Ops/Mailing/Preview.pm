@@ -97,6 +97,7 @@ sub params ($class) {
         email    => { type => 'str',  help => 'render for the contact with this address' },
         contact  => { type => 'int',  help => 'render for this mailing.contact id' },
         archived => { type => 'bool', default => 0, help => 'allow an archived mailing' },
+        html     => { type => 'str',  default => '1', help => '1 the full rendering (default), 0 no html string, inner the mailing body without the layout wrapper' },
     };
 }
 sub read_scope ($class) {
@@ -107,6 +108,8 @@ sub read_scope ($class) {
         trace        => ['search_read'],
         mail         => ['search_count'],
         link_tracker => ['search_read'],
+        'ir.mail_server'      => ['search_read'],
+        'ir.config_parameter' => ['search_read'],
     };
 }
 
@@ -117,14 +120,18 @@ sub report ($self) {
     my $f = sub ( $lm, $lf ) { $p->field( $lm => $lf ) };
     my $id = $self->param('mailing');
     my $mm = $self->model('mailing');
+    my $htmlmode = lc( $self->param('html') // '1' );
+    $htmlmode = { yes => 1, true => 1, no => 0, false => 0 }->{$htmlmode} // $htmlmode;
+    Odoo::Error->throw( kind => 'usage', message => "mailing.preview: html must be 1, 0 or inner, not '$htmlmode'" )
+        if $htmlmode !~ /^(?:1|0|inner)\z/;
     Odoo::Error->throw( kind => 'usage', message => 'mailing.preview: give email or contact, not both' )
         if defined $self->param('email') && defined $self->param('contact');
 
     my @read = map { $f->( mailing => $_ ) } qw(subject body_html state lists model_real email_from reply_to reply_to_mode active);
     my $m = $mm->read( [$id], \@read )->[0]
-        or Odoo::Error->throw( kind => 'usage', message => "mailing.preview: no mailing $id",
+        or Odoo::Error->throw( kind => 'refused', code => 'unknown-mailing', message => "mailing.preview: no mailing $id",
             fix => q(oom-ops run mailing.status --conf <conf> lists the mailings) );
-    Odoo::Error->throw( kind => 'usage', message => "mailing.preview: mailing $id is archived; pass archived=1 to preview it" )
+    Odoo::Error->throw( kind => 'refused', code => 'archived', message => "mailing.preview: mailing $id is archived; pass archived=1 to preview it", fix => 'pass --set archived=1' )
         if !$m->{ $f->( mailing => 'active' ) } && !$self->param('archived');
     Odoo::Error->throw( kind => 'refused', code => 'not-a-list-mailing',
         message => "mailing $id is to " . $m->{ $f->( mailing => 'model_real' ) } . ', not to mailing lists; mailing.preview does lists only' )
@@ -168,16 +175,18 @@ sub report ($self) {
     ( my $unsub_html = $unsub ) =~ s/&/&amp;/g;
     $html =~ s/\Q$raw\E/$unsub_html/g if $has_anchor;
 
+    my $from_text = Odoo::Ops::Mailing::Common::text( $one->{email_from} );
+    my ( $sent_from, $from_note ) = $self->_sent_from($from_text);
     my %out = (
         mailing         => $id,
         rendered_by     => 'odoo',
         recipient       => { contact_id => $who->{id}, email => $who->{email}, name => $who->{name} },
         subject         => Odoo::Ops::Mailing::Common::text( $one->{subject} ),
-        from            => Odoo::Ops::Mailing::Common::text( $one->{email_from} ),
+        from            => $from_text,
+        sent_from       => $sent_from,
+        from_note       => $from_note,
         reply_to        => Odoo::Ops::Mailing::Common::text( $one->{reply_to} ),
-        html            => $html,
-        text            => $text,
-        text_derived_by => 'oom',
+        text            => $text,        text_derived_by => 'oom',
         unsubscribe_url => $has_anchor ? $unsub : undef,
         unsubscribe_token => 'signed by Odoo at send time (an HMAC under database.secret, which OOM does not read); the URL shows where the link goes and does not unsubscribe anyone',
         placeholders    => [
@@ -187,8 +196,15 @@ sub report ($self) {
             'the text part is derived by OOM, not rendered by Odoo',
         ],
     );
+    # text comes first: it is short and says what the mail reads like; the html follows
+    if ( $htmlmode eq '1' ) { $out{html} = $html }
+    elsif ( $htmlmode eq 'inner' ) {
+        my $inner = Odoo::Ops::Mailing::Common::text( $m->{ $f->( mailing => 'body_html' ) } );
+        $inner =~ s{\b(href|src)=(["'])/(?!/)}{$1=$2$base/}gi;
+        $inner =~ s/\Q$raw\E/$unsub_html/g;
+        $out{html} = $inner;
+    }
     $out{state} = $m->{ $f->( mailing => 'state' ) };
-
     # after a send: what the trace and the link tracker hold for this recipient
     my %t = map { $_ => $f->( trace => $_ ) } qw(mailing res_id model mail status);
     my $tr = $self->model('trace')->search_read(
@@ -211,6 +227,72 @@ sub report ($self) {
     return \%out;
 }
 
+# Where the mail leaves from, worked out as Odoo 16 does it (ir.mail_server
+# _find_mail_server and _prepare_email_message, mail.mail._split_by_mail_configuration)
+# from the outgoing servers' from_filter and the mail.default.from and
+# mail.catchall.domain parameters. Returns the From header the recipient's
+# mail will carry and one sentence saying which case applied.
+sub _sent_from ($self, $from) {
+    my ( $name, $addr ) = $from =~ /\A\s*"?(.*?)"?\s*<([^>]+)>\s*\z/ ? ( $1, $2 ) : ( '', $from );
+    my $e = Odoo::Ops::Mailing::Common::email($addr);
+    return ( $from, 'the mailing has no sender address; Odoo fills in its default sender at send' ) if !defined $e;
+    $name = ( split /\@/, $addr, 2 )[0] if !length $name;
+
+    my ( @servers, %param );
+    my $ok = eval {
+        @servers = sort { ( $a->{sequence} // 0 ) <=> ( $b->{sequence} // 0 ) || $a->{id} <=> $b->{id} }
+            @{ $self->client->model('ir.mail_server')->search_read( [ [ 'active', '=', JSON::PP::true ] ], [qw(name sequence from_filter active)] ) };
+        %param = map { $_->{key} => Odoo::Ops::Mailing::Common::text( $_->{value} ) }
+            @{ $self->client->model('ir.config_parameter')->search_read( [ [ 'key', 'in', [qw(mail.default.from mail.catchall.domain mail.default.from_filter)] ] ], [qw(key value)] ) };
+        1;
+    };
+    return ( $from, 'the outgoing mail servers or the sender parameters could not be read, so the rewrite is not worked out; the header may differ' ) if !$ok;
+
+    my $df = $param{'mail.default.from'} // '';
+    my $cd = $param{'mail.catchall.domain'} // '';
+    my $n  = $df =~ /\@/ ? Odoo::Ops::Mailing::Common::email($df) : ( length $df && length $cd ? lc "$df\@$cd" : undef );
+    my $dom = sub ($a) { my ($d) = ( $a // '' ) =~ /\@(.+)\z/; return lc( $d // '' ) };
+    my $match = sub ( $addr_, $filter ) {    # Odoo's _match_from_filter, for one server's filter
+        return 1 if !length $filter;
+        return $filter =~ /\@/ ? lc( Odoo::Ops::Mailing::Common::email($filter) // '' ) eq $addr_ : $dom->($addr_) eq lc $filter;
+    };
+    my $ff = sub ($s) { Odoo::Ops::Mailing::Common::text( $s->{from_filter} ) };
+    my @filtered = grep { length $ff->($_) } @servers;
+
+    my ( $smtp_from, $why );
+    if ( my ($s) = grep { $ff->($_) =~ /\@/ && lc( Odoo::Ops::Mailing::Common::email( $ff->($_) ) // '' ) eq $e } @filtered ) {
+        ( $smtp_from, $why ) = ( $e, "server '$s->{name}' has a from_filter for exactly $e" );
+    }
+    elsif ( ($s) = grep { $ff->($_) !~ /\@/ && lc $ff->($_) eq $dom->($e) } @filtered ) {
+        ( $smtp_from, $why ) = ( $e, "server '$s->{name}' has a from_filter for the domain " . $dom->($e) );
+    }
+    elsif ( defined $n && ( ($s) = grep { $ff->($_) =~ /\@/ ? lc( Odoo::Ops::Mailing::Common::email( $ff->($_) ) // '' ) eq $n : lc $ff->($_) eq $dom->($n) } @filtered ) ) {
+        ( $smtp_from, $why ) = ( $n, "no server's from_filter covers $e; server '$s->{name}' covers the default sender $n" );
+    }
+    elsif ( my ($open) = grep { !length $ff->($_) } @servers ) {
+        ( $smtp_from, $why ) = ( $n // $e, "no server's from_filter covers $e and server '$open->{name}' has none" );
+        $why .= defined $n ? ", so Odoo sends as the default sender $n (mail.default.from and mail.catchall.domain)" : ', and no default sender is set, so the address stands';
+    }
+    elsif (@servers) {
+        ( $smtp_from, $why ) = ( $n // $e, "no server's from_filter covers $e and every server has one; Odoo falls back to the first server" );
+        $why .= defined $n ? " and sends as the default sender $n" : ', and no default sender is set, so the address stands';
+    }
+    else {
+        my $cf = $param{'mail.default.from_filter'} // '';
+        if ( $match->( $e, $cf ) ) { ( $smtp_from, $why ) = ( $e, 'no outgoing mail server is defined (odoo-bin settings send; their from_filter is not read here)' ) }
+        elsif ( defined $n && $match->( $n, $cf ) ) { ( $smtp_from, $why ) = ( $n, "no outgoing mail server is defined and mail.default.from_filter does not cover $e, so Odoo sends as $n" ) }
+        else { ( $smtp_from, $why ) = ( $e, 'no outgoing mail server is defined and the sender cannot be worked out' ) }
+    }
+
+    # the header: an author replaced by the default sender keeps its name
+    if ( lc $smtp_from ne $e ) {
+        my $out = defined $n && lc $smtp_from eq $n ? sprintf( '"%s" <%s>', $name, $n ) : $smtp_from;
+        return ( $out, "$why; the author's name stays in the header and the mailing's Reply-To is untouched" ) if defined $n && lc $smtp_from eq $n;
+        return ( $out, $why );
+    }
+    return ( $from, "no rewrite: $why" );
+}
+
 # the contact asked for, or the first reachable subscription of the lists
 sub _recipient ($self, $p, $lists) {
     my $f = sub ( $lm, $lf ) { $p->field( $lm => $lf ) };
@@ -219,13 +301,13 @@ sub _recipient ($self, $p, $lists) {
     my $row;
     if ( defined $self->param('contact') ) {
         $row = $cm->read( [ $self->param('contact') ], \@cf )->[0]
-            or Odoo::Error->throw( kind => 'usage', message => 'mailing.preview: no contact ' . $self->param('contact') );
+            or Odoo::Error->throw( kind => 'refused', code => 'unknown-contact', message => 'mailing.preview: no contact ' . $self->param('contact'), fix => 'oom-ops run mailing.contacts --conf <conf> lists the contacts of a list' );
     }
     elsif ( defined $self->param('email') ) {
         my $e = Odoo::Ops::Mailing::Common::email( $self->param('email') )
             // Odoo::Error->throw( kind => 'usage', message => "mailing.preview: '" . $self->param('email') . "' is not an email address" );
         my $found = $cm->all( [ [ $f->( contact => 'email_normalized' ), '=', $e ] ], \@cf );
-        Odoo::Error->throw( kind => 'usage', message => "mailing.preview: no contact has the address $e" ) if !@$found;
+        Odoo::Error->throw( kind => 'refused', code => 'unknown-contact', message => "mailing.preview: no contact has the address $e", fix => 'oom-ops run mailing.contacts --conf <conf> lists the contacts of a list' ) if !@$found;
         # the contact on one of the mailing's lists is the one meant
         my %on;
         if (@$lists) {
@@ -298,9 +380,11 @@ sub _fields () {
         rendered_by     => $s->( 'text', 'odoo: subject, from, reply_to and html are Odoo\'s own rendering for this recipient' ),
         recipient       => $s->( 'object', 'The contact it was rendered for' ),
         subject         => $s->( 'text', 'Subject as Odoo renders it for the recipient' ),
-        from            => $s->( 'text', 'Sender (email_from)' ),
+        from            => $s->( 'text', 'The mailing\'s email_from, as Odoo renders it' ),
+        sent_from       => $s->( 'text', 'The From header the mail will carry after Odoo\'s sender rewrite (from_filter of the outgoing servers, mail.default.from, mail.catchall.domain); equal to from when no rewrite applies' ),
+        from_note       => $s->( 'text', 'One sentence: which case applied and why' ),
         reply_to        => $s->( 'text', 'Reply-to' ),
-        html            => $s->( 'html', 'The body with the mass-mailing layout, links absolute; the unsubscribe link carries a placeholder token' ),
+        html            => $s->( 'html', 'Absent with html=0. By default the body with the mass-mailing layout, links absolute, the unsubscribe link carrying a placeholder token; with html=inner the mailing\'s body_html alone (local links made absolute, the unsubscribe link rewritten, no per-recipient rendering), without the layout wrapper that the mail Odoo sends carries' ),
         text            => $s->( 'text', 'The plain-text part, derived from the HTML before the unsubscribe rewrite, as Odoo does at send (the raw unsubscribe URL stays in it)' ),
         text_derived_by => $s->( 'text', 'oom: the text part is not rendered by Odoo' ),
         unsubscribe_url => $s->( 'text', 'Where the recipient\'s unsubscribe link goes; its token is a placeholder (Odoo signs it at send)' ),

@@ -87,7 +87,7 @@ sub report ($self) {
     my $in_list;
     if ( defined( my $ref = $self->param('list') ) ) {
         my $found = Odoo::Ops::Mailing::Common::lists_by( $self, $ref, archived => 1 );
-        Odoo::Error->throw( kind => 'usage', message => "mailing.contacts: no list '$ref' (mailing.lists shows them)" ) if !@$found;
+        Odoo::Error->throw( kind => 'refused', code => 'unknown-list', message => "mailing.contacts: no list '$ref'", fix => 'oom-ops run mailing.lists --conf <conf> lists the mailing lists' ) if !@$found;
         Odoo::Error->throw( kind => 'usage', message => "mailing.contacts: '$ref' names " . scalar(@$found) . ' lists (ids ' . join( ', ', map { $_->{id} } @$found ) . '); give the id' )
             if @$found > 1;
         $in_list = $found->[0]{id};

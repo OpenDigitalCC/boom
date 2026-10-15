@@ -201,7 +201,21 @@ sub fields_for ($self, $lm, @lf) {
     return { map { $_ => $all->{$_} } grep { $all->{$_} } @lf };
 }
 
+# A usage error an operation raises about its own parameters carries the
+# same fix as the registry's: the describe output is the fix, so a caller
+# never has to guess. An error that already names its fix keeps it.
 sub run ($self) {
+    my @r = eval { wantarray ? $self->_run : scalar $self->_run };
+    if ( my $e = $@ ) {
+        if ( ref $e && eval { $e->isa('Odoo::Error') } && $e->kind eq 'usage' && !defined $e->fix ) {
+            $e->{fix} = 'oom-ops describe ' . $self->op_name . ' lists the parameters';
+        }
+        die $e;
+    }
+    return wantarray ? @r : $r[0];
+}
+
+sub _run ($self) {
     my $scope = $self->scope_for('read');
     return $self->{ctx}->guard->with_scope( $scope, $self->op_name, sub {
         return $self->report if !$self->writes;

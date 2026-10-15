@@ -76,8 +76,11 @@ sub _now ($self) { $self->{now}->() }
 
 Records, newest first. Filters: C<op>, C<state>, C<instance> (the url
 or the db), C<since> (a date or ISO time; planned at or after), C<actor>
-(who planned, approved or applied it) and C<record> (C<model:id>: the run
-touched that record, see C<touched>).
+(who planned or approved it), C<planned_by>, C<approved_by> and C<applied_by>
+(one role each) and C<record> (C<model:id>: the run touched that record, see
+C<touched>). The applier is recorded as the operating-system user that ran the
+apply and says nothing about who decided it, so C<actor> leaves it out; ask for
+it with C<applied_by>.
 
 =cut
 
@@ -90,8 +93,16 @@ sub list ($self, %f) {
         next if defined $f{instance}
             && $r->{instance}{url} ne $f{instance} && ( $r->{instance}{db} // '' ) ne $f{instance};
         next if defined $f{since} && $r->{planned}{at} lt $f{since};
-        next if defined $f{actor}
-            && !grep { defined && $_ eq $f{actor} } $r->{planned}{by}, $r->{approval} && $r->{approval}{by}, $r->{applied} && $r->{applied}{by};
+        my %by = (
+            planned  => $r->{planned}  && $r->{planned}{by},
+            approved => $r->{approval} && $r->{approval}{by},
+            applied  => $r->{applied}  && $r->{applied}{by},
+        );
+        my $is = sub ($who, @roles) { grep { defined $by{$_} && $by{$_} eq $who } @roles };
+        next if defined $f{actor}       && !$is->( $f{actor},       qw(planned approved) );
+        next if defined $f{planned_by}  && !$is->( $f{planned_by},  'planned' );
+        next if defined $f{approved_by} && !$is->( $f{approved_by}, 'approved' );
+        next if defined $f{applied_by}  && !$is->( $f{applied_by},  'applied' );
         next if defined $f{record} && !grep { $_ eq $f{record} } $self->touched($r);
         push @out, $r;
     }

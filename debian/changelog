@@ -6,6 +6,22 @@ libodoo-oom-perl (0.15) UNRELEASED; urgency=medium
     release); t/47 checks every script is tabled. The wrappers themselves
     replace the tmp/ helpers (keep-both, build-deb, deb-install-test,
     live-series moved in) and are listed in CLAUDE.md.
+  * After the third try-out, the OOM side (docs/specs/primitives-3.md): an
+    id with no row (mailing, list, contact, and the CRM tag, stock product
+    and lot, settings lookups) is `refused` with a code (`unknown-mailing`,
+    `unknown-list`, `unknown-contact`, ...), and an archived mailing read
+    without archived=1 is `refused/archived`, both exit 1 with their fix;
+    `usage` stays for the command line and parameters, and every parameter
+    usage error carries `fix: oom-ops describe <op> lists the parameters`.
+    `oom-ops runs --actor` matches who planned or approved a run (the OS user
+    that applied it no longer counts) and `--planned-by`, `--approved-by`,
+    `--applied-by` match one role each. `mailing.preview` gains `sent_from`
+    and `from_note` (the From header after Odoo's sender rewrite, worked out
+    from the outgoing servers' from_filter and mail.default.from, proved on
+    16 against the catcher), prints `text` before `html`, and takes `html=0`
+    and `html=inner`. A read prints one stderr line, `fields (what each row
+    key means): oom-ops run <op> --schema --conf <conf>`, and no longer names
+    its run folder.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 20:00:00 +0100
 

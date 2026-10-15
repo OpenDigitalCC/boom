@@ -15,7 +15,7 @@ oom-ops approve --conf C --plan P           records who approved this plan
 oom-ops apply --conf C --plan P             writes; journal.jsonl + result.json
 oom-ops revert --conf C --journal J         plans the undo (approve and apply it like any plan)
 oom-ops withdraw --conf C --run ID          closes a planned or approved run that will not be applied
-oom-ops runs --conf C [--state S] [--op O] [--since D] [--actor A] [--record M:ID] [--json]
+oom-ops runs --conf C [--state S] [--op O] [--since D] [--actor A] [--planned-by A] [--approved-by A] [--applied-by U] [--record M:ID] [--json]
 oom-ops show <run-id> --conf C              the record, its files, the plan's notes, effects and held rows
 oom-ops resume --conf C --journal J         plans the rest of a run that failed or stopped
 oom-ops <command> --help                    that command's help; needs no config
@@ -210,9 +210,11 @@ reads the flag. `--json` prints the same as one object (`will_write`,
 `--check` plans and prints without recording a run: no folder, no
 `plan.json`, no commands to apply it. On a read, `--check` prints the rows
 and keeps no `report.json`; the config key `record_reads = 0` does that for
-every read (default `1`: a read leaves its folder). A read's two stderr
-hints (the `fields` block is not shown; where `report.json` is) print once
-per invocation.
+every read (default `1`: a read is registered like a write, and leaves its
+folder, unless `record_reads = 0` or `--check`; the folder is the registry's,
+not the reader's to open). A read prints one stderr line, once per
+invocation: `fields (what each row key means): oom-ops run <op> --schema
+--conf <conf>`.
 
 Which stream carries what: `run` of a write, `revert` and `resume` print the
 plan summary (or, with `--json`, one object) on stdout; a read prints its
@@ -223,6 +225,19 @@ alone. An error is `oom-ops: kind/code: message` and a `fix:` line on stderr
 (with `--json`, `{ "error": { kind, code, message, fix } }` on stdout alone);
 `code` is never null: a usage error carries `usage`, and any error with no
 finer code repeats its kind. `docs/AGENT-GUIDE.md` has the table.
+
+What each kind means: `usage` is the caller's mistake in the command line or
+the parameters themselves (a missing parameter, two that exclude each other,
+a value of the wrong shape), and every parameter usage error carries the fix
+`oom-ops describe <op> lists the parameters`. `refused` is a thing that was
+named correctly and cannot be had or done: a record that does not exist
+(`unknown-mailing`, `unknown-list`, `unknown-contact`, `unknown-tag`,
+`unknown-product`, `unknown-lot`, `unknown-record`, each with the command that
+lists what does exist), an archived mailing read without `archived=1`
+(`archived`), a gate (`unapproved`, `expired`, `state`). `config` is a file
+or mapping that is wrong; `fault` is Odoo saying no; `transport` is no usable
+answer. An id with no row behind it is a refusal, exit 1, never a usage
+error.
 
 The behaviour effects of a plan (what Odoo does beside the values) are
 stated once per model at the top of `plan.json` (`effects: { model => [
@@ -242,8 +257,12 @@ printed only with `--schema` or `--set fields=1`; `report.json` keeps it.
 `approved` run (also one worked out as `expired` or `superseded`) that
 will not be applied: state `withdrawn`, `run.json` records `withdrawn: {
 by, at, note }`, `runs --state withdrawn` lists it, and `apply` refuses
-it by name (`refused/withdrawn`). `runs` also takes `--actor` (planned,
-approved or applied by) and `--record model:id` (the run touched that
+it by name (`refused/withdrawn`). `runs` also takes `--actor` (who planned or
+approved it: the applier is recorded as the operating-system user that ran
+`apply`, which says nothing about who decided the run, so it no longer
+counts), one filter per role (`--planned-by`, `--approved-by`,
+`--applied-by`; `--actor` is the union of the first two; `Odoo::Ops::Runs->list`
+takes the same keys) and `--record model:id` (the run touched that
 record: from the journal for an applied run, from the plan's changes for
 the others), and shows a `TOUCHED` column of up to three `model:id` pairs
 then `+N`.
@@ -1295,11 +1314,12 @@ profile and a probe.
   in_queue, as a verified call: back to draft, schedule cleared. Any other
   state is refused (`not-queued`). Note that an unscheduled mailing leaves
   the queue within seconds; cancel is for one scheduled ahead.
-- `mailing.preview` (`mailing`, `email` or `contact`, `archived`; a read):
+- `mailing.preview` (`mailing`, `email` or `contact`, `archived`, `html`; a read):
   the mail one recipient would get, without sending and without a catcher.
   The recipient is the contact with that address (or id), else the first
-  reachable subscription. Returns `subject`, `from`, `reply_to`, `html` and
-  `text`, `recipient`, `unsubscribe_url`, `placeholders` and, after a send,
+  reachable subscription. Returns `subject`, `from`, `sent_from`, `from_note`,
+  `reply_to`, `text` and `html` (text first), `recipient`, `unsubscribe_url`,
+  `placeholders` and, after a send,
   `tracking` (the recipient's trace, and the mail while Odoo still has it)
   and `tracked_links` (`url`, `short_url`, `clicks`: a click on a trace is
   its `short_url` followed by `/m/<trace id>`). `rendered_by: odoo`: Odoo's
@@ -1313,8 +1333,25 @@ profile and a probe.
   as written; the tracking image is appended to the sent body. The `text`
   part is derived by OOM (`text_derived_by: oom`) from the HTML before the
   unsubscribe rewrite, so it keeps the raw `/unsubscribe_from_list` URL
-  exactly as Odoo's does. Refused: `not-a-list-mailing`, `no-recipients`,
-  an address no contact has, `email` with `contact`.
+  exactly as Odoo's does. `from` is the mailing's `email_from` as rendered;
+  `sent_from` is what the `From` header will read once Odoo's sender rewrite
+  has run, and `from_note` is one sentence naming the case. The rule (Odoo 16,
+  `ir.mail_server._find_mail_server` and `_prepare_email_message`): the
+  active outgoing servers are tried in sequence order for one whose
+  `from_filter` is the author's address, then the author's domain, so the
+  author stands; failing that, one whose `from_filter` covers the default
+  sender (`mail.default.from` when it holds an `@`, else
+  `mail.default.from` at `mail.catchall.domain`); failing that, the first
+  server with no `from_filter` (or the first server at all). In the last three
+  cases the mail goes as the default sender, the author's name (or the local
+  part of the author's address) kept as the display name; with no default
+  sender set the author stands. `html=0` leaves the html string out (the
+  rest stays); `html=inner` returns the mailing's own `body_html` (local links
+  made absolute, the unsubscribe link rewritten, not rendered per recipient)
+  without the layout wrapper that the mail Odoo sends carries; the default
+  `html=1` is the full rendering. Refused: `unknown-mailing`, `archived`
+  (without `archived=1`), `unknown-contact` (an id, or an address no contact
+  has), `not-a-list-mailing`, `no-recipients`, `email` with `contact` (usage).
 
 **Deleting and archiving**
 

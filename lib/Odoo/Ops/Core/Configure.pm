@@ -491,7 +491,8 @@ sub _lookup ($self, $model, $field, $value, $what, %opts) {
     my @domain = ( [ $field, '=', $value ] );
     push @domain, [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] if $m->fields->{active};
     my $rows = $m->search_read( \@domain, ['id'] );
-    Odoo::Error->throw( kind => 'usage', message => "unknown $what '$value'" ) if @$rows != 1;
+    Odoo::Error->throw( kind => 'refused', code => 'unknown-record', message => "unknown $what '$value'", fix => "name a $what that exists on the instance" ) if !@$rows;
+    Odoo::Error->throw( kind => 'usage', message => "$what '$value' matches " . scalar(@$rows) . ' records; name it exactly' ) if @$rows > 1;
     return $rows->[0]{id};
 }
 
@@ -549,7 +550,7 @@ sub _group_id ($self, $xmlid) {
     Odoo::Error->throw( kind => 'usage', message => "group '$xmlid' is not an xml id (module.name)" ) if !$name;
     my $rows = $self->model('ir.model.data')->search_read(
         [ [ 'module', '=', $module ], [ 'name', '=', $name ], [ 'model', '=', 'res.groups' ] ], ['res_id'] );
-    Odoo::Error->throw( kind => 'usage', message => "unknown group '$xmlid'" ) if @$rows != 1;
+    Odoo::Error->throw( kind => 'refused', code => 'unknown-record', message => "unknown group '$xmlid'", fix => 'name a group that exists on the instance (module.name)' ) if @$rows != 1;
     return 0 + $rows->[0]{res_id};
 }
 

@@ -277,10 +277,12 @@ sub cmd_describe () {
     return 0;
 }
 
-# A hash as JSON with the named keys first (a read's rows lead; the rest sorted).
+# A hash as JSON with the named keys first (a read's rows lead; the rest sorted,
+# except that an 'html' string, long and read last, follows the text it renders to).
 sub ordered_json ($h, @first) {
     my %seen;
     my @keys = ( ( grep { exists $h->{$_} && !$seen{$_}++ } @first ), ( grep { !$seen{$_}++ } sort keys %$h ) );
+    push @keys, splice( @keys, ( grep { $keys[$_] eq 'html' } 0 .. $#keys )[0], 1 ) if grep { $_ eq 'html' } @keys;
     my $one = JSON::PP->new->canonical->pretty->indent_length(2);
     my @parts;
     for my $k (@keys) {
@@ -408,8 +410,7 @@ sub cmd_run () {
     my $show = ref $out eq 'HASH' ? { %$out } : $out;
     my $hidden = ref $show eq 'HASH' && exists $show->{fields} && !$schema ? delete $show->{fields} : undef;
     print ref $show eq 'HASH' ? ordered_json( $show, 'rows' ) : $PRETTY->encode($show);
-    say STDERR 'fields (what each row key means) not shown: --schema or --set fields=1 prints them', ( $path ? "; they are in $path" : '' ) if $hidden;
-    say STDERR "report: $path" if $path;
+    say STDERR 'fields (what each row key means): oom-ops run ' . $name . ' --schema --conf ' . $opt->conf if $hidden;
     return 0;
 }
 
@@ -641,14 +642,17 @@ sub cmd_runs () {
         [ 'state=s',   'planned approved applied reverted withdrawn expired superseded' ],
         [ 'op=s',      'operation name' ],
         [ 'since=s',   'planned on or after this date or time' ],
-        [ 'actor=s',   'planned, approved or applied by this actor' ],
+        [ 'actor=s',   'planned or approved by this actor (the applier is the OS user and is not counted)' ],
+        [ 'planned-by=s',  'planned by this actor' ],
+        [ 'approved-by=s', 'approved by this actor' ],
+        [ 'applied-by=s',  'applied by this OS user' ],
         [ 'record=s',  'the run touched this record, as model:id (from the journal, or the plan for a run not yet applied)' ],
         [ 'json',      'full records as JSON' ],
     );
     my ( undef, $runs ) = registry( $opt->conf );
     die Odoo::Error->new( kind => 'usage', message => "--record expects model:id, got '" . $opt->record . "'", fix => 'for example --record mailing.mailing:24' )
         if defined $opt->record && $opt->record !~ /^[\w.]+:\d+\z/;
-    my @recs = $runs->list( map { defined $opt->$_ ? ( $_ => $opt->$_ ) : () } qw(state op since actor record) );
+    my @recs = $runs->list( map { defined $opt->$_ ? ( $_ => $opt->$_ ) : () } qw(state op since actor planned_by approved_by applied_by record) );
     my %touched = map { $_->{id} => [ $runs->touched($_) ] } @recs;
     if ( $opt->json ) {
         $_->{touched} = $touched{ $_->{id} } for @recs;
@@ -739,7 +743,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops approve --conf F --plan P [--note T] [--json]
   oom-ops apply --conf F --plan P [--json]
   oom-ops withdraw --conf F --run ID [--note T]
-  oom-ops runs --conf F [--state S] [--op O] [--since D] [--actor A] [--record M:ID] [--json]
+  oom-ops runs --conf F [--state S] [--op O] [--since D] [--actor A] [--planned-by A] [--approved-by A] [--applied-by A] [--record M:ID] [--json]
   oom-ops show <run-id> --conf F
   oom-ops revert --conf F --journal J [--check] [--json]
   oom-ops resume --conf F --journal J [--check] [--json]
@@ -780,7 +784,7 @@ C<apply> prints the counts and what was made: C<created>, C<written> and
 C<unlinked> as model and ids, and what each custom change returned;
 C<--json> prints the whole result. C<withdraw> closes a planned or approved
 run that will not be applied (apply refuses it by name). C<runs> filters by
-C<--actor> and by C<--record model:id> and shows what each run touched.
+C<--actor> (who planned or approved), C<--planned-by>, C<--approved-by>, C<--applied-by> and by C<--record model:id> and shows what each run touched.
 
 An error prints as C<oom-ops: kind/code: message>, then C<fix: ...> on the
 next line when there is one; with C<--json> as C<< { "error": { kind, code,
