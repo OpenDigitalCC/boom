@@ -26,6 +26,14 @@ before or instead of an answer: a redirect, an oversized response, a
 call outside an operation's declared scope - never retried), C<config>
 and C<usage> (caller mistakes, raised before any network traffic).
 
+=head2 fix
+
+An optional one-line statement of what to do about it (C<fix =E<gt> 'oom-ops
+list'>), beside C<kind>, C<code> and C<message>. A refusal that a person or a
+program can act on carries one, so the caller never has to parse the message
+to learn the next step; C<oom-ops> prints it on a line of its own and, with
+C<--json>, in the error object.
+
 =head2 Fault classes
 
 A fault carries C<fault_class>, the server's own exception name
@@ -65,8 +73,8 @@ sub new ($class, %args) {
         kind        => $args{kind}    // 'error',
         message     => $args{message} // 'unknown error',
         code        => $args{code},
-        fault_class => $args{fault_class},
         fix         => $args{fix},
+        fault_class => $args{fault_class},
     }, $class;
 }
 
@@ -75,8 +83,8 @@ sub throw ($class, %args) { die $class->new(%args) }
 sub kind        ($self) { $self->{kind} }
 sub message     ($self) { $self->{message} }
 sub code        ($self) { $self->{code} }
+sub fix         ($self) { $self->{fix} }
 sub fault_class ($self) { $self->{fault_class} }
-sub fix         ($self) { $self->{fix} }    # one line: what to do about it
 
 sub is_fault     ($self) { $self->{kind} eq 'fault' }
 sub is_transport ($self) { $self->{kind} eq 'transport' }

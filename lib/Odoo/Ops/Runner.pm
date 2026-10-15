@@ -98,12 +98,14 @@ sub apply ($class, $ctx, $plan, %opts) {
         kind    => 'refused',
         code    => 'read-only',
         message => 'this config does not allow writes (allow_writes = 1 is required)',
+        fix     => 'add allow_writes = 1 to the config you apply with, if this instance may be written',
     ) if !$ctx->allow_writes;
 
     Odoo::Error->throw(
         kind    => 'refused',
         code    => 'instance',
         message => 'plan was made against a different instance than this config',
+        fix     => 'apply with the config of the instance the plan was made for, or plan again with this one: oom-ops run ' . $plan->op . ' ...',
     ) if Odoo::Ops::json()->encode( $plan->instance ) ne Odoo::Ops::json()->encode( $ctx->instance );
 
     my $dir = $opts{dir}
@@ -113,6 +115,7 @@ sub apply ($class, $ctx, $plan, %opts) {
         kind    => 'refused',
         code    => 'applied',
         message => "$journal_path exists: this plan has already been applied from here",
+        fix     => 'a plan is applied once; plan again with oom-ops run ' . $plan->op . ' ... for a new run',
     ) if -e $journal_path;
 
     # after the applied check, so a second apply says "applied", not "unapproved"
@@ -156,8 +159,14 @@ sub apply ($class, $ctx, $plan, %opts) {
         my $inv_before = Odoo::Ops::Invariant->measure_all( $client, \@invariants );
 
         my ( %counts, %by_bucket, %refs, $verified, $not_verified, $stopped );
+        my ( %created, %written, %unlinked, @custom );    # what the result reports back
         my $record = sub ( $c, $entry, $outcome ) {
             $refs{ $c->{ref} } = $entry->{id} if $outcome eq 'done' && defined $c->{ref};
+            if ( $outcome eq 'done' ) {
+                my %made = ( create => \%created, write => \%written, unlink => \%unlinked );
+                push @{ $made{ $c->{action} }{ $c->{model} } }, $entry->{id} // $c->{id} if $made{ $c->{action} };
+                push @custom, { key => $c->{key}, kind => $c->{kind}, returned => $entry->{returned} } if $c->{action} eq 'custom';
+            }
             $entry->{outcome} = $outcome;
             $journal->change(%$entry);
             $counts{$outcome}++;
@@ -254,6 +263,10 @@ sub apply ($class, $ctx, $plan, %opts) {
             started          => Odoo::Ops::iso_time($started),
             finished         => Odoo::Ops::iso_time($finished),
             stopped_by       => $stopped,
+            created          => \%created,
+            written          => \%written,
+            unlinked         => \%unlinked,
+            custom           => \@custom,
             invariants       => \@inv_rows,
             invariants_failed => $inv_failed,
         );
@@ -576,6 +589,7 @@ sub revert_plan ($class, $ctx, $journal_path) {
         kind    => 'refused',
         code    => 'instance',
         message => 'journal was written against a different instance than this config',
+        fix     => 'use the config of the instance the run was made against',
     ) if Odoo::Ops::json()->encode( $header->{instance} ) ne Odoo::Ops::json()->encode( $ctx->instance );
 
     my @done = reverse grep { $_->{outcome} eq 'done' } @$changes;
@@ -862,6 +876,7 @@ sub resume_plan ($class, $ctx, $journal_path) {
         kind    => 'refused',
         code    => 'instance',
         message => 'journal was written against a different instance than this config',
+        fix     => 'use the config of the instance the run was made against',
     ) if Odoo::Ops::json()->encode( $header->{instance} ) ne Odoo::Ops::json()->encode( $ctx->instance );
     my ( $vol, $dirs ) = File::Spec->splitpath($journal_path);
     my $plan_path = File::Spec->catpath( $vol, $dirs, 'plan.json' );
@@ -870,6 +885,7 @@ sub resume_plan ($class, $ctx, $journal_path) {
         kind    => 'refused',
         code    => 'plan',
         message => "$plan_path is not the plan this journal came from",
+        fix     => 'resume from the journal.jsonl that sits beside its own plan.json',
     ) if $orig->fingerprint ne ( $header->{plan_fingerprint} // '' );
 
     my %outcome = map { $_->{seq} => $_ } @$entries;

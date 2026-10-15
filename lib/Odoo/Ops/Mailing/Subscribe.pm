@@ -82,6 +82,34 @@ profile is probed.
 sub op_name ($class) { 'mailing.subscribe' }
 sub summary ($class) { 'Plan putting contacts on a mailing list (subscribe, unsubscribe or remove), from a file or records' }
 sub pack    ($class) { 'mailing' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'list-create', meaning => 'the list does not exist yet; it is made' },
+        { name => 'contact-create', meaning => 'no contact has the address; one is made and subscribed' },
+        { name => 'subscribe', meaning => 'the contact exists and was not on the list; it is subscribed' },
+        { name => 'resubscribe', meaning => 'the contact had opted out of this list; it is subscribed again' },
+        { name => 'contact-update', meaning => 'already subscribed, but name, company or tags differ; the contact is updated' },
+        { name => 'unsubscribe', meaning => 'the contact is opted out (mode unsubscribe)' },
+        { name => 'remove', meaning => 'the subscription row goes and the contact stays (mode remove)' },
+        { name => 'tag-create', meaning => 'a tag named by rows is made first (a support row)' },
+        { name => 'already-subscribed', meaning => 'nothing to do: the contact is subscribed' },
+        { name => 'already-unsubscribed', meaning => 'nothing to do: the contact is already opted out' },
+        { name => 'not-subscribed', meaning => 'nothing to do: no such contact, or not on the list' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'blacklisted', meaning => 'subscribe: the address is on the blacklist and Odoo will never mail it (mailing.blacklist mode=remove first, if wanted)' },
+        { name => 'invalid-email', meaning => 'the text is not an address' },
+        { name => 'invalid-row', meaning => 'the source could not map the row, or it has no values' },
+        { name => 'duplicate-in-input', meaning => 'an earlier row carries the same address' },
+        { name => 'ambiguous', meaning => 'more than one contact has the address and the file cannot say which; merge them in Odoo' },
+        { name => 'held-<kind>', meaning => 'the source or the caller held the row, with the reason' },
+    ];
+}
+
 sub params ($class) {
     {   list        => { type => 'str',  required => 1, help => 'the list, by name or id' },
         Odoo::Ops::Mailing::Common::rows_params(),

@@ -45,6 +45,19 @@ how many contacts the filters select, C<shown> how many are returned
 sub op_name ($class) { 'mailing.contacts' }
 sub summary ($class) { 'Read the mailing contacts with their lists, opt-outs and blacklisting' }
 sub pack    ($class) { 'mailing' }
+# The keys of the descriptors this read returns in its fields block.
+sub fields ($class) {
+    return [
+        { name => 'id', meaning => 'Id' },
+        { name => 'name', meaning => 'Name' },
+        { name => 'email', meaning => 'Email' },
+        { name => 'company', meaning => 'Company' },
+        { name => 'tags', meaning => 'Tags' },
+        { name => 'blacklisted', meaning => 'Blacklisted' },
+        { name => 'lists', meaning => 'Lists (name, opt_out, since)' },
+    ];
+}
+
 sub params ($class) {
     {   list        => { type => 'str',  help => 'a list by name or id' },
         email       => { type => 'str',  help => 'contacts whose email contains this' },

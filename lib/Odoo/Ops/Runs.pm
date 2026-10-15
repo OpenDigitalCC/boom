@@ -39,11 +39,14 @@ A record:
     id op instance params planned{at,by} fingerprint buckets changes
     state approval{at,by,note,fingerprint} applied{at,by}
     result{ok,counts,stopped_by,journal} expires reverts reverted
+    withdrawn{by,at,note} nothing_to_apply
 
 States: C<planned>, C<approved>, C<applied> (C<result.ok> false with
 C<stopped_by> is a failed run), C<reverted>, C<partly-reverted> (a
 revert of it applied some of its changes and held or lost others: the
-held ones are on the revert run); and two that are worked
+held ones are on the revert run), C<withdrawn> (a planned or approved
+run somebody closed without applying it: C<withdrawn> in the record
+holds C<by> and C<at>; apply refuses it by name); and two that are worked
 out when the record is read, never stored: C<expired> (planned or
 approved and past C<expires>, 24 hours after planning unless the
 config's C<plan_ttl> says otherwise) and C<superseded> (planned or
@@ -72,7 +75,9 @@ sub _now ($self) { $self->{now}->() }
 =head2 list(%filter)
 
 Records, newest first. Filters: C<op>, C<state>, C<instance> (the url
-or the db), C<since> (a date or ISO time; planned at or after).
+or the db), C<since> (a date or ISO time; planned at or after), C<actor>
+(who planned, approved or applied it) and C<record> (C<model:id>: the run
+touched that record, see C<touched>).
 
 =cut
 
@@ -85,9 +90,69 @@ sub list ($self, %f) {
         next if defined $f{instance}
             && $r->{instance}{url} ne $f{instance} && ( $r->{instance}{db} // '' ) ne $f{instance};
         next if defined $f{since} && $r->{planned}{at} lt $f{since};
+        next if defined $f{actor}
+            && !grep { defined && $_ eq $f{actor} } $r->{planned}{by}, $r->{approval} && $r->{approval}{by}, $r->{applied} && $r->{applied}{by};
+        next if defined $f{record} && !grep { $_ eq $f{record} } $self->touched($r);
         push @out, $r;
     }
     return @out;
+}
+
+=head2 touched($record)
+
+The records a run touched, as C<model:id> strings in the order they were
+first met: for an applied run, from its journal (the changes that were
+done, so a record made, written or removed); for any other, from the
+plan's changes that name a record (a write, unlink, call or custom change;
+a create has no id until it is applied). Empty when the run's files are
+gone.
+
+=cut
+
+sub touched ($self, $r) {
+    my $d = File::Spec->catdir( $self->{dir}, $r->{id} );
+    my ( @out, %seen );
+    my $add = sub ($c) {
+        return if !$c->{model} || !$c->{id} || ref $c->{id};
+        my $k = "$c->{model}:$c->{id}";
+        push @out, $k if !$seen{$k}++;
+    };
+    my $jf = File::Spec->catfile( $d, 'journal.jsonl' );
+    my $pf = File::Spec->catfile( $d, 'plan.json' );
+    if ( -e $jf ) {
+        my ( undef, $changes ) = eval { Odoo::Ops::Journal->read($jf) };
+        $add->($_) for grep { ( $_->{outcome} // '' ) eq 'done' } @{ $changes // [] };
+    }
+    elsif ( -e $pf ) {
+        my $plan = eval { Odoo::Ops::Plan->load($pf) };
+        $add->($_) for grep { $_->{action} =~ /^(write|unlink|call|custom)\z/ } @{ $plan ? $plan->changes : [] };
+    }
+    return @out;
+}
+
+=head2 withdraw($id, by => ..., note => ...)
+
+Closes a C<planned> or C<approved> run (also one that has since been
+worked out as C<expired> or C<superseded>) without applying it: state
+C<withdrawn>, with C<withdrawn: { by, at, note }>. Refused (C<state>)
+for a run already applied, reverted or withdrawn. The folder stays; the
+run is not applied and cannot be.
+
+=cut
+
+sub withdraw ($self, $id, %o) {
+    my $d   = File::Spec->catdir( $self->{dir}, $id );
+    my $idx = -d $d ? $self->_load_dir($d) : undef;
+    $idx or Odoo::Error->throw( kind => 'usage', message => "no run '$id' in " . $self->{dir},
+        fix => 'oom-ops runs --conf <conf> lists the runs' );
+    Odoo::Error->throw( kind => 'refused', code => 'state',
+        message => "run $id is $idx->{state}; only a planned or approved run can be withdrawn",
+        fix => $idx->{state} eq 'applied' ? "to undo it, plan the undo: oom-ops revert --conf <conf> --journal $d/journal.jsonl" : 'nothing to do' )
+        if $idx->{state} !~ /^(planned|approved)\z/;
+    $idx->{state}     = 'withdrawn';
+    $idx->{withdrawn} = { by => $o{by} // $ENV{USER} // 'unknown', at => Odoo::Ops::iso_time( $o{now} // $self->_now ), note => $o{note} };
+    _write( $d, $idx );
+    return $idx;
 }
 
 =head2 get($id)
@@ -110,7 +175,8 @@ C<usage> for an unknown run.
 
 sub record ($self, $id) {
     my $r = $self->get($id)
-        or Odoo::Error->throw( kind => 'usage', message => "no run '$id' in " . $self->{dir} );
+        or Odoo::Error->throw( kind => 'usage', message => "no run '$id' in " . $self->{dir},
+        fix => 'oom-ops runs --conf <conf> lists the runs' );
     my $d = File::Spec->catdir( $self->{dir}, $id );
     $r->{paths} = { map { $_ => File::Spec->catfile( $d, "$_.json" . ( $_ =~ /^(journal|audit)\z/ ? 'l' : '' ) ) }
         qw(plan journal result audit) };
@@ -128,7 +194,8 @@ run past its time.
 sub approve ($self, $id, %o) {
     my $d = File::Spec->catdir( $self->{dir}, $id );
     my $r = $self->get($id)
-        or Odoo::Error->throw( kind => 'usage', message => "no run '$id' in " . $self->{dir} );
+        or Odoo::Error->throw( kind => 'usage', message => "no run '$id' in " . $self->{dir},
+        fix => 'oom-ops runs --conf <conf> lists the runs' );
     return $self->approve_plan( $d, Odoo::Ops::Plan->load( File::Spec->catfile( $d, 'plan.json' ) ), now => $self->_now, %o );
 }
 
@@ -153,7 +220,8 @@ that), by the run C<$by_run>.
 sub mark_reverted ($self, $id, $by_run, %o) {
     my $d   = File::Spec->catdir( $self->{dir}, $id );
     my $idx = $self->_load_dir($d)
-        or Odoo::Error->throw( kind => 'usage', message => "no run '$id' in " . $self->{dir} );
+        or Odoo::Error->throw( kind => 'usage', message => "no run '$id' in " . $self->{dir},
+        fix => 'oom-ops runs --conf <conf> lists the runs' );
     $idx->{state}    = $o{state} // 'reverted';
     $idx->{reverted} = { by_run => $by_run, at => Odoo::Ops::iso_time( $self->_now ) };
     _write( $d, $idx );
@@ -185,6 +253,7 @@ sub index_plan ($class, $dir, $plan, %o) {
         buckets     => $h->{buckets},
         changes     => scalar @{ $h->{changes} },
         state       => 'planned',
+        nothing_to_apply => $plan->summary->{nothing_to_apply},
         approval    => undef,
         applied     => undef,
         result      => undef,
@@ -209,14 +278,17 @@ sub approve_plan ($class, $dir, $plan, %o) {
     Odoo::Error->throw(
         kind => 'refused', code => 'fingerprint',
         message => "run $idx->{id}: the plan is not the one that was recorded for this run",
+        fix => 'plan again with oom-ops run ' . $idx->{op} . ' ...',
     ) if $idx->{fingerprint} ne $plan->fingerprint;
     Odoo::Error->throw(
         kind => 'refused', code => 'state',
         message => "run $idx->{id} is $idx->{state}; only a planned or approved run can be approved",
+        fix => 'plan again with oom-ops run ' . $idx->{op} . ' ...',
     ) if $idx->{state} !~ /^(planned|approved)\z/;
     Odoo::Error->throw(
         kind => 'refused', code => 'expired',
         message => "run $idx->{id} expired at $idx->{expires}; plan it again",
+        fix => 'plan again with oom-ops run ' . $idx->{op} . ' ...',
     ) if $idx->{expires} && $now > _epoch( $idx->{expires} );
     $idx->{state}    = 'approved';
     $idx->{approval} = {
@@ -236,7 +308,8 @@ C<expires> is refused C<expired> whatever the config says. With
 C<approval> C<required> (the default) the run must be approved:
 C<unapproved> otherwise (a folder with no record counts), and
 C<approval-stale> when the approval or the record names a different
-fingerprint than the plan being applied.
+fingerprint than the plan being applied. A C<withdrawn> run is refused
+(C<withdrawn>) whatever the config says about approval.
 
 =cut
 
@@ -247,16 +320,24 @@ sub check_apply ($class, $dir, $plan, %o) {
     Odoo::Error->throw(
         kind => 'refused', code => 'expired',
         message => "run $id expired at $idx->{expires}; plan it again",
+        fix => 'plan again with oom-ops run ' . $idx->{op} . ' ...',
     ) if $idx && $idx->{expires} && $idx->{state} =~ /^(planned|approved)\z/ && $now > _epoch( $idx->{expires} );
+    Odoo::Error->throw(
+        kind => 'refused', code => 'withdrawn',
+        message => "run $id was withdrawn by $idx->{withdrawn}{by} at $idx->{withdrawn}{at}; it is not applied",
+        fix => 'plan again with oom-ops run ' . $idx->{op} . ' ... if the change is still wanted',
+    ) if $idx && ( $idx->{state} // '' ) eq 'withdrawn';
     return $idx if ( $o{approval} // 'required' ) eq 'none';
     Odoo::Error->throw(
         kind => 'refused', code => 'unapproved',
         message => "run $id is not approved (oom-ops approve --plan $dir/plan.json, or Odoo::Ops::Runs->approve_plan)",
+        fix => "oom-ops approve --conf <conf> --plan $dir/plan.json",
     ) if !$idx || !$idx->{approval};
     Odoo::Error->throw(
         kind => 'refused', code => 'approval-stale',
         message => "run $id was approved for plan " . substr( $idx->{approval}{fingerprint} // '', 0, 12 )
             . ' but this is plan ' . substr( $plan->fingerprint, 0, 12 ) . '; approve it again',
+        fix => "oom-ops approve --conf <conf> --plan $dir/plan.json",
     ) if ( $idx->{approval}{fingerprint} // '' ) ne $plan->fingerprint || $idx->{fingerprint} ne $plan->fingerprint;
     return $idx;
 }

@@ -9,6 +9,10 @@ cd -- "$repo"
 
 if [[ $# -eq 0 ]]; then
     set -- t/
+    # every plan the suite makes is noted here, for t/99-declared-buckets.t to
+    # check against what each operation declares (only a whole-suite run)
+    export OOM_PLAN_OBSERVE="$repo/tmp/observed-plans.jsonl"
+    rm -f -- "$OOM_PLAN_OBSERVE"
 fi
 export ODOO_OOM_TEST_CONF=${ODOO_OOM_TEST_CONF:-/nonexistent}
 exec prove -l "$@"

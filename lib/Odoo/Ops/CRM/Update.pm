@@ -41,6 +41,21 @@ Buckets: C<update>, C<unchanged>, C<lead-gone> (id not readable).
 sub op_name ($class) { 'crm.update' }
 sub summary ($class) { 'Apply reviewed per-lead updates (fill / correct / tags / notes)' }
 sub pack    ($class) { 'crm' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'update', meaning => 'fill, correct, add_tags and append_notes are applied to the lead' },
+        { name => 'new-tag', meaning => 'a tag named in add_tags that does not exist is made first (a support row)' },
+        { name => 'unchanged', meaning => 'nothing in the row differs from the lead' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'lead-gone', meaning => 'the lead is not readable' },
+    ];
+}
+
 sub params ($class) {
     {   file   => { type => 'path', required => 1, help => 'JSON lines: {id, fill, correct, add_tags, append_notes, why}' },
         notify => { type => 'bool', default => 0, help => 'let Odoo send assignment notices' },

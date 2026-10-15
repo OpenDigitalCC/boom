@@ -72,6 +72,15 @@ profile is probed.
 sub op_name ($class) { 'mailing.send' }
 sub summary ($class) { 'Plan sending a tested draft mailing to its lists (now, or into Odoo\'s queue)' }
 sub pack    ($class) { 'mailing' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'send', meaning => 'the mailing is sent now (now=1) or put in the queue for the cron worker; this cannot be taken back' },
+    ];
+}
+sub holds ($class) { [] }
+
 sub params ($class) {
     {   mailing      => { type => 'int',  required => 1, help => 'the mailing id' },
         now          => { type => 'bool', default => 0, help => 'send in this apply, not at Odoo\'s next queue run' },

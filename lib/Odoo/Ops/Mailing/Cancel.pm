@@ -39,6 +39,15 @@ profile is probed.
 sub op_name ($class) { 'mailing.cancel' }
 sub summary ($class) { 'Plan taking a queued mailing back to draft' }
 sub pack    ($class) { 'mailing' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'cancel', meaning => 'a queued mailing goes back to draft and its schedule is cleared' },
+    ];
+}
+sub holds ($class) { [] }
+
 sub params ($class) {
     {   mailing => { type => 'int', required => 1, help => 'the mailing id' } };
 }

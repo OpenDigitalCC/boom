@@ -70,6 +70,7 @@ sub class_for ($self, $name) {
     return $self->{ops}{$name} // Odoo::Error->throw(
         kind    => 'usage',
         message => "no operation '$name' (known: " . join( ', ', $self->names ) . ')',
+        fix     => 'oom-ops list names the operations',
     );
 }
 

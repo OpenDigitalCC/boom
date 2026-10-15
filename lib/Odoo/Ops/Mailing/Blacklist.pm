@@ -56,6 +56,24 @@ profile is probed.
 sub op_name ($class) { 'mailing.blacklist' }
 sub summary ($class) { 'Plan adding addresses to Odoo\'s mail blacklist, or taking them off (archive)' }
 sub pack    ($class) { 'mailing' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'add', meaning => 'an address is put on the blacklist (made, or an archived row brought back)' },
+        { name => 'remove', meaning => 'an address is taken off the blacklist (the row is archived)' },
+        { name => 'already-listed', meaning => 'the address is on the blacklist already' },
+        { name => 'not-listed', meaning => 'the address is not on the blacklist' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'invalid-email', meaning => 'the text is not an address' },
+        { name => 'invalid-row', meaning => 'the source could not map the row' },
+        { name => 'duplicate-in-input', meaning => 'an earlier row carries the same address' },
+    ];
+}
+
 sub params ($class) {
     {   email  => { type => 'str', help => 'one address (or give rows, records or mapping)' },
         Odoo::Ops::Mailing::Common::rows_params(),

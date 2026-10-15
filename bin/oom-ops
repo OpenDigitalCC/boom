@@ -22,21 +22,10 @@ use Odoo::Ops::Runner;
 use Odoo::Ops::Runs;
 
 # Thin front door: parse, dispatch, print. All logic lives in Odoo::Ops.
+# A subcommand's --help needs no config: the config is loaded only when the
+# subcommand runs.
 #
-#   oom-ops list
-#   oom-ops describe <op>
-#   oom-ops run <op> --conf F [--set k=v ...]      report, or plan only
-#   oom-ops apply --conf F --plan P                 writes; needs allow_writes = 1
-#   oom-ops revert --conf F --journal J             plans an undo (not applied)
-#   oom-ops approve --conf F --plan P [--note T]   records the approval apply needs
-#   oom-ops matrix [--series N] [--kind K] [--pack P] [--name O] [--verbose] [--json] [--conf F]
-#   oom-ops runs --conf F [--state S] [--op O] [--since D] [--json]
-#   oom-ops show <run-id> --conf F
-#   oom-ops resume --conf F --journal J             plans the rest of a run that failed or stopped
-#   oom-ops mapping-skeleton --conf F --set model=M [--set pack=P]
-#                                                   prints a commented Source mapping
-#
-# Exit: 0 ok, 1 refused/failed, 2 usage, 3 apply stopped before the end.
+# Exit: 0 ok, 1 refused or failed, 2 usage, 3 apply stopped before the end.
 
 my $PRETTY = JSON::PP->new->utf8->canonical->pretty;
 
@@ -49,39 +38,166 @@ my %COMMAND = (
     apply    => \&cmd_apply,
     revert   => \&cmd_revert,
     approve  => \&cmd_approve,
+    withdraw => \&cmd_withdraw,
     runs     => \&cmd_runs,
     show     => \&cmd_show,
     resume   => \&cmd_resume,
     'mapping-skeleton' => \&cmd_mapping_skeleton,
 );
 
+# One line each, in the order a person meets them.
+my @SUMMARY = (
+    [ 'list',     'name every operation, read or write, with its summary' ],
+    [ 'describe', 'one operation: its parameters (the --set keys), the buckets it sorts rows into and the holds it can raise' ],
+    [ 'run',      'run an operation: a read prints its rows, a write plans and writes nothing' ],
+    [ 'approve',  'record who approved a plan; apply needs it' ],
+    [ 'apply',    'carry an approved plan out once, through a journal, and report what was made' ],
+    [ 'withdraw', 'close a planned or approved run without applying it' ],
+    [ 'revert',   'plan the undo of an applied run from its journal' ],
+    [ 'resume',   'plan the rest of a run that failed or stopped' ],
+    [ 'runs',     'list the runs of the runs_dir, filtered by state, operation, actor or record' ],
+    [ 'show',     'one run: its record, notes, effects and held rows' ],
+    [ 'doctor',   'whether the config can do what it claims' ],
+    [ 'matrix',   'what OOM offers on which Odoo series, and how that is known' ],
+    [ 'mapping-skeleton', 'a commented Source mapping written from a model\'s fields' ],
+);
+
+sub top_help () {
+    my $t = "usage: oom-ops <command> [options]       (oom-ops <command> --help needs no config)\n\ncommands:\n";
+    $t .= sprintf "  %-17s %s\n", @$_ for @SUMMARY;
+    $t .= <<'EOT';
+
+where to start:
+  oom-ops list                    names the operations
+  oom-ops describe <op>           gives an operation's parameters (the --set keys of run),
+                                  its buckets and holds
+  oom-ops matrix                  says what is known per Odoo series
+  oom-ops doctor --conf F         first, whenever something does not work
+
+exit status:
+  0  ok
+  1  refused or failed (a stale plan, an unapproved plan, Odoo said no, ...)
+  2  usage: a mistake in the command line
+  3  apply stopped before the end (a change failed or was not attempted)
+  oom-ops doctor: 0 all ok, 1 a warning, 2 a failure
+
+errors print as 'oom-ops: kind/code: message' and, when there is one, 'fix: what to do';
+with --json they print as { "error": { kind, code, message, fix } } on stdout.
+EOT
+    return $t;
+}
+
+# Read the command line once for the two things the error printer needs even
+# when parsing fails: whether JSON was asked for, and which config.
+my $WANT_JSON = grep { $_ eq '--json' } @ARGV;
+my $CONF_SEEN;
+for my $i ( 0 .. $#ARGV ) {
+    last if $ARGV[$i] eq '--';
+    $CONF_SEEN = $ARGV[ $i + 1 ] if $ARGV[$i] =~ /^(?:--conf|-c)\z/ && $i < $#ARGV;
+    $CONF_SEEN = $1 if $ARGV[$i] =~ /^--conf=(.+)\z/;
+}
+
 my $cmd = shift @ARGV // '';
 if ( $cmd eq '--version' ) { say "oom-ops $Odoo::Ops::VERSION"; exit 0 }
+if ( $cmd eq '--help' || $cmd eq 'help' || $cmd eq '-h' ) { print top_help(); exit 0 }
 my $impl = $COMMAND{$cmd};
 if ( !$impl ) {
-    print STDERR "usage: oom-ops {list|describe|run|apply|approve|runs|show|revert|resume|doctor|matrix|mapping-skeleton} ...  (oom-ops <command> --help)\n";
-    exit( $cmd eq '--help' || $cmd eq 'help' ? 0 : 2 );
+    print STDERR $cmd eq '' ? '' : "oom-ops: unknown command '$cmd'\n", top_help();
+    exit 2;
 }
 
 my $rc = eval { $impl->(); } // do {
     my $err = $@;
-    if ( blessed($err) && $err->isa('Odoo::Error') ) {
-        print STDERR 'oom-ops: ', $err->kind, ( $err->code ? '/' . $err->code : '' ), ': ', $err->message, "\n";
-        exit( $err->kind eq 'usage' ? 2 : 1 );
+    my $e   = blessed($err) && $err->isa('Odoo::Error') ? $err : undef;
+    my $fix = $e ? $e->fix : undef;
+    $fix =~ s/<conf>/$CONF_SEEN/g if defined $fix && defined $CONF_SEEN;
+    my $code = !$e ? 1 : $e->kind eq 'usage' ? 2 : 1;
+    if ($WANT_JSON) {
+        my %o = $e ? ( kind => $e->kind, code => $e->code, message => $e->message, fix => $fix )
+                   : ( kind => 'error', code => undef, message => "$err" =~ s/\n+\z//r, fix => undef );
+        print $PRETTY->encode( { error => \%o } );
     }
-    print STDERR "oom-ops: $err";
-    exit 1;
+    elsif ($e) {
+        print STDERR 'oom-ops: ', $e->kind, ( $e->code ? '/' . $e->code : '' ), ': ', $e->message, "\n";
+        print STDERR "fix: $fix\n" if defined $fix && length $fix;
+    }
+    else { print STDERR "oom-ops: $err" }
+    exit $code;
 };
 exit $rc;
 
+our %HELP_AFTER;    # filled in the BEGIN block below, before anything runs
+
+# Getopt::Long::Descriptive, with two differences: a required option is
+# checked after --help is handled (so help works with no config), and a
+# mistake in the command line is a usage error like any other.
 sub options ($usage_line, @spec) {
-    my ( $opt, $usage ) = describe_options( "oom-ops $usage_line", @spec, [], [ 'help|h', 'this help' ] );
-    if ( $opt->help ) { print $usage->text; exit 0 }
+    my ($sub) = $usage_line =~ /^(\S+)/;
+    my @required;
+    @spec = map {
+        my @s = @$_;
+        if ( @s == 3 && ref $s[2] eq 'HASH' && $s[2]{required} ) {
+            my ($name) = $s[0] =~ /^(\w[\w-]*)/;
+            push @required, $name;
+            $s[2] = { %{ $s[2] } };
+            delete $s[2]{required};
+        }
+        \@s
+    } @spec;
+    my ( $opt, $usage ) = eval { describe_options( "oom-ops $usage_line", @spec, [], [ 'help|h', 'this help' ] ) };
+    if ( !$opt ) {
+        my $msg = ( split /\n/, $@ )[0] // 'bad command line';
+        die Odoo::Error->new( kind => 'usage', message => "$sub: $msg", fix => "oom-ops $sub --help" );
+    }
+    if ( $opt->help ) { print $usage->text, ( $HELP_AFTER{$sub} // '' ); exit 0 }
+    for my $name (@required) {
+        my $m = $name =~ s/-/_/gr;
+        die Odoo::Error->new( kind => 'usage', message => "$sub: --$name is required", fix => "oom-ops $sub --help" )
+            if !defined $opt->$m;
+    }
     return $opt;
 }
 
+BEGIN {
+    %HELP_AFTER = (
+        run => <<'EOT',
+
+<op> is an operation name: oom-ops list names them, and oom-ops describe <op>
+gives its parameters (the --set keys), the buckets and holds a plan of it can
+contain, and for a read the fields it returns.
+
+A write operation plans and writes nothing: it prints the plan as will write /
+skip / hold with the notes and the held rows, and the commands to approve and
+apply it. --check plans and prints without recording a run (no folder).
+--json prints the same as one object. A read prints its rows; the descriptor
+block 'fields' is printed with --schema (or --set fields=1).
+EOT
+        describe => "\nBuckets are the groups a plan sorts rows into; holds are the buckets whose rows\nwait for a person. oom-ops list names the operations.\n",
+    );
+}
+
+# OOM_OPS_TEST_TRANSPORT names a package whose class method context_args returns
+# the credential and transport to use in place of a real server: how the offline
+# tests drive this command end to end. Nothing else reads it.
 sub context ($conf_path) {
-    return Odoo::Ops::Context->new( config => Odoo::Ops::Config->load($conf_path) );
+    my @test;
+    if ( my $pkg = $ENV{OOM_OPS_TEST_TRANSPORT} ) {
+        require( $pkg =~ s{::}{/}gr . '.pm' );
+        @test = $pkg->context_args;
+    }
+    return Odoo::Ops::Context->new( config => Odoo::Ops::Config->load($conf_path), @test );
+}
+
+# --set name=value (repeatable) into a hash
+sub set_params ($opt) {
+    my %params;
+    for my $kv ( @{ $opt->set // [] } ) {
+        my ( $k, $v ) = $kv =~ /^([\w.-]+)=(.*)\z/s
+            or die Odoo::Error->new( kind => 'usage', message => "--set expects name=value, got '$kv'",
+                fix => 'oom-ops describe <op> lists the names' );
+        $params{$k} = $v;
+    }
+    return \%params;
 }
 
 sub cmd_list () {
@@ -96,7 +212,7 @@ sub cmd_list () {
 
 sub cmd_describe () {
     options('describe <op>');
-    my $name  = shift @ARGV // die Odoo::Error->new( kind => 'usage', message => 'describe needs an operation name' );
+    my $name  = shift @ARGV // die Odoo::Error->new( kind => 'usage', message => 'describe needs an operation name', fix => 'oom-ops list names the operations' );
     my $class = Odoo::Ops::Registry->new->class_for($name);
     print $PRETTY->encode( {
         op          => $name,
@@ -106,53 +222,143 @@ sub cmd_describe () {
         params      => $class->params,
         read_scope  => $class->read_scope,
         write_scope => $class->write_scope,
+        ( $class->writes ? ( buckets => $class->buckets, holds => $class->holds ) : ( fields => $class->fields ) ),
+        ( $class->buckets_from ? ( buckets_from => $class->buckets_from ) : () ),
     } );
     return 0;
 }
 
+# A hash as JSON with the named keys first (a read's rows lead; the rest sorted).
+sub ordered_json ($h, @first) {
+    my %seen;
+    my @keys = ( ( grep { exists $h->{$_} && !$seen{$_}++ } @first ), ( grep { !$seen{$_}++ } sort keys %$h ) );
+    my $one = JSON::PP->new->canonical->pretty->indent_length(2);
+    my @parts;
+    for my $k (@keys) {
+        my $v = $one->encode( $h->{$k} );
+        chomp $v;
+        $v =~ s/\n/\n  /g;
+        push @parts, '  ' . JSON::PP->new->allow_nonref->encode($k) . " : $v";
+    }
+    return "{\n" . join( ",\n", @parts ) . "\n}\n";
+}
+
+# ---- the plan summary: what run, revert and resume print -------------------------
+
+sub plan_header ($plan, $run_id) {
+    my $inst = $plan->instance->{db} // $plan->instance->{url};
+    my $ser  = ref $plan->{profile} eq 'HASH' && defined $plan->{profile}{series} ? ", series $plan->{profile}{series}" : '';
+    return 'plan ' . ( $run_id // '(not recorded)' ) . '  (' . $plan->op . " on $inst$ser)";
+}
+
+sub bucket_list ($b) { join '  ', map { "$_: $b->{$_}" } sort keys %$b }
+
+sub print_plan_summary ($plan, %o) {
+    my $s = $plan->summary;
+    say plan_header( $plan, $o{run_id} );
+    my $row = sub ( $label, $n, $text ) { my $l = sprintf( '  %-12s%-5s%s', $label, $n, $text // '' ); $l =~ s/\s+\z//; say $l };
+    $row->( 'will write', $s->{will_write}, bucket_list( $s->{by_group}{will_write} ) );
+    $row->( 'skip',       $s->{skip},       bucket_list( $s->{by_group}{skip} ) );
+    $row->( 'hold',       $s->{hold},       bucket_list( $s->{by_group}{hold} ) );
+    $row->( 'of which', $s->{support}, "support rows, made for the others and outside the $s->{input_count} input row(s)" )
+        if $s->{support} && defined $s->{input_count};
+    if ( @{ $s->{notes} } ) {
+        say 'notes:';
+        say "  $_" for @{ $s->{notes} };
+    }
+    if ( @{ $s->{held} } ) {
+        say 'held:';
+        my @h = @{ $s->{held} };
+        for my $h ( @h[ 0 .. ( @h > 10 ? 9 : $#h ) ] ) {
+            say "  $h->{bucket}", ( defined $h->{key} ? " [$h->{key}]" : '' ), ': ', $h->{reason} // '';
+        }
+        say '  and ', @h - 10, ' more (oom-ops show ', $o{run_id}, ' --conf ', $o{conf}, ')' if @h > 10 && defined $o{run_id};
+        say '  and ', @h - 10, ' more (--json lists them all)' if @h > 10 && !defined $o{run_id};
+    }
+    if ( $o{check} ) {
+        say 'checked only: no run was recorded and nothing was written';
+    }
+    elsif ( $s->{nothing_to_apply} ) {
+        say 'nothing to apply';
+    }
+    else {
+        my $lead = 'then: ';
+        if ( $o{approval} eq 'required' ) {
+            say $lead, 'oom-ops approve --conf ', $o{conf}, ' --plan ', $o{path};
+            $lead = '      ';
+        }
+        say $lead, 'oom-ops apply   --conf ', $o{conf}, ' --plan ', $o{path};
+    }
+    return;
+}
+
+# The summary as one object (run --json).
+sub plan_json ($plan, %o) {
+    my $s = $plan->summary;
+    return {
+        applied => 0, op => $plan->op, run_id => $o{run_id}, plan => $o{path},
+        fingerprint => $plan->fingerprint, changes => scalar @{ $plan->changes },
+        %$s, ( $o{check} ? ( checked_only => 1 ) : () ),
+    };
+}
+
+# A finished plan: save and index it unless it is only being checked, then print.
+sub emit_plan ($plan, $ctx, $opt, %o) {
+    my ( $path, $run_id );
+    if ( !$opt->check ) {
+        my $dir = $o{dir};
+        $path   = $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
+        $run_id = basename($dir);
+        Odoo::Ops::Runs->index_plan( $dir, $plan, now => $ctx->now, ttl => $ctx->plan_ttl, by => $ctx->actor,
+            ( defined $o{reverts} ? ( reverts => $o{reverts} ) : () ) );
+    }
+    if ( $opt->json ) {
+        print $PRETTY->encode( plan_json( $plan, path => $path, run_id => $run_id, check => $opt->check ) );
+    }
+    else {
+        print_plan_summary( $plan, path => $path, run_id => $run_id, conf => $opt->conf, check => $opt->check, approval => $ctx->approval );
+    }
+    return 0;
+}
+
 sub cmd_run () {
-    my $name = shift @ARGV // '';
-    my $opt  = options(
+    my $opt = options(
         'run <op> %o',
         [ 'conf|c=s', 'connection config', { required => 1 } ],
-        [ 'set|s=s@', 'parameter as name=value (repeatable)' ],
+        [ 'set|s=s@', 'parameter as name=value (repeatable); oom-ops describe <op> lists the names' ],
+        [ 'check',    'plan and print without recording a run (no folder, no plan.json)' ],
+        [ 'json',     'a plan as one JSON object (will_write, skip, hold, buckets, by_group, notes, held, nothing_to_apply, plan, run_id)' ],
+        [ 'schema',   'a read: also print its fields block (the descriptors of the rows)' ],
     );
-    die Odoo::Error->new( kind => 'usage', message => 'run needs an operation name' ) if !$name;
-    my %params;
-    for my $kv ( @{ $opt->set // [] } ) {
-        my ( $k, $v ) = $kv =~ /^([\w.-]+)=(.*)\z/s
-            or die Odoo::Error->new( kind => 'usage', message => "--set expects name=value, got '$kv'" );
-        $params{$k} = $v;
+    my $name = shift @ARGV // '';
+    die Odoo::Error->new( kind => 'usage', message => 'run needs an operation name', fix => 'oom-ops list names the operations' ) if !$name;
+    my $params = set_params($opt);
+    my $class  = Odoo::Ops::Registry->new->class_for($name);
+    # 'fields' asks a read to show its descriptor block; an operation with a parameter of that name keeps it
+    my $schema = $opt->schema;
+    if ( !$class->params->{fields} && exists $params->{fields} ) {
+        $schema = 1 if delete( $params->{fields} ) =~ /^(?:1|yes|true)\z/i;
     }
-    my $class = Odoo::Ops::Registry->new->class_for($name);
-    my $params = $class->check_params( \%params );    # refuse before connecting
-    my $ctx    = context( $opt->conf );
-    my $dir    = $ctx->run_dir($name);
-    my $op     = $class->new( ctx => $ctx, params => $params );
-    my $out    = $op->run;
+    $params = $class->check_params($params);    # refuse before connecting
+    my $ctx = context( $opt->conf );
+    my $dir = $opt->check ? undef : $ctx->run_dir($name);
+    my $op  = $class->new( ctx => $ctx, params => $params );
+    my $out = $op->run;
 
-    if ( blessed($out) && $out->isa('Odoo::Ops::Plan') ) {
-        my $path = $out->save( File::Spec->catfile( $dir, 'plan.json' ) );
-        Odoo::Ops::Runs->index_plan( $dir, $out, now => $ctx->now, ttl => $ctx->plan_ttl, by => $ctx->actor );
-        print $PRETTY->encode( {
-            applied     => 0,
-            op          => $name,
-            plan        => $path,
-            fingerprint => $out->fingerprint,
-            buckets     => $out->buckets,
-            changes     => scalar @{ $out->changes },
-        } );
-        say STDERR "PLAN ONLY - nothing was written. Review $path, then:";
-        say STDERR "  oom-ops approve --conf ", $opt->conf, " --plan $path" if $ctx->approval eq 'required';
-        say STDERR "  oom-ops apply --conf ", $opt->conf, " --plan $path";
-        return 0;
+    return emit_plan( $out, $ctx, $opt, dir => $dir ) if blessed($out) && $out->isa('Odoo::Ops::Plan');
+
+    my $path;
+    if ( !$opt->check ) {
+        $path = File::Spec->catfile( $dir, 'report.json' );
+        open my $fh, '>', $path or die "cannot write $path: $!\n";
+        print {$fh} $PRETTY->encode($out);    # the file keeps everything
+        close $fh;
     }
-    my $path = File::Spec->catfile( $dir, 'report.json' );
-    open my $fh, '>', $path or die "cannot write $path: $!\n";
-    print {$fh} $PRETTY->encode($out);
-    close $fh;
-    print $PRETTY->encode($out);
-    say STDERR "report: $path";
+    my $show = ref $out eq 'HASH' ? { %$out } : $out;
+    my $hidden = ref $show eq 'HASH' && exists $show->{fields} && !$schema ? delete $show->{fields} : undef;
+    print ref $show eq 'HASH' ? ordered_json( $show, 'rows' ) : $PRETTY->encode($show);
+    say STDERR 'fields (what each row key means) not shown: --schema or --set fields=1 prints them', ( $path ? "; they are in $path" : '' ) if $hidden;
+    say STDERR "report: $path" if $path;
     return 0;
 }
 
@@ -163,14 +369,8 @@ sub cmd_mapping_skeleton () {
         [ 'conf|c=s', 'connection config', { required => 1 } ],
         [ 'set|s=s@', 'model=res.partner (required) and pack=crm (optional)' ],
     );
-    my %params;
-    for my $kv ( @{ $opt->set // [] } ) {
-        my ( $k, $v ) = $kv =~ /^([\w.-]+)=(.*)\z/s
-            or die Odoo::Error->new( kind => 'usage', message => "--set expects name=value, got '$kv'" );
-        $params{$k} = $v;
-    }
     my $class  = Odoo::Ops::Registry->new->class_for('core.skeleton');
-    my $params = $class->check_params( \%params );
+    my $params = $class->check_params( set_params($opt) );
     my $op     = $class->new( ctx => context( $opt->conf ), params => $params );
     print $op->run->{mapping};
     return 0;
@@ -264,6 +464,38 @@ sub cmd_doctor () {
 
 # ---- end doctor ---------------------------------------------------------------
 
+# ---- apply: what was made, not only how many ----------------------------------------
+
+sub print_apply_result ($result, $path, $dir) {
+    my $h = $result->to_hash;
+    my $c = $h->{counts};
+    say 'apply ', basename($dir), '  (', $h->{op}, ')';
+    my $row = sub ( $label, $n, $text = undef ) { my $l = sprintf( '  %-14s%-5s%s', $label, $n, $text // '' ); $l =~ s/\s+\z//; say $l };
+    $row->( 'done',          $c->{done},          "verified: $h->{verified}  not verified: $h->{not_verified}" );
+    $row->( 'skipped',       $c->{skipped} );
+    $row->( 'held',          $c->{held} );
+    $row->( 'failed',        $c->{failed} );
+    $row->( 'not attempted', $c->{not_attempted} );
+    for my $sect (qw(created written unlinked)) {
+        my $m = $h->{$sect} // {};
+        next if !%$m;
+        say "$sect:";
+        say "  $_: ", join( ' ', @{ $m->{$_} } ) for sort keys %$m;
+    }
+    if ( @{ $h->{custom} // [] } ) {
+        say 'custom:';
+        my $j = JSON::PP->new->canonical->allow_nonref;
+        for my $x ( @{ $h->{custom} } ) {
+            say '  ', join( ' ', grep { defined } $x->{key}, $x->{kind} ? "($x->{kind})" : undef ),
+                ': returned ', defined $x->{returned} ? $j->encode( $x->{returned} ) : 'nothing';
+        }
+    }
+    say "stopped at change #$h->{stopped_by}" if $h->{stopped_by};
+    say "result: $path";
+    say "journal: $h->{journal}";
+    return;
+}
+
 sub cmd_apply () {
     my $opt = options(
         'apply %o',
@@ -273,6 +505,7 @@ sub cmd_apply () {
         [ 'stop-after=i', 'stop once N changes have failed (carries on past failures until then)' ],
         [ 'only=s', 'apply only the changes with these keys (comma-separated); the rest are not attempted' ],
         [ 'batch=i', 'send runs of up to N consecutive creates on one model as one call (default 1)', { default => 1 } ],
+        [ 'json', 'print the result object (counts, created, written, unlinked, custom, journal) as JSON' ],
     );
     my $plan = Odoo::Ops::Plan->load( $opt->plan );
     my $ctx  = context( $opt->conf );
@@ -283,7 +516,8 @@ sub cmd_apply () {
         ( $opt->stop_after ? ( stop_after => $opt->stop_after ) : () ),
         ( defined $opt->only ? ( only => [ grep { length } split /,/, $opt->only ] ) : () ) );
     my $path = $result->save( File::Spec->catfile( $dir, 'result.json' ) );
-    print $PRETTY->encode( { %{ $result->to_hash }, result => $path } );
+    if ( $opt->json ) { print $PRETTY->encode( { %{ $result->to_hash }, result => $path } ) }
+    else              { print_apply_result( $result, $path, $dir ) }
     for my $i ( @{ $result->invariants } ) {
         next if $i->{ok} && !$i->{skipped};
         my $b = ref $i->{before} ? "$i->{before}{total}" : $i->{before} // '-';
@@ -313,7 +547,8 @@ sub cmd_approve () {
     my ( $cfg ) = registry( $opt->conf );
     my $plan = Odoo::Ops::Plan->load( $opt->plan );    # refuses an edited plan
     die Odoo::Error->new( kind => 'refused', code => 'instance',
-        message => 'plan was made against a different instance than this config' )
+        message => 'plan was made against a different instance than this config',
+        fix => 'approve with the config of the instance the plan was made for, or plan again with this one' )
         if Odoo::Ops::json()->encode( $plan->instance ) ne Odoo::Ops::json()->encode( $cfg->instance );
     my $dir = dirname( File::Spec->rel2abs( $opt->plan ) );
     my $rec = Odoo::Ops::Runs->approve_plan( $dir, $plan, by => $cfg->get('actor') // $ENV{USER} // 'unknown',
@@ -323,40 +558,79 @@ sub cmd_approve () {
     return 0;
 }
 
+sub cmd_withdraw () {
+    my $opt = options(
+        'withdraw %o',
+        [ 'conf|c=s', 'connection config (names runs_dir)', { required => 1 } ],
+        [ 'run|r=s',  'the run id (oom-ops runs lists them)', { required => 1 } ],
+        [ 'note|n=s', 'why it is withdrawn' ],
+        [ 'json',     'the run record as JSON' ],
+    );
+    my ( $cfg, $runs ) = registry( $opt->conf );
+    my $rec = $runs->withdraw( $opt->run, by => $cfg->get('actor') // $ENV{USER} // 'unknown', note => $opt->note );
+    if ( $opt->json ) { print $PRETTY->encode($rec) }
+    else { say "withdrawn $rec->{id}  (by $rec->{withdrawn}{by} at $rec->{withdrawn}{at}); apply will refuse it" }
+    return 0;
+}
+
 sub _buckets_text ($b) { join ' ', map { "$_=$b->{$_}" } sort keys %{ $b // {} } }
+
+# model:id pairs, three then +N
+sub _touched_text (@t) {
+    return '-' if !@t;
+    return join( ' ', @t[ 0 .. ( @t > 3 ? 2 : $#t ) ] ) . ( @t > 3 ? ' +' . ( @t - 3 ) : '' );
+}
 
 sub cmd_runs () {
     my $opt = options(
         'runs %o',
         [ 'conf|c=s',  'connection config (names runs_dir)', { required => 1 } ],
-        [ 'state=s',   'planned approved applied reverted expired superseded' ],
+        [ 'state=s',   'planned approved applied reverted withdrawn expired superseded' ],
         [ 'op=s',      'operation name' ],
         [ 'since=s',   'planned on or after this date or time' ],
+        [ 'actor=s',   'planned, approved or applied by this actor' ],
+        [ 'record=s',  'the run touched this record, as model:id (from the journal, or the plan for a run not yet applied)' ],
         [ 'json',      'full records as JSON' ],
     );
     my ( undef, $runs ) = registry( $opt->conf );
-    my @recs = $runs->list( map { defined $opt->$_ ? ( $_ => $opt->$_ ) : () } qw(state op since) );
-    if ( $opt->json ) { print $PRETTY->encode( \@recs ); return 0 }
-    printf "%-34s %-18s %-10s %-32s %-26s %s\n", qw(ID OP STATE BUCKETS PLANNED APPROVED);
+    die Odoo::Error->new( kind => 'usage', message => "--record expects model:id, got '" . $opt->record . "'", fix => 'for example --record mailing.mailing:24' )
+        if defined $opt->record && $opt->record !~ /^[\w.]+:\d+\z/;
+    my @recs = $runs->list( map { defined $opt->$_ ? ( $_ => $opt->$_ ) : () } qw(state op since actor record) );
+    my %touched = map { $_->{id} => [ $runs->touched($_) ] } @recs;
+    if ( $opt->json ) {
+        $_->{touched} = $touched{ $_->{id} } for @recs;
+        print $PRETTY->encode( \@recs );
+        return 0;
+    }
+    printf "%-34s %-18s %-10s %-32s %-26s %-26s %s\n", qw(ID OP STATE BUCKETS PLANNED APPROVED TOUCHED);
     for my $r (@recs) {
-        printf "%-34s %-18s %-10s %-32s %-26s %s\n", $r->{id}, $r->{op}, $r->{state}, _buckets_text( $r->{buckets} ),
+        printf "%-34s %-18s %-10s %-32s %-26s %-26s %s\n", $r->{id}, $r->{op}, $r->{state}, _buckets_text( $r->{buckets} ),
             "$r->{planned}{by} $r->{planned}{at}",
-            $r->{approval} ? "$r->{approval}{by} $r->{approval}{at}" : '-';
+            ( $r->{approval} ? "$r->{approval}{by} $r->{approval}{at}" : '-' ),
+            _touched_text( @{ $touched{ $r->{id} } } );
     }
     return 0;
 }
 
 sub cmd_show () {
-    my $id  = shift @ARGV // '';
     my $opt = options( 'show <run-id> %o', [ 'conf|c=s', 'connection config (names runs_dir)', { required => 1 } ] );
-    die Odoo::Error->new( kind => 'usage', message => 'show needs a run id' ) if !$id;
+    my $id  = shift @ARGV // '';
+    die Odoo::Error->new( kind => 'usage', message => 'show needs a run id', fix => 'oom-ops runs --conf ' . $opt->conf . ' lists the runs' ) if !$id;
     my ( undef, $runs ) = registry( $opt->conf );
     my $rec = $runs->record($id);
+    $rec->{touched} = [ $runs->touched($rec) ];
     print $PRETTY->encode($rec);
     if ( -e $rec->{paths}{plan} ) {
         my $h = Odoo::Ops::Plan->load( $rec->{paths}{plan} )->to_hash;
         say "notes:";
         say "  $_" for @{ $h->{notes} };
+        if ( my $e = $h->{effects} ) {
+            say "effects:";
+            for my $m ( sort keys %$e ) {
+                say "  $m:";
+                say "    $_->{effect}  ($_->{changes} change(s), $_->{suppressed} with the effect suppressed by context)" for @{ $e->{$m} };
+            }
+        }
         say "held:";
         for my $c ( grep { $_->{action} eq 'hold' } @{ $h->{changes} } ) {
             say "  #$c->{seq} $c->{bucket}", ( defined $c->{key} ? " [$c->{key}]" : '' ), ': ', $c->{reason} // '';
@@ -370,18 +644,15 @@ sub cmd_revert () {
         'revert %o',
         [ 'conf|c=s',    'connection config', { required => 1 } ],
         [ 'journal|j=s', 'journal.jsonl of the run to undo', { required => 1 } ],
+        [ 'check',       'plan and print without recording a run (no folder, no plan.json)' ],
+        [ 'json',        'the plan summary as one JSON object' ],
     );
     my $ctx  = context( $opt->conf );
     my $plan = $ctx->guard->with_scope( {}, 'revert', sub {
         Odoo::Ops::Runner->revert_plan( $ctx, File::Spec->rel2abs( $opt->journal ) );
     } );
-    my $dir  = $ctx->run_dir('revert');
-    my $path = $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
-    Odoo::Ops::Runs->index_plan( $dir, $plan, now => $ctx->now, ttl => $ctx->plan_ttl, by => $ctx->actor,
-        reverts => basename( dirname( File::Spec->rel2abs( $opt->journal ) ) ) );
-    print $PRETTY->encode( { applied => 0, op => 'revert', plan => $path, buckets => $plan->buckets } );
-    say STDERR "PLAN ONLY - nothing was written. Then approve and apply it: oom-ops approve --conf ", $opt->conf, " --plan $path";
-    return 0;
+    my $dir = $opt->check ? undef : $ctx->run_dir('revert');
+    return emit_plan( $plan, $ctx, $opt, dir => $dir, reverts => basename( dirname( File::Spec->rel2abs( $opt->journal ) ) ) );
 }
 
 sub cmd_resume () {
@@ -389,14 +660,13 @@ sub cmd_resume () {
         'resume %o',
         [ 'conf|c=s',    'connection config', { required => 1 } ],
         [ 'journal|j=s', 'journal.jsonl of the run to resume (its plan.json is beside it)', { required => 1 } ],
+        [ 'check',       'plan and print without recording a run (no folder, no plan.json)' ],
+        [ 'json',        'the plan summary as one JSON object' ],
     );
     my $ctx  = context( $opt->conf );
     my $plan = Odoo::Ops::Runner->resume_plan( $ctx, File::Spec->rel2abs( $opt->journal ) );
-    my $dir  = $ctx->run_dir( $plan->op );
-    my $path = $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
-    print $PRETTY->encode( { applied => 0, op => $plan->op, plan => $path, fingerprint => $plan->fingerprint, buckets => $plan->buckets, changes => scalar @{ $plan->changes } } );
-    say STDERR "PLAN ONLY - nothing was written. Apply with: oom-ops apply --conf ", $opt->conf, " --plan $path";
-    return 0;
+    my $dir  = $opt->check ? undef : $ctx->run_dir( $plan->op );
+    return emit_plan( $plan, $ctx, $opt, dir => $dir );
 }
 
 __END__
@@ -407,16 +677,19 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
 
 =head1 SYNOPSIS
 
+  oom-ops --help
+  oom-ops <command> --help
   oom-ops list
   oom-ops describe <op>
-  oom-ops run <op> --conf F [--set k=v ...]
+  oom-ops run <op> --conf F [--set k=v ...] [--check] [--json] [--schema]
   oom-ops matrix [--series N] [--kind K] [--pack P] [--name O] [--verbose] [--json] [--conf F]
   oom-ops approve --conf F --plan P [--note T]
-  oom-ops apply --conf F --plan P
-  oom-ops runs --conf F [--state S] [--op O] [--since D] [--json]
+  oom-ops apply --conf F --plan P [--json]
+  oom-ops withdraw --conf F --run ID [--note T]
+  oom-ops runs --conf F [--state S] [--op O] [--since D] [--actor A] [--record M:ID] [--json]
   oom-ops show <run-id> --conf F
-  oom-ops revert --conf F --journal J
-  oom-ops resume --conf F --journal J
+  oom-ops revert --conf F --journal J [--check] [--json]
+  oom-ops resume --conf F --journal J [--check] [--json]
   oom-ops mapping-skeleton --conf F --set model=res.partner [--set pack=crm]
 
 =head1 DESCRIPTION
@@ -434,11 +707,36 @@ mapping written from a model's fields (the C<core.skeleton> operation).
 The config file (key = value) names the instance, the
 credential file and C<allow_writes = 1> where writes are permitted.
 
+C<--help> after any command prints that command's help and needs no
+config; C<oom-ops --help> lists the commands, says that C<list> names the
+operations and C<describe <op>> gives their parameters, buckets and holds,
+and states the exit codes.
+
+C<run> prints a plan as C<will write>, C<skip> and C<hold> (each with its
+buckets and counts), the plan's notes, the held rows with their reasons
+(ten at most) and the commands to approve and apply it; a plan with nothing
+to write says C<nothing to apply>, prints no commands, and its run record
+carries C<nothing_to_apply: 1>. C<revert> and C<resume> print the same.
+C<--json> prints the same as one object. C<--check> plans and prints
+without recording a run. A read prints C<rows> first and its C<fields>
+block only with C<--schema> or C<--set fields=1>.
+
+C<apply> prints the counts and what was made: C<created>, C<written> and
+C<unlinked> as model and ids, and what each custom change returned;
+C<--json> prints the whole result. C<withdraw> closes a planned or approved
+run that will not be applied (apply refuses it by name). C<runs> filters by
+C<--actor> and by C<--record model:id> and shows what each run touched.
+
+An error prints as C<oom-ops: kind/code: message>, then C<fix: ...> on the
+next line when there is one; with C<--json> as C<< { "error": { kind, code,
+message, fix } } >> on standard output.
+
 The full guide is F</usr/share/doc/libodoo-oom-perl/OPS.md>.
 
 =head1 EXIT STATUS
 
 0 ok; 1 refused or failed; 2 usage; 3 apply stopped before the end.
+C<oom-ops doctor>: 0 all ok, 1 a warning, 2 a failure.
 
 =head1 SEE ALSO
 

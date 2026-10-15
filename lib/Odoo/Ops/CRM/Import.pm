@@ -62,6 +62,32 @@ touches the field.
 sub op_name ($class) { 'crm.import' }
 sub summary ($class) { 'Plan loading a mapped source into leads (match, fill, tag)' }
 sub pack    ($class) { 'crm' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'create', meaning => 'no existing lead shares a key; a lead is made' },
+        { name => 'create-no-key', meaning => 'the row has nothing to match on and no_key=create asked for it to be made anyway' },
+        { name => 'update', meaning => 'one active lead matched and the field policies leave something to write' },
+        { name => 'unchanged', meaning => 'one active lead matched and nothing differs' },
+        { name => 'new-source', meaning => 'a source, medium or campaign named by rows is made first (a support row)' },
+        { name => 'new-tag', meaning => 'a tag named by rows is made first (a support row)' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'no-key', meaning => 'nothing to match on (no email or phone); a created lead would be made again on every re-run' },
+        { name => 'matches-archived', meaning => 'the key matches an archived lead; a person decides' },
+        { name => 'ambiguous', meaning => 'the keys point at more than one lead' },
+        { name => 'duplicate-in-source', meaning => 'an earlier row of this source has the same key' },
+        { name => 'unresolved', meaning => 'a stage, team, salesperson or country name that does not exist and may not be made' },
+        { name => 'held-flag', meaning => 'the source flagged the row (a self-test, say)' },
+        { name => 'held-rule', meaning => 'a hold_when rule of the mapping matched' },
+        { name => 'held-override', meaning => 'a person decided in the source\'s overrides that it is held (spam, say), with the reason' },
+        { name => 'invalid', meaning => 'the mapping failed or the lead title is empty' },
+    ];
+}
+
 sub params ($class) {
     {   mapping        => { type => 'path', required => 1, help => 'mapping.yaml of the source' },
         match          => { type => 'list', help => 'match keys, default from the mapping or email,phone' },

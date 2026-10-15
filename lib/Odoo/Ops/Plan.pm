@@ -69,7 +69,32 @@ its instance, op, params and changes; C<load> refuses a plan whose
 fingerprint no longer matches, so an edited plan must be re-planned,
 not applied.
 
+The seal covers what the plan will do. Commentary on it is outside the
+seal: C<notes>, the plan-level C<effects> (what the models' behaviour
+files say each kind of change makes Odoo do, stated once per model by
+C<set_effects>) and the C<effects_ref> each change carries to name its
+model's entry there.
+
+C<summary> sorts the changes into what a person reviewing a plan asks
+about: C<will_write> (create, write, unlink, call, custom), C<skip> and
+C<hold>, each with its buckets and counts, the notes, the held rows with
+their reasons, and C<nothing_to_apply> when nothing would be written.
+C<will_write + skip + hold = input_count + support>, the support rows
+(a tag made for the contacts that carry it) being outside the input.
+
 =cut
+
+# Every bucket (with the actions it carried) each operation has planned in this
+# process. A test hook: t/99-declared-buckets.t checks that an operation
+# declares what it produces. Set OOM_PLAN_OBSERVE to a file and every
+# process appends what it saw there when it ends.
+our %OBSERVED;
+END {
+    if ( $ENV{OOM_PLAN_OBSERVE} && %OBSERVED && open my $fh, '>>', $ENV{OOM_PLAN_OBSERVE} ) {
+        print {$fh} JSON::PP->new->canonical->encode( \%OBSERVED ), "\n";
+        close $fh;
+    }
+}
 
 my %ACTION = map { $_ => 1 } qw(create write unlink call custom skip hold);
 
@@ -90,6 +115,7 @@ sub new ($class, %args) {
         actor       => $args{actor},
         changes     => [],
         notes       => [],
+        effects     => undef,
     }, $class;
 }
 
@@ -99,6 +125,14 @@ sub scope       ($self) { $self->{scope} }
 sub changes     ($self) { $self->{changes} }
 sub fingerprint ($self) { $self->{fingerprint} }
 sub applied     ($self) { 0 }
+sub effects     ($self) { $self->{effects} // {} }
+sub notes       ($self) { $self->{notes} }
+sub input_count ($self) { $self->{input_count} }
+
+# not sealed: see the DESCRIPTION
+sub set_effects ($self, $effects) {
+    $self->{effects} = $effects;
+}
 
 sub set_scope ($self, $scope) {
     $self->_unsealed;
@@ -141,6 +175,7 @@ sub add ($self, %c) {
         Odoo::Error->throw( kind => 'usage', message => "\$ref '$r' is not created by an earlier change" )
             if !$known{$r};
     }
+    $OBSERVED{ $self->{op} }{ $c{bucket} }{ $c{action} } = 1;
     $c{seq} = @{ $self->{changes} } + 1;
     push @{ $self->{changes} }, \%c;
     return $c{seq};
@@ -177,13 +212,17 @@ sub finalize ($self) {
     # otherwise encode differently at save time than at sealing time.
     $self->{frozen}      = Odoo::Ops::json()->encode( $self->_sealed_part );
     $self->{fingerprint} = Digest::SHA::sha256_hex( $self->{frozen} );
+    my @refs = map { $_->{effects_ref} } @{ $self->{changes} };
     my $copy = Odoo::Ops::json()->decode( $self->{frozen} );
     $self->{$_} = $copy->{$_} for keys %$copy;
+    for my $i ( 0 .. $#refs ) { $self->{changes}[$i]{effects_ref} = $refs[$i] if defined $refs[$i] }
     return $self;
 }
 
 sub _sealed_part ($self) {
-    return { map { $_ => $self->{$_} } qw(format op params instance profile scope input_count changes) };
+    my $part = { map { $_ => $self->{$_} } qw(format op params instance profile scope input_count changes) };
+    $part->{changes} = [ map { my %c = %$_; delete $c{effects_ref}; \%c } @{ $part->{changes} } ];
+    return $part;
 }
 
 sub _unsealed ($self) {
@@ -192,14 +231,51 @@ sub _unsealed ($self) {
 
 sub to_hash ($self) {
     Odoo::Error->throw( kind => 'usage', message => 'finalize the plan first' ) if !$self->{fingerprint};
+    my $h = Odoo::Ops::json()->decode( $self->{frozen} );
+    for my $i ( 0 .. $#{ $self->{changes} } ) {
+        $h->{changes}[$i]{effects_ref} = $self->{changes}[$i]{effects_ref} if defined $self->{changes}[$i]{effects_ref};
+    }
     return {
-        %{ Odoo::Ops::json()->decode( $self->{frozen} ) },
+        %$h,
         applied     => 0,
         fingerprint => $self->{fingerprint},
         buckets     => $self->buckets,
         created     => $self->{created},
         actor       => $self->{actor},
         notes       => $self->{notes},
+        ( $self->{effects} && %{ $self->{effects} } ? ( effects => $self->{effects} ) : () ),
+    };
+}
+
+=head2 summary
+
+The plan as a person reviewing it reads it, as one hashref:
+
+    op input_count support
+    will_write skip hold          counts of changes
+    buckets                       { bucket => n } over every change, as ever
+    by_group                      { will_write => {bucket => n}, skip => {...}, hold => {...} }
+    notes                         the plan's notes, in order
+    held                          [ { seq, bucket, key, reason } ] for every hold
+    nothing_to_apply              1 when will_write is 0, else 0
+
+=cut
+
+sub summary ($self) {
+    my %count = ( will_write => 0, skip => 0, hold => 0 );
+    my %b     = ( will_write => {}, skip => {}, hold => {} );
+    my ( $support, @held ) = (0);
+    for my $c ( @{ $self->{changes} } ) {
+        my $g = $c->{action} eq 'hold' ? 'hold' : $c->{action} eq 'skip' ? 'skip' : 'will_write';
+        $count{$g}++;
+        $b{$g}{ $c->{bucket} }++;
+        $support++ if $c->{support};
+        push @held, { seq => $c->{seq}, bucket => $c->{bucket}, key => $c->{key}, reason => $c->{reason} } if $g eq 'hold';
+    }
+    return {
+        op => $self->{op}, input_count => $self->{input_count}, support => $support,
+        %count, buckets => $self->buckets, by_group => \%b, notes => [ @{ $self->{notes} } ], held => \@held,
+        nothing_to_apply => $count{will_write} ? 0 : 1,
     };
 }
 
@@ -222,7 +298,8 @@ sub load ($class, $path) {
 }
 
 sub from_hash ($class, $h) {
-    Odoo::Error->throw( kind => 'refused', code => 'not-a-plan', message => 'this is a result, not a plan' )
+    Odoo::Error->throw( kind => 'refused', code => 'not-a-plan', message => 'this is a result, not a plan',
+        fix => 'pass the plan.json of the run, not its result.json' )
         if $h->{applied};
     my $self   = bless { %$h, fingerprint => undef }, $class;
     my $frozen = Odoo::Ops::json()->encode( $self->_sealed_part );
@@ -231,6 +308,7 @@ sub from_hash ($class, $h) {
         kind    => 'refused',
         code    => 'fingerprint',
         message => 'plan fingerprint does not match its content; it was edited after planning - re-plan',
+        fix     => 'plan again with oom-ops run (a plan is never edited by hand)',
     ) if ( $h->{fingerprint} // '' ) ne $want;
     $self->{frozen}      = $frozen;
     $self->{fingerprint} = $want;

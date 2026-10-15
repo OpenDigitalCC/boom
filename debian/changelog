@@ -16,7 +16,27 @@ libodoo-oom-perl (0.13) UNRELEASED; urgency=medium
     gains the fix slot (fix => 'one line', accessor fix; the cli-ergonomics
     piece adds the same, keep one). t/45 offline, t/84 live (16).
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 13:00:00 +0100
+  * CLI ergonomics (docs/specs/cli-ergonomics.md): every `oom-ops <command>
+    --help` prints its help and exits 0 with no config; `oom-ops --help`
+    lists the commands, points at `list` and `describe`, and states the
+    exit codes. `describe` prints each write operation's `buckets` and
+    `holds` ({ name, meaning }; a read's `fields`), declared in every
+    operation module and checked by t/44-cli-ergonomics.t and, against what
+    the suite plans, by t/99-declared-buckets.t. `run`, `revert` and
+    `resume` print the plan as will write / skip / hold with buckets, the
+    notes, the held rows with their reasons and the next commands (none
+    when there is nothing to apply, and `nothing_to_apply` in run.json);
+    `--json` prints it as one object and `--check` plans without recording
+    a run. `apply` prints, and result.json carries, `created`, `written`,
+    `unlinked` and `custom`. A read prints rows first and its `fields` block
+    only with `--schema` or `--set fields=1`; plan effects are stated once
+    per model (`effects`, `effects_ref`), outside the seal. New: `oom-ops
+    withdraw` (state `withdrawn`, refused by apply), `runs --actor` and
+    `--record model:id`, a `TOUCHED` column. `Odoo::Error` gains `fix`,
+    printed as `fix: ...` (and in `--json` errors) and set on the runner's,
+    the runs registry's and the command line's refusals.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 14:00:00 +0100
 
 libodoo-oom-perl (0.12) trixie; urgency=medium
 

@@ -14,10 +14,12 @@ oom-ops run <op> --conf C [--set k=v ...]   read op  -> report.json
 oom-ops approve --conf C --plan P           records who approved this plan
 oom-ops apply --conf C --plan P             writes; journal.jsonl + result.json
 oom-ops revert --conf C --journal J         plans the undo (approve and apply it like any plan)
-oom-ops runs --conf C [--state S] [--op O] [--since D] [--json]
-oom-ops show <run-id> --conf C              the record, its files, the plan's notes and held rows
+oom-ops withdraw --conf C --run ID          closes a planned or approved run that will not be applied
+oom-ops runs --conf C [--state S] [--op O] [--since D] [--actor A] [--record M:ID] [--json]
+oom-ops show <run-id> --conf C              the record, its files, the plan's notes, effects and held rows
 oom-ops revert --conf C --journal J         plans the undo (apply it like any plan)
 oom-ops resume --conf C --journal J         plans the rest of a run that failed or stopped
+oom-ops <command> --help                    that command's help; needs no config
 ```
 
 - A plan says `applied: 0`, a result `applied: 1`. Never report a write
@@ -156,6 +158,91 @@ approves first: `Odoo::Ops::Runs->approve_plan($dir, $plan, by => ...)`
 a record. The offline tests set `approval = none`; the live tests keep
 the default and approve through the API (`t/96` also through the
 command line).
+
+### What the command line prints
+
+`oom-ops --help` lists every command with one line each, says that
+`list` names the operations, that `describe <op>` gives their
+parameters (the `--set` keys of `run`), buckets and holds, and that
+`matrix` says what is known per series, and states the exit codes:
+0 ok; 1 refused or failed; 2 usage; 3 apply stopped before the end
+(`doctor` has its own: 0, 1 a warning, 2 a failure). `oom-ops <command>
+--help` prints that command's help and exits 0; the config is read only
+when the command runs.
+
+`describe <op>` prints, beside the parameters and scopes, the `buckets`
+a plan of a write operation sorts rows into and the `holds` that wait
+for a person, each `{ name, meaning }` in one line; a read declares the
+keys of its `fields` block instead. A name may carry a placeholder
+(`held-<kind>`, `new-<model>`) for the part the code fills in.
+`t/44-cli-ergonomics.t` fails an operation that declares none, and
+`t/99-declared-buckets.t` (whole suite, `scripts/run-tests.sh`) fails a
+bucket or hold that any offline test plans and its operation does not
+declare. An operation whose names cannot be listed declares
+`buckets_from => 'dynamic'`; none ships with that.
+
+`run`, `revert` and `resume` print a plan the same way:
+
+```
+plan 20261015102350-mailing.send  (mailing.send on local16, series 16)
+  will write  1    send: 1
+  skip        0
+  hold        0
+notes:
+  audience now: 5 reachable address(es) of 5 subscription(s); 0 opted out, 0 blacklisted
+  a send cannot be taken back
+then: oom-ops approve --conf C --plan P
+      oom-ops apply   --conf C --plan P
+```
+
+`will write` counts create, write, unlink, call and custom changes;
+`skip` the skips; `hold` the holds; each line lists its buckets with
+counts. A plan may add support rows beyond its inputs (a tag made for
+the contacts that carry it): they are inside `will write` and shown on an
+`of which` line, so `will write + skip + hold = input rows + support`.
+Held rows print their bucket, key and reason, ten at most and then `and
+N more (oom-ops show ...)`. When `will write` is 0 the summary says
+`nothing to apply`, prints neither command, exits 0 (a hold is not an
+error) and the run's `run.json` carries `nothing_to_apply: 1`; a caller
+reads the flag. `--json` prints the same as one object (`will_write`,
+`skip`, `hold`, `buckets` as ever, `by_group`, `notes`, `held`,
+`nothing_to_apply`, `support`, `plan`, `run_id`, `fingerprint`).
+`--check` plans and prints without recording a run: no folder, no
+`plan.json`, no commands to apply it.
+
+The behaviour effects of a plan (what Odoo does beside the values) are
+stated once per model at the top of `plan.json` (`effects: { model => [
+{ effect, evidence, requires?, changes, suppressed } ] }`) and each change
+carries only `effects_ref`; `show` prints them. The seal (the
+fingerprint) covers the changes, not this commentary.
+
+`apply` prints the counts and what was made, and `result.json` carries the
+same: `created`, `written` and `unlinked` as `{ model => [ids] }` in
+journal order, and `custom: [ { key, kind, returned } ]` for each custom
+change done. `--json` prints the result object.
+
+A read prints `rows` first. Its `fields` block (what each key means) is
+printed only with `--schema` or `--set fields=1`; `report.json` keeps it.
+
+`oom-ops withdraw --conf C --run ID [--note T]` closes a `planned` or
+`approved` run (also one worked out as `expired` or `superseded`) that
+will not be applied: state `withdrawn`, `run.json` records `withdrawn: {
+by, at, note }`, `runs --state withdrawn` lists it, and `apply` refuses
+it by name (`refused/withdrawn`). `runs` also takes `--actor` (planned,
+approved or applied by) and `--record model:id` (the run touched that
+record: from the journal for an applied run, from the plan's changes for
+the others), and shows a `TOUCHED` column of up to three `model:id` pairs
+then `+N`.
+
+An error prints as `oom-ops: kind/code: message` and, when there is
+one, `fix: what to do` on the next line (`Odoo::Error` has a `fix` slot
+beside `kind`, `code`, `message`). Refusals of the runner, the runs
+registry and the command line carry one: an unapproved plan names the
+approve command, an expired, stale or withdrawn plan says to plan again
+with `oom-ops run <op> ...`, an unknown operation points at `oom-ops
+list`, an unknown parameter at `oom-ops describe <op>`. With `--json`
+the error is `{ "error": { kind, code, message, fix } }` on stdout with
+the same exit code.
 
 ## Configuration
 
