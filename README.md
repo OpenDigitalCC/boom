@@ -45,7 +45,9 @@ once through a journal, read their writes back, and can plan their own
 revert; a transport guard that refuses calls outside an operation's
 declared scope; per-series logical profiles (`profiles/`). First
 function packs: CRM (`crm.inspect`, `crm.export`, `crm.import`,
-`crm.tag`, `crm.assign`) and messages (`comms.render`, `comms.send`).
+`crm.tag`, `crm.assign`), messages (`comms.render`, `comms.send`) and
+mailing over Odoo's mass mailing (`mailing.*`: lists, contacts, a mailshot,
+its test, send and progress).
 Guide: `docs/OPS.md`.
 
 ## Documentation

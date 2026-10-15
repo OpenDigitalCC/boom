@@ -160,6 +160,16 @@ person through the same Guard, scopes, plan, journal and audit.
 | `crm.assign` | write | set stage / team / salesperson on selected leads |
 | `comms.render` | read | a message per selected lead to files + `preview.html` |
 | `comms.send` | write | send the rendered files through Odoo's composer (`test=1` first) |
+| `mailing.lists` | read | the mailing lists with who is on, opted out and reachable (see "Mailing") |
+| `mailing.contacts` | read | the mailing contacts with their lists, opt-outs and blacklisting |
+| `mailing.status` | read | how a mailing is getting on, from Odoo's counters, per recipient with `traces=1` |
+| `mailing.subscribe` | write | put contacts on a list, opt them out or take them off, from a file |
+| `mailing.blacklist` | write | add addresses to Odoo's mail blacklist or take them off |
+| `mailing.create` | write | a mailshot as a draft to lists, or a change to a draft |
+| `mailing.test` | write | a test send of a draft to a few addresses |
+| `mailing.send` | write | send a tested draft (`now=1` in the apply, or into Odoo's queue) |
+| `mailing.process` | write | push Odoo's mass-mailing and mail queues now |
+| `mailing.cancel` | write | take a queued mailing back to draft |
 
 `oom-ops describe <op>` prints params and the exact models/methods the
 op may touch; the guard refuses anything else before it leaves.
@@ -941,6 +951,139 @@ and the date, in the same commit as its `docs/TEST-RESULTS.md` entry.
 A pack operation is not graded `live` or `source` on a series below every
 profile of its pack: the loader falls back to the nearest lower profile, so
 "has a profile" means one at or below the series.
+## Mailing (`mailing.*`)
+
+Odoo's own mass mailing (the `mass_mailing` module) driven from outside:
+manage the contacts of a list, make a mailshot, test it, send it, and read
+how it is getting on from Odoo's own counters. Ten operations, pack
+`mailing`, all `oom-ops run mailing.<name> --conf C --set k=v`; the seven
+that write plan first and go through approve and apply like every other
+(`docs/use-cases/mailshot.md` is the walk-through, with the catcher).
+`comms.send` stays the one-to-one follow-up; this is the bulk mail, with
+Odoo's unsubscribe handling.
+
+**Series.** Written from the 16.0 source and proved live on 16 (demo16,
+`t/85-mailing-live.t`, 2026-10-15). `profiles/mailing/16.yaml` maps the
+models, fields and the names of the methods and cron xml ids the pack calls;
+`behaviours/mailing.mailing/16.yaml` and `behaviours/mailing.contact/16.yaml`
+say what a create or an action does beyond the record. 17, 18 and 19 have no
+profile: every `mailing.*` operation refuses them by name (`series`, "not
+probed on Odoo 18"), and does not borrow the 16 file. A later series is a
+profile and a probe.
+
+**Reads**
+
+- `mailing.lists` (`name` contains, `archived`): one row per list with
+  `id`, `name`, `active`, `contacts` (the subscriptions), `subscribed`,
+  `opted_out`, `blacklisted`, `reachable` and `mailings`, as Odoo counts
+  them.
+- `mailing.contacts` (`list` by name or id, `email`, `name` contain,
+  `opted_out`, `blacklisted`, `limit` 200): one row per contact with
+  `id`, `name`, `email`, `company`, `tags`, `blacklisted` and `lists`, a
+  list of `{ name, opt_out, since }`. The report says `matching` and `shown`,
+  so a cut-off is never silent.
+- `mailing.status` (`mailing` id, `subject` contains, neither for the
+  latest 20; `traces`, `queue`): per mailing the state, lists, dates,
+  `recipients` and every counter Odoo computes (`expected`, `scheduled`,
+  `sent`, `delivered`, `opened`, `clicked`, `replied`, `bounced`, `failed`,
+  `canceled`, `received_ratio`, `opened_ratio`). `traces` adds a row per
+  recipient (`status`, `failure_type`, and the `sent`, `opened`, `clicked`,
+  `replied` times when Odoo recorded them); `queue` the `mail.mail` rows of
+  the mailing by state with `failure_reason`. `queue_due` says when Odoo
+  will next move a queued mailing by itself: each cron's interval, next
+  scheduled call and any pending one-off trigger. Three things read as
+  bugs and are not: `expected` counts traces, so it is 0 on a draft;
+  `recipients` (Odoo's `total`) counts every contact of the lists, opted-out
+  and blacklisted included; and a delivered mass mail deletes its own
+  `mail.mail` row, so `queue` shows only what waits or failed.
+
+**Contacts**
+
+- `mailing.subscribe` (`list`, `rows` or `records` or `mapping`, `mode`
+  `subscribe`/`unsubscribe`/`remove`, `create_list` on): rows with `name`,
+  `email`, `company` and `tags` (names; made when absent). A contact is
+  found by its normalised address (trimmed, lower-cased) against Odoo's
+  `email_normalized`. Buckets: `list-create`, `contact-create`
+  (`unique_by` email), `subscribe`, `resubscribe`, `contact-update`
+  (name or company overwritten by the file, tags only added),
+  `already-subscribed`, `unsubscribe` (opt out; the subscription stays),
+  `already-unsubscribed`, `remove` (the subscription row goes),
+  `not-subscribed`, and the holds `blacklisted` (the address is on the
+  blacklist, so Odoo would never mail it; the reason names
+  `mailing.blacklist mode=remove`), `invalid-email`, `duplicate-in-input`
+  (the later row), `ambiguous` (two contacts have the address and neither is
+  the one on the list), `held-*` and `invalid-row`. `input_count` is the rows
+  plus one when the list is made. A row that needs a subscription change and
+  also differs in name, company or tags lands in its subscription bucket with
+  the update as a support change of the same row. A second run of the same
+  file is `already-subscribed` throughout. A revert undoes creates and
+  writes; a `remove` is an unlink and is held as irreversible.
+- `mailing.blacklist` (`email`, or `rows`/`records`/`mapping`; `mode`
+  `add`/`remove`; `reason`): buckets `add`, `already-listed`, `remove`,
+  `not-listed`, `invalid-email`, `duplicate-in-input`. A removal archives the
+  row, as Odoo's unblacklisting does; an add brings an archived row back. The
+  reason is posted on the row's own thread ("Blacklisting Reason: ...",
+  "Unblacklisting Reason: ..."). A revert of one is the other.
+
+**The mailshot**
+
+- `mailing.create` (`subject`, `lists`, `body_file` or `body`, `from`,
+  `reply_to`, `schedule`; `mailing` to change a draft;
+  `allow_no_unsubscribe`): one draft to the lists, the body kept as
+  `body_html` and `body_arch`. `from` left out leaves Odoo's default (the
+  creating user's formatted email). Buckets `mailing-create`,
+  `mailing-update` (before-images), `unchanged`, and the holds
+  `unknown-list`, `exists` (a draft with this subject and these lists; the
+  reason gives its id and `mailing=ID`) and `no-unsubscribe-link` (no anchor
+  whose `href` is `/unsubscribe_from_list`, the path Odoo rewrites to the
+  recipient's own link at send time; `allow_no_unsubscribe=1` lets it through
+  and the plan says recipients would have no way to opt out). A mailing that
+  is not a draft is refused (`not-draft`). The plan note says how many
+  addresses would receive it now.
+- `mailing.test` (`mailing`, `to`: addresses, default the connected user's):
+  drives Odoo's test wizard. The mail is the mailing as a recipient gets it,
+  under the mailing's own subject, sent at once, and no counter moves. Apply
+  reads the outcome Odoo logs on the mailing and fails the change if any
+  address did not get it. A mailing that is not draft or in_queue is refused
+  (`not-testable`). A test cannot be recalled, so a revert holds it.
+- `mailing.send` (`mailing`, `now`, `require_test` on, `max` 500): refuses
+  by name `not-draft`, `not-a-list-mailing`, `no-recipients` (the refusal
+  counts opted-out, blacklisted and address-less contacts), `over-max` and
+  `untested`: with `require_test` on, the run registry (`runs_dir`) must
+  hold an applied, successful `mailing.test` run of this mailing since the
+  mailing was last written, and the refusal gives the command to run. Who
+  would be mailed is worked out as Odoo's send does it: distinct addresses,
+  subscribed to some list, not blacklisted (Odoo's `total` and `expected`
+  cannot say). One `custom` change with the state and `total` as its
+  before-image, so a mailing edited, or whose lists grew, between plan and
+  apply is stale. With `now`, apply sends the draft at once (Odoo makes a
+  trace and a mail per recipient and hands the mails to the mail server) and
+  pushes any of this mailing's mails a down server left outgoing. It does
+  not put the mailing in the queue first: on 16 queueing makes a cron trigger
+  due at once and a running cron worker would send the same mailing in its
+  own transaction at the same time (a recipient was mailed twice when that
+  was tried). Without `now` the mailing is put in the queue and Odoo's cron
+  worker sends it within seconds, at its schedule date for a scheduled one;
+  the daily interval of the queue cron matters only with no cron worker.
+  A send cannot be taken back; a revert holds it.
+- `mailing.process` (`mailing` optional): pushes Odoo's two queues now, as
+  two changes in order: the mass-mailing cron
+  (`mass_mailing.ir_cron_mass_mailing_queue` through
+  `ir.cron.method_direct_trigger`, which runs the job in the request) and
+  `mail.mail.process_email_queue` (this mailing's outgoing mails, or all).
+  The first cannot be narrowed: Odoo's job takes every queued mailing that is
+  due, and the plan note names them. Each change reads back the mailing's
+  counters. For an instance with no cron worker, a mailing whose schedule was
+  moved into the past, or mails a down server left behind. Not reversible.
+- `mailing.cancel` (`mailing`): `action_cancel` on a mailing that is
+  in_queue, as a verified call: back to draft, schedule cleared. Any other
+  state is refused (`not-queued`). Note that an unscheduled mailing leaves
+  the queue within seconds; cancel is for one scheduled ahead.
+
+Offline: `t/42-mailing.t` on `t/lib/Odoo/Test/MailingFixture.pm` (a fake
+mass_mailing that keeps the facts above). Live: `t/85-mailing-live.t`,
+gated by `ODOO_OOM_OPS_CONF` and `ODOO_OOM_LIVE_MAILING=1`, with the mail
+catcher at `ODOO_OOM_MAILCATCHER` (default `http://127.0.0.1:8025`).
 
 ## Series
 
