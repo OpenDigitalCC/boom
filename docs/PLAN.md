@@ -99,6 +99,17 @@ role file it ships) and `oom-accounts` stage 0, `upgrade`, probe against the
 role's table, handover and list of roles (docs/specs/roles.md). Live on
 16, 18, 19.
 
+## 0.12 - mailing
+
+A mailing pack over Odoo's own mass mailing (docs/specs/mailing.md):
+lists and contacts (`mailing.lists`, `mailing.contacts`,
+`mailing.subscribe`, `mailing.blacklist`), the mailshot
+(`mailing.create`, `mailing.test`, `mailing.send`, `mailing.process`,
+`mailing.cancel`) and the progress read (`mailing.status`), first on
+16 against the cluster's mail catcher. The owner's try-out: an agent
+orchestrating these through `oom-ops` alone, to find what OOM and a
+later MCP consumer need.
+
 ## Later milestones
 
 - **Stock pack** (`inbox/archive/…/2026-10-13-a-stock-ops-pack…`):
