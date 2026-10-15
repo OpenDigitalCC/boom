@@ -61,6 +61,9 @@ use_ok($_) for qw(
     Odoo::Ops::Mailing::Send
     Odoo::Ops::Mailing::Process
     Odoo::Ops::Mailing::Cancel
+    Odoo::Ops::Mailing::Preview
+    Odoo::Ops::Mailing::Delete
+    Odoo::Ops::Mailing::Archive
 );
 
 # CLI smoke: --version and list run without a config or network.

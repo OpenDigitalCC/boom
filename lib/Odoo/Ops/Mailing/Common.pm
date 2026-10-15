@@ -129,16 +129,25 @@ The input rows of an operation that takes C<rows> (a C<.csv>, C<.json>
 or C<.jsonl> file), C<records> (a list, for a program) or C<mapping> (a
 L<Odoo::Ops::Source> mapping whose target is the C<contact> model): the
 C<< { key, values, held?, error? } >> envelopes core.import takes.
-Exactly one is required.
+Exactly one is required; with C<< email => 1 >> the operation's
+C<email> parameter (a list of addresses) is a fourth way in, each
+address a row with no name.
 
 =cut
 
-sub rows ($op) {
-    my @in = grep { defined $op->param($_) } qw(rows records mapping);
+sub rows ($op, %o) {
+    my @ways = $o{email} ? qw(rows records mapping email) : qw(rows records mapping);
+    my @in = grep { defined $op->param($_) } @ways;
     Odoo::Error->throw(
         kind    => 'usage',
-        message => $op->op_name . ': give exactly one of rows, records, mapping (got ' . ( @in ? "@in" : 'none' ) . ')',
+        message => $op->op_name . ': give exactly one of ' . join( ', ', @ways ) . ' (got ' . ( @in ? "@in" : 'none' ) . ')',
     ) if @in != 1;
+    if ( $in[0] eq 'email' ) {
+        my $rows = Odoo::Ops::Rows->load( $op->op_name, records => [ map { +{ email => $_ } } @{ $op->param('email') } ] );
+        # marked so an operation can tell an address given on its own from a file row with no name
+        $_->{from_email} = 1 for @$rows;
+        return $rows;
+    }
     return Odoo::Ops::Rows->load( $op->op_name, records => $op->param('records') ) if $in[0] eq 'records';
     return Odoo::Ops::Rows->load( $op->op_name, rows => $op->param('rows') )       if $in[0] eq 'rows';
     my $src = Odoo::Ops::Source->load( $op->param('mapping') );

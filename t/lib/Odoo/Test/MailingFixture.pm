@@ -57,6 +57,10 @@ sub fields () {
         'mail.blacklist' => { email => $c->(), active => $bool->() },
         'mail.mail' => { mailing_id => $m2o->('mailing.mailing'), state => $c->(), failure_reason => $c->(), email_to => $c->(), subject => $c->() },
         'mailing.mailing.test' => { mass_mailing_id => $m2o->('mailing.mailing'), email_to => { type => 'text' } },
+        'mail.compose.message' => { composition_mode => $c->(), model => $c->(), subject => $c->(), body => { type => 'html' },
+            mass_mailing_id => $m2o->('mailing.mailing'), mailing_list_ids => $m2m->('mailing.list'), email_from => $c->(),
+            reply_to => $c->(), reply_to_force_new => $bool->() },
+        'link.tracker' => { mass_mailing_id => $m2o->('mailing.mailing'), url => $c->(), short_url => $c->(), count => $i->() },
         'ir.cron' => { cron_name => $c->(), interval_number => $i->(), interval_type => $c->(), nextcall => $dt->(), lastcall => $dt->(), active => $bool->() },
         'ir.cron.trigger' => { cron_id => $m2o->('ir.cron'), call_at => $dt->() },
         'res.partner.category' => { name => $c->(), active => $bool->() },
@@ -178,7 +182,7 @@ sub _deliver ($fake, $mail_id) {
 }
 
 sub fake ($class, %o) {
-    my $fx = { now => '2026-10-15 12:00:00', log => [], delivered => [], %{ $o{fx} // {} } };
+    my $fx = { now => '2026-10-15 12:00:00', base_url => 'https://odoo.example', log => [], delivered => [], %{ $o{fx} // {} } };
     my $fake = Odoo::Test::FakeOdoo->new(
         series  => $o{series} // 16,
         fields  => fields(),
@@ -253,6 +257,10 @@ sub fake ($class, %o) {
                 }
                 if ( $model eq 'mailing.list' ) {
                     delete $fk->{data}{'mailing.contact.subscription'}{$_->{id}} for grep { ( $_->{list_id} // 0 ) == $id } values %{ $fk->{data}{'mailing.contact.subscription'} // {} };
+                }
+                if ( $model eq 'mailing.mailing' ) {
+                    # mailing.trace.mass_mailing_id is ondelete cascade (16.0 mailing_trace.py): the record of who was mailed goes with the mailing
+                    delete $fk->{data}{'mailing.trace'}{$_->{id}} for grep { ( $_->{mass_mailing_id} // 0 ) == $id } values %{ $fk->{data}{'mailing.trace'} // {} };
                 }
             }
             recompute($fk);
@@ -332,6 +340,26 @@ sub fake ($class, %o) {
         }
         $fk->_create( 'mail.message', { model => 'mailing.mailing', res_id => $mid, body => '<ul>' . join( '', @li ) . '</ul>' } );
         return 1;
+    };
+    # the composer's public render of one mass mail per recipient (mass_mailing/wizard/mail_compose_message.py):
+    # QWeb of the body, links made absolute, the layout around it; nothing is created and no link is shortened
+    $m->{'mailing.mailing.get_base_url'} = sub ( $fk, $args, $kw ) { $fx->{base_url} };
+    $m->{'mail.compose.message.get_mail_values'} = sub ( $fk, $args, $kw ) {
+        my $w = $fk->{data}{'mail.compose.message'}{ $args->[0][0] };
+        my %out;
+        $log->('get_mail_values');
+        for my $rid ( @{ $args->[1] } ) {
+            my $ct = $fk->{data}{'mailing.contact'}{$rid} or Odoo::Test::FakeOdoo::_fault( 'MissingError', "contact $rid gone" );
+            ( my $body = $w->{body} // '' ) =~ s{<t t-out="object\.name"/>}{$ct->{name}}g;
+            $body =~ s{(href=")(/[^/"][^"]*)}{$1$fx->{base_url}$2}g;
+            ( my $subject = $w->{subject} // '' ) =~ s/\{\{ object\.name \}\}/$ct->{name}/g;
+            $out{$rid} = {
+                subject => $subject, email_from => $w->{email_from} || '"Test User" <tester@ours.example>', reply_to => $w->{reply_to} || $w->{email_from} || 0,
+                email_to => $ct->{email_normalized}, body => $body, model => 'mailing.contact', res_id => $rid, mailing_id => $w->{mass_mailing_id},
+                body_html => "<html><body><div class=\"o_layout\">$body</div></body></html>",
+            };
+        }
+        return \%out;
     };
     $m->{'mail.blacklist.message_post'} = sub ( $fk, $args, $kw ) {
         $fk->_create( 'mail.message', { model => 'mail.blacklist', res_id => $args->[0][0], body => $kw->{body} } );

@@ -51,13 +51,24 @@ mailing is C<in_queue> or C<sending> and at the top of the report always,
 so a reader can tell why C<in_queue> is not moving - and C<mailing.process>
 pushes both.
 
-With C<traces> every recipient is a row: C<mailing>, C<email>,
-C<status>, C<failure_type>, and C<sent>, C<opened>, C<clicked>,
-C<replied> as the datetimes Odoo recorded, or absent; C<bounced> is
-true on a bounce (Odoo keeps no bounce time). With C<queue> the
-C<mail.mail> rows of each mailing by state, with C<failure_reason>
-where Odoo gives one; a delivered mass mail deletes its row, so what is
-left there is waiting or failed.
+One shape: C<rows> is a list with one entry per mailing, and what a
+mailing has more of is inside its own row, never in a map beside it.
+With C<traces> the row holds C<traces>, one entry per recipient: C<id>
+(the trace), C<mail_id> (the C<mail.mail>, absent once Odoo deleted it),
+C<contact_id> (the C<mailing.contact>, when the trace is of one), C<email>,
+C<status>, C<failure_type>, and C<sent>, C<opened>, C<clicked>, C<replied>
+as the datetimes Odoo recorded, or absent; C<bounced> is true on a bounce
+(Odoo keeps no bounce time). The row also gets C<traces_total> and, when
+the read stopped short, C<traces_note>. With C<queue> the row holds
+C<queue>: C<mail.mail> counts by C<state>, as C<< { state, count,
+failure_reason? } >> (one entry for each state and reason); a delivered
+mass mail deletes its row, so what is left there is waiting or failed.
+C<queue_due> is the one thing kept at the top of the report, because it
+belongs to the instance and not to a mailing.
+
+C<archived> includes archived mailings (and C<active> on each row says
+which they are), as C<mailing.lists> does for lists; naming an archived
+mailing by C<mailing> without it is refused with that advice.
 
 =cut
 
@@ -69,10 +80,11 @@ sub params ($class) {
         subject => { type => 'str',  help => 'mailings whose subject contains this' },
         traces  => { type => 'bool', default => 0, help => 'one row per recipient' },
         queue   => { type => 'bool', default => 0, help => 'the mail.mail rows of the mailing, by state' },
+        archived => { type => 'bool', default => 0, help => 'include archived mailings' },
     };
 }
 sub read_scope ($class) {
-    {   mailing => [qw(search_read read)],
+    {   mailing => [qw(search_read search_count read)],
         list    => ['read'],
         trace   => [qw(search_read search_count)],
         mail    => ['search_read'],
@@ -91,13 +103,18 @@ sub report ($self) {
     my $p = Odoo::Ops::Mailing::Common::ready($self);
     my $f = sub ( $lm, $lf ) { $p->field( $lm => $lf ) };
     my $mm = $self->model('mailing');
-    my @read = map { $f->( mailing => $_ ) } qw(subject state lists schedule_date sent_date total), @COUNTERS;
+    my @read = map { $f->( mailing => $_ ) } qw(subject state lists schedule_date sent_date total active), @COUNTERS;
     my @dom;
     push @dom, [ 'id', '=', $self->param('mailing') ] if defined $self->param('mailing');
     push @dom, [ $f->( mailing => 'subject' ), 'ilike', $self->param('subject') ] if defined $self->param('subject');
+    push @dom, [ $f->( mailing => 'active' ), 'in', [ JSON::PP::true, JSON::PP::false ] ] if $self->param('archived');
     my $rows = $mm->search_read( \@dom, \@read, order => 'id desc', limit => ( @dom ? 100 : 20 ) );
-    Odoo::Error->throw( kind => 'usage', message => 'mailing.status: no mailing ' . $self->param('mailing') )
-        if defined $self->param('mailing') && !@$rows;
+    if ( defined $self->param('mailing') && !@$rows ) {
+        my $gone = !$self->param('archived')
+            && $mm->count( [ [ 'id', '=', $self->param('mailing') ], [ $f->( mailing => 'active' ), 'in', [ JSON::PP::true, JSON::PP::false ] ] ] );
+        Odoo::Error->throw( kind => 'usage', message => 'mailing.status: mailing ' . $self->param('mailing') . ' is archived; pass archived=1 to read it' ) if $gone;
+        Odoo::Error->throw( kind => 'usage', message => 'mailing.status: no mailing ' . $self->param('mailing') );
+    }
 
     my $due = $self->_queue_due;
     my %lname;
@@ -112,6 +129,7 @@ sub report ($self) {
             subject       => $r->{ $f->( mailing => 'subject' ) },
             state         => $state,
             lists         => [ map { $lname{$_} // "list $_" } @{ $r->{ $f->( mailing => 'lists' ) } // [] } ],
+            active        => $r->{ $f->( mailing => 'active' ) } ? JSON::PP::true : JSON::PP::false,
             schedule_date => _when( $r->{ $f->( mailing => 'schedule_date' ) } ),
             sent_date     => _when( $r->{ $f->( mailing => 'sent_date' ) } ),
             recipients    => $r->{ $f->( mailing => 'total' ) } // 0,
@@ -121,30 +139,37 @@ sub report ($self) {
         push @out, \%row;
     }
     my %rep = ( count => scalar @out, queue_due => $due, rows => \@out, fields => $self->_fields );
+    my %by_id = map { $_->{id} => $_ } @out;
     my @ids = map { $_->{id} } @out;
     if ( $self->param('traces') && @ids ) {
-        my %t = map { $_ => $f->( trace => $_ ) } qw(mailing email status failure_type sent opened clicked replied);
+        my %t = map { $_ => $f->( trace => $_ ) } qw(mailing email status failure_type sent opened clicked replied mail res_id model);
         my $tm = $self->model('trace');
-        my $dom = [ [ $t{mailing}, 'in', \@ids ] ];
-        my $all = $tm->count($dom);
-        my $tr  = $tm->search_read( $dom, [ values %t ], order => 'id asc', limit => $TRACE_LIMIT );
-        $rep{traces} = [ map { $self->_trace( $_, \%t ) } @$tr ];
-        $rep{traces_total} = $all;
-        $rep{traces_note} = "showing the first $TRACE_LIMIT of $all traces" if $all > @$tr;
+        for my $id (@ids) {
+            my $dom = [ [ $t{mailing}, '=', $id ] ];
+            my $all = $tm->count($dom);
+            my $tr  = $tm->search_read( $dom, [ values %t ], order => 'id asc', limit => $TRACE_LIMIT );
+            my $row = $by_id{$id};
+            $row->{traces} = [ map { $self->_trace( $_, \%t ) } @$tr ];
+            $row->{traces_total} = $all;
+            $row->{traces_note} = "showing the first $TRACE_LIMIT of $all traces" if $all > @$tr;
+        }
     }
     if ( $self->param('queue') && @ids ) {
-        my %m = map { $_ => $f->( mail => $_ ) } qw(mailing state failure_reason email_to);
+        my %m = map { $_ => $f->( mail => $_ ) } qw(mailing state failure_reason);
         my $mails = $self->model('mail')->search_read( [ [ $m{mailing}, 'in', \@ids ] ], [ values %m ], order => 'id asc', limit => 5000 );
         my %q;
         for my $x (@$mails) {
             my $mid = Odoo::Ops::Mailing::Common::id_of( $x->{ $m{mailing} } );
             my $st  = Odoo::Ops::Mailing::Common::text( $x->{ $m{state} } ) || 'unknown';
-            $q{$mid}{states}{$st}++;
             my $why = Odoo::Ops::Mailing::Common::text( $x->{ $m{failure_reason} } );
-            push @{ $q{$mid}{failures} }, { mail => $x->{id}, email_to => Odoo::Ops::Mailing::Common::text( $x->{ $m{email_to} } ), failure_reason => $why }
-                if length $why;
+            $q{$mid}{"$st\0$why"}++;
         }
-        $rep{queue} = { map { $_ => $q{$_} // { states => {} } } @ids };
+        for my $id (@ids) {
+            $by_id{$id}{queue} = [ map {
+                my ( $st, $why ) = split /\0/, $_, 2;
+                +{ state => $st, count => $q{$id}{$_}, ( length( $why // '' ) ? ( failure_reason => $why ) : () ) }
+            } sort keys %{ $q{$id} // {} } ];
+        }
     }
     return \%rep;
 }
@@ -153,10 +178,15 @@ sub _when ($v) { my $t = Odoo::Ops::Mailing::Common::text($v); length $t ? $t : 
 
 sub _trace ($self, $r, $t) {
     my %o = (
-        mailing => Odoo::Ops::Mailing::Common::id_of( $r->{ $t->{mailing} } ),
+        id      => $r->{id},
         email   => Odoo::Ops::Mailing::Common::text( $r->{ $t->{email} } ),
         status  => $r->{ $t->{status} },
     );
+    # the mail goes when Odoo deletes a delivered mass mail; the contact is only named when the trace is of one
+    my $mail = Odoo::Ops::Mailing::Common::id_of( $r->{ $t->{mail} } );
+    $o{mail_id} = $mail if $mail;
+    $o{contact_id} = 0 + $r->{ $t->{res_id} }
+        if $r->{ $t->{res_id} } && ( $r->{ $t->{model} } // '' ) eq $self->profile->model_name('contact');
     my $ft = Odoo::Ops::Mailing::Common::text( $r->{ $t->{failure_type} } );
     $o{failure_type} = $ft if length $ft;
     for my $k (qw(sent opened clicked replied)) {
@@ -200,6 +230,7 @@ sub _fields ($self) {
         state         => { portable_type => 'enum',     string => 'State', values => [qw(draft in_queue sending done)] },
         schedule_date => { portable_type => 'datetime', string => 'Scheduled for' },
         sent_date     => { portable_type => 'datetime', string => 'Sent on' },
+        active        => { portable_type => 'boolean', string => 'Not archived' },
         recipients    => $int->('Recipients addressed (opted-out included)'),
         expected      => $int->('Traces made'),
         scheduled     => $int->('Waiting to go'),
@@ -213,6 +244,9 @@ sub _fields ($self) {
         canceled      => $int->('Cancelled (opted out, blacklisted, duplicate)'),
         received_ratio => $int->('Received %'),
         opened_ratio   => $int->('Opened %'),
+        traces         => { portable_type => 'list', string => 'With traces=1: one entry per recipient. id is the trace; mail_id the mail.mail (absent once Odoo deleted the delivered mail); contact_id the mailing.contact; status outgoing, sent, open, reply, bounce, error or cancel; sent, opened, clicked, replied are the times Odoo recorded' },
+        traces_total   => $int->('With traces=1: how many traces the mailing has (traces may show fewer)'),
+        queue          => { portable_type => 'list', string => 'With queue=1: mail.mail rows of the mailing as { state, count, failure_reason? }; a delivered mass mail deletes its row, so what is left is waiting or failed' },
     };
 }
 

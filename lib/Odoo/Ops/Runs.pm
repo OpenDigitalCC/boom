@@ -88,6 +88,57 @@ sub list ($self, %f) {
     return @out;
 }
 
+=head2 find(%filter)
+
+The newest run that matches every filter given, or undef. It is the
+lookup a tool uses to answer "was this done?" from the registry, for
+example whether a mailing was tested since it was last written:
+
+    my $run = $runs->find(
+        op    => 'mailing.test',
+        param => { mailing => 7 },                  # every pair must equal the run's parameter
+        since => '2026-10-15 12:00:00',             # applied at or after (planned at, if never applied)
+        state => 'applied',
+    );
+
+Filters: C<op>; C<state> (a name or a list of names; C<applied> also
+matches a run that was applied and later reverted, because a revert that
+was held undid nothing); C<param> (a hash, compared as text); C<since> (an
+epoch, an Odoo datetime C<YYYY-MM-DD HH:MM:SS> in UTC, or an ISO time);
+C<instance> (a url or a db, as in C<list>); C<ok> (true: the apply
+finished with no failed change). The registry is read as C<list> reads
+it, so a run folder that was never indexed is found too.
+
+=cut
+
+sub find ($self, %f) {
+    my @states = !defined $f{state} ? () : ref $f{state} eq 'ARRAY' ? @{ $f{state} } : ( $f{state} );
+    push @states, 'reverted' if grep { $_ eq 'applied' } @states;
+    my %want = map { $_ => 1 } @states;
+    my $since = defined $f{since} ? _when( $f{since} ) : undef;
+    for my $r ( $self->list( map { defined $f{$_} ? ( $_ => $f{$_} ) : () } qw(op instance) ) ) {
+        next if @states && !$want{ $r->{state} };
+        next if $f{ok} && !( $r->{result} && $r->{result}{ok} );
+        if ( my $pm = $f{param} ) {
+            next if grep { !defined $r->{params}{$_} || "$r->{params}{$_}" ne "$pm->{$_}" } keys %$pm;
+        }
+        if ( defined $since ) {
+            my $at = $r->{applied} ? $r->{applied}{at} : $r->{planned}{at};
+            next if !defined $at || _epoch($at) < $since;
+        }
+        return $r;
+    }
+    return undef;
+}
+
+# an epoch, an Odoo datetime or an ISO time as epoch seconds
+sub _when ($t) {
+    return $t if $t =~ /^\d+\z/;
+    my @p = $t =~ /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)Z?\z/
+        or Odoo::Error->throw( kind => 'usage', message => "runs: not a time: $t (epoch seconds, YYYY-MM-DD HH:MM:SS or ISO)" );
+    return timegm( $p[5], $p[4], $p[3], $p[2], $p[1] - 1, $p[0] );
+}
+
 =head2 get($id)
 
 The record, or undef when there is no such run.
