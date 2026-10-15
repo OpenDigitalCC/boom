@@ -800,3 +800,68 @@ were not touched.
   with both kinds of mismatch, the upgrade alias, list with an orphan,
   handover with the role's table); the whole suite is green (1931 checks in
   57 files, the live files skipping).
+
+## 2026-10-15 — mailing: lists, contacts, a mailshot, its test, send and progress (0.12), live on 16
+
+Target: demo16 on the local odoo-cluster (Odoo 16.0, OCB 16.0 source read
+from the container), `mass_mailing` installed, one outgoing mail server
+(`mailcatcher`, Mailpit, inbox and API at `http://127.0.0.1:8025`), through
+the TLS proxy (`ssl_ca_file`), `admin` by key, `allow_writes = 1`. Config
+`tmp/ops-local16.conf`. 17, 18 and 19 were not probed: the operations refuse
+them by name.
+
+- t/85-mailing-live.t: 95 of 95 (about 100 seconds, most of it deliberate
+  waits for the cron worker). Under the stamp `OOMM<n>`: five contacts typed
+  in capitals subscribed to a new list with a new tag by `mailing.subscribe`
+  (list-create 1, contact-create 5; the same rows again planned
+  already-subscribed 5); `mailing.lists` 5/5/0/5 and `mailing.contacts` found
+  them; `mailing.create` from `docs/examples/mailing/newsletter.html` made a
+  draft (`email_from` left unset: Odoo filled it; Odoo's `total` 5,
+  `expected` 0) and the same command again held `exists`, a body without the
+  anchor held `no-unsubscribe-link`, an unknown list held `unknown-list`;
+  `mailing.send` was refused `untested`; `mailing.test` to a stamped address
+  and its message found in the catcher (own subject, link rewritten to
+  `/mailing/<id>/confirm_unsubscribe?...`, no trace made); `mailing.send
+  now=1` (note: "tested by run ...") left the mailing `done`, `sent` 5,
+  `expected` 5, five `sent` traces, no mail left in the queue, five messages
+  in the catcher (six with the test) and a second send refused `not-draft`;
+  the tracking image fetched through the instance answered 200 and `opened`
+  became 1, the tracked link answered 301 and `clicked` became 1, on the right
+  trace; one contact was opted out (`mailing.contacts opted_out=1` showed it,
+  with `since`; the list counts became 5/4/1/4) and another blacklisted
+  (reason on the row's thread; subscribing it held `blacklisted`); a second
+  mailing to the same list read `sent` 3, `canceled` 2, `expected` 5 with
+  `mail_optout` and `mail_bl` on the two cancelled traces and four messages in
+  the catcher; a mailing queued without `now` was `done` within 30 s (Odoo's
+  cron worker) with three messages and none twice; a mailing scheduled five
+  days ahead stayed `in_queue` with its trigger listed in `queue_due`, was
+  cancelled (verified, back to `draft`), and cancelling a draft was refused
+  `not-queued`; a second queued mailing whose schedule was moved into the
+  past stayed `in_queue` for five seconds, then `mailing.process` left it
+  `done` with `sent` 3 as the call returned (`method_direct_trigger` runs
+  in the request); the blacklist add was reverted (row archived, contact
+  reads not blacklisted). Cleaned up: mailings, their mail rows, contacts,
+  lists, blacklist rows, tags, the cron triggers the stamp made and the
+  catcher's copies; a check afterwards found nothing under the stamp.
+- Findings (details in MAPPER-SPEC section 9): the test wizard sends at once
+  under the mailing's own subject, makes no trace and logs its outcome on the
+  mailing; `method_direct_trigger` runs in the request; queueing makes a
+  one-off cron trigger due at once, so a running cron worker sends a queued
+  mailing within seconds whatever the cron's daily interval; **queueing and
+  sending directly in one request races that worker** (observed once while
+  building: one recipient mailed twice, a serialisation error in Odoo's log),
+  so `mailing.send now=1` sends the draft directly; `expected` is 0 on a
+  draft and `total` counts opted-out and blacklisted contacts, so the
+  audience is worked out from the subscriptions; an administrator and an Email
+  Marketing user may create, write and delete `mail.blacklist` rows; the
+  unsubscribe anchor is rewritten at send time and a `List-Unsubscribe` header
+  added; `email_from` may be left unset (the creating user's email fills it).
+- Offline: t/42-mailing.t, 196 checks on `t/lib/Odoo/Test/MailingFixture.pm`
+  (every bucket of `mailing.subscribe` in all three modes and the support
+  update, the blacklist, every `mailing.create` hold and the update path,
+  `mailing.test` and a failing address, every `mailing.send` refusal, the
+  order of Odoo's calls on the now path and the queue path, `mailing.process`,
+  `mailing.cancel`, `mailing.status` with traces and queue, the reverts, the
+  stale send, and the refusal of series 17, 18 and 19); the whole suite is
+  green (2139 checks in 59 files, the live files skipping). t/37-doctor.t
+  and t/00-load.t were extended for the new pack.

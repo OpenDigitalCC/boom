@@ -108,7 +108,9 @@ lists and contacts (`mailing.lists`, `mailing.contacts`,
 `mailing.cancel`) and the progress read (`mailing.status`), first on
 16 against the cluster's mail catcher. The owner's try-out: an agent
 orchestrating these through `oom-ops` alone, to find what OOM and a
-later MCP consumer need.
+later MCP consumer need. Built on 16 (`profiles/mailing/16.yaml`, ten
+operations, `t/42-mailing.t`, live `t/85-mailing-live.t`, run-book
+`docs/use-cases/mailshot.md`); 17 to 19 are refused by name until probed.
 
 ## Later milestones
 

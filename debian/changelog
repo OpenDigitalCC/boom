@@ -1,3 +1,44 @@
+libodoo-oom-perl (0.12) UNRELEASED; urgency=medium
+
+  * Mailing: Odoo's own mass mailing driven from outside, first on 16
+    (profiles/mailing/16.yaml, behaviours/mailing.mailing and
+    mailing.contact; 17 to 19 are refused by name until probed). Ten
+    operations, pack mailing. Reads: mailing.lists, mailing.contacts
+    (lists with opt-out and since, tags, blacklisted) and mailing.status,
+    the progress read: every counter exactly as Odoo computes it, a row per
+    recipient with traces=1, the mail.mail rows with queue=1, and queue_due
+    (each cron's interval, next call and pending one-off triggers).
+    Writes: mailing.subscribe (rows, records or a mapping into a list, in
+    mode subscribe, unsubscribe or remove, contacts matched by normalised
+    address, buckets list-create, contact-create, subscribe, resubscribe,
+    contact-update, already-subscribed, unsubscribe, already-unsubscribed,
+    remove, not-subscribed and the holds blacklisted, invalid-email,
+    duplicate-in-input, ambiguous), mailing.blacklist (the reason is
+    posted on the row; revert is the other mode), mailing.create (a draft
+    from HTML with the unsubscribe anchor Odoo rewrites; holds
+    unknown-list, exists, no-unsubscribe-link; mailing=ID changes a draft),
+    mailing.test (Odoo's test wizard; the outcome is read from the
+    mailing's chatter and a mail that did not arrive fails the change),
+    mailing.send (refuses not-draft, no-recipients, over-max and untested:
+    the run registry must hold a successful mailing.test run of this
+    mailing since it was last written), mailing.process (pushes the
+    mass-mailing cron through ir.cron.method_direct_trigger, which runs in
+    the request, and the mail queue) and mailing.cancel. The audience of a
+    send is worked out from the subscriptions as Odoo's send does, because
+    Odoo's expected is 0 on a draft and its total counts opted-out and
+    blacklisted contacts. mailing.send now=1 sends the draft directly and
+    does not queue it first: on 16 queueing makes a cron trigger due at once
+    and the cron worker then races the direct send (one recipient was mailed
+    twice, live on demo16). A revert holds a test, a send and a queue push.
+    Odoo::Ops::Profile gains an actions map and action($name) (method and
+    cron xml id names per series), the registry gains the Odoo::Ops::Mailing
+    namespace, and the run registry record needed nothing added. Offline
+    t/42-mailing.t on t/lib/Odoo/Test/MailingFixture.pm, live
+    t/85-mailing-live.t on 16 (95 checks, a mail catcher). Run-book:
+    docs/use-cases/mailshot.md, with docs/examples/mailing/.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 10:30:00 +0100
+
 libodoo-oom-perl (0.11) trixie; urgency=medium
 
   * Roles: an external app declares the Odoo rights its user needs, and
