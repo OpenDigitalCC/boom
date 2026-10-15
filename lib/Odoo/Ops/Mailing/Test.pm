@@ -87,17 +87,21 @@ sub plan ($self) {
         if $state ne 'draft' && $state ne 'in_queue';
 
     my @to = @{ $self->param('to') // [] };
+    my $own;
     if ( !@to ) {
         my $me = $self->client->model('res.users')->read_one( $self->client->uid, ['email'] );
         my $mail = Odoo::Ops::Mailing::Common::text( $me ? $me->{email} : undef );
         Odoo::Error->throw( kind => 'usage', message => 'mailing.test: the connected user has no email address; give to=' ) if !length $mail;
-        @to = ($mail);
+        @to  = ($mail);
+        $own = $mail;
     }
     for my $a (@to) {
         Odoo::Error->throw( kind => 'usage', message => "mailing.test: '$a' is not an email address" ) if !defined Odoo::Ops::Mailing::Common::email($a);
     }
     my $plan = $self->new_plan( input_count => 1 );
     $plan->note("test of mailing $id ('$m->{ $f->('subject') }') to " . join( ', ', @to ) . '; it goes at once, not through the mail queue, with the mailing\'s own subject');
+    # information on the plan; the tool's own rule (--to me) lives in oom-mailshot
+    $plan->note("to $own: the connected user's own mailbox, a real one on a real instance; pass to= for a test address") if defined $own;
     $plan->add(
         bucket => 'test-send', action => 'custom', handler => $self->op_name, kind => 'test-send',
         model => $p->model_name('mailing'), id => $id, key => "test:mailing $id",

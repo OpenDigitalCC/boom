@@ -204,7 +204,7 @@ sub _true ($v) {
 }
 
 sub _sha1_file ($path) {
-    open my $fh, '<:raw', $path or Odoo::Error->throw( kind => 'config', message => "cannot read $path: $!" );
+    open my $fh, '<:raw', $path or Odoo::Error->throw( kind => 'usage', message => "cannot read $path: $!", fix => 'check the path exists and this user can read it' );
     my $d = Digest::SHA->new(1);
     $d->addfile($fh);
     close $fh;

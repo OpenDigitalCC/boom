@@ -100,7 +100,8 @@ sub fields ($class) {
         { name => 'size',        meaning => 'Bytes written' },
         { name => 'sha1',        meaning => 'SHA-1 of what was written' },
         { name => 'checksum_ok', meaning => 'Stored copy only: Odoo\'s checksum equals the SHA-1 of what was written' },
-        { name => 'stored',      meaning => 'Render of a report that stores a copy: the attachment id Odoo created or reloaded on the record' },
+        { name => 'stored',      meaning => 'Render of a report that stores a copy: the attachment id Odoo created or reloaded on the record. Odoo keeps the first stored copy and does not refresh it after posting, so a copy stored while the record was a draft stays the draft\'s (MAPPER-SPEC section 9); a draft record\'s result says so in notes' },
+        { name => 'stored_at',   meaning => 'The stored copy\'s create_date (UTC). A record that is no longer a draft can still hold a copy stored while it was: compare this with the record\'s write_date' },
         { name => 'pages',       meaning => 'Pdf: pages counted from the /Type /Page objects; approximate (a pdf that packs them in object streams counts fewer)' },
         { name => 'note',        meaning => 'How a stored copy was chosen when the report\'s attachment expression is not a plain string' },
     ];
@@ -131,9 +132,13 @@ sub report ($self) {
     my @ids = $self->_with_model_scope( $model, sub { $have_record ? ( $self->_record_id( $model, $p{record} ) ) : map { 0 + $_ } @{ $p{ids} } } );
     Odoo::Error->throw( kind => 'usage', message => 'core.report: name names one file; with several ids the names are derived' ) if defined $p{name} && @ids > 1;
 
-    my %display = $self->_with_model_scope( $model, sub {
-        my $rows = $self->model($model)->read( \@ids, ['display_name'] );
-        return map { $_->{id} => $_->{display_name} } @$rows;
+    # the state is read only where the model has one: a draft's stored copy is the draft's
+    my $has_state = $self->_with_model_scope( $model, sub { $self->model($model)->fields->{state} ? 1 : 0 } );
+    my ( %display, %state );
+    $self->_with_model_scope( $model, sub {
+        my $rows = $self->model($model)->read( \@ids, [ 'display_name', ( $has_state ? ('state') : () ) ] );
+        %display = map { $_->{id} => $_->{display_name} } @$rows;
+        %state   = map { $_->{id} => $_->{state} } @$rows if $has_state;
     } );
     for my $id (@ids) {
         Odoo::Error->throw( kind => 'refused', code => 'unknown-record', message => "core.report: no $model with id $id",
@@ -141,13 +146,13 @@ sub report ($self) {
     }
 
     make_path( $dir, { mode => 0700 } ) if !-d $dir;
-    Odoo::Error->throw( kind => 'config', message => "cannot use dir $dir" ) if !-d $dir || !-w _;
+    Odoo::Error->throw( kind => 'usage', message => "cannot use dir $dir", fix => 'give a path this user can write (dir, out or name), then plan again' ) if !-d $dir || !-w _;
 
     # Odoo finds a stored copy by the name its attachment expression gives, so
     # that is the name to look for when the expression is a plain string
     my $plain = _plain_name( $rep->{attachment} );
     my $stores = length $rep->{attachment} ? 1 : 0;
-    my ( @rows, %used );
+    my ( @rows, %used, @notes );
     for my $id (@ids) {
         my $want = defined $p{name} ? $p{name}
             : defined _plain_name( $rep->{print_report_name} ) ? _plain_name( $rep->{print_report_name} ) . ( @ids > 1 ? "-$id" : '' ) . ".$fmt"
@@ -155,7 +160,7 @@ sub report ($self) {
         my $safe = Odoo::Ops::Core::Fetch::_safe_name( $want, $id );
         $safe = "$id-$safe" if $used{ lc $safe }++;
         my $path = File::Spec->catfile( $dir, $safe );
-        Odoo::Error->throw( kind => 'config', message => "cannot write $path: it exists; overwrite=1 replaces it" )
+        Odoo::Error->throw( kind => 'usage', message => "cannot write $path: it exists; overwrite=1 replaces it", fix => 'pass overwrite=1 to replace it, or choose another name or dir' )
             if -e $path && !$p{overwrite};
 
         my ( $bytes, %extra );
@@ -168,7 +173,8 @@ sub report ($self) {
         if ( $source eq 'attachment' || ( $source eq 'auto' && $stores ) ) {
             my $att = $self->_stored_copy( $model, $id, $fmt, $plain );
             if ($att) {
-                ( $bytes, %extra ) = ( decode_base64( $att->{datas} ), source => "attachment $att->{id}", _att => $att );
+                ( $bytes, %extra ) = ( decode_base64( $att->{datas} ), source => "attachment $att->{id}", _att => $att,
+                    ( _text( $att->{create_date} ) ne '' ? ( stored_at => $att->{create_date} ) : () ) );
                 $extra{note} = 'the newest ' . uc($fmt) . ' on the record: the report\'s attachment expression is not a plain string' if !defined $plain;
             }
             elsif ( $source eq 'attachment' ) {
@@ -183,19 +189,24 @@ sub report ($self) {
             %extra = ( source => 'render' );
             if ( defined $before ) {
                 my $att = $self->_stored_copy( $model, $id, $fmt, $plain, 1 );
-                $extra{stored} = $att->{id} if $att && ( $att->{id} > $before || $rep->{attachment_use} );
+                if ( $att && ( $att->{id} > $before || $rep->{attachment_use} ) ) {
+                    $extra{stored} = $att->{id};
+                    $extra{stored_at} = $att->{create_date} if _text( $att->{create_date} ) ne '';
+                }
             }
         }
 
         my $flags = O_WRONLY | O_CREAT | ( $p{overwrite} ? O_TRUNC : O_EXCL );
         sysopen( my $fh, $path, $flags, 0600 )
-            or Odoo::Error->throw( kind => 'config', message => "cannot write $path: $!" . ( -e $path ? ' (it exists; overwrite=1 replaces it)' : '' ) );
+            or Odoo::Error->throw( kind => 'usage', message => "cannot write $path: $!" . ( -e $path ? ' (it exists; overwrite=1 replaces it)' : '' ), fix => 'pass overwrite=1 to replace it, or choose another name or dir' );
         binmode $fh;
         print {$fh} $bytes;
-        close $fh or Odoo::Error->throw( kind => 'config', message => "cannot write $path: $!" );
+        close $fh or Odoo::Error->throw( kind => 'usage', message => "cannot write $path: $!", fix => 'give a path this user can write (dir, out or name), then plan again' );
         chmod 0600, $path;
         my $sum = Digest::SHA::sha1_hex($bytes);
         my $att = delete $extra{_att};
+        push @notes, "the stored copy is this draft's; Odoo keeps the first stored copy and does not refresh it after posting (MAPPER-SPEC section 9)"
+            if $stores && ( $extra{stored} || $att ) && ( $state{$id} // '' ) eq 'draft' && !grep { /this draft's/ } @notes;
         push @rows, {
             report => $p{report}, report_name => $rep->{report_name}, model => $model, id => $id,
             display_name => $display{$id}, format => $fmt, path => $path, size => length($bytes), sha1 => $sum,
@@ -209,6 +220,7 @@ sub report ($self) {
         report => $p{report}, report_name => $rep->{report_name}, model => $model, ids => \@ids,
         format => $fmt, source => $p{source},
         rows => \@rows, count => scalar(@rows), dir => $dir,
+        ( @notes ? ( notes => \@notes ) : () ),
         fields => { map { $_->{name} => $text->( $_->{meaning} ) } @{ $self->fields } },
     };
 }
@@ -288,9 +300,10 @@ sub _stored_copy ($self, $model, $id, $fmt, $plain, $nodata = 0) {
     my $rows = $self->model('ir.attachment')->search_read( \@dom, ['id'] );
     my ($newest) = sort { $b->{id} <=> $a->{id} } @$rows;
     return undef if !$newest;
-    return $self->model('ir.attachment')->read_one( $newest->{id}, [qw(name type checksum datas mimetype)] )
+    return $self->model('ir.attachment')->read_one( $newest->{id}, [qw(name type checksum datas mimetype create_date)] )
         if !$nodata;
-    return { id => $newest->{id} };
+    my $when = $self->model('ir.attachment')->read_one( $newest->{id}, ['create_date'] );
+    return { id => $newest->{id}, create_date => $when ? $when->{create_date} : undef };
 }
 
 # --- the render -------------------------------------------------------------

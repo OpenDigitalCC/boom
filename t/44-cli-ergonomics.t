@@ -477,4 +477,27 @@ like( $err, qr/--conf is required/, 'naming the option' );
     diag 'no required parameter, provoked with an unknown one instead: ' . join( ' ', @none ) if @none;
 }
 
+# --- a failed apply says why (the fourth try-out, item 4) -----------------------------------
+{
+    my $why = 'In order to delete a purchase order, you must cancel it first.\nTechnical detail on a second line.';
+    ( $out, $rc ) = oom( 'run', 'test.fail', '--conf', $conf, '--set', "'why=$why'", '--json' );
+    my $fj = json($out);
+    ( undef, $rc ) = oom( 'approve', '--conf', $conf, '--plan', $fj->{plan} );
+    ( $out, $rc, $err ) = oom( 'apply', '--conf', $conf, '--plan', $fj->{plan} );
+    is( $rc, 3, 'a failed change: exit 3' );
+    like( $out, qr/^  failed        1$/m, 'the summary counts it' );
+    like( $out, qr/^failed: purchase\.order 7: In order to delete a purchase order, you must cancel it first\.$/m, 'one line per failed change: model, id, Odoo\'s message (its first line)' ) or diag $out;
+    unlike( $out, qr/Technical detail/, '... and only the first line of the message' );
+    like( $out, qr/^fix: .*oom-ops resume --journal \Q$runs\E\/\Q$fj->{run_id}\E\/journal\.jsonl --conf \Q$conf\E$/m, 'a fix names resume, with the journal and the config filled in' ) or diag $out;
+    like( $out, qr/must be cancelled first/, 'Odoo\'s state rule on a delete: the record must be cancelled first' );
+
+    ( $out, $rc ) = oom( 'run', 'test.fail', '--conf', $conf, '--set', "'why=Some other refusal.'", '--json' );
+    my $f2 = json($out);
+    oom( 'approve', '--conf', $conf, '--plan', $f2->{plan} );
+    ( $out, $rc ) = oom( 'apply', '--conf', $conf, '--plan', $f2->{plan}, '--json' );
+    my $r2 = json($out);
+    is_deeply( $r2->{failed_changes}, [ { seq => 1, key => 'refuse:7', action => 'custom', model => 'purchase.order', id => 7, message => 'Some other refusal.' } ],
+        '--json: failed_changes carries seq, key, model, id and the message' ) or diag $out;
+}
+
 done_testing;

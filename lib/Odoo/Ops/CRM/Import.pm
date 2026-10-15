@@ -131,11 +131,11 @@ sub plan ($self) {
     ) if !$v->{ok};
 
     my $src = Odoo::Ops::Source->load( $self->param('mapping') );
-    Odoo::Error->throw( kind => 'config', message => 'crm.import loads leads; mapping target is ' . $src->target )
+    Odoo::Error->throw( kind => 'usage', message => 'crm.import loads leads; mapping target is ' . $src->target, fix => 'correct the mapping file the message names (oom-ops mapping-skeleton shows the shape)' )
         if $src->target ne 'lead';
     $self->_load_policies($src);
     for my $lf ( $src->fields ) {
-        Odoo::Error->throw( kind => 'config', message => "mapping field '$lf' is not a lead field in the crm profile" )
+        Odoo::Error->throw( kind => 'usage', message => "mapping field '$lf' is not a lead field in the crm profile", fix => 'correct the mapping file the message names (oom-ops mapping-skeleton shows the shape)' )
             if !$p->has_field( lead => $lf );
     }
     my $mcfg = $src->mapping->{match} // {};
@@ -327,7 +327,7 @@ sub _resolve ($self, $lf, $relation, $name) {
         return $u ? $u->{id} : undef;
     }
     my ($lm) = grep { $p->model_name($_) eq $relation } $p->models;
-    Odoo::Error->throw( kind => 'config', message => "lead.$lf relates to $relation, which the crm profile does not map" )
+    Odoo::Error->throw( kind => 'usage', message => "lead.$lf relates to $relation, which the crm profile does not map", fix => 'correct the parameter or the file the message names, then plan again' )
         if !$lm;
     my $name_pf = $p->field( $lm => 'name' );
     my $index   = $self->{cache}{$lm} //= do {
@@ -377,7 +377,7 @@ my %POLICY = map { $_ => 1 } qw(fill add append overwrite ignore);
 sub _load_policies ($self, $src) {
     for my $lf ( $src->fields ) {
         my $pol = $src->field_policy($lf) // next;
-        Odoo::Error->throw( kind => 'config', message => "mapping field '$lf': unknown on_match '$pol'" )
+        Odoo::Error->throw( kind => 'usage', message => "mapping field '$lf': unknown on_match '$pol'", fix => 'correct the mapping file the message names (oom-ops mapping-skeleton shows the shape)' )
             if !$POLICY{$pol};
         $self->{source_policy}{$lf} = $pol;
     }

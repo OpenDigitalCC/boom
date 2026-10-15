@@ -323,6 +323,12 @@ my ( $L1, $L2 );
     my $e = caught { run_op( $fake, 'mailing.send', mailing => $mid ) };
     ok( !$e, 'a send plans with no test run: the test-before-send rule left the pack' ) or diag $e;
     is_deeply( buckets( run_op( $fake, 'mailing.send', mailing => $mid ) ), { send => 1 }, 'one send change' );
+    {
+        my $untested = run_op( $fake, 'mailing.send', mailing => $mid );
+        my @n = grep { /no applied mailing\.test of mailing $mid since it was last written is in this registry \(oom-mailshot send refuses to send untested; this primitive does not\)/ } @{ $untested->to_hash->{notes} };
+        is( scalar @n, 1, 'an untested send is planned with the note, not a hold' ) or diag explain $untested->to_hash->{notes};
+        is_deeply( buckets($untested), { send => 1 }, 'and still one send change: the rule lives in the tool' );
+    }
     like( caught { run_op( $fake, 'mailing.send', mailing => $mid, require_test => 0 ) }->message, qr/unknown parameter 'require_test'/, 'require_test is no longer a parameter' );
     my $rd = Odoo::Ops::Runs->new( dir => $runs );
     ok( !$rd->find( op => 'mailing.test', param => { mailing => $mid }, state => 'applied' ), 'Runs->find: no test run yet' );
@@ -341,6 +347,9 @@ my ( $L1, $L2 );
     like( held( $tr, 'irreversible' )->{reason}, qr/cannot be recalled/, 'a revert holds a test that went out' );
     my $dflt = run_op( $fake, 'mailing.test', mailing => $mid );
     is_deeply( ( @{ $dflt->changes } )[0]{vals}{to}, ['tester@ours.example'], 'to defaults to the connected user' );
+    ok( ( grep { $_ eq "to tester\@ours.example: the connected user's own mailbox, a real one on a real instance; pass to= for a test address" } @{ $dflt->to_hash->{notes} } ),
+        'without to the plan says the address is the connected user\'s real mailbox' ) or diag explain $dflt->to_hash->{notes};
+    ok( !( grep { /own mailbox/ } @{ $tp->to_hash->{notes} } ), 'with to= there is no such note' );
     like( caught { run_op( $fake, 'mailing.test', mailing => $mid, to => 'not-an-address' ) }->message, qr/not an email address/, 'a bad address is refused' );
 
     # a failing address fails the change
@@ -355,6 +364,7 @@ my ( $L1, $L2 );
     my $sp = run_op( $fake, 'mailing.send', mailing => $mid, now => 1 );
     is_deeply( buckets($sp), { send => 1 }, 'after a test the send plans' );
     ok( ( grep { /to 5 address\(es\)/ } @{ $sp->to_hash->{notes} } ), 'with the audience in a note' );
+    ok( !( grep { /no applied mailing\.test/ } @{ $sp->to_hash->{notes} } ), 'and no untested note once an applied test is in the registry' ) or diag explain $sp->to_hash->{notes};
     my ($sc) = @{ $sp->changes };
     is( $sc->{before}{state}, 'draft', 'the before-image carries the state' );
     is( $sc->{before}{total}, 5, 'and what Odoo says it addresses' );
@@ -536,6 +546,16 @@ my ( $L1, $L2 );
     is( $mk->{vals}{name}, 'new.person', 'named from the local part of the normalised address' );
     ok( ( grep { /named from the address.*new\.person\@example\.com as 'new\.person'/ } @{ $sub->to_hash->{notes} } ), 'and the plan note says so' );
     is_deeply( buckets( run_op( $fake, 'mailing.subscribe', list => 'News', email => 'ann@example.com', mode => 'subscribe' ) ), { 'already-subscribed' => 1 }, 'an existing contact keeps its name (no update from an address alone)' );
+    # names= beside email=: one per address, in order
+    my $named = run_op( $fake, 'mailing.subscribe', list => 'News', email => 'dee@example.com, eli@example.com', names => 'Dee Smith, Eli Jones' );
+    is_deeply( [ map { $_->{vals}{name} } grep { $_->{bucket} eq 'contact-create' } @{ $named->changes } ], [ 'Dee Smith', 'Eli Jones' ], 'names= names the contacts, in the order of email=' );
+    ok( !( grep { /named from the address/ } @{ $named->to_hash->{notes} } ), 'and no naming-from-the-address note' );
+    my $short = caught { run_op( $fake, 'mailing.subscribe', list => 'News', email => 'dee@example.com, eli@example.com', names => 'Dee Smith' ) };
+    ok( $short && $short->kind eq 'usage' && $short->message =~ /names has 1 name\(s\) for 2 address\(es\)/ && $short->fix, 'a count that differs is usage, with a fix' ) or diag $short;
+    my $alone = caught { run_op( $fake, 'mailing.subscribe', list => 'News', rows => "$tmp/people.csv", names => 'X' ) };
+    ok( $alone && $alone->kind eq 'usage' && $alone->message =~ /names goes with email/, 'names without email is usage' ) or diag $alone;
+    like( $reg->class_for('mailing.subscribe')->params->{names}{help}, qr/local part/, 'describe says what happens without names' );
+
     my ( undef, $sres ) = go( $fake, 'mailing.subscribe', list => 'News', email => 'new.person@example.com' );
     ok( $sres->ok && by( $fake, 'mailing.contact', name => 'new.person' ), 'applied: the contact has that name' );
 

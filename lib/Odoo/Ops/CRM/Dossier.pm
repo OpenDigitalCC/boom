@@ -125,7 +125,7 @@ sub report ($self) {
         $l{notes_text} = _text( $l{notes} );
         $by_stage{ ref $l{stage} ? $l{stage}{name} : '(none)' }++;
         my $file = File::Spec->catfile( $dir, "$row->{id}.json" );
-        open my $fh, '>:raw', $file or Odoo::Error->throw( kind => 'config', message => "cannot write $file: $!" );
+        open my $fh, '>:raw', $file or Odoo::Error->throw( kind => 'usage', message => "cannot write $file: $!", fix => 'give a path this user can write (dir, out or name), then plan again' );
         print {$fh} $json->encode( { lead => \%l, chatter => $msgs{ $row->{id} } // [], attachments => $att{ $row->{id} } // [] } );
         close $fh;
     }

@@ -55,7 +55,10 @@ side cannot both create the same tag. For an email or a login, where
 case is not a difference, write C<< unique_by => { field => 'email',
 fold => 1 } >>: the look-up is then C<=ilike> with C<_>, C<%> and C<\>
 escaped, so it ignores case and nothing else (C<first_last@x.com> does
-not match C<firstXlast@x.com>).
+not match C<firstXlast@x.com>). A composite key (a line of an order: the
+order and the product) is C<< unique_by => { fields => [ 'order_id',
+'product_id' ] } >>, each part a field name or C<< { field =>, fold => 1 } >>;
+the record must match every part.
 
 A create or write may carry C<context> (a hashref sent with the call,
 e.g. C<< { mail_auto_subscribe_no_notify => 1 } >>), which is part of

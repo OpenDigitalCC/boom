@@ -540,18 +540,18 @@ sub _rows ($self) {
     }
     else {
         my $path = $self->param('rows');
-        Odoo::Error->throw( kind => 'config', message => "stock.dispatch: cannot read $path" ) if !-r $path;
-        open my $fh, '<:raw', $path or Odoo::Error->throw( kind => 'config', message => "cannot read $path: $!" );
+        Odoo::Error->throw( kind => 'usage', message => "stock.dispatch: cannot read $path", fix => 'check the path exists and this user can read it' ) if !-r $path;
+        open my $fh, '<:raw', $path or Odoo::Error->throw( kind => 'usage', message => "cannot read $path: $!", fix => 'check the path exists and this user can read it' );
         if ( $path =~ /\.jsonl\z/i ) {
             while ( my $line = <$fh> ) {
                 next if $line !~ /\S/;
-                push @docs, eval { Odoo::Ops::json()->decode($line) } // Odoo::Error->throw( kind => 'config', message => "$path line $.: not JSON" );
+                push @docs, eval { Odoo::Ops::json()->decode($line) } // Odoo::Error->throw( kind => 'usage', message => "$path line $.: not JSON", fix => 'correct the file; oom-ops describe <op> shows what it holds' );
             }
         }
         else {
             my $raw = do { local $/; <$fh> };
-            my $d = eval { Odoo::Ops::json()->decode($raw) } // Odoo::Error->throw( kind => 'config', message => "$path is not valid JSON" );
-            Odoo::Error->throw( kind => 'config', message => "$path must hold a list of rows" ) if ref $d ne 'ARRAY';
+            my $d = eval { Odoo::Ops::json()->decode($raw) } // Odoo::Error->throw( kind => 'usage', message => "$path is not valid JSON", fix => 'correct the file; oom-ops describe <op> shows what it holds' );
+            Odoo::Error->throw( kind => 'usage', message => "$path must hold a list of rows", fix => 'correct the file; oom-ops describe <op> shows what it holds' ) if ref $d ne 'ARRAY';
             @docs = @$d;
         }
         close $fh;

@@ -144,6 +144,12 @@ is_deeply( $upd->buckets, { 'mailing-update' => 1 }, 'a draft can be updated' );
 # --- the test-before-send rule is the mailshot tool's, so the send plans untested --------------------------------------
 my $e = refused { run_op( 'mailing.send', mailing => $mid, now => 1 ) };
 ok( !$e, 'mailing.send plans with no test run: the rule left the pack' ) or diag $e;
+{
+    my $untested = run_op( 'mailing.send', mailing => $mid, now => 1 );
+    ok( ( grep { /^no applied mailing\.test of mailing $mid since it was last written is in this registry \(oom-mailshot send refuses to send untested; this primitive does not\)\z/ } @{ $untested->to_hash->{notes} } ),
+        'the untested send carries the note that no applied test is in the registry' ) or diag explain $untested->to_hash->{notes};
+    is_deeply( $untested->buckets, { send => 1 }, '... a note, not a hold' );
+}
 $res = apply($upd);
 ok( $res->ok, 'the update applied' );
 my $runs_reg = Odoo::Ops::Runs->new( dir => $runs );
@@ -166,6 +172,12 @@ my $def = run_op( 'mailing.preview', mailing => $mid );
 ok( $def->{recipient}{email}, 'the default recipient is a reachable subscription' );
 
 # --- the test, found in the catcher ----------------------------------------------------------------------
+{
+    my $own = run_op( 'mailing.test', mailing => $mid );
+    ok( ( grep { /^to \S+: the connected user's own mailbox, a real one on a real instance; pass to= for a test address\z/ } @{ $own->to_hash->{notes} } ),
+        'a test without to= notes that the address is the connected user\'s own mailbox' ) or diag explain $own->to_hash->{notes};
+    ok( !( grep { /own mailbox/ } @{ run_op( 'mailing.test', mailing => $mid, to => $test_to )->to_hash->{notes} } ), '... and with to= there is no such note' );
+}
 ( $plan, $res ) = go( 'mailing.test', mailing => $mid, to => $test_to );
 ok( $res->ok, 'the test applied' ) or diag explain [ failed_lines($res) ];
 my $got = catch( $subject, to => $test_to );
@@ -179,6 +191,7 @@ is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid ] ] )
 # --- send now ------------------------------------------------------------------------------------------------
 my $sp = run_op( 'mailing.send', mailing => $mid, now => 1 );
 is_deeply( $sp->buckets, { send => 1 }, 'after the test the send plans' );
+ok( !( grep { /no applied mailing\.test/ } @{ $sp->to_hash->{notes} } ), '... and without the untested note: an applied test of this mailing is in the registry' ) or diag explain $sp->to_hash->{notes};
 my $test_run = $runs_reg->find( op => 'mailing.test', param => { mailing => $mid }, state => 'applied', ok => 1,
     since => $odoo->model('mailing.mailing')->read_one( $mid, ['create_date'] )->{create_date} );
 ok( $test_run, 'Runs->find: the applied test run of this mailing, found in the registry' );
@@ -278,6 +291,21 @@ ok( $e && $e->code eq 'not-draft', 'a sent mailing cannot be sent again' );
     my ($tr) = grep { $_->{status} eq 'open' } @{ status( $mid, traces => 1 )->{rows}[0]{traces} };
     is( $tr->{email}, $addr{bob}, 'on the right recipient\'s trace' );
     ok( $tr->{opened} && $tr->{clicked}, 'with its times' );
+}
+
+# --- names= beside email=: the contacts are named as given, not by the local part -------------------------
+{
+    my @em = map { lc("$_.$stamp") . '@example.com' } qw(dee eli);
+    my ( $np, $nr ) = go( 'mailing.subscribe', list => $lname, email => join( ',', @em ), names => "Dee $stamp, Eli $stamp" );
+    is_deeply( $np->buckets, { 'contact-create' => 2 }, 'two new addresses' );
+    ok( $nr->ok, 'applied' ) or diag explain [ failed_lines($nr) ];
+    my %nm = map { lc $_->{email} => $_->{name} } @{ $odoo->model('mailing.contact')->search_read( [ [ 'email', 'in', \@em ] ], [ 'email', 'name' ] ) };
+    is_deeply( [ @nm{@em} ], [ "Dee $stamp", "Eli $stamp" ], 'Odoo holds the names as given, in the order of email=' );
+    my $bad = refused { run_op( 'mailing.subscribe', list => $lname, email => join( ',', @em ), names => "Dee $stamp" ) };
+    ok( $bad && $bad->kind eq 'usage', 'a count that differs is usage' );
+    # the two are not wanted on the list for the counts that follow
+    my ( undef, $rm ) = go( 'mailing.subscribe', list => $lname, email => join( ',', @em ), mode => 'remove' );
+    ok( $rm->ok, 'and removed again, so the counts below stand' );
 }
 
 # --- opt one out, blacklist another; a second mailing shows the cancelled traces ------------------------

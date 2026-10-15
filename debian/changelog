@@ -15,6 +15,17 @@ libodoo-oom-perl (0.17) UNRELEASED; urgency=medium
     no then: line and is not refused needs-approval. The documents use case
     is installed at /usr/share/doc/libodoo-oom-perl/use-cases/documents.md
     (uncompressed) and gains the state operations and the revert order.
+  * primitives-4 (items 1, 2 key half, 4, 7, 8, 10, 17 of the fourth
+    try-out): refusals about parameters or data are `usage` with a fix
+    (core.import one2many, text key, existing output; the sweep across the
+    operations), `config` kept for the config file, credentials and
+    transport; `oom-ops apply` prints `failed:` per failed change with a
+    resume fix and `--json` carries `failed_changes`; core.import keys by a
+    composite (order_id,product_id) with the plan, existence scope,
+    unique_by and no-key hold to match; mailing.test and mailing.send plan
+    notes (own mailbox; no applied test in the registry);
+    mailing.subscribe names= beside email=; core.report notes a draft's
+    stored copy and gives stored_at.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 22:00:00 +0100
 

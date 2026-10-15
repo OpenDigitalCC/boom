@@ -131,19 +131,29 @@ L<Odoo::Ops::Source> mapping whose target is the C<contact> model): the
 C<< { key, values, held?, error? } >> envelopes core.import takes.
 Exactly one is required; with C<< email => 1 >> the operation's
 C<email> parameter (a list of addresses) is a fourth way in, each
-address a row with no name.
+address a row with no name, or, with C<< names => 1 >> and the operation's
+C<names> parameter, the name at the same position (a list of the same
+length, else usage).
 
 =cut
 
 sub rows ($op, %o) {
     my @ways = $o{email} ? qw(rows records mapping email) : qw(rows records mapping);
     my @in = grep { defined $op->param($_) } @ways;
+    Odoo::Error->throw( kind => 'usage', message => $op->op_name . ': names goes with email', fix => 'pass email= as well, or put a name column in rows' )
+        if $o{names} && defined $op->param('names') && !defined $op->param('email');
     Odoo::Error->throw(
         kind    => 'usage',
         message => $op->op_name . ': give exactly one of ' . join( ', ', @ways ) . ' (got ' . ( @in ? "@in" : 'none' ) . ')',
     ) if @in != 1;
     if ( $in[0] eq 'email' ) {
-        my $rows = Odoo::Ops::Rows->load( $op->op_name, records => [ map { +{ email => $_ } } @{ $op->param('email') } ] );
+        my @addr  = @{ $op->param('email') };
+        my @names = $o{names} && defined $op->param('names') ? @{ $op->param('names') } : ();
+        Odoo::Error->throw( kind => 'usage', message => $op->op_name . ': names has ' . @names . ' name(s) for ' . @addr . ' address(es); give one name per address, in the order of email',
+            fix => 'pass names= with exactly as many names as email= has addresses, or leave names out' )
+            if @names && @names != @addr;
+        my $rows = Odoo::Ops::Rows->load( $op->op_name,
+            records => [ map { +{ email => $addr[$_], ( @names && length $names[$_] ? ( name => $names[$_] ) : () ) } } 0 .. $#addr ] );
         # marked so an operation can tell an address given on its own from a file row with no name
         $_->{from_email} = 1 for @$rows;
         return $rows;
@@ -152,8 +162,9 @@ sub rows ($op, %o) {
     return Odoo::Ops::Rows->load( $op->op_name, rows => $op->param('rows') )       if $in[0] eq 'rows';
     my $src = Odoo::Ops::Source->load( $op->param('mapping') );
     Odoo::Error->throw(
-        kind    => 'config',
+        kind    => 'usage',
         message => $op->op_name . ': mapping target ' . $src->target . ' is not contact',
+        fix     => 'use a mapping whose target is contact',
     ) if $src->target ne 'contact';
     return $src->rows;
 }

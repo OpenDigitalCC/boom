@@ -272,11 +272,11 @@ sub _body ($self) {
     Odoo::Error->throw( kind => 'usage', message => 'mailing.create: give body_file or body, not both' ) if defined $file && defined $text;
     return $text if defined $text;
     return undef if !defined $file;
-    open my $fh, '<:raw', $file or Odoo::Error->throw( kind => 'config', message => "mailing.create: cannot read $file: $!" );
+    open my $fh, '<:raw', $file or Odoo::Error->throw( kind => 'usage', message => "mailing.create: cannot read $file: $!", fix => 'check the path exists and this user can read it' );
     my $raw = do { local $/; <$fh> };
     close $fh;
     my $html = eval { Encode::decode( 'UTF-8', $raw, Encode::FB_CROAK ) }
-        // Odoo::Error->throw( kind => 'config', message => "mailing.create: $file is not valid UTF-8" );
+        // Odoo::Error->throw( kind => 'usage', message => "mailing.create: $file is not valid UTF-8", fix => 'correct the file; oom-ops describe <op> shows what it holds' );
     Odoo::Error->throw( kind => 'usage', message => "mailing.create: $file is empty" ) if $html !~ /\S/;
     return $html;
 }

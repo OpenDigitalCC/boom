@@ -209,8 +209,10 @@ sub plan ($self) {
     }
     Odoo::Error->throw( kind => 'usage', message => 'core.import: parameter key is required (the field(s) that identify a record)' ) if !@keys;
     for my $k (@keys) {
-        Odoo::Error->throw( kind => 'config', message => "core.import: key field '$k' is not a field of $model" ) if !$f->{$k};
-        Odoo::Error->throw( kind => 'config', message => "core.import: key field '$k' is $f->{$k}{type}; a key is a char, integer or many2one field" )
+        Odoo::Error->throw( kind => 'usage', message => "core.import: key field '$k' is not a field of $model",
+            fix => "name a field of $model as key" ) if !$f->{$k};
+        Odoo::Error->throw( kind => 'usage', message => "core.import: key field '$k' is $f->{$k}{type}; a key is a char, integer or many2one field",
+            fix => 'use a char, integer or many2one field as key' )
             if $f->{$k}{type} !~ /^(char|integer|many2one)\z/;
     }
 
@@ -226,17 +228,21 @@ sub plan ($self) {
     }
     for my $fld ( sort keys %used ) {
         my $d = $f->{$fld}
-            or Odoo::Error->throw( kind => 'config', message => "core.import: '$fld' is not a field of $model" );
-        Odoo::Error->throw( kind => 'config', message => "core.import: '$fld' is a one2many field; load " . ( $d->{relation} // 'the related model' ) . ' with its own import' )
+            or Odoo::Error->throw( kind => 'usage', message => "core.import: '$fld' is not a field of $model",
+                fix => "use the field names of $model in the rows" );
+        Odoo::Error->throw( kind => 'usage', message => "core.import: '$fld' is a one2many field; load " . ( $d->{relation} // 'the related model' ) . ' with its own import',
+            fix => 'load ' . ( $d->{relation} // 'the related model' ) . ' with its own import: oom-ops describe core.import' )
             if $d->{type} eq 'one2many';
         # a related field with an inverse (readonly false) is writable though not stored
-        Odoo::Error->throw( kind => 'config', message => "core.import: '$fld' is read-only and not stored on $model; it cannot be written" )
+        Odoo::Error->throw( kind => 'usage', message => "core.import: '$fld' is read-only and not stored on $model; it cannot be written",
+            fix => "leave '$fld' out of the rows" )
             if exists $d->{store} && !$d->{store} && $d->{readonly};
         $self->{relations}{ $d->{relation} } = 1 if $d->{relation} && $d->{type} =~ /^many2(one|many)\z/;
     }
     if ( my $lk = $self->param('lookup') ) {
         for my $fld ( sort keys %$lk ) {
-            Odoo::Error->throw( kind => 'config', message => "core.import: lookup names '$fld', which is not a relational field of $model" )
+            Odoo::Error->throw( kind => 'usage', message => "core.import: lookup names '$fld', which is not a relational field of $model",
+                fix => 'name a many2one or many2many field of the rows in lookup' )
                 if !$f->{$fld} || $f->{$fld}{type} !~ /^many2(one|many)\z/;
         }
     }
@@ -257,7 +263,23 @@ sub _plan_rows ($self, $model, $f, $keys, $rows, $on_match, $archived) {
     $want{active} = 1 if $f->{active};
     my @domain;
     push @domain, [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] if $f->{active};
-    my $existing = $m->all( \@domain, [ sort keys %want ] );
+    # a many2one first key (key=order_id,product_id): only the records of the
+    # parents the rows name are considered, not every line on the instance
+    my $k1 = $keys->[0];
+    my $scoped;
+    if ( $f->{$k1}{type} eq 'many2one' ) {
+        my %pid;
+        for my $r (@$rows) {
+            next if ref $r->{values} ne 'HASH' || defined $r->{error} || $r->{held};
+            my $v = $r->{values}{$k1};
+            next if !defined $v || ref $v || $v !~ /\S/;
+            my $id = $self->_resolve( $k1, $f->{$k1}{relation}, $v );
+            $pid{$id} = 1 if defined $id && !ref $id;
+        }
+        push @domain, [ $k1, 'in', [ sort { $a <=> $b } keys %pid ] ];
+        $scoped = scalar keys %pid;
+    }
+    my $existing = defined $scoped && !$scoped ? [] : $m->all( \@domain, [ sort keys %want ] );
     my ( %index, %by_id );
     for my $e (@$existing) {
         $by_id{ $e->{id} } = $e;
@@ -274,14 +296,15 @@ sub _plan_rows ($self, $model, $f, $keys, $rows, $on_match, $archived) {
             $needed{$_} = 1 for Odoo::Ops::Plan::_refs_in( $d->{vals} );
         }
         if ( $d->{action} ne 'hold' ) {
-            my $k = _key_of( $f, $keys, $row->{values}, 0 );
+            my ($k) = $self->_row_key( $f, $keys, $row->{values} );
             $seen{$k} //= $i + 1 if defined $k;
         }
     }
 
     my $plan = $self->new_plan( input_count => scalar @$rows );
     $plan->note( "$model: " . scalar(@$rows) . ' rows, keyed by ' . join( '+', @$keys ) . "; on match: $on_match" );
-    $plan->note( 'existing records considered: ' . scalar(@$existing) . ( $f->{active} ? ' (archived included)' : '' ) );
+    $plan->note( 'existing records considered: ' . scalar(@$existing) . ( $f->{active} ? ' (archived included)' : '' )
+            . ( defined $scoped ? " (those of the $k1 values the rows name)" : '' ) );
     for my $ref ( sort keys %needed ) {
         my $s = $self->{support}{$ref};
         $plan->add( %$s, support => 1, ref => $ref );
@@ -295,6 +318,23 @@ sub _plan_rows ($self, $model, $f, $keys, $rows, $on_match, $archived) {
         $plan->add(%$d);
     }
     return $plan;
+}
+
+# a row's composite key. A many2one part is resolved to the id Odoo's own
+# records carry, so a row and the record it describes meet; the second value
+# names the first empty part.
+sub _row_key ($self, $f, $keys, $vals) {
+    my @parts;
+    for my $k (@$keys) {
+        my $v = $vals->{$k};
+        return ( undef, $k ) if !defined $v || ref $v || $v !~ /\S/;
+        if ( $f->{$k}{type} eq 'many2one' ) {
+            my $id = $self->_resolve( $k, $f->{$k}{relation}, $v );
+            $v = ref $id ? "ref:$id->{'$ref'}" : defined $id ? $id : $v;
+        }
+        push @parts, lc( $v =~ s/^\s+|\s+\z//gr );
+    }
+    return ( join( "\0", @parts ), undef );
 }
 
 # the composite key of a record or a row: normalised, undef when any part is empty
@@ -323,8 +363,8 @@ sub _decide ($self, $model, $f, $keys, $row, $index, $by_id, $seen, $on_match, $
     my $vals = $row->{values};
     return _hold( 'invalid', $row, 'no values' ) if ref $vals ne 'HASH';
 
-    my $k = _key_of( $f, $keys, $vals, 0 );
-    return _hold( 'no-key', $row, 'key ' . join( '+', @$keys ) . ' is empty - a created record could not be recognised on a re-run' )
+    my ( $k, $empty ) = $self->_row_key( $f, $keys, $vals );
+    return _hold( 'no-key', $row, "key field $empty is empty - a created record could not be recognised on a re-run" )
         if !defined $k;
     return _hold( 'duplicate-in-source', $row, 'same ' . join( '+', @$keys ) . " as source row #$seen->{$k}" ) if $seen->{$k};
 
@@ -362,11 +402,17 @@ sub _decide ($self, $model, $f, $keys, $row, $index, $by_id, $seen, $on_match, $
         for my $fld ( keys %resolved ) {
             $phys{$fld} = $f->{$fld}{type} eq 'many2many' ? [ [ 6, 0, $resolved{$fld} ] ] : $resolved{$fld};
         }
-        my $uniq = @$keys == 1 && $f->{ $keys->[0] }{type} eq 'char' ? $keys->[0] : undef;
+        # planning matches keys case-insensitively, so the apply-time look-up folds
+        # a char part too; a part that waits on a support create has no id yet
+        my $uniq;
+        if ( !grep { ref $phys{$_} || !defined $phys{$_} } @$keys ) {
+            $uniq = @$keys == 1 && $f->{ $keys->[0] }{type} eq 'char'
+                ? { field => $keys->[0], fold => 1 }
+                : { fields => [ map { $f->{$_}{type} eq 'char' ? { field => $_, fold => 1 } : $_ } @$keys ] };
+        }
         return {
             bucket => 'create', action => 'create', model => $model, key => "src:$row->{key}", vals => \%phys,
-            # planning matches keys case-insensitively (_index), so the apply-time look-up folds too
-            ( defined $uniq ? ( unique_by => { field => $uniq, fold => 1 } ) : () ),
+            ( defined $uniq ? ( unique_by => $uniq ) : () ),
         };
     }
 
@@ -466,7 +512,8 @@ sub _resolve ($self, $fld, $relation, $name) {
     my $norm  = lc( $name =~ s/^\s+|\s+\z//gr );
     my $index = $self->{cache}{"$relation.$by"} //= do {
         my $rm = $self->model($relation);
-        Odoo::Error->throw( kind => 'config', message => "core.import: lookup field '$by' is not a field of $relation" )
+        Odoo::Error->throw( kind => 'usage', message => "core.import: lookup field '$by' is not a field of $relation",
+                fix => "name a field of $relation in lookup" )
             if !$rm->fields->{$by};
         my @domain;
         push @domain, [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] if $rm->fields->{active};
@@ -525,11 +572,13 @@ sub _rows ($self) {
     return Odoo::Ops::Rows->load( 'core.import', records => $self->param('records') ) if defined $self->param('records');
     return Odoo::Ops::Rows->load( 'core.import', rows => $self->param('rows') )       if defined $self->param('rows');
     my $src = $self->_source;
-    Odoo::Error->throw( kind => 'config', message => 'core.import: mapping target ' . $src->target . ' is not model ' . $self->_model_name )
+    Odoo::Error->throw( kind => 'usage', message => 'core.import: mapping target ' . $src->target . ' is not model ' . $self->_model_name,
+        fix => 'pass model=' . $src->target . ' or a mapping whose target is ' . $self->_model_name )
         if $src->target ne $self->_model_name;
     for my $lf ( $src->fields ) {
         my $pol = $src->field_policy($lf) // next;
-        Odoo::Error->throw( kind => 'config', message => "mapping field '$lf': unknown on_match '$pol'" ) if !$POLICY{$pol};
+        Odoo::Error->throw( kind => 'usage', message => "mapping field '$lf': unknown on_match '$pol'",
+            fix => 'use fill, add, append, overwrite or ignore' ) if !$POLICY{$pol};
         $self->{policy}{$lf} = $pol;
     }
     return $src->rows;

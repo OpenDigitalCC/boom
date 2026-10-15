@@ -97,7 +97,7 @@ package FakeWeb {
             # Odoo stores the rendered pdf on the record, or reloads it with attachment_use
             my $sname = ( $s->{stored_name}{$name} // sub { "Stored-$_[0].pdf" } )->($id);
             my @have = grep { $_->{res_id} == $id && $_->{res_model} eq $rep->{model} && $_->{name} eq $sname } map { $s->{fake}->record( 'ir.attachment', $_ ) } @{ $s->{fake}->all_ids('ir.attachment') };
-            $s->{fake}->insert( 'ir.attachment', { name => $sname, res_model => $rep->{model}, res_id => $id, mimetype => 'application/pdf', type => 'binary', datas => encode_base64( "$PDF%stored-$id\n", '' ) } )
+            $s->{fake}->insert( 'ir.attachment', { name => $sname, res_model => $rep->{model}, res_id => $id, mimetype => 'application/pdf', type => 'binary', create_date => '2026-10-15 10:00:00', datas => encode_base64( "$PDF%stored-$id\n", '' ) } )
                 if !@have;
         }
         return { success => 1, status => 200, reason => 'OK', headers => { 'content-type' => 'application/pdf' }, content => "$PDF%$name-$id\n" } if $fmt eq 'pdf';
@@ -117,7 +117,7 @@ my %fields = (
     'ir.actions.report' => { name => $c->(), report_name => $c->(), report_type => $c->(), model => $c->(), attachment => $c->(),
         attachment_use => { type => 'boolean' }, print_report_name => $c->(), binding_model_id => { type => 'many2one', relation => 'ir.model' } },
     'ir.attachment'     => { name => $c->(), datas => $c->(), res_model => $c->(), res_id => { type => 'integer' }, mimetype => $c->(),
-        file_size => { type => 'integer' }, checksum => $c->(), type => $c->() },
+        file_size => { type => 'integer' }, checksum => $c->(), type => $c->(), create_date => $c->() },
 );
 sub make_fake () {
     return Odoo::Test::FakeOdoo->new( fields => \%fields, records => {
@@ -455,6 +455,34 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     is( $s->{rows}[0]{checksum_ok}, 1, 'Odoo\'s checksum agrees' );
     like( $s->{rows}[0]{note}, qr/newest PDF on the record/, 'the expression is not a plain string: the newest PDF, said so' );
     is( run_op( $ctx, 'core.report', %o, source => 'auto', overwrite => 1 )->{rows}[0]{source}, "attachment $row->{stored}", 'auto now reads the stored copy' );
+}
+
+# --- a draft's stored copy (the fourth try-out, item 17) --------------------------------------------
+{
+    my ( $ctx, $fake, $web ) = setup( web => { stored_name => { 'account.report_invoice_with_payments' => sub { 'INV_2026_00007.pdf' } } } );
+    my $draft = $fake->insert( 'account.move', { name => '/', display_name => 'Draft Invoice', move_type => 'out_invoice', state => 'draft' } );
+    my %o = ( report => 'account.report_invoice_with_payments', model => 'account.move', dir => dir_for('draft') );
+    my $r = run_op( $ctx, 'core.report', %o, record => $draft );
+    my $note = "the stored copy is this draft's; Odoo keeps the first stored copy and does not refresh it after posting (MAPPER-SPEC section 9)";
+    is_deeply( $r->{notes}, [$note], 'a render of a draft that stores a copy says the copy is the draft\'s' ) or diag explain $r->{notes};
+    ok( $r->{rows}[0]{stored}, 'the copy was stored' );
+    is( $r->{rows}[0]{stored_at}, '2026-10-15 10:00:00', 'its create_date is on the row, to compare with the record\'s write_date' );
+    like( $r->{fields}{stored}{string}, qr/does not refresh it after posting/, 'fields says so for stored' );
+    like( $r->{fields}{stored_at}{string}, qr/write_date/, 'and describes stored_at' );
+
+    my $s = run_op( $ctx, 'core.report', %o, record => $draft, source => 'attachment', overwrite => 1 );
+    is_deeply( $s->{notes}, [$note], 'the stored copy read back for a draft carries the note too' );
+    is( $s->{rows}[0]{stored_at}, '2026-10-15 10:00:00', 'and stored_at' );
+
+    # a posted record: no draft note, but stored_at is there for the caller to compare
+    $fake->{data}{'account.move'}{$draft}{state} = 'posted';
+    my $p = run_op( $ctx, 'core.report', %o, record => $draft, source => 'auto', overwrite => 1 );
+    ok( !exists $p->{notes}, 'once posted the record is not a draft: no note (Odoo cannot say the copy was a draft\'s)' );
+    is( $p->{rows}[0]{stored_at}, '2026-10-15 10:00:00', 'but stored_at is on the row' );
+
+    # a report that stores nothing, and a model with no state: no note
+    my $q = run_op( $ctx, 'core.report', report => 'base.report_statement', ids => 1, dir => dir_for('nostate') );
+    ok( !exists $q->{notes} && !exists $q->{rows}[0]{stored_at}, 'a report that stores no copy has neither' );
 }
 
 # --- a lost session: reopen once, retry once, then refuse -----------------------------------------------

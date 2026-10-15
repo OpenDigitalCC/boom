@@ -389,15 +389,20 @@ The documents, with the password config: `core.import` with `key=` made partner 
 
 1. `core.import` with a nested `order_line` printed `oom-ops: config: core.import: 'order_line' is a one2many field; load sale.order.line with its own import` then the config fix line (`check the config file ... oom-ops doctor`), exit 2; the same fix on a text key and on an existing output file. The message is right, the kind and fix are wrong. Ask: usage kind, a fix that matches.
 
+Done in 0.17: `core.import`'s refusals of a one2many field, a text key and an existing output file are `usage` with fixes that match (`load <model> with its own import: oom-ops describe core.import`, `use a char, integer or many2one field as key`, `pass overwrite=1`), as is every other refusal in an operation about the parameters or the data (rows and mapping files, readers, output paths); `config` stays for the config file, credentials, behaviours, profiles and the transport.
+
 2. Lines need their own import with `key=order_id` (or `move_id`), found by trial; the plan said `existing records considered: 91` (every line of every order), and a many2one key means a second line for the same order matches the first. Ask: a worked order-with-lines example in the guide, and a key that suits more than one line per order.
 
    Done in 0.17 (the guide half): section 4 of the guide has the worked order with lines, from nothing to three PDFs, with `key=order_id,product_id` for a line and a note that a many2one key alone suits one line per order; the key itself is the other piece's (docs/specs/primitives-4.md).
+Done in 0.17 (the key half): `core.import key=order_id,product_id` works as a composite end to end: one existence match over all key fields (a many2one part resolved to the id), `unique_by` carrying the composite at apply, `existing records considered` counting only the lines of the orders the rows name, `no-key` naming the empty field. The composite key existed in part (the plan joined a composite for its existence index) and was made to work end to end here: a row's many2one part is resolved to the id Odoo's records carry, the existing records are scoped to the orders the rows name, and `unique_by` carries the composite. Proved offline (t/17) and live on 16 and 19 (t/96). The worked example is the guide's.
 
 3. No primitive confirms an order or posts an invoice; section 4 says "confirm it first, or the title is a quotation's" and names nothing. Ask: say none exists, or add one.
 
    Done in 0.17 (the sentence): section 4 no longer says "confirm it first" and stops; it names `sale.confirm`, `purchase.confirm` and `account.post` (the operations are docs/specs/documents-pack.md).
 
 4. BUG: `oom-ops apply` of a revert whose single change failed printed `done 0 verified: 0 not verified: 0`, `failed 1` and no reason; Odoo's message was only in `journal.jsonl`. Ask: print the failed change (model, id, message) under the summary and a `fix:` naming `resume`.
+
+Done in 0.17: `apply` prints `failed: <model> <id>: <Odoo's message, first line>` for each failed change and a `fix:` line naming `oom-ops resume --journal ... --conf ...` (with the cancel-first sentence on Odoo's state rule on a delete); `--json` carries `failed_changes` (t/44).
 
 5. A revert of a purchase order cannot succeed unless the order is cancelled first, and the plan did not warn (the partner's did, `referenced`). Ask: hold with a state reason naming the cancel.
 
@@ -407,11 +412,17 @@ The documents, with the password config: `core.import` with `key=` made partner 
 
 7. `mailing.test` without `to` planned `test of mailing 244 ... to admin@example.com`; `describe` says `default your own`. Ask: a plan note that the address is a real mailbox, as the tool says for `--to me`.
 
+Done in 0.17: `mailing.test` without `to` plans with the note that the address is the connected user's own mailbox, a real one on a real instance, and that `to=` names a test address (t/42, t/85).
+
 8. `mailing.send now=1` before any test planned with no note. Ask: a plan note `no applied mailing.test in this registry`.
+
+Done in 0.17: `mailing.send` notes `no applied mailing.test of mailing N since it was last written is in this registry (oom-mailshot send refuses to send untested; this primitive does not)` when the registry holds none newer than the mailing's `write_date`; a note, not a hold (t/42, t/85).
 
 9. Setting `state=cancel` on a purchase order through `core.import on_match=overwrite` is a direct state write, not Odoo's cancel; used only because the revert could not otherwise finish. Ask: say whether that is allowed, or give a cancel primitive.
 
 10. `mailing.subscribe email=` names contacts by the address's local part (`dee`, `eli`), with no stamp in the name. Ask: `name=` beside `email=`, or say the address is enough.
+
+Done in 0.17: `mailing.subscribe` takes `names=` beside `email=` (same order, one per address; a different count is usage); without it the name stays the local part and `describe` says so (t/42, t/85).
 
 11. The guide's example tag `trade` was created unstamped and cleanup removed it as made by the run; had it existed, it would have been shared. Ask: a note in 7.1.
 
@@ -434,6 +445,8 @@ The documents, with the password config: `core.import` with `key=` made partner 
    Done in 0.17: section 3 of the guide says `doctor` names the credential files by path and mode and that a path and a mode are not secrets; the output is unchanged.
 
 17. `core.report` of a DRAFT invoice stored a copy (`stored: 248`), and `source=auto` returned that draft print; once posted, the stored copy would still be the draft's. Ask: say whether Odoo regenerates it (MAPPER-SPEC: it does not), or warn on a draft.
+
+Done in 0.17: `core.report` of a draft record with a stored copy carries the note that the copy is the draft's and that Odoo does not refresh it after posting; `fields` says so for `stored`, and a row with a stored copy carries `stored_at` (its `create_date`) to compare with the record's `write_date` (t/48, t/48-core-report-live).
 
 Guide sentences that were wrong or incomplete:
 

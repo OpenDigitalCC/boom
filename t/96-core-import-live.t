@@ -106,6 +106,32 @@ is_deeply( $vp->buckets, { update => 2 }, 'variants matched by their code; barco
 ok( apply($vp)->ok, 'barcodes applied' );
 is( $odoo->model('product.product')->search_read( [ [ 'barcode', '=', "${stamp}1" ] ], ['default_code'] )->[0]{default_code}, "$stamp-P1", 'barcode on the variant' );
 
+# --- lines by composite key: the order and the product (fourth try-out, item 2) --------------------
+{
+    my ($pid) = @{ $odoo->model('res.partner')->search( [ [ 'ref', '=', "$stamp-1" ] ] ) };
+    my $so = $odoo->model('sale.order')->create( { partner_id => $pid } );
+    my $other = $odoo->model('sale.order')->create( { partner_id => $pid } );
+    my $oname = $odoo->model('sale.order')->read_one( $so, ['name'] )->{name};
+    my @lines = map { { key => "L$_", values => { order_id => $oname, product_id => "$stamp Product $_", name => "$stamp line $_", product_uom_qty => $_, price_unit => 10 } } } 1 .. 2;
+    my %lp = ( model => 'sale.order.line', key => [ 'order_id', 'product_id' ], records => \@lines );
+    my $e = eval { run_op( model => 'sale.order', key => ['name'], records => [ { name => 'x', order_line => ['a'] } ] ); 1 } ? undef : $@;
+    ok( ref $e && $e->kind eq 'usage' && $e->fix =~ /sale\.order\.line with its own import/, 'a one2many in a row is usage, with the fix naming the line model' ) or diag "$e";
+    my $lplan = run_op(%lp);
+    is_deeply( $lplan->buckets, { create => 2 }, "two lines of one order are two creates on $series" ) or diag explain $lplan->buckets;
+    like( join( "\n", @{ $lplan->to_hash->{notes} } ), qr/existing records considered: 0 .*those of the order_id values the rows name/, 'only the lines of that order are considered' );
+    my $lr = apply($lplan);
+    ok( $lr->ok, 'both lines applied' ) or do { open my $jf, '<', $lr->to_hash->{journal} or die; diag $_ for grep { /"failed"/ } <$jf> };
+    is( scalar @{ $odoo->model('sale.order.line')->search( [ [ 'order_id', '=', $so ] ] ) }, 2, 'the order has its two lines' );
+    is_deeply( run_op(%lp)->buckets, { unchanged => 2 }, 're-run: both lines recognised by order and product' );
+    # a further row for a pair that exists is recognised, not made a second line
+    my $stale = run_op( %lp, records => [ { key => 'S', values => { order_id => $oname, product_id => "$stamp Product 2", name => 'again' } } ] );
+    is_deeply( $stale->buckets, { unchanged => 1 }, 'a third row for an existing pair is unchanged, not a second line' );
+    for my $o ( $so, $other ) {
+        eval { $odoo->execute_kw( 'sale.order', 'action_cancel', [ [$o] ] ) };
+        eval { $odoo->model('sale.order')->unlink( [$o] ) };
+    }
+}
+
 # --- the command line: a CSV of records ----------------------------------------------------
 my $dir = tempdir( 'import-cli-XXXX', DIR => $runs );
 my $csv = File::Spec->catfile( $dir, 'partners.csv' );
@@ -118,7 +144,7 @@ ok( $j && $j->{plan}, 'oom-ops run core.import wrote a plan' ) or diag $out;
 is_deeply( $j->{buckets}, { create => 1, unchanged => 1 }, 'csv: one new, one already there' ) or diag explain $j->{buckets};
 my $refused = qx(perl -Ilib bin/oom-ops apply --conf $conf_path --plan $j->{plan} 2>&1);
 like( $refused, qr{refused/unapproved}, 'oom-ops apply refuses a plan nobody approved' ) or diag $refused;
-my $appr = qx(perl -Ilib bin/oom-ops approve --conf $conf_path --plan $j->{plan} --note live 2>/dev/null);
+my $appr = qx(perl -Ilib bin/oom-ops approve --conf $conf_path --plan $j->{plan} --note live --json 2>/dev/null);
 is( eval { JSON::PP->new->decode($appr)->{state} }, 'approved', 'oom-ops approve records the approval' ) or diag $appr;
 my $ap = qx(perl -Ilib bin/oom-ops apply --conf $conf_path --plan $j->{plan} --json 2>/dev/null);
 my $aj = eval { JSON::PP->new->decode($ap) };
