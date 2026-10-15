@@ -21,7 +21,7 @@ Where Odoo runs several hosts without a shared session directory or a sticky ses
 
 Make the data with `core.import`, one model at a time and each a plan that is approved and applied: a partner (`key=ref`), a product (`key=default_code`), the three headers (`sale.order` by `client_order_ref`, `purchase.order` by `partner_ref`, `account.move` by `ref`, the partner named by `lookup`) and then the lines, each of its own model (`sale.order.line`, `purchase.order.line`, `account.move.line`) with a composite key, `key=order_id,product_id` (`key=move_id,product_id` for the invoice). A many2one key alone suits one line per order. A header that carries its lines in an `order_line` column is refused `usage`: the lines are loaded with their own import. `oom-ops guide` prints the guide; its section 4 has the commands with their files.
 
-Bring the documents to their states with the state operations, each planned, approved and applied: `sale.confirm`, `purchase.confirm` and `account.post`, each naming the record by id or `name=`, for example `oom-ops run sale.confirm --conf C --set name=S00042`. They hold on `already` (nothing to do), `state` (Odoo does not allow it from here: the hold names the operation that gets there) and `unknown-sale`, `unknown-purchase` or `unknown-move`. `sale.cancel`, `purchase.cancel`, `account.cancel` and `account.draft` go back. A state is changed through its operation and never written: `core.import` holds a row that sets `state`.
+Bring the documents to their states with the state operations, each planned, approved and applied: `sale.confirm`, `purchase.confirm` and `account.post`, each naming the record as `order=` or `move=` (an id, or `name=<number>`), for example `oom-ops run sale.confirm --conf C --set order=name=S00042`. They hold on `already` (nothing to do), `state` (Odoo does not allow it from here: the hold names the operation that gets there), `ambiguous` (the name matches more than one) and `unknown-sale.order`, `unknown-purchase.order` or `unknown-account.move`. `sale.cancel`, `purchase.cancel`, `account.cancel` and `account.draft` go back. A state is changed through its operation and never written: `core.import` holds a row that sets `state`.
 
 Print them:
 
@@ -36,7 +36,7 @@ oom-ops run core.report  --conf C --set report=purchase.report_purchaseorder --s
 
 # Taking the trial data away
 
-`revert` of each import run, in the reverse of the order they were made: the lines, then the headers, then the product, then the partner (a record others still point at is held `referenced`). An order is deleted by Odoo only from `cancel`: the revert holds `state`, naming `sale.cancel` or `purchase.cancel`; run that, apply it, plan the revert again. `oom-ops runs --since T` lists the runs. There is no stamp cleanup for imported data yet (`oom-mailshot cleanup` finds mailing data only).
+`revert` of each import run, in the reverse of the order they were made: the lines, then the headers, then the product, then the partner (a record others still point at is held `referenced`). A purchase order is deleted by Odoo only from `cancel`, a sale order or a move from `draft` or `cancel`: the revert holds `state`, naming `sale.cancel` or `purchase.cancel`; run that, apply it, plan the revert again. `oom-ops runs --since T` lists the runs. There is no stamp cleanup for imported data yet (`oom-mailshot cleanup` finds mailing data only).
 
 # What to expect on disk
 

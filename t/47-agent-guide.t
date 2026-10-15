@@ -144,7 +144,7 @@ for my $c (@cmds) {
         or diag( 'not in the table of section 5: ' . join( ', ', map { "$_ (" . join( ', ', sort keys %{ $code{$_} } ) . ')' } @missing ) );
     # the rows this piece added are in, by name
     # the hold rows of the documents pack (docs/specs/documents-pack.md), tabled on the spec's names
-    for my $c (qw(already state state-field unknown-sale unknown-purchase unknown-move)) {
+    for my $c (qw(already state state-field ambiguous posted unknown-sale.order unknown-purchase.order unknown-account.move)) {
         like( $table, qr/^hold\/\Q$c\E[ \t]/m, "hold/$c is a row" );
     }
     for my $c (qw(state needs-approval untested no-mail not-recipient sent-before unknown-mailing archived no-tracking-image no-tracked-link)) {

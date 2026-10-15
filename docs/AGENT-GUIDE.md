@@ -265,9 +265,25 @@ oom-ops run core.import --conf $C --set model=purchase.order --set key=partner_r
 oom-ops run core.import --conf $C --set model=account.move --set key=ref --set rows=invoice.csv --set 'lookup={"partner_id":"ref"}'
 ```
 
-An invoice file carries `move_type` (`out_invoice`) beside `ref` and `partner_id`. The lines are records of their own models (`sale.order.line`, `purchase.order.line`, `account.move.line`), and a header that carries an `order_line` column is refused `usage` with that very fix: `core.import` loads each model with its own import. A line is identified by its order and its product together, so the second import takes both as the key: `oom-ops run core.import --conf $C --set model=sale.order.line --set key=order_id,product_id --set rows=lines.csv --set 'lookup={"order_id":"client_order_ref","product_id":"default_code"}'`, and the same with `purchase.order.line` (`partner_ref`) and, for the invoice, `account.move.line` with `key=move_id,product_id` and `"move_id":"ref"`. A re-run recognises each line and skips it, and the plan's `existing records considered` counts only the lines of the orders in your file. A many2one key alone (`key=order_id`) suits one line per order: a second line of the same order would match the first. Check the plan's `skip`, `hold` and `existing records considered` before you approve; a line whose order or product is not found is a hold that names it.
+An invoice file carries `move_type` (`out_invoice`) beside `ref` and `partner_id`. The lines are records of their own models (`sale.order.line`, `purchase.order.line`, `account.move.line`), and a header that carries an `order_line` column is refused `usage` with that very fix: `core.import` loads each model with its own import. A line is identified by its order and its product together, so the second import takes both as the key, the purchase line finding its order through `partner_ref` and the invoice line its move through `ref`:
 
-Then the states. Three packs, seven operations (`oom-ops list` names them, `oom-ops describe <op>` the parameters): `sale.confirm` and `sale.cancel`, `purchase.confirm` and `purchase.cancel`, `account.post`, `account.cancel` and `account.draft`. Each names its record by id or by `name=` and is one change in the bucket `state`, with the state before and after; apply reads the state back and verifies it. They hold on `already` (the record is in the target state), `state` (Odoo does not allow that transition from the record's state: the hold names the states and the operation that gets there; `account.cancel` of a posted move names `account.draft`) and `unknown-sale`, `unknown-purchase`, `unknown-move` (no such record). The plan's notes and `oom-ops show` carry the effects: confirming a sale order creates its deliveries where `stock` is installed, confirming a purchase order creates its receipts, posting consumes a sequence number, and `account.post` reads back the number Odoo gave. Those effects are not all undone by the undo: a consumed number stays consumed and a cancelled delivery stays cancelled, and the plan says so. Series other than 16, 18 and 19 are refused by name. The three you need, as commands: `oom-ops run sale.confirm --conf $C --set name=S00042`, `oom-ops run purchase.confirm --conf $C --set name=P00007` and `oom-ops run account.post --conf $C --set name=INV/2026/00005`, each approved and applied as in section 2. Never write `state` through `core.import`: that row is held `state-field` and names the operation.
+```bash
+oom-ops run core.import --conf $C --set model=sale.order.line --set key=order_id,product_id --set rows=lines.csv --set 'lookup={"order_id":"client_order_ref","product_id":"default_code"}'
+oom-ops run core.import --conf $C --set model=purchase.order.line --set key=order_id,product_id --set rows=purchase-lines.csv --set 'lookup={"order_id":"partner_ref","product_id":"default_code"}'
+oom-ops run core.import --conf $C --set model=account.move.line --set key=move_id,product_id --set rows=invoice-lines.csv --set 'lookup={"move_id":"ref","product_id":"default_code"}'
+```
+
+A re-run recognises each line and skips it, and the plan's `existing records considered` counts only the lines of the orders in your file. A many2one key alone (`key=order_id`) suits one line per order: a second line of the same order would match the first. Check the plan's `skip`, `hold` and `existing records considered` before you approve; a line whose order or product is not found is a hold that names it.
+
+Then the states. Three packs, seven operations (`oom-ops list` names them, `oom-ops describe <op>` the parameters): `sale.confirm` and `sale.cancel`, `purchase.confirm` and `purchase.cancel`, `account.post`, `account.cancel` and `account.draft`. Each names its record as `order=` or `move=` (an id, or `name=<number>` for an exact match) and is one change in the bucket `transition`, with the state before and after; apply reads the state back and verifies it. They hold on `already` (the record is in the target state), `state` (Odoo does not allow that transition from the record's state: the hold names the states and the operation that gets there; `account.cancel` of a posted move holds `posted` and names `account.draft`), `ambiguous` (`name=` matches more than one record) and `unknown-sale.order`, `unknown-purchase.order`, `unknown-account.move` (no such record). The plan's notes and `oom-ops show` carry the effects: confirming a sale order creates its deliveries where `stock` is installed, confirming a purchase order creates its receipts, posting consumes a sequence number, and `account.post` reads back the number Odoo gave. Those effects are not all undone by the undo: a consumed number stays consumed and a cancelled delivery stays cancelled, and the plan says so. Series other than 16, 18 and 19 are refused by name. The three you need, each approved and applied as in section 2:
+
+```bash
+oom-ops run sale.confirm --conf $C --set order=name=S00042
+oom-ops run purchase.confirm --conf $C --set order=name=P00007
+oom-ops run account.post --conf $C --set move=name=INV/2026/00005
+```
+
+Never write `state` through `core.import`: that row is held `state-field` and names the operation.
 
 Print them. `core.reports` shows which report the Print menu binds for a model, and `core.report` writes the file; `source=render` (the default) needs the web session of the password credential, `source=attachment` reads a stored copy with any credential, `auto` takes the stored copy when there is one and renders otherwise:
 
@@ -337,6 +353,8 @@ refused/needs-approval  the tool may not approve (cleanup)          --yes, or ap
 refused/untested    send: no applied test since the mailing was last written  oom-mailshot test, then send; --force-untested only when told
 refused/sent-before prepare: a mailing of this subject and lists was sent  --new-draft, or oom-mailshot status
 refused/unknown-mailing  no mailing has that id                     oom-ops run mailing.status lists the mailings
+hold/ambiguous      a state operation: name= matches more than one record  name it by id
+hold/posted         account.cancel: the move is posted            oom-ops run account.draft first
 refused/unknown-list  no list has that id or name                   oom-ops run mailing.lists lists them
 refused/unknown-contact  no contact has that id or email            oom-ops run mailing.contacts lists them
 refused/unknown-tag  no CRM tag has that name                       name one that exists; crm.tag makes one
@@ -348,11 +366,11 @@ refused/unknown-report  core.report: no report has that report_name or xml id  o
 refused/no-stored-copy  core.report: the record holds no stored copy of the report (or the report stores none)  render once with source=render, or source=auto
 transport/session-lost  core.report: the web session was lost, and opening it again did not help  the server needs a sticky session cookie or a shared session directory
 hold/already        sale.confirm and the other state operations: the record is in the target state already  none: nothing to do
-hold/state          a state operation or a revert: the state does not allow it (Odoo deletes an order only from cancel)  the reason names the operation: sale.cancel, purchase.cancel, account.draft
+hold/state          a state operation or a revert: the state does not allow it (Odoo deletes a purchase order only from cancel, a sale order or a move from draft or cancel)  the reason names the operation: sale.cancel, purchase.cancel, account.draft
 hold/state-field    core.import: a row sets state on a model whose state changes through an operation  the reason names the operation; do not write state
-hold/unknown-sale   sale.confirm or sale.cancel: no such sale order  name one that exists
-hold/unknown-purchase  purchase.confirm or purchase.cancel: no such purchase order  name one that exists
-hold/unknown-move   account.post, account.cancel or account.draft: no such move  name one that exists
+hold/unknown-sale.order   sale.confirm or sale.cancel: no such sale order  name one that exists
+hold/unknown-purchase.order  purchase.confirm or purchase.cancel: no such purchase order  name one that exists
+hold/unknown-account.move   account.post, account.cancel or account.draft: no such move  name one that exists
 refused/archived    the mailing is archived                         oom-mailshot status ... --archived
 refused/not-recipient  the address has no trace of the mailing     oom-mailshot status ... --traces
 refused/no-mail     the address's trace is cancel, or the catcher holds no mail for it  oom-mailshot status ... --traces
@@ -409,7 +427,7 @@ nothing to apply
 
 - `changed-since`: a create is undone only while the record is as it was made, a write only while the fields it set are as it left them. Otherwise the row is held with the fields named (`reply_to: "Administrator" <admin@example.com> -> a@g1015a.example.com`). The comparison leaves out `write_date`, `write_uid`, `__last_update`, `message_ids`, `activity_ids`; the plan note says so. Do not re-plan hoping it changes: the record moved on; decide what you want.
 - `referenced`: a record others point at with a `restrict` rule cannot be unlinked; the row is held.
-- `state`: Odoo deletes some records only from a state (an order only from `cancel`, a move from `draft` or `cancel`). The revert reads the state at plan time and holds the row, the reason naming the state and the operation that gets there (`purchase.order 3 is in state purchase; Odoo deletes an order only from cancel: oom-ops run purchase.cancel --set order=3`). Run that operation, approve and apply it, then plan the revert again. Without the hold the apply would fail on Odoo's rule (`In order to delete a purchase order, you must cancel it first`) and the failed change would be printed; a state is never set by writing it.
+- `state`: Odoo deletes some records only from a state (a purchase order only from `cancel`; a sale order or a move from `draft` or `cancel`). The revert reads the state at plan time and holds the row, the reason naming the state and the operation that gets there (`purchase.order 3 is in state purchase; Odoo deletes an order only from cancel: oom-ops run purchase.cancel --set order=3`). Run that operation, approve and apply it, then plan the revert again. Without the hold the apply would fail on Odoo's rule (`In order to delete a purchase order, you must cancel it first`) and the failed change would be printed; a state is never set by writing it.
 - Records others point at (not restrict) are still planned and carry `effects`: `5 mailing.trace rows point here (res_id, with model = this model): Odoo does not clear this pointer: they keep this record's id after it is gone`; `mailing.delete` of a contact says it as `3 traces of mailing 103 keep its id and email; the contact is gone`. The plan note totals them (`inbound references: 11 row(s) point at 3 record(s) about to be deleted`). Read it before you approve.
 - A revert's apply reads absence back: an unlink counts `verified` when the record is gone; an undo-write names a field that did not take.
 - The state of the run you undid: `reverted` when at least one change applied and none was held; `partly-reverted` when some applied and some were held; unchanged when every change was held, and the revert run records `outcome: held` with the reasons.
@@ -703,6 +721,7 @@ The examples below are from an earlier trial (stamp `g1015a`, mailing 68, list 1
 
 ```bash
 oom-ops run mailing.subscribe --conf $C --set list="G1015d List" --set email=new.person@g1015d.example.com,second@g1015d.example.com --check
+oom-ops run mailing.subscribe --conf $C --set list="G1015d List" --set email=new.person@g1015d.example.com,second@g1015d.example.com --set names="New Person,Second Person" --check
 oom-ops run mailing.subscribe --conf $C --set list="G1015a List" --set mode=unsubscribe --set email=ben@g1015a.example.com
 oom-ops run mailing.contacts  --conf $C --set list="G1015a List" --set opted_out=1
 ```
