@@ -23,6 +23,25 @@ libodoo-oom-perl (0.15) UNRELEASED; urgency=medium
     key means): oom-ops run <op> --schema --conf <conf>`, and no longer names
     its run folder.
 
+  * After the third try-out (docs/specs/mailshot-4.md), the tool and the
+    guide. `oom-mailshot test` refuses a missing `--to` (`--to me` is the
+    connected user's address, on purpose, and says so); a bad option value is
+    one line (`test: mailing must be a number, got abc`); `cleanup --check`
+    lists what it would do (reverts with their lists, contacts and tags by id
+    and name, the blacklist rows, the catcher's mails of the stamp) and records
+    nothing, `cleanup` without `--yes` prints that listing and refuses, its
+    `removed:` block names records and, with a `mailcatcher`, it removes the
+    catcher's mails of the stamp (`--keep-mail` leaves them); an approved
+    `prepare` after a send is refused `sent-before` (`--new-draft` makes the
+    second mailing) and `ids:` names contacts applied earlier; new
+    `click-check`; `open-check` and `click-check` read the traces first
+    (`not-recipient`, a cancelled trace); `watch` on a done mailing says
+    `(already)`; `status --archived`; a missing mailing is
+    `refused/unknown-mailing` and an archived one `refused/archived`, in the
+    tool's words. The guide's error table has a row for every code (t/47
+    collects them), and the seven sentences the try-out found wrong are
+    corrected.
+
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 20:00:00 +0100
 
 libodoo-oom-perl (0.14) trixie; urgency=medium

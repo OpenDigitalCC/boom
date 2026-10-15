@@ -16,7 +16,9 @@ my $text = do { open my $fh, '<:encoding(UTF-8)', $guide or die $!; local $/; <$
 my @lines = split /\n/, $text, -1;
 # 600 until the second try-out added the stream table and the corrected sentences (docs/specs/second-try-out.md)
 # 660 since section 10 (the repository's scripts) was added for agents working on the source
-cmp_ok( scalar(@lines), '<', 660, 'under 660 lines' );
+# 780 since the third try-out (docs/specs/mailshot-4.md): the error table names every code (about 35 rows), and
+# click-check, cleanup --check and the archived read each have the output a live run printed
+cmp_ok( scalar(@lines), '<', 780, 'under 780 lines' );
 like( $text, qr/\A---\ntitle: ".+"\nsubtitle: ".+"\nbrand: plain\n---\n/, 'the house front matter' );
 unlike( $text, qr/\x{2014}/, 'no em-dashes' );
 
@@ -118,6 +120,34 @@ for my $c (@cmds) {
     }
     is( $bad, 0, 'every fix: line in the guide names a command that exists' );
     ok( ( grep { /^oom-ops run mailing\.status --conf \$C lists the mailings\z/ } @fixes ), 'the no-mailing fix is quoted' );
+}
+
+# the error table names every kind/code the tools can print (docs/specs/mailshot-4.md): each code literal of
+# lib/Odoo/Ops, lib/Odoo/Tools and bin (code => '...' and code => q(...)) has a row, `refused/<code>` or, for a code
+# that is its own kind, the code at the start of a row. A new code in either tool fails here until it is tabled.
+{
+    my ($table) = $text =~ /^# 5\. Errors\n(.*?)^# 6\. /ms;
+    ok( defined $table, 'section 5 is found' );
+    my %code;
+    my @files = ( ( map { glob "$_" } 'lib/Odoo/Ops/*.pm', 'lib/Odoo/Ops/*/*.pm', 'lib/Odoo/Tools/*.pm' ), glob 'bin/*' );
+    for my $f (@files) {
+        next if -d $f;
+        open my $fh, '<:encoding(UTF-8)', $f or next;
+        my $src = do { local $/; <$fh> };
+        $code{$1 // $2}{$f} = 1 while $src =~ /\bcode\s*=>\s*(?:'([^']+)'|q\(([^)]+)\))/g;
+    }
+    cmp_ok( scalar( keys %code ), '>', 25, 'the code inventory found the codes (' . scalar( keys %code ) . ')' );
+    my @missing = grep { $table !~ /^(?:[a-z]+\/)?\Q$_\E[ \t]/m } sort keys %code;
+    is_deeply( \@missing, [], 'every code of the Ops, the Tools and the bins has a row in the error table' )
+        or diag( 'not in the table of section 5: ' . join( ', ', map { "$_ (" . join( ', ', sort keys %{ $code{$_} } ) . ')' } @missing ) );
+    # the rows this piece added are in, by name
+    for my $c (qw(state needs-approval untested no-mail not-recipient sent-before unknown-mailing archived no-tracking-image no-tracked-link)) {
+        like( $table, qr/^refused\/\Q$c\E[ \t]/m, "refused/$c is a row" );
+    }
+    # the inventory itself finds a code a table lacks
+    my $fake_src = q(Odoo::Error->throw( kind => 'refused', code => 'no-such-code-xyz', message => 'x' ));
+    my ($found) = $fake_src =~ /\bcode\s*=>\s*(?:'([^']+)'|q\(([^)]+)\))/;
+    ok( $found eq 'no-such-code-xyz' && $table !~ /^(?:[a-z]+\/)?no-such-code-xyz[ \t]/m, 'a code literal the table lacks would be reported' );
 }
 
 # every mailing operation is mentioned in the guide

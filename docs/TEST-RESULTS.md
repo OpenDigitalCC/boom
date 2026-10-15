@@ -1096,3 +1096,59 @@ Target: demo16 (`demo16.localhost`, Odoo 16.0, `allow_writes = 1`) with its Mail
 - What it proves new: `mailing.preview`'s `sent_from` equals the `From` of the mail in the catcher (address and display name), for a mass mail and for the test mail's address. On demo16 the one outgoing server `mailcatcher` has no `from_filter`, `mail.default.from` is `notifications` and `mail.catchall.domain` is `example.com`, so the author (`"Administrator" <admin@example.com>`) is replaced by the default sender and the mail reads `"Administrator" <notifications@example.com>`; `from_note` says which case applied. `html=0` leaves the html string out and `html=inner` returns the mailing body without the layout. An id 100000 above the highest mailing is refused `unknown-mailing` by `mailing.status` and `mailing.preview`, a list id with no row `unknown-list` by `mailing.contacts`, and an archived mailing read without `archived=1` is `refused/archived` (kind `refused`, not `usage`).
 - Findings: the rewrite rule (MAPPER-SPEC section 9) is Odoo 16's `ir.mail_server._find_mail_server` plus `_prepare_email_message`, read from the source in the container and checked on the demo's own servers and parameters; the cases with a `from_filter` and a server-less instance are read from the source and proved only offline on the fake (`t/42`). `Reply-To` is not touched by the rewrite.
 - Offline: the whole suite 67 files, 3321 tests, with one failure, t/46 test 127 (181 tests): the mailshot tool's test asserts that `mailing.status` of an unknown id is a `usage` error, and the primitive now refuses it (`refused/unknown-mailing`, as the specification asks); t/46 and `lib/Odoo/Tools/` belong to the parallel `mailshot-4` piece and were not touched. Every other file passes: t/42 417 (the kinds and codes for unknown and archived, `sent_from` in six cases, `html=0`, `html=inner`, the exclusive-parameter fixes), t/44 245 (the one-line hint, the role filters of `runs`, a describe fix on a usage error of every registered operation).
+## 2026-10-15 - after the third try-out: the tool and the guide, ten items and seven sentences (0.15), live on 16
+
+- Run: `./scripts/live-proof.sh 16 t/83-mailshot-tool-live.t` (that is
+  `ODOO_OOM_OPS_CONF=<ops-local16> ODOO_OOM_LIVE_MAILING=1 prove -Ilib -It/lib
+  t/83-mailshot-tool-live.t`) on demo16 with the catcher at 127.0.0.1:8025: 124
+  checks, all passing (the 0.14 file had 92). Series 17 not probed (it shares
+  the host's one spare name with 18); 18 and 19 not run for this piece. The new
+  t/83 checks, under a fresh stamp each run: `click-check` of an address never
+  mailed is `refused/not-recipient` (and so is `open-check`, before the catcher
+  is asked); `click-check` of a recipient exits 0, follows
+  `https://example.com/autumn` through the proxy with the config's CA (HTTP 301),
+  moves `clicked` 0 to 1 and, as Odoo does, `opened` by one, and says so; a
+  second click of the same recipient does not move it (exit 1); an approved
+  `prepare` after a send is refused `sent-before` with the fix naming
+  `--new-draft` and `status`, makes no second mailing and records no planned
+  run, and `--new-draft` makes the draft; the bin prints a missing mailing as
+  `refused/unknown-mailing: send: no mailing 99999999` (exit 1), a missing
+  `--to` as one usage line (exit 2) and `--mailing abc` as `usage: test:
+  mailing must be a number, got abc`; `cleanup --check` lists the draft it would
+  delete, the sent mailing it would archive, the blacklist row with no contact,
+  the revert with the list, five contacts and the stamped tag by id and name, the
+  contact deleted outright and the number of the catcher's mails of the stamp,
+  and then changes nothing (the draft is still there, no run recorded, the
+  catcher still holds them); the real `cleanup` prints the same records in
+  `removed:`, says `catcher: removed N` with N the number the check gave, and a
+  search of the catcher for the stamp then finds none.
+  A hand run under the stamp `m4guide` (prepare twice, test with no `--to`, with
+  `--to me` and to a named address, send, watch, open-check and click-check of an
+  address never mailed, click-check of a recipient, a repeat prepare, cleanup
+  with `--check`, cleanup, status with and without `--archived`) gave the
+  output the guide quotes; its archived mailing was removed afterwards.
+- Findings: (1) listing the records a revert would undo read the plan's
+  before-image through a hash slice under `grep`, which adds the missing keys to
+  the image (`email` on a list); the apply then read `email` on `mailing.list` and
+  Odoo refused. The offline fake accepted the field, so the first live run found
+  it; t/46 now compares the plan before and after the listing and was shown to fail
+  with the slice put back. (2) Odoo's `/r/<code>/m/<trace id>` answers 301 to the
+  tracked address and counts the click on the link tracker; `clicked` and the
+  trace's `opened` move together, as MAPPER-SPEC section 9 says for a click.
+  (3) Mailpit 1.21.8 matches a quoted `subject:` or `to:` as a substring, in either
+  case, and `DELETE /api/v1/messages` with `{"IDs": [...]}` removes exactly the
+  ids named; the tool lists by subject and by recipient and deletes by id, never
+  by search. (4) t/83's own END block searches with `like`, which is case-sensitive in
+  Odoo, and the stamped addresses are lower-case: the blacklist rows the file's
+  earlier runs made (ids 10 to 37) are still on the instance and were left alone.
+  The contacts and blacklist rows of this piece's runs, four of which stopped at
+  finding 1, were removed by id afterwards.
+- Offline: t/46 329 (the named test address and `--to me`, the one-line Getopt
+  errors for every numeric option, `cleanup --check` and `removed:` with records,
+  the catcher's mails listed and deleted by id, `--keep-mail`, no catcher said
+  nothing, `sent-before` and `--new-draft`, `ids:` with contacts applied earlier,
+  `click-check`, `not-recipient`, a cancelled trace, `watch` already, `--archived`,
+  the command-named errors), t/47 230 (the code inventory of `lib/Odoo/Ops/`,
+  `lib/Odoo/Tools/` and `bin/` against the error table, shown to fail when a row
+  is removed; the guide's cap is now 780 lines, from 660). The whole offline
+  suite is green: 67 files, 3425 tests (the live files skipping).

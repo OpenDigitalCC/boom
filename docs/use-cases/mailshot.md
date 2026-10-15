@@ -124,7 +124,8 @@ mailcatcher = http://127.0.0.1:8025    # a Mailpit behind a development instance
 
 Without `approval = self` a writing command takes `--yes`; with neither it
 plans, stops and prints the `oom-ops approve` and `oom-ops apply` lines for a
-person. Every command ends with `then:` lines naming the next one, takes
+person (`cleanup` applies several plans in one call, so it lists what it would
+do and then refuses `needs-approval`). Every command ends with `then:` lines naming the next one, takes
 `--json`, and fails as `oom-mailshot: kind/code: message` and a `fix:` line
 (`{ "error": { kind, code, message, fix } }` with `--json`). Exit 0 ok, 1
 refused, held, failed or timed out, 2 usage or configuration, 3 a change
@@ -135,11 +136,13 @@ oom-mailshot audience   --conf C --list Newsletter                       # 1. wh
 oom-mailshot prepare    --conf C --list Newsletter --subject "Autumn news" \
     --contacts docs/examples/mailing/contacts.csv \
     --body docs/examples/mailing/newsletter.html                         # 2 and 3. contacts, then the draft
-oom-mailshot test       --conf C --mailing ID --to you@example.com       # 4. test it, read the mail
+oom-mailshot test       --conf C --mailing ID --to you@example.com       # 4. test it, read the mail (--to is required; --to me)
 oom-mailshot send       --conf C --mailing ID --now                      # 5. send it
 oom-mailshot watch      --conf C --mailing ID --until done               #    (without --now: wait for the queue)
 oom-mailshot status     --conf C --mailing ID --traces                   # 7. the record
 oom-mailshot open-check --conf C --mailing ID --email a@example.com      # 6. see opened move
+oom-mailshot click-check --conf C --mailing ID --email a@example.com     # 6. see clicked move
+oom-mailshot cleanup    --conf C --stamp TOKEN --check                   #    what a cleanup would remove
 oom-mailshot cleanup    --conf C --stamp TOKEN                           #    remove what a test made
 ```
 
@@ -148,21 +151,29 @@ blacklisted, reachable: the addresses a send would mail) and a table of name,
 email and state. `prepare` is `mailing.subscribe` then `mailing.create`, each
 planned and applied in the call, and prints the ids made (list, contacts,
 mailing) and the reachable audience; run again with the same subject and list
-it finds the draft the `exists` hold names and updates it, saying so.
+it finds the draft the `exists` hold names and updates it, saying so; after a
+send an approved `prepare` is refused `sent-before` (`--new-draft` makes the
+second mailing), and `ids:` names the contacts an earlier call applied.
 `test` is `mailing.test` followed by the mail itself: the catcher's copy when
 the config names one (subject, sender, the first lines of the text part, the
 unsubscribe link with its token left out), else `mailing.preview`'s rendering,
-and it says which. `send` carries the rule `mailing.send` no longer has: it
+and it says which; `--to` is always named, `--to me` being the connected
+user's own address on purpose. `send` carries the rule `mailing.send` no longer has: it
 refuses `untested` unless the run registry holds an applied `mailing.test`
 for this mailing since the mailing was last written (a later edit voids the
 test), refuses `over-max`, prints the audience from the plan's notes and then
 sends; `--force-untested` overrides the first and the approval note of the run
 records that it did. `watch` polls `mailing.status` and prints each change of
 counters until `done` (or, with `--until sent`, until some mail has gone and
-none waits); exit 0 reached, 1 on timeout with what moves a stuck queue.
+none waits); exit 0 reached (`(already)` when it held at the first read), 1 on
+timeout with what moves a stuck queue.
 `open-check` fetches the tracking image of a recipient's caught mail through
 the instance (the config's `url` and `ssl_ca_file`) and reads the counters
-back. `cleanup` deletes what a stamp made (drafts deleted, a queued mailing
+back, after reading the traces so that no trace is `not-recipient` and a
+cancelled one says why; `click-check` follows a tracked link for a recipient's
+trace the same way and shows `clicked` move (and `opened`, which a click also
+marks). `status --archived` reads an archived mailing. `cleanup --check` lists
+what it would do, by id and name, and changes nothing; `cleanup` deletes what a stamp made (drafts deleted, a queued mailing
 cancelled and deleted, blacklist rows found with `mailing.blacklisted` and
 removed, whether or not a contact has the address, the lists and contacts of
 a `mailing.subscribe` run reverted) and then deletes outright, with
@@ -170,7 +181,10 @@ a `mailing.subscribe` run reverted) and then deletes outright, with
 naming each in its report (a list a mailing still names is held and stays,
 with the hold as the reason). It archives a sent mailing, or leaves it live
 with `--keep-sent`; it reports what stayed and why: a sent mailing is the
-record of what went out.
+record of what went out. Its `removed:` block names the lists, contacts and
+tags of each revert by id and name, and with a catcher in the config it removes
+the catcher's mails of the stamp (`catcher: removed N`; `--keep-mail` leaves
+them).
 
 # What the orchestrator needs from OOM
 
@@ -284,17 +298,27 @@ Run on 2026-10-15 (stamp `t3-1705`) by an agent that had `oom-ops guide` (the 0.
 
 1. `oom-mailshot test --conf C --mailing 147 --yes` with no `--to`. Printed `test of mailing 147 ('Try-out t3-1705') to admin@example.com` and sent. The guide says "Give `--to` every time", but the tool accepts the omission and mails the connected user's address, a real shared mailbox on a real instance. Ask: refuse a missing `--to` unless the address is named on purpose.
 
+   Done in 0.15: `oom-mailshot test` refuses a missing `--to` (`usage`, exit 2, a fix naming `--to <address>` and `--to me`); `--to me` mails the connected user's address on purpose and the line printed says `to <address> (the connected user)`.
+
 2. `oom-mailshot test --conf C --mailing 999999 --to x@t3-1705.example.com --yes`. Printed `oom-mailshot: usage: mailing.status: no mailing 999999`, exit 2, naming an operation the agent did not call; `status` prints the same text. Ask: name the tool command that failed, and exit 1 for a missing record, since the guide says 2 is for command-line mistakes.
 
    Done in 0.15 (OOM side): an id with no mailing behind it is `refused/unknown-mailing` (exit 1) with the fix `oom-ops run mailing.status --conf <conf> lists the mailings`, not `usage`; `usage` stays for the command line and the parameters.
 
 3. `oom-mailshot test --conf C --mailing abc --to ...`. Printed `Value "abc" invalid for option mailing (number expected)` then `oom-mailshot: usage: test: oom-mailshot test [-chmy] [long options...]`, the synopsis jammed into the message. Ask: one line, "mailing must be a number, got abc".
 
+   Done in 0.15: a bad option value is one line for every numeric option of every command (`oom-mailshot: usage: test: mailing must be a number, got abc`, exit 2, fix `oom-mailshot test --help`).
+
 4. `oom-mailshot cleanup --conf C --stamp t3-1705`. Printed `refused/needs-approval: cleanup applies several plans in one call and the tool is not allowed to approve them`. There is no way to see what cleanup would remove before it removes it: no `--check`, and the plan-only mode refuses; the guide warns against a stamp that matches real records and gives no way to check the match. Ask: `cleanup --check` listing what it would take, recording nothing.
+
+   Done in 0.15: `oom-mailshot cleanup --check` lists what it would do (each revert with its records, each delete and archive, the blacklist rows, the catcher's mails of the stamp by count and subject) and records nothing; without `--yes`, `cleanup` prints the same listing and then refuses `needs-approval`.
 
 5. Cleanup removed the tag `trade`, which carries no stamp; `prepare` made it and the revert deleted it, rightly, but the `removed:` block names only runs, not records. Ask: list the lists, contacts and tags removed, by id and name.
 
+   Done in 0.15: the `removed:` block of `cleanup` names the records of each revert by id and name (`list 59 "T3-1705 List"`, `contacts 172 173`, `tags 46 "t3-1705" 47 "trade" (made by this run)`); a record the run made that carries no stamp is marked.
+
 6. `oom-mailshot prepare ... --yes` a second time after the send printed the sent-before note and applied it: mailing 148 was created with no stop, so a repeated script run makes a draft each time. Ask: with `--yes`, require a flag when a sent mailing matches, or exit 1 as the `exists` hold does.
+
+   Done in 0.15: when the create plan carries the sent-before note, an approved `prepare` (`--yes` or `approval = self`) stops with `refused/sent-before` (exit 1) and applies nothing; `--new-draft` makes the second mailing; without approval the plan is shown with the note.
 
 7. `oom-ops runs --conf C --actor claude --since ...` listed ten `live-test` runs too: `--actor` matches planner, approver and applier, and the applier is the same OS user for everyone on the host. Ask: say so in the guide and prefer `--record`, or add a filter per role.
 
@@ -314,21 +338,32 @@ Run on 2026-10-15 (stamp `t3-1705`) by an agent that had `oom-ops guide` (the 0.
 
 11. The guide says a click is "a GET of `<short_url>/m/<trace id>`"; there is no tool command for it as there is `open-check` for an open, and the GET needs the CA from the config. Not tried; `clicked` stayed 0. Ask: `oom-mailshot click-check`.
 
+   Done in 0.15: `oom-mailshot click-check --mailing N --email A [--link URL]` follows the tracked link for the recipient's trace through the config's CA and prints `clicked: 0 -> 1`, the trace, and that a click also marked it opened; proved on 16 by `t/83`.
+
 12. Every read prints to stderr `fields (what each row key means) not shown: --schema or --set fields=1 prints them; they are in <runs dir>/.../report.json`: the fields are said to be "in" a file the agent is told not to read, and each read leaves a run folder that fills `runs` listings. Ask: say in the guide that reads are registered, and point the hint at `--schema` only.
 
    Done in 0.15: a read prints one stderr line, `fields (what each row key means): oom-ops run <op> --schema --conf <conf>`; the run folder is no longer named.
 
 13. `oom-mailshot watch --until done` on a done mailing printed `[+2s] mailing 147: done; ...` then `reached: done`; the `+2s` implies a wait that did not happen. Ask: "already done".
 
+   Done in 0.15: `watch` reads once before it waits; a mailing that already holds the state prints `mailing N: done; ... (already)` and `reached: done`, with no `[+Ns]` prefix.
+
 14. `oom-mailshot open-check --conf C --mailing 147 --email nobody@t3-1705.example.com` printed `refused/no-mail: the catcher holds no mail for 'Try-out t3-1705' to nobody@...`, fix "a recipient who was opted out or blacklisted has no mail". The address was never on the list, and the message did not tell the cases apart. Ask: check the traces and say "not a recipient of mailing 147".
 
+   Done in 0.15: `open-check` and `click-check` read the traces before the catcher: no trace is `refused/not-recipient` (`A is not a recipient of mailing N: no trace`), a `cancel` trace is `refused/no-mail` saying opted out, blacklisted or a repeat address, and only a mailed address with no caught mail is `no-mail`, naming the catcher.
+
 15. The catcher is never cleaned: after `cleanup`, the search for the stamp gives `messages_count: 7`. The guide says cleanup "reports what stayed and why" and never mentions the catcher. Ask: say what stays in the catcher and what an agent may do about it.
+
+   Done in 0.15: `cleanup` removes the catcher's mails that match the stamp (by id; subject or recipient) and reports `catcher: removed N`; `--keep-mail` leaves them (`catcher: kept N`); without a catcher in the config it says nothing of one. The guide says so.
 
 16. After cleanup, `oom-ops run mailing.status --conf C --set mailing=149` printed `usage: mailing.status: mailing 149 is archived; pass archived=1 to read it`, as the guide says, but as a usage error; `oom-mailshot status` has no flag for archived mailings. Ask: `--archived` on `status`, and a refused kind for the message.
 
    Done in 0.15 (OOM side): an archived mailing read without `archived=1` is `refused/archived` (exit 1) with the fix `pass --set archived=1`.
+   Done in 0.15: `oom-mailshot status --archived` reads an archived mailing; without the flag the tool refuses `refused/archived` (exit 1) with the fix `oom-mailshot status --conf C --mailing N --archived`, whichever way the primitive says it.
 
 17. `oom-ops withdraw` of a withdrawn run printed `refused/state: run ... is withdrawn; only a planned or approved run can be withdrawn`, fix "nothing to do". `refused/state` is not in the table in section 5, nor are `refused/needs-approval`, `no-mail` and `untested`. Ask: add them.
+
+   Done in 0.15: the guide's error table (section 5) has a row for every code the tools print, `refused/state`, `needs-approval`, `untested` and `no-mail` among them, and `t/47` fails naming any code that lacks one.
 
 What worked well, with the guide alone: the loop was the same everywhere and every refusal provoked on purpose named the thing and a fix (untested send, unapproved apply, withdrawn plan, bad id, missing list); the guide's quoted outputs matched line for line, including the held `exists` and `sent-kept` text, the untested refusal and the queue note about cron; the caught copy in `test` equalled what the catcher's API held, with the real unsubscribe link in the HTML part and the raw one in the text part as 7.1 warns; `open-check` moved opened 0 to 1 and the trace showed it; a send without `now` was done in one second; `prepare` after the send said it made a new draft; cleanup reverted both subscribe runs, deleted the draft, archived both sent mailings and left their traces readable, and the guide's statement of `recipients: 0` beside `expected: 2` was true on both.
 
