@@ -17,7 +17,9 @@ inherited OpusVL source (archived under `inbox/archive/`).
   (t/83 + t/85 live), `live-series.sh <S>` (the whole live suite),
   `worktree-add.sh <name>` / `worktree-merge.sh <name>` /
   `worktree-rm.sh <name>` (spec-driven agent builds; merge resolves
-  append-only conflicts with `keep-both.pl`), `build-deb.sh`,
+  append-only conflicts with `keep-both.pl` and `changelog-fix.pl`,
+  then `worktree-merge.sh --finish <name>` commits), `commit.sh
+  [path...]` (message from `tmp/commit-msg.txt`), `build-deb.sh`,
   `check-deb.sh` (clean-container install), `release.sh` (close the
   changelog, bump every `$VERSION`, build, check; then commit by hand).
 - Offline suite: `./scripts/run-tests.sh` (any cwd). Ops and CRM tests

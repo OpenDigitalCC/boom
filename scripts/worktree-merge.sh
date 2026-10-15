@@ -10,6 +10,14 @@ set -euo pipefail
 repo=$(dirname -- "$(readlink -f -- "$0")")/..
 cd -- "$repo"
 
+if [[ ${1:-} == --finish ]]; then
+    # commit a merge resolved by keep-both, then drop the worktree and branch
+    name=${2:?usage: worktree-merge.sh --finish <name>}
+    git commit -q --no-edit
+    git log --oneline -1
+    exec ./scripts/worktree-rm.sh "$name"
+fi
+
 name=${1:?usage: worktree-merge.sh <name>}
 branch=build/$name
 
@@ -43,10 +51,13 @@ if [[ ${#others[@]} -gt 0 ]]; then
 fi
 
 ./scripts/keep-both.pl "${keep[@]}"
+for f in "${keep[@]}"; do
+    [[ $f == debian/changelog ]] && ./scripts/changelog-fix.pl debian/changelog
+done
 git add -- "${keep[@]}"
 heads=$(grep -c '^libodoo-oom-perl (' debian/changelog || true)
 trailers=$(grep -c '^ -- ' debian/changelog || true)
 if [[ $heads -ne $trailers ]]; then
-    echo "changelog: $heads entries but $trailers trailers; drop the duplicate trailer before committing"
+    echo "changelog: $heads entries but $trailers trailers; look before committing"
 fi
-echo "resolved by keep-both; look, then: git commit --no-edit && ./scripts/worktree-rm.sh $name"
+echo "resolved by keep-both; look (git diff --cached), then: ./scripts/worktree-merge.sh --finish $name"

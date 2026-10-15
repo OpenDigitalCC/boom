@@ -624,7 +624,8 @@ The installed package has no scripts. These live in the repository (`/srv/projec
 | `live-proof.sh [16] [t/file...]` | `t/83` and `t/85` against the local series, every live gate set |
 | `live-series.sh <S>` | the whole live suite on one series |
 | `worktree-add.sh <name>` | a worktree on branch `build/<name>` for a spec-driven build |
-| `worktree-merge.sh <name>` | merge with `--no-ff`; append-only conflicts keep both sides, then a hand commit |
+| `worktree-merge.sh <name>` | merge with `--no-ff`; append-only conflicts keep both sides and stop for a look; `--finish <name>` commits them and removes the worktree |
+| `commit.sh [path...]` | stage and commit with the message written to `tmp/commit-msg.txt` |
 | `worktree-rm.sh <name>` | remove the worktree and the branch |
 | `build-deb.sh` | both debs into `dist/`, lintian, older versions pruned |
 | `check-deb.sh` | install the debs in a clean container and smoke test them |

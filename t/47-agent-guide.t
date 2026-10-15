@@ -26,7 +26,7 @@ is_deeply( \@h, [ 1 .. 10 ], 'ten numbered sections in order' );
 like( $text, qr/^\| `run-tests\.sh/m, 'section 10 tables the repository scripts' );
 for my $s ( glob 'scripts/*' ) {
     my ($n) = $s =~ m{([^/]+)\z};
-    next if $n eq 'deb-install-test.sh' || $n eq 'keep-both.pl';    # called by check-deb.sh and worktree-merge.sh
+    next if $n =~ /^(?:deb-install-test\.sh|keep-both\.pl|changelog-fix\.pl)\z/;    # called by check-deb.sh and worktree-merge.sh
     like( $text, qr/^\| `\Q$n\E/m, "the guide tables scripts/$n" );
 }
 

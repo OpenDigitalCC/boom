@@ -43,4 +43,4 @@ fi
 
 ./scripts/build-deb.sh
 ./scripts/check-deb.sh
-echo "release: $V built and checked; now: git add -A && git commit -F tmp/commit-msg.txt"
+echo "release: $V built and checked; now write tmp/commit-msg.txt and run ./scripts/commit.sh"
