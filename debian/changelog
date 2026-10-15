@@ -2,6 +2,15 @@ libodoo-oom-perl (0.17) UNRELEASED; urgency=medium
 
   * After the fourth try-out (docs/use-cases/mailshot.md): three pieces,
     docs/specs/primitives-4.md, documents-pack.md and guide-5.md.
+  * Documents pack (docs/specs/documents-pack.md): a state is changed
+    through Odoo's own action, never written. sale.confirm, sale.cancel,
+    purchase.confirm, purchase.cancel, account.post, account.cancel and
+    account.draft, with a profile per series (16, 18, 19) and behaviour files
+    for sale.order, purchase.order and account.move (the state is
+    action-driven; the states Odoo deletes from). The revert of a create holds
+    `state` when the record is in a state Odoo will not delete from, naming
+    the operation that gets there; core.import holds `state-field` for a row
+    that sets the state of such a model. Live on 16, 18 and 19 (t/49).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 22:00:00 +0100
 

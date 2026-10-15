@@ -500,3 +500,52 @@ rows:
     18: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: portal users created by the portal wizard, signed in over the web session, on 16, 18 and 19" }
     19: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: portal users created by the portal wizard, signed in over the web session, on 16, 18 and 19" }
     20: { grade: not-probed }
+  - name: sale.confirm
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/sale/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/sale/20.yaml)" }
+  - name: sale.cancel
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/sale/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/sale/20.yaml)" }
+  - name: purchase.confirm
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/purchase/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/purchase/20.yaml)" }
+  - name: purchase.cancel
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/purchase/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/purchase/20.yaml)" }
+  - name: account.post
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/20.yaml)" }
+  - name: account.cancel
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/20.yaml)" }
+  - name: account.draft
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/20.yaml)" }

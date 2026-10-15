@@ -16,6 +16,10 @@ use JSON::PP ();
 # destroyed at the server and opened again, needs-session over the API-key
 # config, doctor's two lines; removes everything it made.
 #
+# Its confirm of a sale order and a purchase order and its post of an invoice go through
+# sale.confirm, purchase.confirm and account.post, so this test proves them beside the
+# reports.
+#
 # Gated three times: ODOO_OOM_OPS_CONF (the API-key ops config, which seeds and
 # cleans), ODOO_OOM_LIVE_REPORT=1, and ODOO_OOM_LIVE_REPORT_CONF, a config of the
 # same instance with credential = password, login and password_file.
@@ -33,6 +37,9 @@ use Odoo::Ops::Context;
 use Odoo::Ops::Core::Doctor;
 use Odoo::Ops::Core::Report;
 use Odoo::Ops::Core::Reports;
+use Odoo::Ops::Registry;
+use Odoo::Ops::Runner;
+use Odoo::Ops::Runs;
 use Odoo::Transport::Session;
 
 my $cfg  = Odoo::Ops::Config->load($conf_path);
@@ -44,6 +51,16 @@ sub sctx () { Odoo::Ops::Context->new( config => $scfg ) }
 sub kctx () { Odoo::Ops::Context->new( config => $cfg ) }
 sub op ( $ctx, $class, %p ) { $class->new( ctx => $ctx, params => \%p )->run }
 sub report ( $ctx, %p ) { op( $ctx, 'Odoo::Ops::Core::Report', %p ) }
+# a document is confirmed or posted through the documents pack (docs/specs/documents-pack.md):
+# plan, approve and apply the operation with the API-key context, and say what it did
+sub state_op ( $op, %p ) {
+    my $plan = Odoo::Ops::Registry->new->class_for($op)->new( ctx => kctx(), params => \%p )->run;
+    my $rdir = tempdir( 'state-XXXX', DIR => $cfg->get('runs_dir') );
+    Odoo::Ops::Runs->approve_plan( $rdir, $plan, by => 'live-test' );
+    my $res = Odoo::Ops::Runner->apply( kctx(), $plan, dir => $rdir );
+    ok( $res->ok && $res->verified == 1, "$op applied and verified" ) or diag explain $plan->summary;
+    return $res;
+}
 sub caught :prototype(&) ($code) { my $r = eval { $code->(); 1 }; return $r ? undef : $@ }
 sub why ($e) { ref $e && $e->isa('Odoo::Error') ? ( $e->kind . ( $e->code ? '/' . $e->code : '' ) ) . ': ' . $e->message : "$e" }
 sub slurp ($path) { open my $fh, '<:raw', $path or die "$path: $!"; local $/; my $t = <$fh>; close $fh; $t }
@@ -323,9 +340,9 @@ $prod = $odoo->model('product.product')->create( { name => "OOM Report item $sta
         order_line => [ [ 0, 0, { product_id => $prod, name => "OOM $stamp line", product_uom_qty => 2, price_unit => 25.0 } ] ] } );
     my $draft_title = heading( 'sale.report_saleorder', 'sale.order', $cso );
     my $dname = $odoo->model('sale.order')->read_one( $cso, ['name'] )->{name};
-    $odoo->execute_kw( 'sale.order', 'action_confirm', [ [$cso] ] );
+    state_op( 'sale.confirm', order => $cso );
     my $m = $odoo->model('sale.order')->read_one( $cso, [ 'name', 'state' ] );
-    is( $m->{state}, 'sale', 'sale order: action_confirm makes it an order (state sale)' );
+    is( $m->{state}, 'sale', 'sale order: sale.confirm makes it an order (state sale)' );
     my $title = heading( 'sale.report_saleorder', 'sale.order', $cso );
     diag "TITLE $series sale.order: before confirming '$draft_title', after '$title' ($m->{name})";
     like( $title, qr/Order/, 'sale order: the printed title is that of an order' );
@@ -339,7 +356,7 @@ SKIP: {
     skip "no sales journal on $series: the invoice cannot be posted", 1 if !@$j;
     $inv = $odoo->model('account.move')->create( { move_type => 'out_invoice', partner_id => $partner, journal_id => $j->[0],
         invoice_line_ids => [ [ 0, 0, { name => "OOM $stamp invoice line", quantity => 1, price_unit => 100.0 } ] ] } );
-    $odoo->execute_kw( 'account.move', 'action_post', [ [$inv] ] );
+    state_op( 'account.post', move => $inv );
     my $m = $odoo->model('account.move')->read_one( $inv, [ 'name', 'state', 'payment_state' ] );
     is( $m->{state}, 'posted', "invoice: posted as $m->{name}" );
     unlike( $m->{name}, qr{^/?$}, '... and carries a number' );
@@ -374,9 +391,9 @@ SKIP: {
     my $t1 = heading( 'purchase.report_purchasequotation', 'purchase.order', $po );
     like( $t1, qr/Request for Quotation/, "RFQ: the printed title is a request for quotation ($t1)" );
     document( 'rfq', 'purchase.report_purchasequotation', 'purchase.order', $po );
-    $odoo->execute_kw( 'purchase.order', 'button_confirm', [ [$po] ] );
+    state_op( 'purchase.confirm', order => $po );
     my $m = $odoo->model('purchase.order')->read_one( $po, [ 'name', 'state' ] );
-    is( $m->{state}, 'purchase', "purchase order: button_confirm makes it an order ($m->{name})" );
+    is( $m->{state}, 'purchase', "purchase order: purchase.confirm makes it an order ($m->{name})" );
     my $t2 = heading( 'purchase.report_purchaseorder', 'purchase.order', $po );
     diag "TITLE $series purchase.order: rfq '$t1', after confirming '$t2' ($m->{name})";
     like( $t2, qr/Purchase Order/, "purchase order: the printed title is that of an order ($t2)" );

@@ -94,7 +94,7 @@ sub run_dirs { opendir my $dh, $runs or die $!; my @d = grep { !/^\./ } readdir 
 
 # every write operation in the registry declares both; a read declares none
 {
-    my $reg = Odoo::Ops::Registry->new( namespaces => [qw(Odoo::Ops::Core Odoo::Ops::CRM Odoo::Ops::Comms Odoo::Ops::Stock Odoo::Ops::Mailing)] );
+    my $reg = Odoo::Ops::Registry->new( namespaces => [qw(Odoo::Ops::Core Odoo::Ops::CRM Odoo::Ops::Comms Odoo::Ops::Stock Odoo::Ops::Mailing Odoo::Ops::Documents)] );
     my ( $writes, @bad ) = (0);
     for my $name ( $reg->names ) {
         my $class = $reg->class_for($name);

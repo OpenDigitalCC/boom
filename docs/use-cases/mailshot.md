@@ -393,9 +393,13 @@ The documents, with the password config: `core.import` with `key=` made partner 
 
 3. No primitive confirms an order or posts an invoice; section 4 says "confirm it first, or the title is a quotation's" and names nothing. Ask: say none exists, or add one.
 
+   Done in 0.17: `sale.confirm`, `purchase.confirm` and `account.post` run Odoo's own actions, with `sale.cancel`, `purchase.cancel`, `account.cancel` and `account.draft` beside them (`docs/OPS.md`, "Confirming, cancelling and posting"); `t/48-core-report-live.t` now confirms and posts through them.
+
 4. BUG: `oom-ops apply` of a revert whose single change failed printed `done 0 verified: 0 not verified: 0`, `failed 1` and no reason; Odoo's message was only in `journal.jsonl`. Ask: print the failed change (model, id, message) under the summary and a `fix:` naming `resume`.
 
 5. A revert of a purchase order cannot succeed unless the order is cancelled first, and the plan did not warn (the partner's did, `referenced`). Ask: hold with a state reason naming the cancel.
+
+   Done in 0.17: the revert of a create holds `state` when the record is in a state Odoo does not delete from, with the reason naming the state and the operation (`purchase.order 3 is in state purchase; Odoo deletes an order only from cancel: oom-ops run purchase.cancel --set order=3`).
 
 6. Cleaning up task 2's data has no tool; `cleanup --stamp` finds mailing data only; section 6 says `revert` undoes creates but not that order matters (lines, headers, product, partner). Ask: a cleanup for imported data, or a note on revert order.
 
@@ -404,6 +408,8 @@ The documents, with the password config: `core.import` with `key=` made partner 
 8. `mailing.send now=1` before any test planned with no note. Ask: a plan note `no applied mailing.test in this registry`.
 
 9. Setting `state=cancel` on a purchase order through `core.import on_match=overwrite` is a direct state write, not Odoo's cancel; used only because the revert could not otherwise finish. Ask: say whether that is allowed, or give a cancel primitive.
+
+   Done in 0.17: the ruling is that a state is changed through Odoo's own action, never written. `purchase.cancel` is the cancel primitive, and `core.import` holds a row that sets `state` on `sale.order`, `purchase.order` or `account.move` as `state-field`, naming the operation.
 
 10. `mailing.subscribe email=` names contacts by the address's local part (`dee`, `eli`), with no stamp in the name. Ask: `name=` beside `email=`, or say the address is enough.
 
