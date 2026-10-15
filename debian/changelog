@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.15) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.15) trixie; urgency=medium
 
   * The agent guide gains section 10, a table of the repository's scripts/
     wrappers for an agent working on the OOM source (run-tests --summary,
