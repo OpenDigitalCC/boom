@@ -122,7 +122,8 @@ sub report ($self) {
 
     my @read = map { $f->( mailing => $_ ) } qw(subject body_html state lists model_real email_from reply_to reply_to_mode active);
     my $m = $mm->read( [$id], \@read )->[0]
-        or Odoo::Error->throw( kind => 'usage', message => "mailing.preview: no mailing $id" );
+        or Odoo::Error->throw( kind => 'usage', message => "mailing.preview: no mailing $id",
+            fix => q(oom-ops run mailing.status --conf <conf> lists the mailings) );
     Odoo::Error->throw( kind => 'usage', message => "mailing.preview: mailing $id is archived; pass archived=1 to preview it" )
         if !$m->{ $f->( mailing => 'active' ) } && !$self->param('archived');
     Odoo::Error->throw( kind => 'refused', code => 'not-a-list-mailing',

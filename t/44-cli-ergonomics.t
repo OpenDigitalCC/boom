@@ -202,6 +202,44 @@ like( $out, qr/^  and 2 more \(oom-ops show \S+-core\.import\S* --conf \Q$conf\E
     ok( !defined $j->{plan} && !defined $j->{run_id} && $j->{checked_only}, '--check --json: no plan, no run id' );
 }
 
+# --- the second try-out: reads without a folder, the hints once, approve's streams (items 9, 10) ---
+{
+    my @before = run_dirs();
+    ( $out, $rc, $err ) = oom( 'run', 'test.echo', '--conf', $conf, '--check' );
+    is( $rc, 0, 'a read accepts --check' ) or diag $err;
+    like( $out, qr/\A\{\n  "rows" : \[/, '... and still prints its rows' );
+    is_deeply( [ run_dirs() ], \@before, '... leaving no run folder' );
+    is( scalar( () = $err =~ /fields .* not shown/g ), 1, 'the fields hint is printed once' );
+    unlike( $err, qr/report:/, '... and no report path is named for a report that was not kept' );
+
+    ( $out, $rc, $err ) = oom( 'run', 'test.echo', '--conf', $conf );
+    is( scalar( () = $err =~ /fields .* not shown/g ), 1, 'a recorded read: the fields hint once per invocation' );
+    is( scalar( () = $err =~ /^report: /mg ), 1, '... and the report line once' );
+    is_deeply( [ grep { !{ map { $_ => 1 } @before }->{$_} } run_dirs() ] > 0 ? [1] : [0], [1], 'a read is recorded by default (record_reads defaults to 1)' );
+
+    my $conf0 = "$tmp/ops-noreads.conf";
+    open my $cf0, '>', $conf0 or die $!;
+    open my $src, '<', $conf or die $!;
+    print {$cf0} <$src>, "record_reads = 0\n";
+    close $cf0;
+    close $src;
+    my @mid = run_dirs();
+    ( $out, $rc, $err ) = oom( 'run', 'test.echo', '--conf', $conf0 );
+    is( $rc, 0, 'record_reads = 0: a read still prints' ) or diag $err;
+    like( $out, qr/"rows"/, '... its rows' );
+    is_deeply( [ run_dirs() ], \@mid, '... and leaves no folder' );
+    is( scalar( () = $err =~ /fields .* not shown/g ), 1, '... with the hint once' );
+    ( $out, $rc, $err ) = oom( ( map { $_ eq $conf ? $conf0 : $_ } @import ), '--check' );
+    is( $rc, 0, 'record_reads = 0 does not touch a write: it still plans' ) or diag $err;
+    open my $bad, '>', "$tmp/ops-badreads.conf" or die $!;
+    open $src, '<', $conf or die $!;
+    print {$bad} <$src>, "record_reads = 2\n";
+    close $bad;
+    ( undef, $rc, $err ) = oom( 'run', 'test.echo', '--conf', "$tmp/ops-badreads.conf" );
+    is( $rc, 2, 'record_reads other than 0 or 1 is a config error' );
+    like( $err, qr/record_reads must be 0 or 1/, '... naming the key' );
+}
+
 # --- approve, apply: what was made (item 4) ----------------------------------------
 ( $out, $rc ) = oom( @import, '--json' );
 $j = json($out);
@@ -362,7 +400,7 @@ is( $rc, 2, 'an unknown parameter is a usage error' );
 like( $err, qr/^fix: oom-ops describe core\.import lists the parameters$/m, 'with a fix' );
 ( $out, $rc ) = oom( 'run', 'core.import', '--conf', $conf, '--set', 'bogus=1', '--json' );
 is( json($out)->{error}{fix}, 'oom-ops describe core.import lists the parameters', 'and in JSON' );
-is( json($out)->{error}{code}, undef, 'a missing code is null' );
+is( json($out)->{error}{code}, 'usage', 'a usage error carries code usage, never null' );
 ( undef, $rc, $err ) = oom( 'run', 'core.import' );
 is( $rc, 2, 'run without --conf is a usage error' );
 like( $err, qr/--conf is required/, 'naming the option' );
@@ -376,6 +414,20 @@ like( $err, qr/--conf is required/, 'naming the option' );
     my ( $so, $src ) = oom( 'run', 'core.import', '--conf', $self_conf, '--set', 'model=res.partner', '--set', 'key=ref', '--set', "rows=$fresh" );
     is( $src, 0, 'run under approval = self exits 0' );
     like( $so, qr/^then: oom-ops approve --conf \Q$self_conf\E --plan \S+\n      oom-ops apply /m, 'and still prints the approve line' );
+}
+
+# approve's streams, last: each plan made here supersedes the earlier ones the counts above read
+{
+    ( $out ) = oom( @import, '--json' );
+    my $plan_path = json($out)->{plan};
+    ( $out, $rc, $err ) = oom( 'approve', '--conf', $conf, '--plan', $plan_path );
+    like( $out, qr/\Aapproved\. Apply with: oom-ops apply --conf \Q$conf\E --plan \Q$plan_path\E\n\{/, 'approve prints the hint on stdout, then the record' );
+    is( $err, '', '... and nothing on stderr' );
+    ( $out ) = oom( @import, '--json' );
+    $plan_path = json($out)->{plan};
+    ( $out, $rc, $err ) = oom( 'approve', '--conf', $conf, '--plan', $plan_path, '--json' );
+    ok( json($out) && json($out)->{state} eq 'approved', 'approve --json: stdout is the JSON and nothing else' ) or diag $out;
+    is( $err, '', '... and stderr is empty' );
 }
 
 done_testing;

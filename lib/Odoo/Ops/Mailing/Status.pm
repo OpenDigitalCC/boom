@@ -27,7 +27,7 @@ Odoo::Ops::Mailing::Status - how a mailing is getting on, from Odoo's own counte
 C<mailing.status> is the "check progress" read. One row per mailing
 (C<mailing> an id, C<subject> a part of the subject, neither for the
 latest 20): C<id>, C<subject>, C<state> (draft, in_queue, sending,
-done), C<lists>, C<schedule_date>, C<sent_date>, C<recipients> and
+done), C<lists>, C<schedule_date>, C<sent_date>, C<recipients>, C<recipients_now> and
 every counter exactly as Odoo computes it - C<expected>, C<scheduled>,
 C<sent>, C<delivered>, C<opened>, C<clicked>, C<replied>, C<bounced>,
 C<failed>, C<canceled>, C<received_ratio>, C<opened_ratio>. C<write_date>
@@ -44,6 +44,10 @@ opted-out and blacklisted ones included, so it can be more than
 C<sent>: opt-outs, blacklisted addresses and duplicate addresses are
 cancelled as traces (C<canceled>, with C<failure_type> C<mail_optout>,
 C<mail_bl> or C<mail_dup>).
+
+C<recipients_now> is the contacts of the lists today: after the contacts are
+deleted (a cleanup) a done mailing reads C<recipients> 0 and C<recipients_now> 0
+while C<sent> and C<expected> keep the record of who was mailed.
 
 C<queue_due> says when Odoo will next move a queued mailing by itself:
 for the mass-mailing queue cron and the mail queue cron, the interval
@@ -89,7 +93,8 @@ sub fields ($class) {
         { name => 'sent_date', meaning => 'Sent on' },
         { name => 'write_date', meaning => 'Last written (Odoo\'s, UTC)' },
         { name => 'create_date', meaning => 'Made on (Odoo\'s, UTC)' },
-        { name => 'recipients', meaning => 'Recipients addressed (opted-out included)' },
+        { name => 'recipients', meaning => 'Odoo\'s total: every contact of the lists, opted-out included; 0 once the lists or their contacts are gone, while sent keeps the count' },
+        { name => 'recipients_now', meaning => 'Contacts of the lists today, after any deletes (opted-out included)' },
         { name => 'expected', meaning => 'Traces made' },
         { name => 'scheduled', meaning => 'Waiting to go' },
         { name => 'sent', meaning => 'Sent' },
@@ -117,6 +122,7 @@ sub read_scope ($class) {
     {   mailing => [qw(search_read search_count read)],
         list    => ['read'],
         trace   => [qw(search_read search_count)],
+        contact => ['search_count'],
         mail    => ['search_read'],
         cron    => ['read'],
         cron_trigger => ['search_read'],
@@ -143,7 +149,8 @@ sub report ($self) {
         my $gone = !$self->param('archived')
             && $mm->count( [ [ 'id', '=', $self->param('mailing') ], [ $f->( mailing => 'active' ), 'in', [ JSON::PP::true, JSON::PP::false ] ] ] );
         Odoo::Error->throw( kind => 'usage', message => 'mailing.status: mailing ' . $self->param('mailing') . ' is archived; pass archived=1 to read it' ) if $gone;
-        Odoo::Error->throw( kind => 'usage', message => 'mailing.status: no mailing ' . $self->param('mailing') );
+        Odoo::Error->throw( kind => 'usage', message => 'mailing.status: no mailing ' . $self->param('mailing'),
+            fix => 'oom-ops run mailing.status --conf <conf> lists the mailings' );
     }
 
     my $due = $self->_queue_due;
@@ -165,6 +172,7 @@ sub report ($self) {
             write_date    => _when( $r->{ $f->( mailing => 'updated' ) } ),
             create_date   => _when( $r->{ $f->( mailing => 'created' ) } ),
             recipients    => $r->{ $f->( mailing => 'total' ) } // 0,
+            recipients_now => $self->_contacts_now( $r->{ $f->( mailing => 'lists' ) } ),
             ( map { $_ => $r->{ $f->( mailing => $_ ) } // 0 } @COUNTERS ),
         );
         $row{queue_due} = $due if $state eq 'in_queue' || $state eq 'sending';
@@ -204,6 +212,15 @@ sub report ($self) {
         }
     }
     return \%rep;
+}
+
+# Distinct contacts on the mailing's lists today, counted here beside Odoo's
+# own total, so a reader sees both after a cleanup removed the contacts or the
+# lists (second try-out, item 5). Cached per set of lists.
+sub _contacts_now ($self, $list_ids) {
+    my @ids = sort { $a <=> $b } @{ $list_ids // [] };
+    return 0 if !@ids;
+    return $self->{_now}{ join ',', @ids } //= $self->model('contact')->count( [ [ $self->profile->field( contact => 'lists' ), 'in', \@ids ] ] );
 }
 
 sub _when ($v) { my $t = Odoo::Ops::Mailing::Common::text($v); length $t ? $t : undef }
@@ -265,7 +282,8 @@ sub _fields ($self) {
         write_date    => { portable_type => 'datetime', string => 'Last written (Odoo\'s, UTC)' },
         create_date   => { portable_type => 'datetime', string => 'Made on (Odoo\'s, UTC)' },
         active        => { portable_type => 'boolean', string => 'Not archived' },
-        recipients    => $int->('Recipients addressed (opted-out included)'),
+        recipients    => $int->('Odoo\'s total: every contact of the lists, opted-out included; it falls to 0 when the lists or their contacts are gone, while sent keeps the count'),
+        recipients_now => $int->('Contacts of the lists today, after any deletes (opted-out included)'),
         expected      => $int->('Traces made'),
         scheduled     => $int->('Waiting to go'),
         sent          => $int->('Sent'),

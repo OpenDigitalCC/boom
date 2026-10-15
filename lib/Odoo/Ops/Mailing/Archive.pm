@@ -71,7 +71,8 @@ sub plan ($self) {
     my $f = sub ($lf) { $p->field( mailing => $lf ) };
     my $id = $self->param('mailing');
     my $m  = $self->model('mailing')->read( [$id], [ $f->('subject'), $f->('state'), $f->('active') ] )->[0]
-        or Odoo::Error->throw( kind => 'usage', message => "mailing.archive: no mailing $id" );
+        or Odoo::Error->throw( kind => 'usage', message => "mailing.archive: no mailing $id",
+            fix => q(oom-ops run mailing.status --conf <conf> lists the mailings) );
     my $now  = $m->{ $f->('active') } ? 1 : 0;
     my $want = $self->param('active') ? 1 : 0;
     my $state = $m->{ $f->('state') };

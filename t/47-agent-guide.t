@@ -14,7 +14,8 @@ my $guide = 'docs/AGENT-GUIDE.md';
 ok( -f $guide, 'docs/AGENT-GUIDE.md exists' ) or BAIL_OUT('no guide');
 my $text = do { open my $fh, '<:encoding(UTF-8)', $guide or die $!; local $/; <$fh> };
 my @lines = split /\n/, $text, -1;
-cmp_ok( scalar(@lines), '<', 600, 'under 600 lines' );
+# 600 until the second try-out added the stream table and the corrected sentences (docs/specs/second-try-out.md)
+cmp_ok( scalar(@lines), '<', 640, 'under 640 lines' );
 like( $text, qr/\A---\ntitle: ".+"\nsubtitle: ".+"\nbrand: plain\n---\n/, 'the house front matter' );
 unlike( $text, qr/\x{2014}/, 'no em-dashes' );
 
@@ -92,6 +93,24 @@ for my $c (@cmds) {
             ok( exists $p->{$k} || $k eq 'fields', "$rest[0] takes --set $k" );
         }
     }
+}
+
+# every fix: line the guide quotes names a command that exists: the program, its subcommand and, for run
+# and describe, the operation. A fix in prose ('add allow_writes = 1 ...') names no command and is skipped.
+{
+    my @fixes = $text =~ /^fix: (.+)$/mg;
+    cmp_ok( scalar(@fixes), '>=', 8, 'the guide quotes its fix: lines (' . scalar(@fixes) . ')' );
+    my $bad = 0;
+    for my $fix (@fixes) {
+        while ( $fix =~ /\boom-(ops|mailshot) ([a-z][\w-]*)(?: ([a-z]+\.[a-z-]+))?/g ) {
+            my ( $prog, $sub, $opname ) = ( $1, $2, $3 );
+            my $ok = $prog eq 'ops' ? $ops_cmd{$sub} : $ms_cmd{$sub};
+            $ok &&= $op{$opname} if $prog eq 'ops' && $sub =~ /^(?:run|describe)\z/ && defined $opname;
+            if ( !$ok ) { $bad++; diag("fix names a command that does not exist: oom-$prog $sub" . ( defined $opname ? " $opname" : '' ) . " (fix: $fix)") }
+        }
+    }
+    is( $bad, 0, 'every fix: line in the guide names a command that exists' );
+    ok( ( grep { /^oom-ops run mailing\.status --conf \$C lists the mailings\z/ } @fixes ), 'the no-mailing fix is quoted' );
 }
 
 # every mailing operation is mentioned in the guide
