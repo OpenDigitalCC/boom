@@ -298,6 +298,12 @@ refused/needs-approval  the tool may not approve (cleanup)          --yes, or ap
 refused/untested    send: no applied test since the mailing was last written  oom-mailshot test, then send; --force-untested only when told
 refused/sent-before prepare: a mailing of this subject and lists was sent  --new-draft, or oom-mailshot status
 refused/unknown-mailing  no mailing has that id                     oom-ops run mailing.status lists the mailings
+refused/unknown-list  no list has that id or name                   oom-ops run mailing.lists lists them
+refused/unknown-contact  no contact has that id or email            oom-ops run mailing.contacts lists them
+refused/unknown-tag  no CRM tag has that name                       name one that exists; crm.tag makes one
+refused/unknown-product  stock.net: no product has that default_code  name a product that exists
+refused/unknown-lot  stock.net: no lot has that name                name a lot that exists
+refused/unknown-record  core.configure: a named record or group does not exist  name one that exists on the instance
 refused/archived    the mailing is archived                         oom-mailshot status ... --archived
 refused/not-recipient  the address has no trace of the mailing     oom-mailshot status ... --traces
 refused/no-mail     the address's trace is cancel, or the catcher holds no mail for it  oom-mailshot status ... --traces
