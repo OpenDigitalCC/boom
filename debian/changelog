@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.13) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.13) trixie; urgency=medium
 
   * Runner fixes (docs/specs/runner-fixes.md): a create's unique_by is exact
     (=) unless written { field => 'email', fold => 1 }, which looks up with
@@ -81,7 +81,8 @@ libodoo-oom-perl (0.13) UNRELEASED; urgency=medium
     what each word of a plan means, finding out before acting, reading, the
     errors with what to do for each, undo, the mailshot with oom-mailshot and
     with the primitives, and a pointer for an MCP consumer; every command in
-    it was run on 16. Installed as /usr/share/doc/libodoo-oom-perl/AGENT-GUIDE.md
+    it was run on 16. Installed as
+    /usr/share/doc/libodoo-oom-perl/AGENT-GUIDE.md
     (kept uncompressed: dh_compress -X). New: `oom-ops guide` prints its path
     and first section. t/47-agent-guide.t. Doc fixes found by the try-out: the
     mailing.test summary no longer says mailing.send checks the test, and
@@ -103,7 +104,7 @@ libodoo-oom-perl (0.13) UNRELEASED; urgency=medium
     oom-mailshot cleanup uses all three and reports what it deleted
     outright. t/42 offline, t/85 and t/83 live (16).
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 16:00:00 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 18:00:00 +0100
 
 libodoo-oom-perl (0.12) trixie; urgency=medium
 
