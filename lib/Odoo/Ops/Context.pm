@@ -7,6 +7,7 @@ no warnings 'experimental::signatures';
 
 use File::Path qw(make_path);
 use File::Spec;
+use Scalar::Util ();
 
 use Odoo::Client;
 use Odoo::Error;
@@ -47,6 +48,10 @@ sub new ($class, %args) {
     my $now = $args{now} // sub { time };
 
     my %cred = $args{credential} ? %{ $args{credential} } : Odoo::Ops::Credential->resolve($config);
+    # the password strategy: login and password become a web session
+    my $password  = delete $cred{password};
+    my $pw_file   = delete $cred{password_file};
+    my $by_login  = defined $password;
     my $inner = $args{transport} // do {
         my %backend = (
             jsonrpc => 'Odoo::Transport::JSONRPC',
@@ -55,7 +60,7 @@ sub new ($class, %args) {
             session => 'Odoo::Transport::Session',
         );
         # a session credential selects the session transport
-        my $name = $cred{session} ? 'session' : ( $config->get('transport') // 'jsonrpc' );
+        my $name = $cred{session} || $by_login ? 'session' : ( $config->get('transport') // 'jsonrpc' );
         my $pkg  = $backend{$name}
             or Odoo::Error->throw( kind => 'config', message => "unknown transport '$name'" );
         require( $pkg =~ s{::}{/}gr . '.pm' );
@@ -69,6 +74,10 @@ sub new ($class, %args) {
         );
     };
     delete $cred{session};
+    if ($by_login) {
+        # the session answers who is calling; no login or key rides the calls
+        delete $cred{login};
+    }
 
     my $actor = $args{actor} // $config->get('actor') // $ENV{USER} // 'unknown';
     my $audit = Odoo::Ops::Audit->new( now => $now );
@@ -92,7 +101,7 @@ sub new ($class, %args) {
         ( $args{retries} ? ( retries => $args{retries} ) : () ),
     );
 
-    return bless {
+    my $self = bless {
         config   => $config,
         client   => $client,
         guard    => $guard,
@@ -101,7 +110,19 @@ sub new ($class, %args) {
         now      => $now,
         profiles => {},
         profile_dirs => $args{profile_dirs} // [ grep {defined} $config->get('profile_dir') ],
+        password_file => $pw_file,
+        login         => $config->get('login'),
     }, $class;
+    # a session that expires mid-run is opened again, once, for the call that met it
+    if ( $by_login && $inner->can('set_reauth') ) {
+        Scalar::Util::weaken( my $me = $self );    # the transport must not keep the context alive
+        $inner->set_reauth( sub { $me->open_session } );
+    }
+    # the session is opened at start; doctor asks to open it itself so a
+    # refused login is a line of its report, not a failure to begin
+    $self->open_session($password)
+        if $by_login && !$args{defer_login} && !( $inner->can('session_id') && defined $inner->session_id );
+    return $self;
 }
 
 sub config ($self) { $self->{config} }
@@ -110,6 +131,50 @@ sub guard  ($self) { $self->{guard} }
 sub audit  ($self) { $self->{audit} }
 sub actor  ($self) { $self->{actor} }
 sub now    ($self) { $self->{now}->() }
+
+=head2 session_transport
+
+The web-session transport under the guard (the one a C<password> or
+C<session> credential selects), or undef when the connection is an RPC
+transport. It is the only thing that can fetch a report route, which Odoo
+answers to a web session alone.
+
+=cut
+
+sub session_transport ($self) {
+    my $t = $self->{guard}->inner;
+    return $t if $t->can('session_id') && $t->can('authenticate');
+    return undef;
+}
+
+=head2 can_reopen_session
+
+True when the credential is C<password>: a lost session can be opened
+again from the password file.
+
+=cut
+
+sub can_reopen_session ($self) { defined $self->{password_file} }
+
+=head2 open_session($password)
+
+Authenticates the session transport with the login and the password (read
+again from C<password_file> when not given) and returns the identity.
+Called at start by a C<password> context, and again by an operation that
+meets a lost session. The password is not kept.
+
+=cut
+
+sub open_session ($self, $password = undef) {
+    my $t = $self->session_transport
+        or Odoo::Error->throw( kind => 'usage', message => 'this connection has no web session to open' );
+    $password //= Odoo::Ops::Credential->secret_file( $self->{password_file}, 'password_file' )
+        if defined $self->{password_file};
+    Odoo::Error->throw( kind => 'refused', code => 'needs-session', message => 'no password to open a web session with',
+        fix => 'a config whose credential is password (login and password_file)' )
+        if !defined $password;
+    return $t->authenticate( $self->{config}->get('db'), $self->{login}, $password );
+}
 
 sub approval     ($self) { $self->{config}->approval }
 sub plan_ttl     ($self) { $self->{config}->plan_ttl }

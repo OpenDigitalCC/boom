@@ -157,4 +157,52 @@ sub caught :prototype(&) ($code) { my $r = eval { $code->(); 1 }; return $r ? un
     unlink $path;
 }
 
+# --- every cookie the server or a proxy sets comes back -----------------------
+
+{
+    package CookieHTTP {
+        sub new ($class) { bless { seen => [], timeout => 120, set => {} }, $class }
+        sub timeout ($self, $v = undef) { $self->{timeout} = $v if defined $v; $self->{timeout} }
+        sub _answer ($self, $headers, $body) {
+            push @{ $self->{seen} }, $headers->{cookie};
+            return { success => 1, status => 200, reason => 'OK', headers => { 'set-cookie' => $self->{set}{ scalar @{ $self->{seen} } } // [] }, content => $body };
+        }
+        sub post ($self, $url, $o) {
+            my ($path) = $url =~ m{^https?://[^/]+(/.*)$};
+            my $rpc = JSON::PP->new->utf8->encode( { jsonrpc => '2.0', id => 1, result => $path =~ /authenticate/ ? { uid => 3, username => 'u' } : [] } );
+            return $self->_answer( $o->{headers}, $rpc );
+        }
+        sub get ($self, $url, $o = {}) { push @{ $self->{timeouts} }, $self->{timeout}; return $self->_answer( $o->{headers}, 'body' ) }
+    }
+    my $http = CookieHTTP->new;
+    $http->{set}{1} = [ 'session_id=s1; Path=/; HttpOnly', 'SRV=host-a; Path=/', 'lang=en; Path=/' ];
+    $http->{set}{2} = 'SRV=host-b; Path=/';
+    $http->{set}{3} = 'lang=; Path=/; Max-Age=0';
+    $http->{set}{6} = 'session_id=s2; Path=/';
+    my $t = Odoo::Transport::Session->new( url => 'https://odoo.example', http => $http );
+    $t->authenticate( 'd', 'u', 'p' );
+    is( $t->session_id, 's1', 'the session id is among several set-cookie lines' );
+    is_deeply( $t->cookies, [qw(SRV lang session_id)], 'every cookie the server set is held' );
+    $t->call( 'object', 'execute_kw', 'd', 1, 'k', 'res.partner', 'search', [ [] ], {} );
+    is( $http->{seen}[1], 'session_id=s1; SRV=host-a; lang=en', 'all of them ride the next call, the session id first' );
+    $t->get('/report/pdf/x/1');
+    is( $http->{seen}[2], 'session_id=s1; SRV=host-b; lang=en', 'a cookie the server changed is sent as changed, on the route fetch too' );
+    $t->get('/report/pdf/x/1');
+    is( $http->{seen}[3], 'session_id=s1; SRV=host-b', 'a cookie the server expired is dropped' );
+    is( $t->get( '/x', timeout => 7 )->{status}, 200, 'get answers the raw response' );
+    is( $http->{timeouts}[-1], 7, 'a timeout applies to that request' );
+    is( $http->timeout, 120, 'and is put back after it' );
+    $t->authenticate( 'd', 'u', 'p' );
+    is( $http->{seen}[-1], undef, 'a new login starts with no cookies (a lost host\'s sticky cookie must not pin it)' );
+    $t->destroy;
+    ok( !defined $t->session_id && !grep( { $_ eq 'session_id' } @{ $t->cookies } ), 'destroy drops the session cookie' );
+
+    # a response over the size cap through get is refused by name
+    my $big = CookieHTTP->new;
+    no warnings 'redefine';
+    local *CookieHTTP::get = sub { { success => 0, status => 599, reason => 'x', headers => {}, content => 'Size of response body exceeds the maximum allowed of 10' } };
+    my $err = caught { Odoo::Transport::Session->new( url => 'https://odoo.example', http => $big, session => 's' )->get('/r') };
+    ok( $err && $err->is_refused && $err->code eq 'oversize', 'get: an oversize answer is refused/oversize' ) or diag $err;
+}
+
 done_testing;

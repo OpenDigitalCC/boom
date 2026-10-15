@@ -25,6 +25,9 @@ line, C<#> comments, blank lines ignored. Recognised keys:
     url db login          the connection (required)
     credential            strategy name, default 'file' (Odoo::Ops::Credential)
     api_key_file          for the file strategy; mode must deny group/other
+    password_file         for the password strategy: a file holding the login's
+                          password alone, owner-only; the context opens a web
+                          session with it (needed by core.report's render)
     transport             jsonrpc (default), xmlrpc or json2 (19+; needs an API key)
     timeout               seconds per request
     max_response_bytes    cap on one answer
@@ -58,7 +61,7 @@ outright - keys live in their own file.
 =cut
 
 my %KNOWN = map { $_ => 1 } qw(
-    url db login credential api_key_file transport timeout
+    url db login credential api_key_file password_file transport timeout
     max_response_bytes lang tz actor runs_dir profile_dir
     profile_series allow_writes name ssl_ca_file ssl_verify session
     approval plan_ttl mailcatcher record_reads

@@ -31,6 +31,20 @@ rows:
     18: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
     19: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
     20: { grade: not-probed }
+  - name: core.reports
+    kind: operation
+    16: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 16 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
+    17: { grade: source, evidence: "the 17.0 source (read in container odoo-cluster-odoo17-a-1, 2026-10-15) has the same route, the private render and the public get_wkhtmltopdf_state; the 17 instance shares its name with 18 and was not run against" }
+    18: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 18 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
+    19: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 19 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
+    20: { grade: not-probed }
+  - name: core.report
+    kind: operation
+    16: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 16 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
+    17: { grade: source, evidence: "the 17.0 source (read in container odoo-cluster-odoo17-a-1, 2026-10-15) has the same route, the private render and the public get_wkhtmltopdf_state; the 17 instance shares its name with 18 and was not run against" }
+    18: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 18 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
+    19: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 19 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
+    20: { grade: not-probed }
   - name: core.check
     kind: operation
     16: { grade: live, evidence: "core.check --set pack=crm and pack=stock, 2026-10-13 (behaviour layer, second half): every behaviour loaded its own series file on 16, 18, 19" }

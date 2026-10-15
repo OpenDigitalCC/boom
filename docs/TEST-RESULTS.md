@@ -1152,3 +1152,71 @@ Target: demo16 (`demo16.localhost`, Odoo 16.0, `allow_writes = 1`) with its Mail
   `lib/Odoo/Tools/` and `bin/` against the error table, shown to fail when a row
   is removed; the guide's cap is now 780 lines, from 660). The whole offline
   suite is green: 67 files, 3425 tests (the live files skipping).
+
+## 2026-10-15 - documents: core.reports, core.report and the password credential (0.16), live on 16, 18 and 19
+
+Target: the local odoo-cluster stacks 16 (demo16.localhost), 18 (demo18.localhost)
+and 19 (demo.localhost), through the TLS proxy. Config shape for the run: two
+configs of the same instance per series, both kept under the main checkout's `tmp/`
+and never committed: the API-key ops config (`ODOO_OOM_OPS_CONF`, which seeds and
+cleans up and is what `needs-session` and `source=attachment` are shown over) and a
+copy of it with `credential = password`, `login = admin` and `password_file` pointing
+at the cluster's owner-only admin password file (`ODOO_OOM_LIVE_REPORT_CONF`; every
+render and the doctor line ran over this one). 17 is not probed: it shares the host's
+one spare name with 18. OOM 0.16 at the commit that follows this entry.
+
+`t/48-core-report-live.t` (gated by `ODOO_OOM_LIVE_REPORT=1`): 50/50 on 16, 50/50 on 18,
+50/50 on 19. It seeds under a fresh stamp (`oomR<digits>`) a partner, a draft
+`sale.order` and two report actions of its own for `res.partner`, and removes them (a
+sweep of all three instances for the stamp's partner, reports, views and attachments
+found none). It checks:
+
+- `core.reports` lists sale's quotation report with its type and binding, and the two
+  made for the run by `name`.
+- `core.report` of `sale.report_saleorder` for the draft order, as pdf: the file starts
+  `%PDF-`, 25,108 bytes on 16, 28,224 on 18, 27,715 on 19; one page counted; mode 0600;
+  size and sha1 equal to what was written; as html; as text refused before a request
+  (a pdf report). The quotation report stores no copy.
+- A report of its own that stores a copy under a plain name with `attachment_use` on: no
+  copy yet is `refused/no-stored-copy`; `source=auto` renders and reports `stored`, the
+  attachment Odoo made on the record under the expression's name; the next `auto` reads
+  that copy (`checksum_ok` 1); the same copy is read over the API-key config with
+  `source=attachment`; `source=render` over the API-key config is `refused/needs-session`;
+  a second render reloads and names the same attachment. A report whose expression is
+  Python stores too, and `source=attachment` takes the newest PDF and says so in `note`.
+- A session signed out at Odoo through a second handle just before the route is asked:
+  the document still arrives through a new session, and the audit shows
+  `answered`, `fault`, `answered`. One signed out between RPC calls: the call is sent
+  again on a new session.
+- An unknown report and an id with no row are refused by name.
+- `oom-ops doctor`: `transport.session` ok with the login, `server.wkhtmltopdf` ok
+  (state `ok` on all three), `credential.password_file` ok; on the API-key config
+  `transport.session` is `info`.
+
+Findings:
+
+- A report with `attachment` set whose template lacks `data-oe-model` and `data-oe-id` on
+  the div of class `article` is answered with HTTP 400 and Odoo's error page; the message
+  is in the page, and `core.report` quotes it. Found building the test (the first report
+  of its own had no such div).
+- A session Odoo no longer knows is met first by an RPC call (the report's lookup runs
+  before the route), as the fault `odoo.http.SessionExpiredException`; the route's own
+  answer for it is a 303 to `/web/login`. Both are now opened again once.
+- The route, the private render method and the public `get_wkhtmltopdf_state` are as the
+  specification read them in the 16 source; the same on 18 and 19 by source and by run.
+  17's source was read in its container and not run against.
+- Not probed: `format=text` (the instances hold no qweb-text report), a session store on
+  another host (the cluster is one host), a stored copy whose bytes live on a filestore
+  not shared with the host that serves the read.
+
+Offline, whole suite: 69 files, 3711 tests, green (the live files skipping). New:
+`t/48-core-report.t` 145 (a fake web session with a session cookie and a sticky cookie
+that must come back, the report route answering pdf, html and text, a login redirect, an
+HTML login page, a 500 carrying Odoo's message, a timeout, bytes that are no pdf; the
+fake Odoo's reports and attachments: the stored copy, `auto`, the checksum, the plain
+name, `stored` on a render and on a reload; every refusal; `session-lost` after exactly
+one login and one retry, a caller-held session refused without a retry; the password
+nowhere), `t/15` 48 (every cookie kept and sent, expired ones dropped, a new login
+starting clean, `get` and its timeout put back), `t/37` 156 (the two doctor lines, the
+states `workers`, `broken`, `install`, a refusing series, the password credential's
+three outcomes), `t/47` and `t/43` green with the new error rows and matrix rows.
