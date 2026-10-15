@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.14) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.14) trixie; urgency=medium
 
   * After the second try-out (docs/specs/second-try-out.md): `oom-ops
     doctor` gains config.mailcatcher (info when the key is absent, ok when
