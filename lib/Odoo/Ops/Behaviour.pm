@@ -172,9 +172,16 @@ sub annotate ($self, $c) {
     elsif ( $c->{action} eq 'write' )  { ( $on, $what ) = ( write  => [ keys %{ $c->{vals} // {} } ] ) }
     elsif ( $c->{action} eq 'call' )   { ( $on, $what ) = ( call   => $c->{method} ) }
     elsif ( $c->{action} eq 'custom' && ( $c->{kind} // '' ) eq 'transfer' ) { $on = 'validate' }
+    # an operation that deletes by a custom change (so a revert can recreate the record) is an unlink to the model
+    elsif ( $c->{action} eq 'custom' && ( $c->{kind} // '' ) =~ /^delete-/ ) { ( $on, $what ) = ( call => 'unlink' ) }
     else { return 0 }
+    # effects the operation worked out for this very change (the traces that point at it) come first
+    my @own = $on eq 'call' && ( $c->{kind} // '' ) =~ /^delete-/ ? @{ $c->{effects} // [] } : ();
     my @effects = $self->effects_for( $on, $what );
-    return 0 if !@effects;
+    if ( !@effects ) {
+        return scalar grep { !$_->{suppressed} } @own if @own;
+        return 0;
+    }
     my $standing = 0;
     my @ann;
     for my $e (@effects) {
@@ -185,8 +192,8 @@ sub annotate ($self, $c) {
         $standing++ if !$suppressed;
         push @ann, { effect => $e->{effect}, suppressed => $suppressed, ( $e->{requires} ? ( requires => $e->{requires} ) : () ), evidence => $e->{evidence} };
     }
-    $c->{effects} = \@ann;
-    return $standing;
+    $c->{effects} = [ @own, @ann ];
+    return $standing + scalar( grep { !$_->{suppressed} } @own );
 }
 
 1;

@@ -296,6 +296,8 @@ person through the same Guard, scopes, plan, journal and audit.
 | `mailing.status` | read | how a mailing is getting on, from Odoo's counters, per recipient with `traces=1` |
 | `mailing.subscribe` | write | put contacts on a list, opt them out or take them off, from a file |
 | `mailing.blacklist` | write | add addresses to Odoo's mail blacklist or take them off |
+| `mailing.blacklisted` | read | the rows of Odoo's mail blacklist with their reason and the contacts that have the address |
+| `mailing.delete` | write | delete a draft mailing, mailing contacts or mailing lists |
 | `mailing.create` | write | a mailshot as a draft to lists, or a change to a draft |
 | `mailing.test` | write | a test send of a draft to a few addresses |
 | `mailing.send` | write | send a tested draft (`now=1` in the apply, or into Odoo's queue) |
@@ -1143,7 +1145,10 @@ profile and a probe.
   latest 20; `traces`, `queue`, `archived`): per mailing the state, lists,
   dates, `active`, `recipients` and every counter Odoo computes (`expected`,
   `scheduled`, `sent`, `delivered`, `opened`, `clicked`, `replied`,
-  `bounced`, `failed`, `canceled`, `received_ratio`, `opened_ratio`). One
+  `bounced`, `failed`, `canceled`, `received_ratio`, `opened_ratio`) and
+  Odoo's own `write_date` and `create_date` (UTC, the form of the other
+  datetimes), so a caller that must know whether a mailing changed since
+  something needs no read of its own. One
   shape: `rows` is a list of mailings and what a mailing has more of is in
   its own row. `traces` puts a `traces` list in each row, one entry per
   recipient: `id` (the trace), `mail_id` (the `mail.mail`; absent once Odoo
@@ -1281,15 +1286,37 @@ profile and a probe.
 The owner's position (2026-10-15, open to change): a sent mailing is the
 record of what went out and is kept.
 
-- `mailing.delete` (`mailing`): a mailing in `draft` (which includes one
-  `mailing.cancel` took back from the queue) is unlinked: bucket `delete`,
-  one change with a before-image. A mailing that is `in_queue`, `sending` or
-  `done` is held as `sent-kept`: a sent mailing is kept as the record of what
-  went out, archive it with `mailing.archive`; the hold names its traces and
-  the contacts they point at, because Odoo deletes a mailing's traces with
-  it (ondelete cascade, proved on demo16). A revert recreates a deleted
-  draft from the before-image (subject, body, sender, reply-to, schedule,
-  lists); the recreated mailing is a new record with a new id.
+- `mailing.delete` (exactly one of `mailing`, `contact`, `email`, `list`;
+  two together are refused by name; `force` with `list`): 
+  - `mailing`: a mailing in `draft` (which includes one `mailing.cancel`
+    took back from the queue) is unlinked: bucket `delete`, one change with
+    a before-image. A mailing that is `in_queue`, `sending` or `done` is
+    held as `sent-kept`: a sent mailing is kept as the record of what went
+    out, archive it with `mailing.archive`; the hold names its traces and
+    the contacts they point at, because Odoo deletes a mailing's traces
+    with it (ondelete cascade, proved on demo16). A revert recreates a
+    deleted draft from the before-image (subject, body, sender, reply-to,
+    schedule, lists); the recreated mailing is a new record with a new id.
+  - `contact` (ids) and `email` (addresses, matched on the normalised
+    address, so every contact with it): one change per contact in bucket
+    `delete`. The contact's subscriptions go with it and the lists stay;
+    mailing traces that point at it keep their email and lose the contact,
+    and the change's effects say so per mailing. Holds: `unknown-contact`,
+    `unknown-email` (also for text that is not an address).
+  - `list` (names or ids, archived lists too): one change per list in bucket
+    `delete`; its subscription rows go and the contacts stay. A list a
+    mailing still names (archived mailings included) is held `in-use`,
+    naming the mailings, unless `force=1`, when the effects say each
+    mailing will lose the list. Holds: `unknown-list`, `ambiguous-list` (a
+    name shared by lists; give the id).
+  - A contact or list delete is a `custom` change, because the runner holds
+    a plain `unlink` as irreversible. Each carries what a revert needs: a
+    contact its name, address, company, tags and memberships (the lists it
+    was on, with `opt_out`), a list its name, `active` and its subscription
+    rows (contact and `opt_out`). A revert recreates the record with a new
+    id and its memberships. It does not re-attach the traces that pointed at
+    the old contact, give a mailing back a list it lost under `force`, or
+    keep the date of an opt-out (Odoo stamps the revert's).
 - `mailing.archive` (`mailing`, `active` 0): `active` false on the mailing,
   a plain write with a before-image (bucket `archive`); `active=1` restores
   it (bucket `restore`); a mailing already as asked is `unchanged`. An

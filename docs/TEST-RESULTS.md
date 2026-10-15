@@ -1003,3 +1003,51 @@ records were not touched.
   approval, and `--keep-sent`; the `Odoo::Accounts` stub warning once).
   t/31 and t/44 gain checks that `approval = self` is the required gate for
   the Runner and `oom-ops`. The whole offline suite: 66 files, 2903 tests.
+
+## 2026-10-15 - mailing, third pass: write_date, the blacklist read, deleting contacts and lists (0.13), live on 16
+
+Target: demo16 (Odoo 16.0, `mass_mailing`, Mailpit at `http://127.0.0.1:8025`),
+fresh stamps (`OOMM`, `OOMS` and a digit run), the gate on (every plan approved
+before it was applied). Series 17, 18 and 19 were not probed: the mailing
+operations refuse them by name, and `mailing.blacklisted` is refused 17 to 20
+in `matrix.yaml`.
+
+- Run: `ODOO_OOM_OPS_CONF=<ops-local16> ODOO_OOM_LIVE_MAILING=1 prove -Ilib -It/lib
+  t/85-mailing-live.t t/83-mailshot-tool-live.t`: 282 checks, all passing
+ . The third-pass block of t/85 reads `write_date` and
+  `create_date` through `mailing.status` and compares them with Odoo's;
+  blacklists an address that no contact has and finds it with
+  `mailing.blacklisted` (contacts `[]`, the reason, `created`), reads a
+  removed row with `archived=1` and the contact that has its address; deletes
+  a contact that traces point at and checks the subscription cascaded, the
+  traces stayed with the old id and the address, and a revert brought the
+  membership back; deletes a contact on two lists (opted out of one) by
+  address and checks the revert restored both memberships with the opt-out;
+  holds a list a draft names (`in-use`), deletes it with `force=1`, checks the
+  contacts stayed and the draft lost the list, and checks the revert
+  recreated the list with its two subscriptions (the draft does not regain
+  it, as the plan said); and the three unknown holds. t/83's cleanup now
+  removes a stamped blacklist row with no contact, a stamped contact and a
+  stamped list no `mailing.subscribe` run made, and reports each as deleted
+  outright. Everything the stamps made was removed; a check afterwards found
+  nothing under them.
+- Findings (details in MAPPER-SPEC section 9): the blacklist reason lives only
+  as a `comment` `mail.message` on the row's thread (the row has no reason
+  field), beside Odoo's own "Mail Blacklist created" notification; unlinking a
+  contact cascades its subscriptions and leaves its traces with the old
+  `res_id` and the address; unlinking a list cascades its subscriptions, keeps
+  the contacts and takes the list out of a mailing's `contact_list_ids`; the
+  runner holds a plain `unlink` as irreversible (so the spec's "plain unlink
+  changes already revert" did not hold and the deletes are `custom` changes
+  with `undo_custom`, as `mailing.delete` of a draft already was); a revert
+  restores memberships because the before-image carries them as create
+  commands; a many2one to a list reads back as its display name with the
+  member count appended.
+- Offline: t/42-mailing.t 373 checks (status dates; the blacklist read with
+  and without a contact, archived, filters, reason and a cut-off; the
+  one-of-four rule; contacts with traces, by id and address, holds, apply and
+  the revert restoring memberships; lists in use, forced, unknown, ambiguous,
+  and their revert); t/46-mailshot-tool.t 161 (cleanup finding a blacklist
+  row with no contact and deleting an orphan contact and list outright). The
+  whole offline suite is green: 66 files, 2988 tests (the live files
+  skipping).

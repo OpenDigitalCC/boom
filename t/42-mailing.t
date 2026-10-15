@@ -88,7 +88,7 @@ CSV
 # --- the pack is registered, and 17 to 19 are refused by name ---------------------------------------
 {
     my @mine = grep { /^mailing\./ } $reg->names;
-    is_deeply( \@mine, [qw(mailing.archive mailing.blacklist mailing.cancel mailing.contacts mailing.create mailing.delete mailing.lists mailing.preview mailing.process mailing.send mailing.status mailing.subscribe mailing.test)],
+    is_deeply( \@mine, [qw(mailing.archive mailing.blacklist mailing.blacklisted mailing.cancel mailing.contacts mailing.create mailing.delete mailing.lists mailing.preview mailing.process mailing.send mailing.status mailing.subscribe mailing.test)],
         'the mailing operations are registered' );
     is( $reg->class_for($_)->pack, 'mailing', "$_ speaks the mailing pack" ) for @mine;
     for my $series ( 17, 18, 19 ) {
@@ -692,6 +692,149 @@ my ( $PM, $PN, @PC );
     $fake->record( 'mailing.mailing', $sent )->{state} = 'in_queue';
     ok( ( grep { /no longer take it|not sent/ } @{ run_op( $fake, 'mailing.archive', mailing => $sent )->to_hash->{notes} } ), 'archiving a queued mailing says the queue will not take it' );
     like( caught { run_op( $fake, 'mailing.archive', mailing => 999 ) }->message, qr/no mailing 999/, 'an unknown mailing' );
+}
+
+# --- third pass: write_date on status rows, the blacklist read, deleting contacts and lists --------------------------
+( $fake, $fx ) = fresh();
+{
+    my $news = $fake->insert( 'mailing.list', { name => 'News' } );
+    my $old  = $fake->insert( 'mailing.list', { name => 'Old' } );
+    my $twin1 = $fake->insert( 'mailing.list', { name => 'Twin' } );
+    my $twin2 = $fake->insert( 'mailing.list', { name => 'Twin' } );
+    my %c = map { $_ => $fake->insert( 'mailing.contact', { name => ucfirst $_, email => "$_\@example.com", company_name => "$_ Ltd" } ) } qw(ann bob cat);
+    my $dup = $fake->insert( 'mailing.contact', { name => 'Ann again', email => 'ANN@Example.com' } );
+    $fake->insert( 'mailing.contact.subscription', { contact_id => $c{ann}, list_id => $news, opt_out => 0 } );
+    $fake->insert( 'mailing.contact.subscription', { contact_id => $c{ann}, list_id => $old, opt_out => 1 } );
+    $fake->insert( 'mailing.contact.subscription', { contact_id => $c{bob}, list_id => $news, opt_out => 1 } );
+    $fake->insert( 'mailing.contact.subscription', { contact_id => $c{cat}, list_id => $news, opt_out => 0 } );
+    $fake->insert( 'mailing.contact.subscription', { contact_id => $dup, list_id => $old, opt_out => 0 } );
+    Odoo::Test::MailingFixture::recompute($fake);
+    my $m = $fake->insert( 'mailing.mailing', { subject => 'To news', state => 'draft', body_html => $html, mailing_model_id => 1, contact_list_ids => [$news], create_date => '2026-10-01 08:00:00', write_date => stamp($T) } );
+    Odoo::Test::MailingFixture::recompute($fake);
+
+    # write_date and create_date are on the status row, and described
+    my $st = run_op( $fake, 'mailing.status', mailing => $m );
+    is( $st->{rows}[0]{write_date}, stamp($T), 'mailing.status carries write_date' );
+    is( $st->{rows}[0]{create_date}, '2026-10-01 08:00:00', 'and create_date, as Odoo\'s UTC text' );
+    is( $st->{fields}{write_date}{portable_type}, 'datetime', 'both are described in the fields block' );
+    ok( $st->{fields}{create_date}, 'create_date too' );
+    ok( ( grep { $_->{name} eq 'write_date' } @{ $reg->class_for('mailing.status')->fields } ), 'and in the declared fields' );
+
+    # the blacklist read
+    $fake->insert( 'mail.blacklist', { email => 'ann@example.com', active => 1, create_date => '2026-10-02 09:00:00' } );
+    $fake->insert( 'mail.blacklist', { email => 'nobody@example.com', active => 1, create_date => '2026-10-03 09:00:00' } );
+    $fake->insert( 'mail.blacklist', { email => 'gone@example.com', active => 0, create_date => '2026-10-04 09:00:00' } );
+    go( $fake, 'mailing.blacklist', email => 'later@example.com', reason => 'asked by phone <b>& wrote</b>' );
+    Odoo::Test::MailingFixture::recompute($fake);
+    my $bl = run_op( $fake, 'mailing.blacklisted' );
+    is_deeply( [ map { $_->{email} } @{ $bl->{rows} } ], [qw(ann@example.com nobody@example.com later@example.com)], 'active rows only by default' );
+    is_deeply( [ $bl->{matching}, $bl->{shown} ], [ 3, 3 ], 'matching and shown' );
+    my %by = map { $_->{email} => $_ } @{ $bl->{rows} };
+    is_deeply( $by{'ann@example.com'}{contacts}, [ { id => $c{ann}, name => 'Ann' }, { id => $dup, name => 'Ann again' } ], 'a row names every contact with that normalised address' );
+    is_deeply( $by{'nobody@example.com'}{contacts}, [], 'a row with no contact is still read' );
+    is( $by{'ann@example.com'}{created}, '2026-10-02 09:00:00', 'created is the create date' );
+    ok( !exists $by{'ann@example.com'}{reason}, 'no reason when none was written' );
+    is( $by{'later@example.com'}{reason}, 'asked by phone <b>& wrote</b>', 'the reason is the text of the note on the row\'s thread, prefix off' );
+    ok( $by{'later@example.com'}{active}, 'active is true' );
+    my $all = run_op( $fake, 'mailing.blacklisted', archived => 1 );
+    is( scalar @{ $all->{rows} }, 4, 'archived=1 includes the removed row' );
+    ok( !( grep { $_->{email} eq 'gone@example.com' } @{ $all->{rows} } )[0]{active}, 'flagged inactive' );
+    go( $fake, 'mailing.blacklist', email => 'later@example.com', mode => 'remove', reason => 'back on' );
+    is( ( grep { $_->{email} eq 'later@example.com' } @{ run_op( $fake, 'mailing.blacklisted', archived => 1 )->{rows} } )[0]{reason}, 'back on', 'the last reason wins' );
+    is_deeply( [ map { $_->{email} } @{ run_op( $fake, 'mailing.blacklisted', email => ' ANN@example.com , nobody@example.com ' )->{rows} } ], [qw(ann@example.com nobody@example.com)], 'email is matched on the normalised address' );
+    is_deeply( [ map { $_->{email} } @{ run_op( $fake, 'mailing.blacklisted', contains => 'BODY@' )->{rows} } ], ['nobody@example.com'], 'contains is a substring, any case' );
+    my $lim = run_op( $fake, 'mailing.blacklisted', limit => 1 );
+    is_deeply( [ $lim->{matching}, $lim->{shown} ], [ 2, 1 ], 'a cut-off is never silent' );
+    like( caught { run_op( $fake, 'mailing.blacklisted', limit => 0 ) }->message, qr/limit must be 1 or more/, 'limit 0 is refused' );
+    ok( $bl->{fields}{reason}, 'fields are described' );
+
+    # delete: one of four
+    for my $both ( [ mailing => 1, contact => 1 ], [ contact => 1, list => 'News' ], [ email => 'a@b.example', list => 'News' ] ) {
+        like( caught { run_op( $fake, 'mailing.delete', @$both ) }->message, qr/exactly one of mailing, contact, email, list \(got \w+ and \w+\)/, 'two of them together: ' . join( '+', @$both[ 0, 2 ] ) );
+    }
+    like( caught { run_op( $fake, 'mailing.delete' ) }->message, qr/got none/, 'none is refused' );
+    like( caught { run_op( $fake, 'mailing.delete', contact => $c{ann}, force => 1 ) }->message, qr/force applies to list only/, 'force is for lists' );
+    like( caught { run_op( $fake, 'mailing.delete', contact => 'ann' ) }->message, qr/contact takes ids/, 'contact takes ids' );
+
+    # traces point at a contact: mail the news list, then delete Cat
+    $fake->record( 'mailing.mailing', $m )->{state} = 'draft';
+    go( $fake, 'mailing.send', mailing => $m, now => 1 );
+    my $dp = run_op( $fake, 'mailing.delete', contact => "$c{cat},999" );
+    is_deeply( buckets($dp), { delete => 1, 'unknown-contact' => 1 }, 'a contact deletes and an unknown id holds' );
+    like( held( $dp, 'unknown-contact' )->{reason}, qr/no mailing contact 999/, 'the hold names the id' );
+    my ($dc) = grep { $_->{action} eq 'custom' } @{ $dp->changes };
+    is( $dc->{kind}, 'delete-contact', 'a custom change (the runner does not recreate a plain unlink)' );
+    is( $dc->{before}{name}, 'Cat', 'with a before-image' );
+    is( scalar @{ $dc->{before}{subscription_list_ids} }, 1, 'that includes the subscriptions' );
+    like( $dc->{reason}, qr/its 1 subscription\(s\) go with it \(News\)/, 'the reason says what cascades' );
+    my $eff = $dp->effects->{'mailing.contact'};
+    ok( ( grep { $_->{effect} =~ /^1 trace\(s\) of mailing $m keep the email and lose the contact/ } @$eff ), 'the effects say what the traces keep and lose' ) or diag explain $eff;
+    ok( ( grep { $_->{effect} =~ /subscriptions go with it/ } @$eff ), 'and what cascades (the behaviour file)' );
+    is( scalar @{ rows( $fake, 'mailing.contact' ) }, 4, 'planning deleted nothing' );
+
+    # by address: both Anns, once; an unknown and an invalid address hold
+    my $ep = run_op( $fake, 'mailing.delete', email => 'ann@example.com,ANN@example.com,zed@example.com,nope' );
+    is_deeply( buckets($ep), { delete => 2, 'unknown-email' => 2 }, 'every contact with the address, the address once' );
+    is_deeply( [ sort map { $_->{id} } grep { $_->{action} eq 'custom' } @{ $ep->changes } ], [ sort $c{ann}, $dup ], 'both contacts' );
+    is( $ep->{input_count}, 4, 'input_count is what the plan sorts' );
+    like( join( ' ', map { $_->{reason} } grep { $_->{action} eq 'hold' } @{ $ep->changes } ), qr/zed\@example\.com.*'nope' is not an email address/s, 'the holds name the address' );
+
+    # apply, then the revert restores the memberships
+    my ( undef, $res, $dir ) = go( $fake, 'mailing.delete', email => 'ann@example.com' );
+    ok( $res->ok && $res->verified == 2, 'deleted, and the absence read back' );
+    ok( !$fake->record( 'mailing.contact', $c{ann} ), 'the contact is gone' );
+    ok( !( grep { $_->{contact_id} == $c{ann} } @{ rows( $fake, 'mailing.contact.subscription' ) } ), 'its subscriptions went with it' );
+    ok( $fake->record( 'mailing.list', $old ) && $fake->record( 'mailing.list', $news ), 'the lists stay' );
+    my ( $rplan, $rres ) = revert_of( $fake, $dir );
+    is_deeply( buckets($rplan), { 'undo-delete' => 2 }, 'the revert plans two recreates' );
+    ok( $rres->ok, 'and applies' );
+    my ($ann) = grep { $_->{name} eq 'Ann' } @{ rows( $fake, 'mailing.contact' ) };
+    ok( $ann && $ann->{id} != $c{ann}, 'Ann is back with a new id' );
+    is( $ann->{company_name}, 'ann Ltd', 'with her company' );
+    my %mem = map { $fake->record( 'mailing.list', $_->{list_id} )->{name} => $_->{opt_out} ? 1 : 0 } grep { $_->{contact_id} == $ann->{id} } @{ rows( $fake, 'mailing.contact.subscription' ) };
+    is_deeply( \%mem, { News => 0, Old => 1 }, 'the memberships are back, opted out where she was' );
+    ok( ( grep { $_->{name} eq 'Ann again' && $_->{email} eq 'ANN@Example.com' } @{ rows( $fake, 'mailing.contact' ) } ), 'the other contact with the address is back too' );
+    is( $ann->{is_blacklisted}, 1, 'and the blacklist row, which delete never touches, still applies' );
+
+    # lists
+    my $lp = run_op( $fake, 'mailing.delete', list => 'News' );
+    is_deeply( buckets($lp), { 'in-use' => 1 }, 'a list a mailing still names is held' );
+    like( held( $lp, 'in-use' )->{reason}, qr/list $news \('News'\) is named by mailing $m \('To news', done\).*force=1/, 'naming the mailing and the way out' );
+    my $fp = run_op( $fake, 'mailing.delete', list => "$news", force => 1 );
+    is_deeply( buckets($fp), { delete => 1 }, 'force=1 plans it' );
+    ok( ( grep { $_->{effect} =~ /^mailing $m loses the list/ } @{ $fp->effects->{'mailing.list'} } ), 'and says the mailing will lose the list' ) or diag explain $fp->effects;
+    ok( ( grep { $_->{effect} =~ /^3 subscription row\(s\) go with the list; the contacts stay/ } @{ $fp->effects->{'mailing.list'} } ), 'and what cascades' ) or diag explain $fp->effects;
+    my ($fc) = grep { $_->{action} eq 'custom' } @{ $fp->changes };
+    is( $fc->{kind}, 'delete-list', 'a custom change' );
+    my $ol = run_op( $fake, 'mailing.delete', list => 'Old,Nothing,Twin' );
+    is_deeply( buckets($ol), { delete => 1, 'unknown-list' => 1, 'ambiguous-list' => 1 }, 'an unused list deletes; unknown and shared names hold' );
+    like( held( $ol, 'ambiguous-list' )->{reason}, qr/'Twin' names 2 lists \(ids $twin1, $twin2\); give the id/, 'the shared name says which ids' );
+
+    my ( undef, $lres, $ldir ) = go( $fake, 'mailing.delete', list => 'Old' );
+    ok( $lres->ok && !$fake->record( 'mailing.list', $old ), 'the unused list is deleted' );
+    is( scalar( grep { $_->{list_id} == $old } @{ rows( $fake, 'mailing.contact.subscription' ) } ), 0, 'its subscriptions went' );
+    ok( by( $fake, 'mailing.contact', name => 'Ann again' ), 'the contacts stay' );
+    my ( undef, $lrev ) = revert_of( $fake, $ldir );
+    ok( $lrev->ok, 'the revert applies' );
+    my $oldback = by( $fake, 'mailing.list', name => 'Old' );
+    ok( $oldback && $oldback->{id} != $old, 'the list is back with a new id' );
+    my %who = map { $fake->record( 'mailing.contact', $_->{contact_id} )->{name} => $_->{opt_out} ? 1 : 0 } grep { $_->{list_id} == $oldback->{id} } @{ rows( $fake, 'mailing.contact.subscription' ) };
+    is_deeply( \%who, { Ann => 1, 'Ann again' => 0 }, 'with its subscriptions, opt-outs kept' ) or diag explain \%who;
+
+    my ( undef, $fres, $fdir ) = go( $fake, 'mailing.delete', list => "$news", force => 1 );
+    ok( $fres->ok && !$fake->record( 'mailing.list', $news ), 'a forced delete applies' );
+    is_deeply( $fake->record( 'mailing.mailing', $m )->{contact_list_ids}, [], 'the mailing lost the list and stays' );
+    is( $fake->record( 'mailing.mailing', $m )->{state}, 'done', 'with its state' );
+    my ( undef, $frev ) = revert_of( $fake, $fdir );
+    ok( $frev->ok, 'its revert applies' );
+    my $newsback = by( $fake, 'mailing.list', name => 'News' );
+    is( scalar( grep { $_->{list_id} == $newsback->{id} } @{ rows( $fake, 'mailing.contact.subscription' ) } ), 3, 'the list is back with its three subscriptions' );
+    is_deeply( $fake->record( 'mailing.mailing', $m )->{contact_list_ids}, [], 'the mailing does not get the list back (the effect said so)' );
+    for my $series ( 17, 18, 19 ) {
+        my ($f2) = fresh( series => $series );
+        my $e = caught { run_op( $f2, 'mailing.blacklisted' ) };
+        ok( $e && $e->kind eq 'refused' && $e->code eq 'series', "mailing.blacklisted on $series is refused as not probed" );
+    }
 }
 
 # --- stale: the lists change between plan and apply --------------------------------------------------------

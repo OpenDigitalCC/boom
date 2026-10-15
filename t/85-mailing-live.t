@@ -409,6 +409,125 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
     is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid4 ] ] ), 0, 'and its traces are deleted with it (ondelete cascade)' );
 }
 
+# --- third pass: write_date, the blacklist read, deleting contacts and lists (series 16, demo16) -------------------------
+{
+    # status rows carry Odoo's own write_date and create_date
+    my $row = status($mid)->{rows}[0];
+    my $raw = $odoo->model('mailing.mailing')->read_one( $mid, [qw(write_date create_date)] );
+    is( $row->{write_date}, $raw->{write_date}, 'mailing.status write_date is Odoo\'s write_date' );
+    is( $row->{create_date}, $raw->{create_date}, 'and create_date' );
+    like( $row->{write_date}, qr/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\z/, 'in Odoo\'s UTC form' );
+
+    # the blacklist read: a row with no contact is found, and the reason is a note on the row's thread
+    my $solo = lc("solo.$stamp") . '@example.com';
+    my ( $sp, $sres ) = go( 'mailing.blacklist', email => $solo, reason => 'no contact has this (live)' );
+    ok( $sres->ok, 'an address with no contact is blacklisted' );
+    my $bk = run_op( 'mailing.blacklisted', contains => $stamp );
+    my ($srow) = grep { $_->{email} eq $solo } @{ $bk->{rows} };
+    ok( $srow && $srow->{active}, 'mailing.blacklisted finds it' );
+    is_deeply( $srow->{contacts}, [], 'with no contact' );
+    is( $srow->{reason}, 'no contact has this (live)', 'and its reason' );
+    like( $srow->{created}, qr/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\z/, 'created is Odoo\'s create_date' );
+    my $msgs = $odoo->model('mail.message')->search_read( [ [ 'model', '=', 'mail.blacklist' ], [ 'res_id', '=', $srow->{id} ] ], [qw(body message_type subtype_id)] );
+    is( scalar @$msgs, 2, 'the row\'s thread holds two messages: Odoo\'s own "created" notification and the reason' );
+    my ($note) = grep { $_->{message_type} eq 'comment' } @$msgs;
+    like( $note->{body}, qr/Blacklisting Reason: no contact has this \(live\)/, 'the reason lives as a comment on the row\'s thread (a mail.message, the only place it is kept)' );
+    ok( ( grep { $_->{message_type} eq 'notification' && $_->{body} =~ /Mail Blacklist created/ } @$msgs ), 'beside the creation notification, which the read ignores' );
+    ok( !( grep { $_->{email} eq lc $addr{bob} } @{ $bk->{rows} } ), 'bob (removed earlier) is not in the default read' );
+    my $arch = run_op( 'mailing.blacklisted', contains => $stamp, archived => 1 );
+    my ($brow) = grep { $_->{email} eq lc $addr{bob} } @{ $arch->{rows} };
+    ok( $brow && !$brow->{active}, 'archived=1 reads the removed row, inactive' );
+    is( $brow->{reason}, 'asked to stop (live test)', 'with the reason it was added with' );
+    is( scalar @{ $brow->{contacts} }, 1, 'and the contact with that address' );
+    like( $brow->{contacts}[0]{name}, qr/^Bob\b/, 'by name' );
+    is_deeply( [ map { $_->{email} } @{ run_op( 'mailing.blacklisted', email => uc $solo )->{rows} } ], [$solo], 'email matches on the normalised address' );
+    $res = apply( run_op( 'mailing.blacklist', email => $solo, mode => 'remove', reason => 'done (live)' ) );
+    ok( $res->ok, 'taken off again' );
+    is( scalar( grep { $_->{email} eq $solo } @{ run_op( 'mailing.blacklisted', contains => $stamp )->{rows} } ), 0, 'out of the default read' );
+    is( ( grep { $_->{email} eq $solo } @{ run_op( 'mailing.blacklisted', contains => $stamp, archived => 1 )->{rows} } )[0]{reason}, 'done (live)', 'and its last reason is the removal\'s' );
+
+    # contacts: one that traces point at (dan), then one on two lists, opted out of one
+    my $dan = $odoo->model('mailing.contact')->search_read( [ [ 'email', '=ilike', $addr{dan} ] ], ['id'] )->[0]{id};
+    my $tq = [ [ 'res_id', '=', $dan ], [ 'model', '=', 'mailing.contact' ] ];
+    my $dtraces = $odoo->model('mailing.trace')->count($tq);
+    cmp_ok( $dtraces, '>', 0, "dan has $dtraces trace(s) pointing at his contact" );
+    my $dp = run_op( 'mailing.delete', contact => $dan );
+    is_deeply( $dp->buckets, { delete => 1 }, 'a contact with traces is planned for deletion' );
+    ok( ( grep { $_->{effect} =~ /trace\(s\) of mailing \d+ keep the email and lose the contact/ } @{ $dp->effects->{'mailing.contact'} } ), 'the effects say what the traces keep and lose' );
+    my $subs_before = $odoo->model('mailing.contact.subscription')->count( [ [ 'contact_id', '=', $dan ] ] );
+    is( $subs_before, 1, 'dan has one subscription' );
+    $res = apply($dp);
+    ok( $res->ok && $res->verified == 1, 'deleted, absence read back' ) or diag explain [ failed_lines($res) ];
+    is( $odoo->model('mailing.contact.subscription')->count( [ [ 'contact_id', '=', $dan ] ] ), 0, 'his subscription went with him (cascade)' );
+    is( $odoo->model('mailing.list')->count( [ [ 'name', '=', $lname ] ] ), 1, 'the list stays' );
+    is( $odoo->model('mailing.trace')->count($tq), $dtraces, 'the traces stay, still pointing at the id the contact had' );
+    ok( !( grep { lc( $_->{email} // '' ) ne lc $addr{dan} } @{ $odoo->model('mailing.trace')->search_read( $tq, ['email'] ) } ), 'and keep his email' );
+    my $rev = Odoo::Ops::Runner->revert_plan( ctx(), $res->to_hash->{journal} );
+    my $rres = apply($rev);
+    ok( $rres->ok, 'the revert recreates him' ) or diag explain [ failed_lines($rres) ];
+    my $back = $odoo->model('mailing.contact')->search_read( [ [ 'email', '=ilike', $addr{dan} ] ], [qw(name list_ids)] )->[0];
+    ok( $back && $back->{id} != $dan, 'with a new id' );
+    is( scalar @{ $back->{list_ids} }, 1, 'and his membership back' );
+    is( $odoo->model('mailing.trace')->count($tq), $dtraces, 'the traces still point at the old id: a revert does not re-attach them' );
+
+    # two lists, one opted out; a draft names the first
+    my ( $la, $lb ) = ( "$stamp DelA", "$stamp DelB" );
+    my ( $xa, $xb ) = map { lc("$_.$stamp") . '@example.com' } qw(xa xb);
+    ( undef, $res ) = go( 'mailing.subscribe', list => $la, records => [ { name => "Xa $stamp", email => $xa }, { name => "Xb $stamp", email => $xb } ] );
+    ok( $res->ok, 'two contacts on a first list' );
+    ( undef, $res ) = go( 'mailing.subscribe', list => $lb, records => [ { email => $xa } ] );
+    ok( $res->ok, 'one of them on a second' );
+    ( undef, $res ) = go( 'mailing.subscribe', list => $lb, email => $xa, mode => 'unsubscribe' );
+    ok( $res->ok, 'and opted out of it' );
+    ( undef, $res ) = go( 'mailing.create', subject => "$stamp Del draft", lists => $la, body_file => $html_file );
+    my $ddraft = ( grep { ( $_->{bucket} // '' ) eq 'mailing-create' } journal($res) )[0]{id};
+    push @mailings, $ddraft;
+    my $xid = $odoo->model('mailing.contact')->search_read( [ [ 'email', '=', $xa ] ], ['id'] )->[0]{id};
+    is( $odoo->model('mailing.contact.subscription')->count( [ [ 'contact_id', '=', $xid ] ] ), 2, 'xa has two subscriptions' );
+
+    my $xp = run_op( 'mailing.delete', email => uc $xa );
+    is_deeply( $xp->buckets, { delete => 1 }, 'by address, matched on the normalised address' );
+    $res = apply($xp);
+    ok( $res->ok, 'deleted' );
+    is( $odoo->model('mailing.contact.subscription')->count( [ [ 'contact_id', '=', $xid ] ] ), 0, 'both subscriptions cascaded' );
+    is( $odoo->model('mailing.list')->count( [ [ 'name', 'in', [ $la, $lb ] ] ] ), 2, 'the lists stay' );
+    is( $odoo->model('mailing.contact')->count( [ [ 'email', '=', $xb ] ] ), 1, 'the other contact stays' );
+    $rres = apply( Odoo::Ops::Runner->revert_plan( ctx(), $res->to_hash->{journal} ) );
+    ok( $rres->ok, 'the revert recreates xa' ) or diag explain [ failed_lines($rres) ];
+    my $xnew = $odoo->model('mailing.contact')->search_read( [ [ 'email', '=', $xa ] ], ['id'] )->[0]{id};
+    ok( $xnew && $xnew != $xid, 'with a new id' );
+    my %mem = map { ( ( $_->{list_id}[1] =~ s/ \(\d+\)\z//r ) => $_->{opt_out} ? 1 : 0 ) }
+        @{ $odoo->model('mailing.contact.subscription')->search_read( [ [ 'contact_id', '=', $xnew ] ], [qw(list_id opt_out)] ) };
+    is_deeply( \%mem, { $la => 0, $lb => 1 }, 'the revert restored the memberships, opted out where it was' ) or diag explain \%mem;
+
+    # lists: held while a mailing names one; forced, the mailing loses it; a revert recreates it with its subscriptions
+    my $lp = run_op( 'mailing.delete', list => $la );
+    is_deeply( $lp->buckets, { 'in-use' => 1 }, 'a list a mailing names is held' );
+    like( ( grep { $_->{bucket} eq 'in-use' } @{ $lp->changes } )[0]{reason}, qr/named by mailing $ddraft \('\Q$stamp\E Del draft', draft\)/, 'naming the mailing' );
+    my $fp = run_op( 'mailing.delete', list => $la, force => 1 );
+    is_deeply( $fp->buckets, { delete => 1 }, 'force=1 plans it' );
+    ok( ( grep { $_->{effect} =~ /^mailing $ddraft loses the list/ } @{ $fp->effects->{'mailing.list'} } ), 'saying the mailing loses the list' );
+    $res = apply($fp);
+    ok( $res->ok && $res->verified == 1, 'deleted' ) or diag explain [ failed_lines($res) ];
+    is( $odoo->model('mailing.list')->count( [ [ 'name', '=', $la ] ] ), 0, 'the list is gone' );
+    is( $odoo->model('mailing.contact')->count( [ [ 'email', 'in', [ $xa, $xb ] ] ] ), 2, 'its contacts stay' );
+    is( $odoo->model('mailing.contact.subscription')->count( [ [ 'contact_id', 'in', [ $xnew ] ] ] ), 1, 'only the subscription to the other list is left on xa' );
+    my $dm = $odoo->model('mailing.mailing')->read_one( $ddraft, [qw(contact_list_ids state)] );
+    is_deeply( $dm->{contact_list_ids}, [], 'the draft stays and has lost the list' );
+    $rres = apply( Odoo::Ops::Runner->revert_plan( ctx(), $res->to_hash->{journal} ) );
+    ok( $rres->ok, 'the revert recreates the list' ) or diag explain [ failed_lines($rres) ];
+    my $lnew = $odoo->model('mailing.list')->search_read( [ [ 'name', '=', $la ] ], ['id'] )->[0]{id};
+    my %who = map { ( lc( $_->{contact_id}[1] ) => $_->{opt_out} ? 1 : 0 ) } @{ $odoo->model('mailing.contact.subscription')->search_read( [ [ 'list_id', '=', $lnew ] ], [qw(contact_id opt_out)] ) };
+    is( scalar keys %who, 2, 'with its two subscriptions back' );
+    is_deeply( [ sort values %who ], [ 0, 0 ], 'neither opted out (xa was opted out of the other list only)' );
+    is_deeply( $odoo->model('mailing.mailing')->read_one( $ddraft, ['contact_list_ids'] )->{contact_list_ids}, [], 'the draft does not get the list back (the plan said so)' );
+
+    # nothing to find
+    is_deeply( run_op( 'mailing.delete', contact => '999999999' )->buckets, { 'unknown-contact' => 1 }, 'an unknown contact id holds' );
+    is_deeply( run_op( 'mailing.delete', email => "nobody.$stamp\@example.com" )->buckets, { 'unknown-email' => 1 }, 'an unknown address holds' );
+    is_deeply( run_op( 'mailing.delete', list => "$stamp Nowhere" )->buckets, { 'unknown-list' => 1 }, 'an unknown list holds' );
+}
+
 # --- clean up what the stamp made -------------------------------------------------------------------------------------
 END {
     return if !$odoo || !defined $stamp;

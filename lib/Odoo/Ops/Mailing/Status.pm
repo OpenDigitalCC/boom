@@ -30,7 +30,11 @@ latest 20): C<id>, C<subject>, C<state> (draft, in_queue, sending,
 done), C<lists>, C<schedule_date>, C<sent_date>, C<recipients> and
 every counter exactly as Odoo computes it - C<expected>, C<scheduled>,
 C<sent>, C<delivered>, C<opened>, C<clicked>, C<replied>, C<bounced>,
-C<failed>, C<canceled>, C<received_ratio>, C<opened_ratio>. No number
+C<failed>, C<canceled>, C<received_ratio>, C<opened_ratio>. C<write_date>
+and C<create_date> are Odoo's own, UTC, in the form of the other datetimes:
+a caller that must know whether a mailing changed since something (the
+mailshot tool's tested-since rule) reads them here and needs no scope of
+its own on the model. No number
 is made up here: a counter Odoo does not hold is not shown.
 
 Two things that read as bugs and are not (Odoo 16, proved on demo16):
@@ -83,6 +87,8 @@ sub fields ($class) {
         { name => 'state', meaning => 'State' },
         { name => 'schedule_date', meaning => 'Scheduled for' },
         { name => 'sent_date', meaning => 'Sent on' },
+        { name => 'write_date', meaning => 'Last written (Odoo\'s, UTC)' },
+        { name => 'create_date', meaning => 'Made on (Odoo\'s, UTC)' },
         { name => 'recipients', meaning => 'Recipients addressed (opted-out included)' },
         { name => 'expected', meaning => 'Traces made' },
         { name => 'scheduled', meaning => 'Waiting to go' },
@@ -127,7 +133,7 @@ sub report ($self) {
     my $p = Odoo::Ops::Mailing::Common::ready($self);
     my $f = sub ( $lm, $lf ) { $p->field( $lm => $lf ) };
     my $mm = $self->model('mailing');
-    my @read = map { $f->( mailing => $_ ) } qw(subject state lists schedule_date sent_date total active), @COUNTERS;
+    my @read = map { $f->( mailing => $_ ) } qw(subject state lists schedule_date sent_date updated created total active), @COUNTERS;
     my @dom;
     push @dom, [ 'id', '=', $self->param('mailing') ] if defined $self->param('mailing');
     push @dom, [ $f->( mailing => 'subject' ), 'ilike', $self->param('subject') ] if defined $self->param('subject');
@@ -156,6 +162,8 @@ sub report ($self) {
             active        => $r->{ $f->( mailing => 'active' ) } ? JSON::PP::true : JSON::PP::false,
             schedule_date => _when( $r->{ $f->( mailing => 'schedule_date' ) } ),
             sent_date     => _when( $r->{ $f->( mailing => 'sent_date' ) } ),
+            write_date    => _when( $r->{ $f->( mailing => 'updated' ) } ),
+            create_date   => _when( $r->{ $f->( mailing => 'created' ) } ),
             recipients    => $r->{ $f->( mailing => 'total' ) } // 0,
             ( map { $_ => $r->{ $f->( mailing => $_ ) } // 0 } @COUNTERS ),
         );
@@ -254,6 +262,8 @@ sub _fields ($self) {
         state         => { portable_type => 'enum',     string => 'State', values => [qw(draft in_queue sending done)] },
         schedule_date => { portable_type => 'datetime', string => 'Scheduled for' },
         sent_date     => { portable_type => 'datetime', string => 'Sent on' },
+        write_date    => { portable_type => 'datetime', string => 'Last written (Odoo\'s, UTC)' },
+        create_date   => { portable_type => 'datetime', string => 'Made on (Odoo\'s, UTC)' },
         active        => { portable_type => 'boolean', string => 'Not archived' },
         recipients    => $int->('Recipients addressed (opted-out included)'),
         expected      => $int->('Traces made'),

@@ -45,7 +45,8 @@ sub fields () {
             ( map { $_ => $i->() } qw(total expected scheduled canceled sent delivered opened clicked replied bounced failed received_ratio opened_ratio) ),
         },
         'mailing.list' => { name => $c->(), active => $bool->(), contact_count => $i->(), contact_count_opt_out => $i->(),
-            contact_count_blacklisted => $i->(), contact_count_email => $i->(), mailing_count => $i->() },
+            contact_count_blacklisted => $i->(), contact_count_email => $i->(), mailing_count => $i->(),
+            subscription_ids => { type => 'one2many', relation => 'mailing.contact.subscription', relation_field => 'list_id' } },
         'mailing.contact' => { name => $c->(), email => $c->(), email_normalized => $c->(), company_name => $c->(),
             tag_ids => $m2m->('res.partner.category'), list_ids => $m2m->('mailing.list'), is_blacklisted => $bool->(),
             subscription_list_ids => { type => 'one2many', relation => 'mailing.contact.subscription', relation_field => 'contact_id' } },
@@ -54,7 +55,7 @@ sub fields () {
         'mailing.trace' => { mass_mailing_id => $m2o->('mailing.mailing'), email => $c->(), trace_status => $c->(), failure_type => $c->(),
             sent_datetime => $dt->(), open_datetime => $dt->(), links_click_datetime => $dt->(), reply_datetime => $dt->(),
             mail_mail_id => $m2o->('mail.mail'), res_id => $i->(), model => $c->() },
-        'mail.blacklist' => { email => $c->(), active => $bool->() },
+        'mail.blacklist' => { email => $c->(), active => $bool->(), create_date => $dt->() },
         'mail.mail' => { mailing_id => $m2o->('mailing.mailing'), state => $c->(), failure_reason => $c->(), email_to => $c->(), subject => $c->() },
         'mailing.mailing.test' => { mass_mailing_id => $m2o->('mailing.mailing'), email_to => { type => 'text' } },
         'mail.compose.message' => { composition_mode => $c->(), model => $c->(), subject => $c->(), body => { type => 'html' },
@@ -90,6 +91,9 @@ sub recompute ($fake) {
         $ct->{is_blacklisted} = $e && $bl{$e} ? 1 : 0;
     }
     my @subs = values %{ $d->{'mailing.contact.subscription'} // {} };
+    # the one2many sides of a subscription, as Odoo derives them from the rows
+    for my $ct ( values %{ $d->{'mailing.contact'} // {} } ) { $ct->{subscription_list_ids} = [ sort { $a <=> $b } map { $_->{id} } grep { ( $_->{contact_id} // 0 ) == $ct->{id} } @subs ] }
+    for my $l ( values %{ $d->{'mailing.list'} // {} } ) { $l->{subscription_ids} = [ sort { $a <=> $b } map { $_->{id} } grep { ( $_->{list_id} // 0 ) == $l->{id} } @subs ] }
     for my $l ( values %{ $d->{'mailing.list'} // {} } ) {
         my @mine = grep { ( $_->{list_id} // 0 ) == $l->{id} } @subs;
         my @cs   = map { $d->{'mailing.contact'}{ $_->{contact_id} } } grep { $d->{'mailing.contact'}{ $_->{contact_id} } } @mine;
@@ -216,6 +220,7 @@ sub fake ($class, %o) {
                     my ($have) = grep { lc $_->{email} eq $e } values %{ $fk->{data}{$model} // {} };
                     if ($have) { push @ids, $have->{id}; next }
                     $vals->{email} = $e;
+                    $vals->{create_date} = $fx->{now};
                 }
                 if ( $model eq 'mailing.contact.subscription' ) {
                     $vals->{unsubscription_date} = $fx->{now} if $vals->{opt_out};
@@ -223,7 +228,7 @@ sub fake ($class, %o) {
                     Odoo::Test::FakeOdoo::_fault( 'IntegrityError', 'A mailing contact cannot subscribe to the same mailing list multiple times.' ) if $dup;
                 }
                 if ( $model eq 'mailing.mailing' ) {
-                    $vals = { state => 'draft', schedule_type => 'now', email_from => '"Test User" <tester@ours.example>', reply_to_mode => 'new',
+                    $vals = { create_date => $fx->{now}, state => 'draft', schedule_type => 'now', email_from => '"Test User" <tester@ours.example>', reply_to_mode => 'new',
                         reply_to => '"Test User" <tester@ours.example>', %$vals };
                 }
                 my $id = $fk->_create( $model, $vals );
@@ -257,6 +262,8 @@ sub fake ($class, %o) {
                 }
                 if ( $model eq 'mailing.list' ) {
                     delete $fk->{data}{'mailing.contact.subscription'}{$_->{id}} for grep { ( $_->{list_id} // 0 ) == $id } values %{ $fk->{data}{'mailing.contact.subscription'} // {} };
+                    # the many2many row to a mailing cascades: the mailing keeps everything but the list
+                    $_->{contact_list_ids} = [ grep { $_ != $id } @{ $_->{contact_list_ids} // [] } ] for values %{ $fk->{data}{'mailing.mailing'} // {} };
                 }
                 if ( $model eq 'mailing.mailing' ) {
                     # mailing.trace.mass_mailing_id is ondelete cascade (16.0 mailing_trace.py): the record of who was mailed goes with the mailing

@@ -162,11 +162,15 @@ counters until `done` (or, with `--until sent`, until some mail has gone and
 none waits); exit 0 reached, 1 on timeout with what moves a stuck queue.
 `open-check` fetches the tracking image of a recipient's caught mail through
 the instance (the config's `url` and `ssl_ca_file`) and reads the counters
-back. `cleanup` deletes what a stamp made as far as the primitives allow
-(drafts deleted, a queued mailing cancelled and deleted, blacklist rows
-removed, the lists and contacts of a `mailing.subscribe` run reverted) and
-archives a sent mailing, or leaves it live with `--keep-sent`; it reports what
-stayed and why: a sent mailing is the record of what went out.
+back. `cleanup` deletes what a stamp made (drafts deleted, a queued mailing
+cancelled and deleted, blacklist rows found with `mailing.blacklisted` and
+removed, whether or not a contact has the address, the lists and contacts of
+a `mailing.subscribe` run reverted) and then deletes outright, with
+`mailing.delete`, any stamped contact or list no run of this registry made,
+naming each in its report (a list a mailing still names is held and stays,
+with the hold as the reason). It archives a sent mailing, or leaves it live
+with `--keep-sent`; it reports what stayed and why: a sent mailing is the
+record of what went out.
 
 # What the orchestrator needs from OOM
 
