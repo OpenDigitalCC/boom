@@ -4,6 +4,18 @@ libodoo-oom-perl (0.16) UNRELEASED; urgency=medium
     instance's reports; core.report brings a rendered report (through the
     session route) or its stored attachment to a local file, with the
     multi-host caveat and doctor's wkhtmltopdf line.
+  * The credential strategy `password` (login and an owner-only
+    password_file): the context opens a web session at start and every
+    call, RPC and report route, runs over it; an API key cannot open one.
+    The session transport keeps every cookie any response sets (a
+    balancer's sticky cookie too) and sends them all back, gains `get` for
+    a web route, and opens the session again once for a call that meets an
+    expired one. core.report render refuses `needs-session` over an RPC
+    transport and `session-lost` after one reopen and one retry; source
+    `attachment` and `auto` read the stored copy and compare Odoo's
+    checksum. Doctor gains credential.password_file, transport.session and
+    server.wkhtmltopdf. New codes in the guide's error table:
+    needs-session, session-lost, unknown-report, no-stored-copy.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 21:00:00 +0100
 

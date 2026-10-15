@@ -285,7 +285,9 @@ and later, `/json/2`; the key file must hold an API key, a password is
 refused, and the transport refuses a server older than 19 before sending
 any credential). Over json2 a `Model->call` with positional arguments
 beyond the ids is refused by name: pass them as keywords. The API key lives
-in its own file, mode 600, referenced by `api_key_file`. `runs_dir`
+in its own file, mode 600, referenced by `api_key_file` (or, with
+`credential = password`, the password in `password_file`, same mode; see
+"Credentials"). `runs_dir`
 is where each run gets its folder (`<UTC stamp>-<op>/`), holding the
 plan, `run.json`, journal, result and `audit.jsonl` — one line per RPC call,
 never payload, never key. `approval` is `required` (default), `self` or
@@ -307,6 +309,21 @@ with `credential => 'session', session => $sid` (see USAGE.md, the
 session transport); the context then runs every operation as that
 person through the same Guard, scopes, plan, journal and audit.
 
+`credential = password` is for a service that has a login and a password
+file and no session of its own. The config carries `login` and `password_file`
+(a file holding the password alone on its first line, owner-only: a file
+readable by group or other is refused, naming the file and never the
+content, like the key file and like `core.user`'s `password_file`). The
+context opens `Odoo::Transport::Session` with `authenticate` at start, and
+every operation then runs as that user over the web session, RPC calls
+included; the session is opened again from the file when Odoo no longer
+knows it. An API key cannot open a web session on any series (Odoo's web
+login takes the password), which is why this strategy exists: `core.report`
+renders documents over a web session only. Nothing prints the password and a
+journal names the file. A user with two-factor authentication gets no
+session (`is_no_session`). `oom-ops doctor` shows the file on
+`credential.password_file` and the opened session on `transport.session`.
+
 ## Operations
 
 | Op | Kind | What |
@@ -322,6 +339,8 @@ person through the same Guard, scopes, plan, journal and audit.
 | `core.whoami` | read | the identity the connection acts as and the groups that user holds, by name (see "The groups a session holds") |
 | `core.attach` | write | files onto any record (path and checksum in the plan, never the bytes); `replace` swaps one of the same name |
 | `core.fetch` | read | a record's attachments written to files (0600), checksums compared |
+| `core.reports` | read | the reports an instance has for a model, with the `report_name` core.report takes (see "Documents") |
+| `core.report` | read | a rendered report (over a web session) or its stored copy written to files (0600), sha1 and pages, per record |
 | `crm.tag` | write | add/remove tags on selected leads |
 | `crm.assign` | write | set stage / team / salesperson on selected leads |
 | `comms.render` | read | a message per selected lead to files + `preview.html` |
@@ -374,6 +393,8 @@ after it (a skipped check says which failure it waits on):
   mode 0600 or stricter, and is not empty. The file is named, never
   its content. A failure here skips authentication and everything that
   needs the key; the TLS and reachability checks still run.
+  With `credential = password` the same rules apply to `credential.password_file`
+  (the line names the strategy, the login and the file).
 - `tls.ca`, `tls.chain`: `ssl_ca_file` holds a certificate; the server's
   certificate verifies against it (one TLS connection); its subject and
   expiry (a warning under 14 days). The local cluster's proxy issues
@@ -386,6 +407,10 @@ after it (a skipped check says which failure it waits on):
   which the behaviour files of `crm.lead` and `stock.picking` tie to
   mail-sending actions); membership of `base.group_system`,
   `base.group_user` and `base.group_portal`.
+- `transport.session`: `ok` with the login when the credential is `password`
+  and its web session opened (a refused login is a `fail`, with the password
+  never named); `info` for any other credential, saying `core.report` render
+  needs a web session and `source=attachment` needs none.
 - `db.*`: the configured database is the one served (`res.company`
   readable); `db/list` refused is the good case (`LIST_DB` closed), open is
   a warning.
@@ -396,6 +421,10 @@ after it (a skipped check says which failure it waits on):
   runs them. Models without a behaviour file are named on one line.
 - `modules`: installed state of `crm sale_management account stock
   hr_expense portal product_expiry base_vat mail` (informational).
+- `server.wkhtmltopdf`: the state Odoo reports for its pdf renderer
+  (`ir.actions.report.get_wkhtmltopdf_state`): `ok` for `ok` and `upgrade`,
+  `warn` for `workers`, `broken` or `install` (naming the state and that
+  `core.report` pdf will fail), `info` when the series refuses the call.
 - `write.*` (only with `allow_writes = 1`): `web.base.url` against the
   config's host (a warning when they differ: mails carry the wrong
   links), `mail.catchall.domain`, outgoing mail servers (a warning when
@@ -860,6 +889,98 @@ checksum and `checksum_ok`; content is never printed. A link attachment
 is listed as skipped. Odoo's own access rules decide what may be
 fetched: an attachment on a record the acting user cannot read is
 refused. Live on 16, 18 and 19 (`t/36-core-attach-live.t`).
+
+## Documents (`core.reports`, `core.report`)
+
+A command that prints a report, or downloads an attachment, is two things:
+fetching the document from the remote end to the calling service, and what
+is done with it there. OOM does the first; the second (printing, running a
+command) is a later tool's. Both operations are reads.
+
+    oom-ops run core.reports --conf site.conf --set model=sale.order
+    oom-ops run core.report  --conf site.conf --set report=sale.report_saleorder \
+        --set model=sale.order --set record=name=S00042 --set dir=out/
+
+`core.reports` lists the reports an instance has: `model`, or `name` (a
+substring of the report's name or `report_name`, case-insensitive), or both.
+Each row has `id`, `name`, `report_name` (the value `core.report` takes),
+`report_type` (`qweb-pdf`, `qweb-html`, `qweb-text`), `model`, `attachment`
+(the stored-copy name expression as Odoo holds it, empty when the report
+stores none), `attachment_use` (a later render reloads that copy),
+`print_report_name` and `binding` (bound to the model's print menu). `fields`
+(`--schema`) says what each is.
+
+`core.report` writes one file per record under `dir` (made 0700), mode 0600,
+named by `name` (one document only) or, by default, Odoo's `print_report_name`
+when that is a plain quoted string, else `<report_name>-<id>.<format>` (dots of
+the report name kept), made safe the way `core.fetch` makes names safe. A file
+already there is refused unless `overwrite=1`, before anything is rendered.
+`report` is a `report_name` (`sale.report_saleorder`) or the xml id of the
+report action (`sale.action_report_saleorder`); the records are `model` with
+`record` (an id or `field=value`) or `ids` (comma-separated), exactly one of
+`record` and `ids`; `format` is `pdf` (default), `html` or `text`. The row
+carries `report`, `report_name`, `model`, `id`, `display_name`, `format`,
+`source`, `path`, `size`, `sha1` (of what was written) and, for a pdf, `pages`
+(the `/Type /Page` objects counted in the bytes: approximate, a pdf that packs
+its page objects counts fewer). The report carries the report and the ids, so
+a reviewer sees which documents a run fetched; nothing of the content is
+printed or journalled. `record_reads` and `--check` apply as to any read. The
+render is audited as a `web` call (`report.render`) with its outcome.
+
+`source` says where the bytes come from.
+
+- `render` (default): a GET of `/report/<format>/<report_name>/<id>` over the
+  web session, one request per record, accepted only when the answer is the
+  format asked for (status 200; `application/pdf` and a leading `%PDF-` for a
+  pdf; `text/html` for html; text for text). Odoo renders in that answer and
+  its render method is private on 16 and later, so no RPC call can do it: the
+  connection must hold a web session, which a config with `credential =
+  password` opens (see "Credentials"). Over any other transport the call is
+  refused `refused/needs-session`, with the fix. A 500 or a timeout is a
+  `transport` error naming the report and the record, with Odoo's own message
+  when its error page carries one; a timeout adds that the render runs inside
+  one worker under the server's time limit.
+- `attachment`: the newest stored `ir.attachment` of the record of the
+  format's mimetype, read as `core.fetch` reads one, with Odoo's checksum
+  compared (`checksum_ok`). Odoo looks a stored copy up by the name its report's
+  `attachment` expression gives; when that expression is a plain quoted string
+  the copy of that name is chosen, otherwise the newest PDF on the record is,
+  and the row's `note` says so. A report with no `attachment` expression stores
+  nothing, and a record without a copy is `refused/no-stored-copy`. No session
+  is needed.
+- `auto`: the stored copy when the report stores one and the record holds one,
+  else render.
+
+A render of a report that has `attachment` set makes Odoo store the PDF on the
+record (or reload it when `attachment_use` is on); the row's `stored` is the
+attachment id Odoo created or reloaded, so a caller knows a copy now exists.
+The report's template must carry `data-oe-model` and `data-oe-id` on the div of
+class `article`, or Odoo refuses to store it and answers 400 with that reason.
+
+Identity: the file name carries the record's id and the report, the row
+carries the sha1, and each response is accepted only when it is the format
+asked for, so two services fetching the same record at once each get their own
+response; one document is never taken for another's.
+
+The multi-host caveat. A web session is a file in the data directory of the
+host that opened it, and an attachment's bytes live in that host's filestore
+unless it is shared. Where Odoo runs several workers or hosts without a shared
+session directory or a sticky session cookie, a request that lands on another
+host is answered with a login redirect. The session transport keeps every
+cookie any response sets (a balancer's sticky cookie too) and sends them all
+back, so the calls and the report route stay on the host that holds the
+session. A lost session (a login redirect, or an HTML page where a pdf was
+expected) is opened again once from the password file and the request retried
+once; if that fails too the call is refused `transport/session-lost`, and the
+fix is on the server: a sticky session cookie or a shared session directory.
+The same reopening covers an RPC call that meets an expired session: Odoo
+refuses such a call before it runs the method, so it is sent again once on the
+new session. A session the caller holds (`credential = session`) has no
+password to open another with, so its loss is refused without a retry. A
+filestore that is not shared leaves a stored copy's bytes on the host that
+wrote them, so `source=attachment` from another host may find none.
+
+Live on 16, 18 and 19 (`t/48-core-report-live.t`); 17 is not probed.
 
 ## Stock (`stock.inspect`, `stock.net`)
 

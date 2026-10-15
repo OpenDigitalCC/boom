@@ -42,6 +42,7 @@ my %fields = (
     'ir.module.module'   => { name => { type => 'char', store => 1 }, state => { type => 'char', store => 1 } },
     'ir.config_parameter' => { key => { type => 'char', store => 1 }, value => { type => 'char', store => 1 } },
     'ir.mail_server'     => { name => { type => 'char', store => 1 } },
+    'ir.actions.report'  => { name => { type => 'char', store => 1 } },
 );
 for my $pack (qw(crm stock mailing)) {
     my $p = Odoo::Ops::Profile->load( pack => $pack, series => 16 );
@@ -71,6 +72,7 @@ sub fake (%o) {
             'res.users.has_group'  => sub ( $f, $a, $k ) { $a->[0] eq 'base.group_portal' ? 0 : 1 },
             'res.company.search_count' => sub ( $f, $a, $k ) { 1 },
             'ir.mail_server.search_count' => sub ( $f, $a, $k ) { $o{mail_servers} // 1 },
+            ( $o{no_wk_state} ? () : ( 'ir.actions.report.get_wkhtmltopdf_state' => sub ( $f, $a, $k ) { $o{wk} // 'ok' } ) ),
         },
     );
 }
@@ -134,7 +136,7 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     for my $n (qw(config.file config.keys config.url config.fields config.transport config.runs_dir config.writes credential.key_file
         tls.ca tls.chain reach.version reach.login_page reach.clock db.list auth.transport auth.login auth.user auth.groups
         db.served profile.crm profile.stock profile.mailing behaviour.crm.lead behaviour.stock.picking probe.acting_user_email modules
-        write.base_url write.catchall write.mail_server write.notification_type runs config.mailcatcher)) {
+        write.base_url write.catchall write.mail_server write.notification_type runs config.mailcatcher transport.session server.wkhtmltopdf)) {
         isnt( status( $r, $n ), 'absent', "check $n is present" );
     }
     like( by_name($r)->{'tls.chain'}{detail}, qr/subject \/CN=odoo\.example; expires 2026-\d\d-\d\dT.* \(90 days\)/, 'TLS subject and expiry reported' );
@@ -170,7 +172,7 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     like( by_name($none)->{'config.mailcatcher'}{detail}, qr/no mailcatcher key: oom-mailshot test shows mailing\.preview's rendering instead; on a development cluster add `mailcatcher = http:\/\/127\.0\.0\.1:8025`/, '... saying what the test does and what to add' ) if 1;
     is( $none->{summary}{exit}, $have_ssl ? 0 : 2, '... and the exit code is unchanged' );
     like( Odoo::Ops::Core::Doctor->format_text($none), qr/^info\s+config\.mailcatcher\s/m, '... printed as an info line' );
-    like( $none->{summary}{text}, qr/, 1 info\z/, '... counted apart from the warnings' );
+    like( $none->{summary}{text}, qr/, 2 info\z/, '... counted apart from the warnings (with transport.session, also information)' );
 
     my $up = CatcherHttp->new;
     my $r  = examine( conf( extra => ['mailcatcher = http://127.0.0.1:8025'] ), fake => fake(), catcher_http => $up );
@@ -300,6 +302,67 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     my $f = fake();
     my $r = examine( conf(), fake => $f );
     is( scalar( grep { $_->[0] eq 'object' && $_->[6] =~ /^(?:create|write|unlink)\z/ } @{ $f->calls } ), 0, 'nothing is written' );
+}
+
+# --- documents: the web session and wkhtmltopdf (docs/specs/report-fetch.md) ----------
+{
+    my $r = examine( conf() );
+    is( status( $r, 'transport.session' ), 'info', 'a key credential: transport.session is information' );
+    like( by_name($r)->{'transport.session'}{detail}, qr/core\.report render needs a web session.*credential = password.*source=attachment needs none/, '... saying what core.report render needs' );
+    is( status( $r, 'server.wkhtmltopdf' ), 'ok', 'wkhtmltopdf ok' );
+    like( by_name($r)->{'server.wkhtmltopdf'}{detail}, qr/state ok\z/, '... with the state Odoo reports' );
+    is( status( examine( conf(), fake => fake( wk => 'upgrade' ) ), 'server.wkhtmltopdf' ), 'ok', 'upgrade is still ok' );
+    for my $state (qw(workers broken install)) {
+        my $w = examine( conf(), fake => fake( wk => $state ) );
+        is( status( $w, 'server.wkhtmltopdf' ), 'warn', "state $state warns" );
+        like( by_name($w)->{'server.wkhtmltopdf'}{detail}, qr/state $state: core\.report pdf will fail/, '... naming the state and what fails' );
+    }
+    my $info = examine( conf(), fake => fake( no_wk_state => 1 ) );
+    is( status( $info, 'server.wkhtmltopdf' ), 'info', 'a series that refuses the call: information' );
+    like( by_name($info)->{'server.wkhtmltopdf'}{detail}, qr/series 16 does not give the state of wkhtmltopdf/, '... saying which series' );
+    is( status( examine( conf(), fake => fake( user => user_row() ), http => { login_status => 200 } ), 'server.wkhtmltopdf' ), 'ok', 'and it needs no write' );
+}
+{
+    # credential = password
+    my $pw = "$tmp/admin.password";
+    my $PW = 'doctor-PASSWORD-never-printed-77';
+    spew( $pw, "$PW\n" );
+    my %cred = ( extra => [ 'credential = password', "password_file = $pw" ], key => $key );
+    my $mk = sub (%o) {
+        my $f = fake(%o);
+        $f->insert( 'res.users', { id => 2, login => 'tester', active => 1 } );
+        $f->{pw}{tester}     = $PW;
+        $f->{strict_auth}    = 1;
+        return $f;
+    };
+    my $f = $mk->();
+    my $r = examine( conf( %cred ), fake => $f->web_session );
+    is( status( $r, 'credential.password_file' ), 'ok', 'the password file is checked' );
+    like( by_name($r)->{'credential.password_file'}{detail}, qr/^credential password, login tester, \Q$pw\E, mode 0600\z/, '... naming the strategy, the login and the file' );
+    is( status( $r, 'credential.key_file' ), 'absent', 'and no key file is asked for' );
+    is( status( $r, 'auth.transport' ), 'ok', 'auth.transport is the session' );
+    like( by_name($r)->{'auth.transport'}{detail}, qr/^session \(credential password\) on series 16\z/, '... saying so' );
+    is( status( $r, 'auth.login' ), 'ok', 'the login authenticates over the web session' );
+    is( status( $r, 'transport.session' ), 'ok', 'transport.session is ok' );
+    like( by_name($r)->{'transport.session'}{detail}, qr/^login tester: a web session is open/, '... with the login' );
+    is( $f->{sessions}[0], 'tester', 'one web login was made, as the config\'s login' );
+    unlike( $JSON->encode($r), qr/\Q$PW\E/, 'the password is nowhere in the report' );
+
+    my $bad = "$tmp/bad.password";
+    spew( $bad, "wrong\n" );
+    my $rb = examine( conf( name => 'badpw', key => $key, extra => [ 'credential = password', "password_file = $bad" ] ), fake => $mk->()->web_session );
+    is( status( $rb, 'auth.login' ), 'fail', 'a refused password fails auth.login' );
+    like( by_name($rb)->{'auth.login'}{detail}, qr/wrong password, login or database/, '... saying what to check' );
+    is( status( $rb, 'transport.session' ), 'fail', 'and transport.session fails' );
+    unlike( $JSON->encode($rb), qr/\Q$PW\E/, '... without the password' );
+
+    my $loose = "$tmp/loose.password";
+    spew( $loose, "$PW\n", 0644 );
+    my $rl = examine( conf( name => 'loosepw', key => $key, extra => [ 'credential = password', "password_file = $loose" ] ), fake => $mk->()->web_session );
+    is( status( $rl, 'credential.password_file' ), 'fail', 'a readable password file fails' );
+    like( by_name($rl)->{'credential.password_file'}{detail}, qr/mode 0644; group and other must have no access/, '... saying why' );
+    is( status( $rl, 'transport.session' ), 'skipped', 'and the session check is skipped' );
+    is( status( examine( conf( name => 'nopw', key => $key, extra => ['credential = password'] ), fake => $mk->()->web_session ), 'credential.password_file' ), 'fail', 'no password_file fails' );
 }
 
 # --- runs -------------------------------------------------------------------

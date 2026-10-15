@@ -56,8 +56,9 @@ Checks, in order, and what a failure in each one skips:
                    not). A file that does not load
                    skips everything.
     credential.*   the key file (exists, regular, mode 0600 or
-                   stricter, not empty). A failure skips authentication
-                   and everything after it.
+                   stricter, not empty), or for credential = password the
+                   password file (the same rules). A failure skips
+                   authentication and everything after it.
     tls.*          ssl_ca_file parses; the server certificate verifies
                    against it; its subject and expiry. A failure skips
                    reachability and everything after it.
@@ -68,6 +69,15 @@ Checks, in order, and what a failure in each one skips:
                    authenticates (uid), the user's name and email, the
                    groups base.group_system, base.group_user and
                    base.group_portal.
+    transport.session
+                   C<ok> with the login when the credential is password and
+                   its web session opened; C<info> for any other credential
+                   (core.report render needs a web session).
+    server.wkhtmltopdf
+                   the state Odoo reports for its pdf renderer
+                   (C<get_wkhtmltopdf_state>): C<ok> for ok and upgrade,
+                   C<warn> for workers, broken or install (core.report pdf
+                   will fail), C<info> when the series refuses the call.
     db.*           the configured db is the one served; whether
                    db/list is refused (the good case) or open.
     profile.*, behaviour.*, probe.*
@@ -104,6 +114,7 @@ sub read_scope ($class) {
         'ir.module.module'   => ['search_read'],
         'ir.config_parameter' => ['search_read'],
         'ir.mail_server'     => ['search_count'],
+        'ir.actions.report'  => ['get_wkhtmltopdf_state'],
     };
 }
 
@@ -150,7 +161,8 @@ sub examine ($class, $path, %opts) {
 # a context for the checks: when the credential file is the fault, a
 # placeholder keeps the unauthenticated checks (TLS, version) runnable
 sub _context ($class, $config, %opts) {
-    my %extra = ( ($opts{now} ? ( now => $opts{now} ) : ()), ($opts{transport} ? ( transport => $opts{transport} ) : ()) );
+    # a password credential opens its web session in the report, not here: a refused login is a line of it
+    my %extra = ( defer_login => 1, ($opts{now} ? ( now => $opts{now} ) : ()), ($opts{transport} ? ( transport => $opts{transport} ) : ()) );
     my $ctx = eval { Odoo::Ops::Context->new( config => $config, %extra ) };
     return $ctx if $ctx;
     my $err = $@;
@@ -228,13 +240,14 @@ sub report ($self) {
         push @c, _check( $_, 'skipped', 'the server is not reachable' ) for qw(auth.transport auth.login);
     }
     else {
-        my $tr = $config->get('transport') // 'jsonrpc';
+        my $by_password = ( $config->get('credential') // 'file' ) eq 'password';
+        my $tr = $by_password ? 'session' : ( $config->get('transport') // 'jsonrpc' );
         if ( $tr eq 'json2' && $series < 19 ) {
             push @c, _check( 'auth.transport', 'fail', "transport json2 is served on 19 only (docs/MAPPER-SPEC.md section 9); this server is series $series" );
             push @c, _check( 'auth.login', 'skipped', 'the transport is not served on this series' );
         }
         else {
-            push @c, _check( 'auth.transport', 'ok', "$tr on series $series" );
+            push @c, _check( 'auth.transport', 'ok', $by_password ? "session (credential password) on series $series" : "$tr on series $series" );
             if ( !$cred_ok ) {
                 push @c, _check( 'auth.login', 'skipped', 'the credential check failed' );
             }
@@ -247,15 +260,18 @@ sub report ($self) {
         }
     }
 
+    push @c, $self->_session_check($config);
+
     my $why = !$reach_ok ? 'the server is not reachable' : 'authentication failed or was skipped';
     if ( !$auth_ok ) {
-        push @c, _check( $_, 'skipped', $why ) for qw(db.served profile modules);
+        push @c, _check( $_, 'skipped', $why ) for qw(db.served profile modules server.wkhtmltopdf);
         push @c, _check( 'write', 'skipped', $why ) if $config->allow_writes;
     }
     else {
         push @c, $self->_db_served($config);
         push @c, $self->_pack_checks($config);
         push @c, $self->_module_check;
+        push @c, $self->_wkhtmltopdf_check( $series );
         push @c, $self->_write_checks($config) if $config->allow_writes;
     }
 
@@ -339,6 +355,7 @@ sub _runs_dir_check ($config) {
 
 sub _credential_checks ($class, $config) {
     my $strategy = $config->get('credential') // 'file';
+    return $class->_password_file_check($config) if $strategy eq 'password';
     if ( $strategy ne 'file' ) {
         return _check( 'credential.key_file', 'fail',
               $strategy eq 'cookie'  ? "credential strategy 'cookie' is reserved and not implemented here"
@@ -358,6 +375,24 @@ sub _credential_checks ($class, $config) {
     close $fh;
     return _check( 'credential.key_file', 'fail', "$path has no key on its first line" ) if !defined $line || $line !~ /\S/;
     return _check( 'credential.key_file', 'ok', sprintf( '%s, mode %04o', $path, $mode ) );
+}
+
+# the password strategy's file: the key file's rules, and the file is named, never read aloud
+sub _password_file_check ($class, $config) {
+    my $n    = 'credential.password_file';
+    my $path = $config->get('password_file');
+    return _check( $n, 'fail', 'password_file is not set' ) if !defined $path || $path eq '';
+    my @st = stat $path;
+    return _check( $n, 'fail', "$path: $!" ) if !@st;
+    return _check( $n, 'fail', "$path is not a regular file" ) if !-f _;
+    my $mode = $st[2] & 07777;
+    return _check( $n, 'fail', sprintf( '%s is mode %04o; group and other must have no access (chmod 600)', $path, $mode ) ) if $mode & 077;
+    return _check( $n, 'fail', "$path is empty" ) if !$st[7];
+    open my $fh, '<', $path or return _check( $n, 'fail', "$path cannot be read: $!" );
+    my $line = <$fh>;
+    close $fh;
+    return _check( $n, 'fail', "$path has no password on its first line" ) if !defined $line || $line !~ /\S/;
+    return _check( $n, 'ok', sprintf( 'credential password, login %s, %s, mode %04o', $config->get('login') // '?', $path, $mode ) );
 }
 
 sub _tls_ca_check ($class, $config) {
@@ -535,11 +570,23 @@ sub _db_served ($self, $config) {
 sub _auth_checks ($self, $config) {
     my @c;
     my $client = $self->client;
-    my %cred   = eval { Odoo::Ops::Credential->resolve($config) };
-    my $uid    = eval { $client->verify_credentials( $cred{login}, $cred{api_key} ) };
-    my $err    = $@;
+    my ( $uid, $err );
+    if ( ( $config->get('credential') // 'file' ) eq 'password' ) {
+        # the web login takes the password: the session is the authentication
+        my $id = eval { $self->ctx->open_session };
+        $err = $@;
+        if ($id) { $uid = $id->{uid}; $self->{session_login} = $id->{login} // $config->get('login') }
+        else     { $self->{session_error} = $err ? _strip( _msg($err) ) : 'no session was opened' }
+    }
+    else {
+        my %cred = eval { Odoo::Ops::Credential->resolve($config) };
+        $uid = eval { $client->verify_credentials( $cred{login}, $cred{api_key} ) };
+        $err = $@;
+    }
     if ( !$uid ) {
         my $m = $err ? _strip( _msg($err) ) : sprintf( "login '%s' was refused on database '%s' (wrong key, login or database)", $config->get('login'), $config->get('db') );
+        $m = sprintf( "login '%s' was refused on database '%s' (wrong password, login or database): %s", $config->get('login'), $config->get('db'), $m )
+            if defined $self->{session_error};
         return ( _check( 'auth.login', 'fail', $m ), _check( 'auth.user', 'skipped', 'the login failed' ), _check( 'auth.groups', 'skipped', 'the login failed' ) );
     }
     push @c, _check( 'auth.login', 'ok', "'" . $config->get('login') . "' authenticates as uid $uid" );
@@ -563,6 +610,33 @@ sub _auth_checks ($self, $config) {
     my $status = ( defined $g{'base.group_portal'} && $g{'base.group_portal'} ) || ( defined $g{'base.group_user'} && !$g{'base.group_user'} ) ? 'warn' : 'ok';
     push @c, _check( 'auth.groups', $status, $status eq 'warn' ? "$show: an operations login should be an internal user, not a portal user" : $show );
     return @c;
+}
+
+# core.report's render needs a web session; only a password credential opens one
+sub _session_check ($self, $config) {
+    my $n = 'transport.session';
+    if ( ( $config->get('credential') // 'file' ) ne 'password' ) {
+        return _check( $n, 'info', 'the credential is not a password: core.report render needs a web session (credential = password, login and password_file); source=attachment needs none' );
+    }
+    return _check( $n, 'ok', "login $self->{session_login}: a web session is open, so core.report can render" ) if defined $self->{session_login};
+    return _check( $n, 'fail', 'the web session did not open: ' . $self->{session_error} ) if defined $self->{session_error};
+    return _check( $n, 'skipped', 'the server is not reachable or the credential check failed' );
+}
+
+# what Odoo says of its pdf renderer; get_wkhtmltopdf_state is a public model method
+sub _wkhtmltopdf_check ($self, $series) {
+    my $n = 'server.wkhtmltopdf';
+    my $state = eval { $self->client->execute_kw( 'ir.actions.report', 'get_wkhtmltopdf_state', [] ) };
+    if ( !defined $state || ref $state ) {
+        my $why = $@ ? _strip( _msg($@) ) : 'no state in the answer';
+        return _check( $n, 'info', "series $series does not give the state of wkhtmltopdf ($why): whether core.report pdf can render is unknown" );
+    }
+    return _check( $n, 'ok', "wkhtmltopdf state $state" ) if $state =~ /^(?:ok|upgrade)\z/;
+    return _check( $n, 'warn', "wkhtmltopdf state $state: core.report pdf will fail until it is ok" . ( {
+        install => ' (no wkhtmltopdf binary is installed on the server)',
+        workers => ' (the server runs too few workers for the pdf render)',
+        broken  => ' (a binary is installed and does not answer)',
+    }->{$state} // '' ) );
 }
 
 # has_group is a model method on 16 and a record method on later series

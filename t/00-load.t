@@ -32,6 +32,8 @@ use_ok($_) for qw(
     Odoo::Ops::Core::User
     Odoo::Ops::Core::Attach
     Odoo::Ops::Core::Fetch
+    Odoo::Ops::Core::Reports
+    Odoo::Ops::Core::Report
     Odoo::Ops::Rows
     Odoo::Ops::Source
     Odoo::Ops::Match

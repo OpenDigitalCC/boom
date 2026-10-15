@@ -62,6 +62,11 @@ sub insert ($self, $model, $vals) {
     my $id = $vals->{id} // ++$self->{next_id}{$model};
     $self->{next_id}{$model} = $id if $id > ( $self->{next_id}{$model} // 0 );
     $self->{data}{$model}{$id} = { active => 1, %$vals, id => $id };
+    # what Odoo computes from a file's content, for a row seeded with datas
+    if ( $model eq 'ir.attachment' && defined $vals->{datas} && !defined $vals->{checksum} ) {
+        my $bytes = MIME::Base64::decode_base64( $vals->{datas} );
+        @{ $self->{data}{$model}{$id} }{qw(file_size checksum)} = ( length $bytes, Digest::SHA::sha1_hex($bytes) );
+    }
     return $id;
 }
 
@@ -400,7 +405,9 @@ sub destroy ($self) {
 }
 
 sub call ($self, $service, $method, @params) {
-    return $self->{identity}{uid} if $service eq 'common' && $method eq 'authenticate';
+    return $self->{identity}{uid} if $service eq 'common' && $method eq 'authenticate' && $self->{identity};
+    # the version answer needs no session (version_info), as on the real route
+    return $self->{fake}->call( $service, $method, @params ) if $service eq 'common' && $method eq 'version';
     Odoo::Error->throw( kind => 'fault', message => 'no session', fault_class => 'odoo.http.SessionExpiredException' ) if !defined $self->{sid};
     $self->{fake}{session_user} = $self->{identity}{login};
     return $self->{fake}->call( $service, $method, @params );

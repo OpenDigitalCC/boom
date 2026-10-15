@@ -147,6 +147,19 @@ sub call ($self, $service, $method, @params) {
     die $err;
 }
 
+=head2 audit_web($label, $outcome, $ms)
+
+One audit record for a request that is not an RPC call (a report route
+fetched over the web session). It names the label and the outcome, never
+the content.
+
+=cut
+
+sub audit_web ($self, $label, $outcome, $ms) {
+    $self->_audit( 'web', undef, $label, $outcome, undef, $ms );
+    return;
+}
+
 sub _audit ($self, $service, $model, $method, $outcome, $cat, $ms) {
     return if !$self->{audit};
     $self->{audit}->record(

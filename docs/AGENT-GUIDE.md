@@ -245,6 +245,8 @@ Words that differ from Odoo's, in one line each (the `fields` block says the sam
 - A mailing's states: `draft`, `in_queue` (waiting for Odoo's cron), `sending`, `done`.
 - `matching` and `shown` on a read say how many rows matched and how many are shown, so a cut-off is never silent.
 
+To bring a document to the caller, `oom-ops run core.reports --conf $C --set model=sale.order` lists the reports an instance has for a model (its `report_name` is what you pass on), and `core.report` writes one file per record under `dir` (mode 0600, never printed, never overwritten unless `overwrite=1`), with its size, SHA-1 and, for a pdf, a page count. `source=render` (the default) asks Odoo to render the document, and Odoo answers that to a web session only, so the config needs `credential = password` with `login` and a `password_file`: an API key cannot open a web session, and over `jsonrpc` the call is `refused/needs-session`. `source=attachment` reads the copy a report with `attachment` set stored on the record, whatever the credential, and `auto` takes that copy when there is one and renders otherwise. Where Odoo runs several workers or hosts, a session one of them opened is unknown to the next unless the server gives a sticky session cookie or a shared session directory: the tool sends back every cookie it was given, reopens the session once when it is lost, and then refuses `transport/session-lost` naming that server-side fix. What happens to the file afterwards (printing, a command) is for a later tool.
+
 # 5. Errors
 
 An error prints on stderr as `oom-ops: kind/code: message`, then `fix: what to do` on the next line. With `--json` it is `{ "error": { "kind", "code", "message", "fix" } }` on stdout, and `code` is never null: a refusal carries its own (`stale`), and an error with none repeats its kind (`usage`). The exit code is 1 for a refusal or a failure, 2 for a usage mistake, 3 for an apply that stopped before the end. A config error (`oom-ops: config: ...`) exits 2 in both tools; a transport error (`oom-ops: transport: ...`) exits 1; both carry a fix line pointing at `doctor`.
@@ -303,7 +305,11 @@ refused/unknown-contact  no contact has that id or email            oom-ops run 
 refused/unknown-tag  no CRM tag has that name                       name one that exists; crm.tag makes one
 refused/unknown-product  stock.net: no product has that default_code  name a product that exists
 refused/unknown-lot  stock.net: no lot has that name                name a lot that exists
-refused/unknown-record  core.configure: a named record or group does not exist  name one that exists on the instance
+refused/unknown-record  core.configure or core.report: a named record, group or id does not exist  name one that exists on the instance
+refused/needs-session  core.report render needs a web session, and the connection has none  credential = password with login and password_file, or source=attachment
+refused/unknown-report  core.report: no report has that report_name or xml id  oom-ops run core.reports lists them
+refused/no-stored-copy  core.report: the record holds no stored copy of the report (or the report stores none)  render once with source=render, or source=auto
+transport/session-lost  core.report: the web session was lost, and opening it again did not help  the server needs a sticky session cookie or a shared session directory
 refused/archived    the mailing is archived                         oom-mailshot status ... --archived
 refused/not-recipient  the address has no trace of the mailing     oom-mailshot status ... --traces
 refused/no-mail     the address's trace is cancel, or the catcher holds no mail for it  oom-mailshot status ... --traces
