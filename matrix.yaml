@@ -1,0 +1,334 @@
+# What OOM offers on which Odoo series, and how that is known.
+# Read by Odoo::Ops::Matrix (oom-ops matrix); t/43-matrix.t keeps it honest.
+# A cell is live only with a test or a dated TEST-RESULTS run behind it;
+# when unsure the grade is not-probed.
+series: [16, 17, 18, 19, 20]
+grades:
+  live:       proved on that series by a named live test or run, on a date
+  source:     written from that series' source, not run against it
+  not-probed: nothing known; the operation does not refuse, it has not been tried
+  refused:    the operation refuses that series by name
+  n/a:        the series does not have the feature at all
+rows:
+  - name: core.access
+    kind: operation
+    16: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: 62/62 on 16, 62/62 on 18, 65/65 on 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: 62/62 on 16, 62/62 on 18, 65/65 on 19" }
+    19: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: 62/62 on 16, 62/62 on 18, 65/65 on 19" }
+    20: { grade: not-probed }
+  - name: core.attach
+    kind: operation
+    16: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: 37/37 on 16, 37/37 on 18, 37/37 on 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: 37/37 on 16, 37/37 on 18, 37/37 on 19" }
+    19: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: 37/37 on 16, 37/37 on 18, 37/37 on 19" }
+    20: { grade: not-probed }
+  - name: core.fetch
+    kind: operation
+    16: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
+    19: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: core.check
+    kind: operation
+    16: { grade: live, evidence: "core.check --set pack=crm and pack=stock, 2026-10-13 (behaviour layer, second half): every behaviour loaded its own series file on 16, 18, 19" }
+    17: { grade: not-probed, evidence: "the 2026-10-13 series 17 entry says the crm 16 profile and stock 17 profile validate on 17 but does not name core.check" }
+    18: { grade: live, evidence: "core.check --set pack=crm and pack=stock, 2026-10-13 (behaviour layer, second half): every behaviour loaded its own series file on 16, 18, 19" }
+    19: { grade: live, evidence: "core.check --set pack=crm and pack=stock, 2026-10-13 (behaviour layer, second half): every behaviour loaded its own series file on 16, 18, 19" }
+    20: { grade: not-probed }
+  - name: core.configure
+    kind: operation
+    16: { grade: live, evidence: "t/89-migration-leftovers-live.t 2026-10-13: 39 checks on each of 16, 18 and 19; docs/examples/configure.yaml through oom-ops on 16 and 19 the same day" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/89-migration-leftovers-live.t 2026-10-13: 39 checks on each of 16, 18 and 19; docs/examples/configure.yaml through oom-ops on 16 and 19 the same day" }
+    19: { grade: live, evidence: "t/89-migration-leftovers-live.t 2026-10-13: 39 checks on each of 16, 18 and 19; docs/examples/configure.yaml through oom-ops on 16 and 19 the same day" }
+    20: { grade: not-probed }
+  - name: core.doctor
+    kind: operation
+    16: { grade: live, evidence: "oom-ops doctor, 2026-10-13: run on 16 (exit 1, 2 warnings) and on 19 (exit 1, 1 warning); 18 not run, 17 unreachable" }
+    17: { grade: not-probed }
+    18: { grade: not-probed, evidence: "2026-10-13 doctor entry: 18 not run" }
+    19: { grade: live, evidence: "oom-ops doctor, 2026-10-13: run on 16 (exit 1, 2 warnings) and on 19 (exit 1, 1 warning); 18 not run, 17 unreachable" }
+    20: { grade: not-probed }
+  - name: core.import
+    kind: operation
+    16: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
+    17: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
+    18: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
+    19: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
+    20: { grade: not-probed }
+  - name: core.rights
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
+  - name: core.skeleton
+    kind: operation
+    16: { grade: live, evidence: "t/89-migration-leftovers-live.t 2026-10-13: skeleton of res.partner on 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/89-migration-leftovers-live.t 2026-10-13: skeleton of res.partner on 16, 18 and 19" }
+    19: { grade: live, evidence: "t/89-migration-leftovers-live.t 2026-10-13: skeleton of res.partner on 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: core.user
+    kind: operation
+    16: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: 40 of 40 on 16, 40 of 40 on 18, 40 of 40 on 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: 40 of 40 on 16, 40 of 40 on 18, 40 of 40 on 19" }
+    19: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: 40 of 40 on 16, 40 of 40 on 18, 40 of 40 on 19" }
+    20: { grade: not-probed }
+  - name: core.whoami
+    kind: operation
+    16: { grade: not-probed, evidence: "docs/TEST-RESULTS.md 2026-10-13 (oom-accounts entry) names core.whoami once, under \"the same instances\", with no series of its own; not read as a run on each" }
+    17: { grade: not-probed }
+    18: { grade: not-probed, evidence: "as 16" }
+    19: { grade: not-probed, evidence: "as 16" }
+    20: { grade: not-probed }
+  - name: comms.render
+    kind: operation
+    16: { grade: live, evidence: "t/91-comms-live.t 2026-10-13: 16/16 (render, test send, send) on each of 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/91-comms-live.t 2026-10-13: 16/16 (render, test send, send) on each of 16, 18 and 19" }
+    19: { grade: live, evidence: "t/91-comms-live.t 2026-10-13: 16/16 (render, test send, send) on each of 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: comms.send
+    kind: operation
+    16: { grade: live, evidence: "t/91-comms-live.t 2026-10-13: 16/16 on each of 16, 18 and 19" }
+    17: { grade: source, evidence: "Odoo::Ops::Comms::Send %GRADE: the 17 composer shape is read from OCB origin/17.0, not probed; the plan says so" }
+    18: { grade: live, evidence: "t/91-comms-live.t 2026-10-13: 16/16 on each of 16, 18 and 19" }
+    19: { grade: live, evidence: "t/91-comms-live.t 2026-10-13: 16/16 on each of 16, 18 and 19" }
+    20: { grade: refused, evidence: "comms.send is not implemented for Odoo 20 (Odoo::Ops::Comms::Send %SENDER knows 16 to 19; refused with code series)" }
+  - name: crm.activity
+    kind: operation
+    16: { grade: not-probed, evidence: "proven offline only (t/14-crm-bulk-comms.t); TEST-RESULTS 2026-10-13 says live on 16 pending" }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
+  - name: crm.assign
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
+  - name: crm.attach
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
+  - name: crm.dossier
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
+  - name: crm.import
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
+  - name: crm.lost
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
+  - name: crm.set
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
+  - name: crm.update
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
+  - name: crm.export
+    kind: operation
+    16: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (series probes): rows plus descriptors on 16 (31 fields), 18 (31) and 19 (30)" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (series probes): rows plus descriptors on 16 (31 fields), 18 (31) and 19 (30)" }
+    19: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (series probes): rows plus descriptors on 16 (31 fields), 18 (31) and 19 (30)" }
+    20: { grade: not-probed }
+  - name: crm.inspect
+    kind: operation
+    16: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (series probes, V14): counts on 16 (9 leads), 18 (6) and 19 (12)" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (series probes, V14): counts on 16 (9 leads), 18 (6) and 19 (12)" }
+    19: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (series probes, V14): counts on 16 (9 leads), 18 (6) and 19 (12)" }
+    20: { grade: not-probed }
+  - name: crm.note
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (behaviour layer, second half): the lead message_post route applied, done 1, verified 1; MAPPER-SPEC 9 records 16 and 18 as not run" }
+    20: { grade: not-probed }
+  - name: crm.tag
+    kind: operation
+    16: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (behaviour layer, second half): crm.tag applied on each of 16, 18 and 19 with the probability invariant read around it" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (behaviour layer, second half): crm.tag applied on each of 16, 18 and 19 with the probability invariant read around it" }
+    19: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (behaviour layer, second half): crm.tag applied on each of 16, 18 and 19 with the probability invariant read around it" }
+    20: { grade: not-probed }
+  - name: stock.dispatch
+    kind: operation
+    16: { grade: live, evidence: "t/88-stock-dispatch-live.t 2026-10-13: 46/46 on each of 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/88-stock-dispatch-live.t 2026-10-13: 46/46 on each of 16, 18 and 19" }
+    19: { grade: live, evidence: "t/88-stock-dispatch-live.t 2026-10-13: 46/46 on each of 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: stock.link-stranded
+    kind: operation
+    16: { grade: live, evidence: "t/88-stock-dispatch-live.t 2026-10-13: 46/46 on each of 16, 18 and 19 (one link planned, applied, qty_delivered up by the stranded quantity)" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/88-stock-dispatch-live.t 2026-10-13: 46/46 on each of 16, 18 and 19 (one link planned, applied, qty_delivered up by the stranded quantity)" }
+    19: { grade: live, evidence: "t/88-stock-dispatch-live.t 2026-10-13: 46/46 on each of 16, 18 and 19 (one link planned, applied, qty_delivered up by the stranded quantity)" }
+    20: { grade: not-probed }
+  - name: stock.inspect
+    kind: operation
+    16: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: on each of 16, 17, 18 and 19" }
+    17: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: on each of 16, 17, 18 and 19" }
+    18: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: on each of 16, 17, 18 and 19" }
+    19: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: on each of 16, 17, 18 and 19" }
+    20: { grade: not-probed }
+  - name: stock.net
+    kind: operation
+    16: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: on each of 16, 17, 18 and 19" }
+    17: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: on each of 16, 17, 18 and 19" }
+    18: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: on each of 16, 17, 18 and 19" }
+    19: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: on each of 16, 17, 18 and 19" }
+    20: { grade: not-probed }
+  - name: stock.relocate
+    kind: operation
+    16: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: relocate, net and reverse 31/31 on each of 16, 18 and 19" }
+    17: { grade: not-probed, evidence: "t/94 ran on 17 on 2026-10-13 (31 checks) but the entry does not say relocate was in it" }
+    18: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: relocate, net and reverse 31/31 on each of 16, 18 and 19" }
+    19: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: relocate, net and reverse 31/31 on each of 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: transport.jsonrpc
+    kind: transport
+    16: { grade: live, evidence: "t/99-integration.t and t/98-integration-write.t 2026-10-13: the read and write paths over /jsonrpc on 16, 17, 18 and 19" }
+    17: { grade: live, evidence: "t/99-integration.t and t/98-integration-write.t 2026-10-13: the read and write paths over /jsonrpc on 16, 17, 18 and 19" }
+    18: { grade: live, evidence: "t/99-integration.t and t/98-integration-write.t 2026-10-13: the read and write paths over /jsonrpc on 16, 17, 18 and 19" }
+    19: { grade: live, evidence: "t/99-integration.t and t/98-integration-write.t 2026-10-13: the read and write paths over /jsonrpc on 16, 17, 18 and 19" }
+    20: { grade: not-probed }
+  - name: transport.xmlrpc
+    kind: transport
+    16: { grade: not-probed, evidence: "the codec is tested offline (t/01-xmlrpc-codec.t); no live run on any series is recorded in docs/TEST-RESULTS.md" }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
+  - name: transport.session
+    kind: transport
+    16: { grade: live, evidence: "t/97-integration-session.t 2026-10-13: 17/17 on each of 16, 17, 18 and 19" }
+    17: { grade: live, evidence: "t/97-integration-session.t 2026-10-13: 17/17 on each of 16, 17, 18 and 19" }
+    18: { grade: live, evidence: "t/97-integration-session.t 2026-10-13: 17/17 on each of 16, 17, 18 and 19" }
+    19: { grade: live, evidence: "t/97-integration-session.t 2026-10-13: 17/17 on each of 16, 17, 18 and 19" }
+    20: { grade: not-probed }
+  - name: transport.json2
+    kind: transport
+    16: { grade: n/a, evidence: "/json/2 does not exist before 19: 404 HTML page, probed live 2026-10-13 (MAPPER-SPEC 9, V5); t/93-json2-live.t 1/1 refused by name" }
+    17: { grade: refused, evidence: "Odoo::Transport::JSON2 min_series is 19: the first object call dies with code series before a credential is sent; the route itself was not probed on 17" }
+    18: { grade: n/a, evidence: "/json/2 does not exist before 19: the request is redirected (303) to the login page and the 18.0 source has no json/2 (MAPPER-SPEC 9, V5, 2026-10-13); t/93-json2-live.t 1/1 refused by name" }
+    19: { grade: live, evidence: "t/93-json2-live.t 2026-10-13: 18/18 on 19; t/99 and t/98 45/45 and t/95 7/7 over transport = json2" }
+    20: { grade: not-probed }
+  - name: accounts.provision
+    kind: tool
+    16: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: 63 of 63 on each of 16, 18 and 19" }
+    17: { grade: not-probed, evidence: "ops-local17.conf reaches a database that fails with a missing column (TEST-RESULTS 2026-10-13, oom-accounts entry)" }
+    18: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: 63 of 63 on each of 16, 18 and 19" }
+    19: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: 63 of 63 on each of 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: accounts.probe
+    kind: tool
+    16: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: 63 of 63 on each of 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: 63 of 63 on each of 16, 18 and 19" }
+    19: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: 63 of 63 on each of 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: accounts.rotate
+    kind: tool
+    16: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: 63 of 63 on each of 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: 63 of 63 on each of 16, 18 and 19" }
+    19: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: 63 of 63 on each of 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: accounts.handover
+    kind: tool
+    16: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: 63 of 63 on each of 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: 63 of 63 on each of 16, 18 and 19" }
+    19: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: 63 of 63 on each of 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: accounts.list
+    kind: tool
+    16: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: list showed the role and no orphan on 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: list showed the role and no orphan on 16, 18 and 19" }
+    19: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: list showed the role and no orphan on 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: accounts.upgrade
+    kind: tool
+    16: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: upgrade of a changed role file, then a quiet second upgrade, on 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: upgrade of a changed role file, then a quiet second upgrade, on 16, 18 and 19" }
+    19: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: upgrade of a changed role file, then a quiet second upgrade, on 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: behaviours
+    kind: feature
+    16: { grade: source, evidence: "behaviours/<model>/16.yaml for crm.lead, mail.activity, res.partner, stock.move.line, stock.picking, stock.quant; some effects met live (t/92-partner-behaviour-live.t 28/28 2026-10-13, the no-email probe) but each file mixes live and source rules, so the row takes the weaker grade" }
+    17: { grade: source, evidence: "behaviours/<model>/17.yaml for the same six models, read from OCB origin/17.0; no rule is live (17 unreachable)" }
+    18: { grade: source, evidence: "behaviours/<model>/18.yaml for the same six models, read from OCB 18.0; res.partner met live (t/92-partner-behaviour-live.t 28/28 2026-10-13), mail.activity and stock.move.line not met; the row takes the weaker grade" }
+    19: { grade: source, evidence: "behaviours/<model>/19.yaml for the same six models, read from OCB 19.0; res.partner, crm.lead and stock.picking met live 2026-10-13, mail.activity partly not; the row takes the weaker grade" }
+    20: { grade: not-probed }
+  - name: approval-gate
+    kind: feature
+    16: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (run registry and approval): t/96-core-import-live.t 33 checks on 16, 18 and 19 with approval required, apply refused unapproved" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (run registry and approval): t/96-core-import-live.t 33 checks on 16, 18 and 19 with approval required, apply refused unapproved" }
+    19: { grade: live, evidence: "docs/TEST-RESULTS.md 2026-10-13 (run registry and approval): t/96-core-import-live.t 33 checks on 16, 18 and 19 with approval required, apply refused unapproved" }
+    20: { grade: not-probed }
+  - name: revert
+    kind: feature
+    16: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: an upgrade reverted through Runner->revert_plan on 16, 18 and 19; t/94-stock-live.t 2026-10-13 reverts a relocate on 16 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: an upgrade reverted through Runner->revert_plan on 16, 18 and 19; t/94-stock-live.t 2026-10-13 reverts a relocate on 16 and 19" }
+    19: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: an upgrade reverted through Runner->revert_plan on 16, 18 and 19; t/94-stock-live.t 2026-10-13 reverts a relocate on 16 and 19" }
+    20: { grade: not-probed }
+  - name: totp
+    kind: feature
+    16: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: two-factor on and off through core.user on 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: two-factor on and off through core.user on 16, 18 and 19" }
+    19: { grade: live, evidence: "t/87-accounts-live.t 2026-10-13: two-factor on and off through core.user on 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: api-key-as-user
+    kind: feature
+    16: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: a key minted as the user, accepted over RPC, on 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: a key minted as the user, accepted over RPC, on 16, 18 and 19" }
+    19: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: a key minted as the user, accepted over RPC, on 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: portal-user
+    kind: feature
+    16: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: portal users created by the portal wizard, signed in over the web session, on 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: portal users created by the portal wizard, signed in over the web session, on 16, 18 and 19" }
+    19: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: portal users created by the portal wizard, signed in over the web session, on 16, 18 and 19" }
+    20: { grade: not-probed }

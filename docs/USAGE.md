@@ -87,6 +87,13 @@ check (`ok`, `warn`, `fail`, `skipped`), and exits 0, 1 for warnings or
 2 for a failure. It writes nothing and fixes nothing; `--json` gives the
 same report for a script. See `docs/OPS.md` for the checks.
 
+## What runs on this instance: `oom-ops matrix`
+
+`oom-ops matrix --conf site.conf --json` lists every operation, transport,
+tool and feature with its grade on the series the instance runs (`live`,
+`source`, `refused`, `n/a`, `not-probed`) and the evidence; an agent reads
+it before choosing what to call. Without `--json` it prints the table.
+
 ## Configuring the client
 
 ```perl

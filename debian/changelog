@@ -1,3 +1,16 @@
+libodoo-oom-perl (0.12) UNRELEASED; urgency=medium
+
+  * Series matrix: matrix.yaml (installed to /usr/share/odoo-oom) records,
+    for every operation, transport, oom-accounts command and cross-cutting
+    feature, what is known on each Odoo series 16 to 20 and how: live (a
+    named test or dated run), source, refused by name, n/a, or not probed.
+    Odoo::Ops::Matrix reads it and `oom-ops matrix` renders it (--series,
+    --kind, --pack, --name, --verbose, --json, and --conf to take the
+    series of the instance a config names). t/43-matrix.t fails when a
+    registered operation has no row or a live claim has no evidence.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 12:00:00 +0100
+
 libodoo-oom-perl (0.11) trixie; urgency=medium
 
   * Roles: an external app declares the Odoo rights its user needs, and

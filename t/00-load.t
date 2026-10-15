@@ -23,6 +23,7 @@ use_ok($_) for qw(
     Odoo::Ops::Plan
     Odoo::Ops::Profile
     Odoo::Ops::Registry
+    Odoo::Ops::Matrix
     Odoo::Ops::Result
     Odoo::Ops::Runner
     Odoo::Ops::Core::Check
