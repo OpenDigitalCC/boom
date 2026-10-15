@@ -43,7 +43,7 @@ my %fields = (
     'ir.config_parameter' => { key => { type => 'char', store => 1 }, value => { type => 'char', store => 1 } },
     'ir.mail_server'     => { name => { type => 'char', store => 1 } },
 );
-for my $pack (qw(crm stock)) {
+for my $pack (qw(crm stock mailing)) {
     my $p = Odoo::Ops::Profile->load( pack => $pack, series => 16 );
     for my $lm ( $p->models ) {
         $fields{ $p->model_name($lm) } = { map { $_ => { type => 'char', store => 1 } } @{ $p->physical_fields($lm) } };
@@ -132,7 +132,7 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     is( $r->{uid}, 2, 'uid reported' );
     for my $n (qw(config.file config.keys config.url config.fields config.transport config.runs_dir config.writes credential.key_file
         tls.ca tls.chain reach.version reach.login_page reach.clock db.list auth.transport auth.login auth.user auth.groups
-        db.served profile.crm profile.stock behaviour.crm.lead behaviour.stock.picking probe.acting_user_email modules
+        db.served profile.crm profile.stock profile.mailing behaviour.crm.lead behaviour.stock.picking probe.acting_user_email modules
         write.base_url write.catchall write.mail_server write.notification_type runs)) {
         isnt( status( $r, $n ), 'absent', "check $n is present" );
     }

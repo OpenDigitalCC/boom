@@ -49,6 +49,17 @@ use_ok($_) for qw(
     Odoo::Ops::CRM::Note
     Odoo::Ops::Comms::Render
     Odoo::Ops::Comms::Send
+    Odoo::Ops::Mailing::Common
+    Odoo::Ops::Mailing::Lists
+    Odoo::Ops::Mailing::Contacts
+    Odoo::Ops::Mailing::Status
+    Odoo::Ops::Mailing::Subscribe
+    Odoo::Ops::Mailing::Blacklist
+    Odoo::Ops::Mailing::Create
+    Odoo::Ops::Mailing::Test
+    Odoo::Ops::Mailing::Send
+    Odoo::Ops::Mailing::Process
+    Odoo::Ops::Mailing::Cancel
 );
 
 # CLI smoke: --version and list run without a config or network.

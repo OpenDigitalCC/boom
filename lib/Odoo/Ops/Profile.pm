@@ -131,10 +131,30 @@ sub new ($class, %data) {
         series           => 0 + $data{series},
         requested_series => 0 + $data{series},
         models           => $data{models},
+        actions          => $data{actions} // {},
         field_opts       => \%opts,
         path             => $data{_path},
         warnings         => [],
     }, $class;
+}
+
+=head2 action($name)
+
+The physical name a pack calls for a logical action or xml id (a method
+such as C<action_send_mail>, a cron's xml id), from the profile's
+C<actions> map. A profile that does not name it is a finding, not a
+guess: C<config>, naming the action and the profile. This is where a
+series that renames a method is a profile away.
+
+=cut
+
+sub action ($self, $name) {
+    my $v = $self->{actions}{$name};
+    return $v if defined $v;
+    Odoo::Error->throw(
+        kind    => 'config',
+        message => "profile $self->{pack}/$self->{series} names no action '$name'",
+    );
 }
 
 =head2 field_opts($lm, $lf)
