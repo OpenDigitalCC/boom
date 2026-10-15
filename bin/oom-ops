@@ -9,6 +9,8 @@ use lib "$FindBin::RealBin/../lib";
 
 use File::Basename qw(basename dirname);
 use File::Spec;
+use Encode ();
+use Cwd ();
 use Getopt::Long::Descriptive;
 use JSON::PP ();
 use Scalar::Util qw(blessed);
@@ -42,6 +44,7 @@ my %COMMAND = (
     runs     => \&cmd_runs,
     show     => \&cmd_show,
     resume   => \&cmd_resume,
+    guide    => \&cmd_guide,
     'mapping-skeleton' => \&cmd_mapping_skeleton,
 );
 
@@ -58,6 +61,7 @@ my @SUMMARY = (
     [ 'runs',     'list the runs of the runs_dir, filtered by state, operation, actor or record' ],
     [ 'show',     'one run: its record, notes, effects and held rows' ],
     [ 'doctor',   'whether the config can do what it claims' ],
+    [ 'guide',    'where the guide for an AI agent is, and its first section' ],
     [ 'matrix',   'what OOM offers on which Odoo series, and how that is known' ],
     [ 'mapping-skeleton', 'a commented Source mapping written from a model\'s fields' ],
 );
@@ -72,6 +76,7 @@ where to start:
   oom-ops describe <op>           gives an operation's parameters (the --set keys of run),
                                   its buckets and holds
   oom-ops matrix                  says what is known per Odoo series
+  oom-ops guide                   prints the path of the agent guide and its first section
   oom-ops doctor --conf F         first, whenever something does not work
 
 exit status:
@@ -207,6 +212,44 @@ sub cmd_list () {
         my $class = $reg->class_for($name);
         printf "%-20s %-5s %s\n", $name, ( $class->writes ? 'write' : 'read' ), $class->summary;
     }
+    return 0;
+}
+
+# The agent guide: the installed file, else the source tree's docs/. Debian may
+# compress what it installs under /usr/share/doc, so a .gz beside it counts.
+sub guide_path () {
+    my @candidates = (
+        '/usr/share/doc/libodoo-oom-perl/AGENT-GUIDE.md',
+        Cwd::realpath( File::Spec->catfile( $FindBin::RealBin, "..", "docs" ) ) . "/AGENT-GUIDE.md",
+    );
+    for my $p (@candidates) {
+        return $p         if -r $p;
+        return "$p.gz"    if -r "$p.gz";
+    }
+    die Odoo::Error->new( kind => 'config', message => 'AGENT-GUIDE.md is not installed and not in this source tree',
+        fix => 'install libodoo-oom-perl 0.13 or later' );
+}
+
+sub cmd_guide () {
+    options('guide');
+    my $path = guide_path();
+    my $text;
+    if ( $path =~ /\.gz\z/ ) {
+        require IO::Uncompress::Gunzip;
+        IO::Uncompress::Gunzip::gunzip( $path => \$text ) or die Odoo::Error->new( kind => 'config', message => "cannot read $path" );
+    }
+    else {
+        open my $fh, '<:encoding(UTF-8)', $path or die Odoo::Error->new( kind => 'config', message => "cannot read $path: $!" );
+        local $/;
+        $text = <$fh>;
+        close $fh;
+        $text = Encode::encode( 'UTF-8', $text );
+    }
+    $text =~ s/\A---\n.*?\n---\n//s;    # the front matter
+    my ($first) = $text =~ /^(# 1\..*?)(?=^# 2\.)/ms;
+    print "AGENT-GUIDE.md: $path\n";
+    print "(the whole guide: read that file; it is the way in to oom-ops, oom-mailshot and oom-accounts)\n\n";
+    print $first // $text;
     return 0;
 }
 
@@ -691,6 +734,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops revert --conf F --journal J [--check] [--json]
   oom-ops resume --conf F --journal J [--check] [--json]
   oom-ops mapping-skeleton --conf F --set model=res.partner [--set pack=crm]
+  oom-ops guide
 
 =head1 DESCRIPTION
 
@@ -730,6 +774,8 @@ C<--actor> and by C<--record model:id> and shows what each run touched.
 An error prints as C<oom-ops: kind/code: message>, then C<fix: ...> on the
 next line when there is one; with C<--json> as C<< { "error": { kind, code,
 message, fix } } >> on standard output.
+
+C<guide> prints the path of the guide for an AI agent, F</usr/share/doc/libodoo-oom-perl/AGENT-GUIDE.md> (the source tree's F<docs/AGENT-GUIDE.md> when it is not installed), and its first section; an agent reads that file whole before it runs anything else.
 
 The full guide is F</usr/share/doc/libodoo-oom-perl/OPS.md>.
 
