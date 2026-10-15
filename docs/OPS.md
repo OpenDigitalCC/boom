@@ -17,9 +17,9 @@ oom-ops revert --conf C --journal J         plans the undo (approve and apply it
 oom-ops withdraw --conf C --run ID          closes a planned or approved run that will not be applied
 oom-ops runs --conf C [--state S] [--op O] [--since D] [--actor A] [--record M:ID] [--json]
 oom-ops show <run-id> --conf C              the record, its files, the plan's notes, effects and held rows
-oom-ops revert --conf C --journal J         plans the undo (apply it like any plan)
 oom-ops resume --conf C --journal J         plans the rest of a run that failed or stopped
 oom-ops <command> --help                    that command's help; needs no config
+oom-ops guide                            where the agent guide is (docs/AGENT-GUIDE.md) and its first section
 ```
 
 - A plan says `applied: 0`, a result `applied: 1`. Never report a write
@@ -1112,8 +1112,8 @@ profile of its pack: the loader falls back to the nearest lower profile, so
 
 Odoo's own mass mailing (the `mass_mailing` module) driven from outside:
 manage the contacts of a list, make a mailshot, test it, send it, and read
-how it is getting on from Odoo's own counters. Ten operations, pack
-`mailing`, all `oom-ops run mailing.<name> --conf C --set k=v`; the seven
+how it is getting on from Odoo's own counters. Thirteen operations, pack
+`mailing`, all `oom-ops run mailing.<name> --conf C --set k=v`; the nine
 that write plan first and go through approve and apply like every other
 (`docs/use-cases/mailshot.md` is the walk-through, with the catcher).
 `comms.send` stays the one-to-one follow-up; this is the bulk mail, with

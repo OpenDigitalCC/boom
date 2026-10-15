@@ -6,6 +6,10 @@ application. The API reference lives in the module POD
 `Odoo::RecordSet`, `Odoo::Commands`, `Odoo::Error`); this guide is
 the operational picture.
 
+An AI agent starts with `docs/AGENT-GUIDE.md` (installed as
+`/usr/share/doc/libodoo-oom-perl/AGENT-GUIDE.md`; `oom-ops guide` prints its
+path): the loop, the errors, undo and the mailshot, written for an agent.
+
 ## Install
 
 Preferred: the Debian package.

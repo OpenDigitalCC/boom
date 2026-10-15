@@ -6,6 +6,10 @@ OpenERP-OOM (assessment: `ANALYSIS.md`; the inherited source is under
 `inbox/archive/`). No code generation: the schema comes from the
 server at runtime via `fields_get`.
 
+An AI agent driving `oom-ops` or the tools reads `docs/AGENT-GUIDE.md` first
+(installed in `/usr/share/doc/libodoo-oom-perl/`; `oom-ops guide` prints its
+path).
+
 ## Status
 
 Mapper: client, model read and write paths, record objects
@@ -68,6 +72,7 @@ version.
   web platform (lazysite) on Odoo
 - `docs/MIGRATION-TOOLS.md` — the earlier migration tools read and
   mapped onto OOM
+- `docs/AGENT-GUIDE.md` — the guide an AI agent reads first: the loop, the errors, undo and the mailshot
 - `docs/OPS.md` — the operations layer, `oom-ops`, and the tools (`oom-accounts`, `oom-mailshot`)
 - `docs/MAPPER-SPEC.md` — draft specification for the lazysite Odoo
   extension (SM747's mapper seam)

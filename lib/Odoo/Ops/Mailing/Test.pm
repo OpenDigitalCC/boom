@@ -53,7 +53,7 @@ profile is probed.
 =cut
 
 sub op_name ($class) { 'mailing.test' }
-sub summary ($class) { 'Plan a test send of a draft mailing to a few addresses (mailing.send checks it was done)' }
+sub summary ($class) { 'Plan a test send of a draft mailing to a few addresses (oom-mailshot send checks it was done)' }
 sub pack    ($class) { 'mailing' }
 # What a plan of this operation sorts rows into (oom-ops describe prints them;
 # t/99-declared-buckets.t checks them against what the tests plan).

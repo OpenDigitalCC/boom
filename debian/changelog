@@ -76,6 +76,17 @@ libodoo-oom-perl (0.13) UNRELEASED; urgency=medium
     --yes does the same per call) and `mailcatcher = <url>` names a Mailpit
     catcher. Offline t/46-mailshot-tool.t; live t/83-mailshot-tool-live.t on 16.
 
+  * The agent guide (docs/specs/agent-guide.md): docs/AGENT-GUIDE.md, one
+    document an AI agent reads to drive oom-ops and the tools: the loop and
+    what each word of a plan means, finding out before acting, reading, the
+    errors with what to do for each, undo, the mailshot with oom-mailshot and
+    with the primitives, and a pointer for an MCP consumer; every command in
+    it was run on 16. Installed as /usr/share/doc/libodoo-oom-perl/AGENT-GUIDE.md
+    (kept uncompressed: dh_compress -X). New: `oom-ops guide` prints its path
+    and first section. t/47-agent-guide.t. Doc fixes found by the try-out: the
+    mailing.test summary no longer says mailing.send checks the test, and
+    OPS.md counts the mailing operations right.
+
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 16:00:00 +0100
 
 libodoo-oom-perl (0.12) trixie; urgency=medium
