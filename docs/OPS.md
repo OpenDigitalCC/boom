@@ -953,7 +953,10 @@ render is audited as a `web` call (`report.render`) with its outcome.
 
 A render of a report that has `attachment` set makes Odoo store the PDF on the
 record (or reload it when `attachment_use` is on); the row's `stored` is the
-attachment id Odoo created or reloaded, so a caller knows a copy now exists.
+attachment id Odoo created or reloaded, so a caller knows a copy now exists. A
+report with `attachment` set and `attachment_use` off stores on the first render
+only: Odoo keeps that copy and makes no other while it exists, so a later
+render's row has no `stored` (live on 16, the invoice).
 The report's template must carry `data-oe-model` and `data-oe-id` on the div of
 class `article`, or Odoo refuses to store it and answers 400 with that reason.
 
@@ -980,7 +983,38 @@ password to open another with, so its loss is refused without a retry. A
 filestore that is not shared leaves a stored copy's bytes on the host that
 wrote them, so `source=attachment` from another host may find none.
 
-Live on 16, 18 and 19 (`t/48-core-report-live.t`); 17 is not probed.
+### Worked example: an invoice, a sale order, a purchase order
+
+The question a service asks is "print this invoice and give me the file". Ask
+the instance which report, then print; the three documents the live test
+prints (`t/48-core-report-live.t`) are these. `C` is a config with
+`credential = password`.
+
+    oom-ops run core.reports --conf C --set model=account.move
+    oom-ops run core.report  --conf C --set report=account.report_invoice_with_payments \
+        --set model=account.move --set record=name=INV/2026/00005 --set dir=out/
+    oom-ops run core.report  --conf C --set report=sale.report_saleorder \
+        --set model=sale.order --set record=name=S00042 --set dir=out/
+    oom-ops run core.report  --conf C --set report=purchase.report_purchaseorder \
+        --set model=purchase.order --set record=name=P00007 --set dir=out/
+
+`core.reports` shows which report the Print menu binds (`binding`) and whether
+it stores a copy (`attachment`): on 16 and 19 `account.report_invoice_with_payments`
+is bound, on 18 only `account.report_invoice` is (print that one there). Use
+`source=render` for all three (the default; an order or invoice that is still a
+draft prints as a quotation or a draft invoice, so confirm or post first). The
+row says `source: render`, the `path`, `size`, `sha1`, `pages`, and the record's
+`id` and `display_name` (the invoice's number). Where `core.reports` shows
+`attachment` set and `attachment_use` off, which is the invoice on 16, the row
+also says `stored`, the copy Odoo made on the move the first time; Odoo keeps
+that copy and makes no other while it exists, so a later render names none and
+`source=attachment` (or `auto`) returns the first print, not a fresh one. On 18
+and 19 the invoice, sale order and purchase order reports store nothing, and
+`source=attachment` is `refused/no-stored-copy` saying so. A draft purchase
+order prints as a request for quotation with `purchase.report_purchasequotation`.
+
+Live on 16, 18 and 19 (`t/48-core-report-live.t`, which also prints a sale order, an
+invoice and a purchase order, see `docs/use-cases/documents.md`); 17 is not probed.
 
 ## Stock (`stock.inspect`, `stock.net`)
 

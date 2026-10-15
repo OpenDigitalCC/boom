@@ -1220,3 +1220,63 @@ nowhere), `t/15` 48 (every cookie kept and sent, expired ones dropped, a new log
 starting clean, `get` and its timeout put back), `t/37` 156 (the two doctor lines, the
 states `workers`, `broken`, `install`, a refusing series, the password credential's
 three outcomes), `t/47` and `t/43` green with the new error rows and matrix rows.
+
+## 2026-10-15 - documents proved on an invoice, a sale order, a purchase order (0.16), live on 16, 18 and 19
+
+Target and config shape as the entry above (API-key ops config seeds and cleans up; the
+`credential = password` copy renders). 17 is not probed. `purchase` was installed on 18 and 19
+and, after the run began, on 16 (by the coordinator; a first 16 run, before it, skipped the
+purchase block with `purchase not installed on 16: module-install purchase`, found through
+`core.reports`; the run recorded here is the one after). `t/48-core-report-live.t` now seeds,
+under a fresh stamp, a service product, a confirmed `sale.order` (`action_confirm`), a customer
+invoice posted with `action_post` on the company's sales journal, and a `purchase.order` printed
+as a request for quotation then confirmed (`button_confirm`); it removes them.
+
+Live: 130/130 on 16, 141/141 on 18, 125/125 on 19. Each document: a PDF, mode 0600, `pages` at
+least 1, `sha1` equal to the file's, the row's `id` and `display_name` the record's, a second
+print without `overwrite` refused ("it exists; overwrite=1 replaces it") with the file
+untouched, `overwrite=1` rewriting it (after two seconds the SHA-1 differs: a render carries its
+creation date), then the stored-copy path the report's row in `core.reports` calls for.
+
+```datatable
+columns: Series | Document (report) | Bytes | Pages | Stored copy
+widths: 1.4cm | X | 1.8cm | 1.4cm | X
+bold: 1
+---
+16 | sale order (`sale.report_saleorder`) | 25,749 | 1 | none
+16 | invoice (`account.report_invoice_with_payments`) | 32,364 | 1 | `INV_2026_00005.pdf` on the move; kept on a second render
+16 | RFQ (`purchase.report_purchasequotation`) | 28,059 | 1 | none
+16 | purchase order (`purchase.report_purchaseorder`) | 31,668 | 1 | none
+18 | sale order | 29,496 | 1 | none
+18 | invoice (`account.report_invoice_with_payments`, and the bound `account.report_invoice`) | 29,628 each | 1 | none
+18 | RFQ | 28,566 | 1 | none
+18 | purchase order | 30,876 | 1 | none
+19 | sale order | 29,542 | 1 | none
+19 | invoice (`account.report_invoice_with_payments`) | 28,881 | 1 | none
+19 | RFQ | 28,699 | 1 | none
+19 | purchase order | 30,725 | 1 | none
+```
+
+On 16 the invoice report stores, so the test also checked `stored` on the first render, the
+copy on the move, `source=attachment` with `checksum_ok` 1 and `auto` reading it; on the
+others `source=attachment` is `refused/no-stored-copy` saying the report stores none and
+`auto` renders. Printed titles: `Quotation # S...` becomes `Order # S...` after `action_confirm`;
+`Request for Quotation P...` becomes `Purchase Order # P...` after `button_confirm` (all three
+series).
+
+Findings:
+
+- A report with `attachment` set and `attachment_use` off (the invoice on 16) stores its copy
+  on the first render only; Odoo makes none while one exists and does not refresh it, so a
+  second render's row has no `stored` and `source=attachment` returns the first print. OPS.md
+  and the guide say so; `Report.pm` is unchanged.
+- 18 binds `account.report_invoice` to the Print menu and not `account.report_invoice_with_payments`;
+  the test prints both there.
+- `sale.order.action_cancel` of a confirmed order returns Odoo's cancel wizard and cancels nothing unless the context has `disable_cancel_warning` (seen on 16 and 18). The two earlier runs (a first 16 run that failed on a test bug, and the first 18 run) therefore left a confirmed order each; the test now passes the context, and the leftovers were removed by hand, with their stamped partners and products: 16 sale order 76, partner 158, product 63; 18 sale order 17, partner 63, product 21.
+- A posted invoice put back to draft, cancelled and unlinked is deleted on 16, 18 and 19.
+
+What stays: nothing. Each final run printed `LEFT <series>: nothing`: the posted invoice was cancelled and then deleted, so no cancelled invoice, archived partner or attachment remains on 16, 18 or 19 (sequence numbers consumed stay consumed).
+
+Offline: `t/48-core-report.t` 162 (a posted invoice on the fake, its report storing under a
+name from the record, found by name, the second render naming none), whole suite recorded below.
+Whole offline suite after this piece: 69 files, 3728 tests, green (the live files skipping).

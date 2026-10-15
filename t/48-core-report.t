@@ -95,8 +95,9 @@ package FakeWeb {
         my $rep = ( grep { $_->{report_name} eq $name } map { $s->{fake}->record( 'ir.actions.report', $_ ) } @{ $s->{fake}->all_ids('ir.actions.report') } )[0];
         if ( $fmt eq 'pdf' && $rep && $rep->{attachment} ) {
             # Odoo stores the rendered pdf on the record, or reloads it with attachment_use
-            my @have = grep { $_->{res_id} == $id && $_->{res_model} eq $rep->{model} && $_->{name} eq "Stored-$id.pdf" } map { $s->{fake}->record( 'ir.attachment', $_ ) } @{ $s->{fake}->all_ids('ir.attachment') };
-            $s->{fake}->insert( 'ir.attachment', { name => "Stored-$id.pdf", res_model => $rep->{model}, res_id => $id, mimetype => 'application/pdf', type => 'binary', datas => encode_base64( "$PDF%stored-$id\n", '' ) } )
+            my $sname = ( $s->{stored_name}{$name} // sub { "Stored-$_[0].pdf" } )->($id);
+            my @have = grep { $_->{res_id} == $id && $_->{res_model} eq $rep->{model} && $_->{name} eq $sname } map { $s->{fake}->record( 'ir.attachment', $_ ) } @{ $s->{fake}->all_ids('ir.attachment') };
+            $s->{fake}->insert( 'ir.attachment', { name => $sname, res_model => $rep->{model}, res_id => $id, mimetype => 'application/pdf', type => 'binary', datas => encode_base64( "$PDF%stored-$id\n", '' ) } )
                 if !@have;
         }
         return { success => 1, status => 200, reason => 'OK', headers => { 'content-type' => 'application/pdf' }, content => "$PDF%$name-$id\n" } if $fmt eq 'pdf';
@@ -110,6 +111,7 @@ package main;
 my $c = sub { { type => 'char', store => 1 } };
 my %fields = (
     'res.partner'       => { name => $c->(), display_name => $c->() },
+    'account.move'      => { name => $c->(), display_name => $c->(), move_type => $c->(), state => $c->() },
     'ir.model'          => { name => $c->(), model => $c->() },
     'ir.model.data'     => { module => $c->(), name => $c->(), model => $c->(), res_id => { type => 'integer' } },
     'ir.actions.report' => { name => $c->(), report_name => $c->(), report_type => $c->(), model => $c->(), attachment => $c->(),
@@ -124,12 +126,14 @@ sub make_fake () {
             { id => 2, name => 'Birch & Co', display_name => 'Birch & Co' },
             { id => 3, name => 'Birch & Co', display_name => 'Birch & Co' },
         ],
-        'ir.model' => [ { id => 1, name => 'Contact', model => 'res.partner' } ],
+        'account.move' => [ { id => 7, name => 'INV/2026/00007', display_name => 'INV/2026/00007', move_type => 'out_invoice', state => 'posted' } ],
+        'ir.model' => [ { id => 1, name => 'Contact', model => 'res.partner' }, { id => 2, name => 'Journal Entry', model => 'account.move' } ],
         'ir.actions.report' => [
             { id => 10, name => 'Statement', report_name => 'base.report_statement', report_type => 'qweb-pdf', model => 'res.partner', attachment => '', attachment_use => 0, print_report_name => "'Statement'", binding_model_id => 1 },
             { id => 11, name => 'Quote', report_name => 'base.report_quote', report_type => 'qweb-pdf', model => 'res.partner', attachment => "'Stored-%d.pdf' % object.id", attachment_use => 0, print_report_name => "'Quote - %s' % object.name" },
             { id => 12, name => 'Card', report_name => 'base.report_card', report_type => 'qweb-html', model => 'res.partner', attachment => '', attachment_use => 0, print_report_name => '' },
             { id => 13, name => 'Label', report_name => 'base.report_label', report_type => 'qweb-text', model => 'res.partner', attachment => '', attachment_use => 0, print_report_name => '' },
+            { id => 15, name => 'Invoices', report_name => 'account.report_invoice_with_payments', report_type => 'qweb-pdf', model => 'account.move', attachment => "(object.name or 'INV').replace('/', '_') + '.pdf'", attachment_use => 0, print_report_name => "object._get_report_base_filename()", binding_model_id => 2 },
             { id => 14, name => 'Reload', report_name => 'base.report_reload', report_type => 'qweb-pdf', model => 'res.partner', attachment => "'Stored-%d.pdf' % object.id", attachment_use => 1, print_report_name => '' },
         ],
         'ir.model.data' => [ { module => 'base', name => 'action_report_statement', model => 'ir.actions.report', res_id => 10 } ],
@@ -417,6 +421,40 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     # auto on a report that stores nothing renders and has no stored key
     $r = run_op( $ctx, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 3, dir => $d, source => 'auto' );
     ok( $r->{rows}[0]{source} eq 'render' && !exists $r->{rows}[0]{stored}, 'auto on a report that stores nothing: render, no stored' );
+}
+
+# --- an invoice: a posted account.move, a report that stores its copy under a name taken from the record -----------
+{
+    my ( $ctx, $fake, $web ) = setup( web => { stored_name => { 'account.report_invoice_with_payments' => sub { 'INV_2026_00007.pdf' } } } );
+    my $d   = dir_for('invoice');
+    my %o   = ( report => 'account.report_invoice_with_payments', model => 'account.move', record => 7, dir => $d );
+    my $ls  = run_op( $ctx, 'core.reports', model => 'account.move' );
+    my $rep = $ls->{rows}[0];
+    is( $ls->{count}, 1, 'core.reports finds the invoice report of account.move' );
+    is( $rep->{binding}, JSON::PP::true, 'bound to the print menu' );
+    ok( $rep->{attachment} && !$rep->{attachment_use}, 'it stores a copy and does not reload it' );
+
+    my $e = caught { run_op( $ctx, 'core.report', %o, source => 'attachment' ) };
+    ok( $e->is_refused && $e->code eq 'no-stored-copy', 'before the first print the record holds no copy' );
+    my $r     = run_op( $ctx, 'core.report', %o );
+    my $row   = $r->{rows}[0];
+    my $bytes = slurp( $row->{path} );
+    like( $bytes, qr/\A%PDF-/, 'the invoice prints as a PDF' );
+    is( mode( $row->{path} ), '0600', 'mode 0600' );
+    is( $row->{id}, 7, 'the row names the record' );
+    is( $row->{display_name}, 'INV/2026/00007', '... and its number' );
+    is( $row->{sha1}, sha($bytes), 'sha1 of the file on disk' );
+    ok( $row->{stored}, 'the render names the copy Odoo stored' );
+    is( $fake->record( 'ir.attachment', $row->{stored} )->{name}, 'INV_2026_00007.pdf', 'found under the name the expression gave' );
+    $e = caught { run_op( $ctx, 'core.report', %o ) };
+    like( $e->message, qr/cannot write .*: it exists; overwrite=1 replaces it/, 'a second print without overwrite is refused' );
+    my $again = run_op( $ctx, 'core.report', %o, overwrite => 1 );
+    ok( !exists $again->{rows}[0]{stored}, 'with overwrite it rewrites; Odoo made no new copy while one exists, so the row names none' );
+    my $s = run_op( $ctx, 'core.report', %o, source => 'attachment', overwrite => 1 );
+    is( $s->{rows}[0]{source}, "attachment $row->{stored}", 'source=attachment fetches that copy' );
+    is( $s->{rows}[0]{checksum_ok}, 1, 'Odoo\'s checksum agrees' );
+    like( $s->{rows}[0]{note}, qr/newest PDF on the record/, 'the expression is not a plain string: the newest PDF, said so' );
+    is( run_op( $ctx, 'core.report', %o, source => 'auto', overwrite => 1 )->{rows}[0]{source}, "attachment $row->{stored}", 'auto now reads the stored copy' );
 }
 
 # --- a lost session: reopen once, retry once, then refuse -----------------------------------------------

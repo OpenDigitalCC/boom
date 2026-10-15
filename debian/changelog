@@ -16,6 +16,13 @@ libodoo-oom-perl (0.16) UNRELEASED; urgency=medium
     checksum. Doctor gains credential.password_file, transport.session and
     server.wkhtmltopdf. New codes in the guide's error table:
     needs-session, session-lost, unknown-report, no-stored-copy.
+  * Documents proved on the three that matter (docs/specs/report-documents.md):
+    t/48-core-report-live.t prints a confirmed sale order, a posted customer
+    invoice and a confirmed purchase order with its RFQ on 16, 18 and 19,
+    checks each file and the stored copy where the report stores one, and
+    removes what it made; docs/use-cases/documents.md and the worked example
+    in OPS.md and the guide. A report that stores a copy stores it on the
+    first render only; Odoo makes no second while one exists.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 21:00:00 +0100
 

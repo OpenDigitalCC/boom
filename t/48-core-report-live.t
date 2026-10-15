@@ -58,7 +58,8 @@ ok( $odoo->uid, "seeding as the API-key user on Odoo $series" );
 my $stamp = 'oomR' . substr( time, -7 );
 my $runs  = $cfg->get('runs_dir');
 my $dir   = tempdir( 'report-XXXX', DIR => $runs, CLEANUP => 1 );
-my ( @cleanup, $partner, $so, $rA, $rB, @views );
+my ( @cleanup, $partner, $so, $rA, $rB, @views, $prod, $cso, $inv, $po, @left );
+sub gone ( $model, $id ) { return !@{ $odoo->model($model)->search( [ [ 'id', '=', $id ] ] ) } }
 my $cleanup = sub {
     my $atts = eval { $odoo->model('ir.attachment')->search( [ [ 'res_model', '=', 'res.partner' ], [ 'res_id', '=', $partner ] ] ) } // [];
     for my $att (@$atts) {
@@ -67,7 +68,40 @@ my $cleanup = sub {
     for my $r ( grep {$_} $rA, $rB ) { eval { $odoo->model('ir.actions.report')->unlink( [$r] ) } }
     for my $v (@views) { eval { $odoo->model('ir.ui.view')->unlink( [$v] ) } }
     if ($so) { eval { $odoo->execute_kw( 'sale.order', 'action_cancel', [ [$so] ] ) }; eval { $odoo->model('sale.order')->unlink( [$so] ) } }
-    eval { $odoo->model('res.partner')->unlink( [$partner] ) } if $partner;
+    # the documents block: orders are cancelled and deleted; a posted invoice cannot be deleted whatever
+    # the state it is put back to, so it is cancelled, its copies removed, and what stays is said
+    if ($po) {
+        eval { $odoo->execute_kw( 'purchase.order', 'button_cancel', [ [$po] ] ) };
+        eval { $odoo->model('purchase.order')->unlink( [$po] ) };
+        push @left, "purchase.order $po" if !eval { gone( 'purchase.order', $po ) };
+        undef $po;
+    }
+    if ($cso) {
+        eval { $odoo->execute_kw( 'sale.order', 'action_cancel', [ [$cso] ], { context => { disable_cancel_warning => JSON::PP::true } } ) };
+        eval { $odoo->model('sale.order')->unlink( [$cso] ) };
+        push @left, "sale.order $cso" if !eval { gone( 'sale.order', $cso ) };
+        undef $cso;
+    }
+    if ($inv) {
+        my $atts = eval { $odoo->model('ir.attachment')->search( [ [ 'res_model', '=', 'account.move' ], [ 'res_id', '=', $inv ] ] ) } // [];
+        eval { $odoo->execute_kw( 'account.move', 'button_draft', [ [$inv] ] ) };
+        eval { $odoo->execute_kw( 'account.move', 'button_cancel', [ [$inv] ] ) };
+        eval { $odoo->model('ir.attachment')->unlink($atts) } if @$atts;
+        eval { $odoo->model('account.move')->unlink( [$inv] ) };
+        if ( !eval { gone( 'account.move', $inv ) } ) {
+            my $m = eval { $odoo->model('account.move')->read_one( $inv, [ 'name', 'state' ] ) } // {};
+            push @left, "account.move $inv ($m->{name}, $m->{state})";
+        }
+        undef $inv;
+    }
+    eval { $odoo->model('product.product')->unlink( [$prod] ) } if $prod;
+    if ($partner) {
+        eval { $odoo->model('res.partner')->unlink( [$partner] ) };
+        if ( !eval { gone( 'res.partner', $partner ) } ) {
+            eval { $odoo->model('res.partner')->write( [$partner], { active => JSON::PP::false } ) };
+            push @left, "res.partner $partner (archived)";
+        }
+    }
 };
 END { $cleanup->() if $cleanup && ( $partner || $rA ) }
 
@@ -194,6 +228,161 @@ my %o = ( dir => $dir, overwrite => 1 );
     ok( $rows, 'an RPC call that meets a gone session is sent again on a new one' ) or diag why($@);
 }
 
+# --- the three documents: a sale order, an invoice, a purchase order ------------------------------------------------------------------------
+# What the instance says about a report decides what the test expects of it: core.reports is asked, never assumed.
+my @docs;    # the line each document leaves for TEST-RESULTS
+sub report_row ($name) { my ($r) = grep { $_->{report_name} eq $name } @{ op( $ctx, 'Odoo::Ops::Core::Reports', name => $name )->{rows} }; return $r }
+sub is_true ($v) { return $v && $v ne 'false' && !( ref $v && !$v ) ? 1 : 0 }
+
+# Print one record through one report and check the file, the identity, the refusal to overwrite, and the stored copy.
+sub document ( $label, $report, $model, $id, %opt ) {
+    my $info = report_row($report);
+    return fail("$label: core.reports lists $report") if !$info;
+    my $d    = "$dir/$label";
+    my $disp = $odoo->model($model)->read_one( $id, ['display_name'] )->{display_name};
+    my %a    = ( report => $report, model => $model, record => $id, dir => $d );
+    my $r    = report( $ctx, %a, source => 'render' );
+    my $row  = $r->{rows}[0];
+    my $bytes = slurp( $row->{path} );
+    like( $bytes, qr/\A%PDF-/, "$label: the file is a PDF" );
+    is( sprintf( '%04o', ( stat $row->{path} )[2] & 07777 ), '0600', "$label: mode 0600" );
+    cmp_ok( $row->{pages}, '>=', 1, "$label: pages counted: $row->{pages}" );
+    is( $row->{sha1}, sha($bytes), "$label: sha1 is of the file on disk" );
+    is( $row->{size}, length $bytes, "$label: size is what was written (" . length($bytes) . ' bytes)' );
+    is( $row->{id}, $id, "$label: the row names the record" );
+    is( $row->{display_name}, $disp, "$label: and its display_name ($disp)" );
+    is( $row->{source}, 'render', "$label: source render" );
+
+    my $e = caught { report( $ctx, %a, source => 'render' ) };
+    like( why($e), qr/cannot write .*: it exists; overwrite=1 replaces it/, "$label: a second fetch without overwrite is refused, as core.fetch does" );
+    is( slurp( $row->{path} ), $bytes, "$label: ... and the file is untouched" );
+
+    my $stores = $info->{attachment} ? 1 : 0;
+    my $reuse  = is_true( $info->{attachment_use} );
+    sleep 2;    # a rendered PDF carries its creation date, to the second
+    my $o2 = report( $ctx, %a, source => 'render', overwrite => 1 );
+    my $r2 = $o2->{rows}[0];
+    is( $r2->{path}, $row->{path}, "$label: overwrite=1 rewrites the same file" );
+    is( $r2->{sha1}, sha( slurp( $r2->{path} ) ), "$label: with its new sha1" );
+    my $same = $r2->{sha1} eq $row->{sha1};
+    if ($reuse) { ok( $same, "$label: attachment_use is on, so the render reloads the stored copy and the bytes do not change" ) }
+    else        { ok( !$same, "$label: a render carries its creation date: the two sha1s differ" ) }
+
+    my $stored_at = $stores ? "attachment '$info->{attachment}'" . ( $reuse ? ', attachment_use' : '' ) : 'stores no copy';
+    my %res = ( label => $label, report => $report, size => length $bytes, pages => $row->{pages}, stores => $stores, reuse => $reuse, same => $same ? 'same' : 'differ', note => $stored_at );
+    if ($stores) {
+        ok( $row->{stored}, "$label: the report stores a copy and the first render names it (attachment " . ( $row->{stored} // 'none' ) . ')' );
+        if ($reuse) { is( $r2->{stored}, $row->{stored}, "$label: a render that reloads names the same copy" ) }
+        else {
+            # Odoo keeps the copy it made and creates none while one exists: the row has nothing new to name
+            ok( !$r2->{stored}, "$label: a second render creates no new copy, so the row names none" );
+            $res{kept} = 1;
+        }
+        my $att = $odoo->model('ir.attachment')->read_one( $row->{stored}, [qw(name res_model res_id mimetype)] );
+        is( $att->{res_id}, $id, "$label: the stored copy is on the record ($att->{name})" );
+        is( $att->{res_model}, $model, "$label: ... on its model" );
+        $res{stored_name} = $att->{name};
+        my $s = report( $ctx, %a, source => 'attachment', overwrite => 1 );
+        is( $s->{rows}[0]{source}, "attachment $row->{stored}", "$label: source=attachment fetches that copy" );
+        is( $s->{rows}[0]{checksum_ok}, 1, "$label: and Odoo's checksum equals the SHA-1 of what was written" );
+        like( slurp( $s->{rows}[0]{path} ), qr/\A%PDF-/, "$label: a PDF" );
+        my $au = report( $ctx, %a, source => 'auto', overwrite => 1 );
+        is( $au->{rows}[0]{source}, "attachment $row->{stored}", "$label: auto now reads the copy" );
+        $res{auto} = 'attachment';
+    }
+    else {
+        ok( !exists $row->{stored} && !exists $r2->{stored}, "$label: the report stores no copy, so the render names none" );
+        my $n = caught { report( $ctx, %a, source => 'attachment', overwrite => 1 ) };
+        like( why($n), qr/refused\/no-stored-copy: .*stores no copy/, "$label: source=attachment is refused, saying the report stores none" );
+        my $au = report( $ctx, %a, source => 'auto', overwrite => 1 );
+        is( $au->{rows}[0]{source}, 'render', "$label: auto renders" );
+        $res{auto} = 'render';
+    }
+    push @docs, \%res;
+    diag sprintf 'DOC %s %s %s: %d bytes, %d pages, %s; rerender sha1 %s%s', $series, $label, $report, $res{size}, $res{pages}, $stored_at, $res{same}, ( $res{kept} ? '; the copy was kept, not refreshed' : '' );
+    return $row;
+}
+
+# the printed title: the html of the same report, read for its heading
+sub heading ( $report, $model, $id ) {
+    my $h = report( $ctx, report => $report, model => $model, ids => $id, format => 'html', dir => "$dir/html", overwrite => 1 );
+    my $t = slurp( $h->{rows}[0]{path} );
+    my ($h2) = $t =~ m{<h2[^>]*>(.*?)</h2>}s;
+    $h2 //= '';
+    $h2 =~ s{<[^>]+>}{ }g;
+    $h2 =~ s{\s+}{ }g;
+    $h2 =~ s/^ //; $h2 =~ s/ $//;
+    return $h2;
+}
+
+$prod = $odoo->model('product.product')->create( { name => "OOM Report item $stamp", type => 'service', list_price => 25.0, standard_price => 10.0 } );
+
+# sale order, confirmed
+{
+    $cso = $odoo->model('sale.order')->create( { partner_id => $partner,
+        order_line => [ [ 0, 0, { product_id => $prod, name => "OOM $stamp line", product_uom_qty => 2, price_unit => 25.0 } ] ] } );
+    my $draft_title = heading( 'sale.report_saleorder', 'sale.order', $cso );
+    my $dname = $odoo->model('sale.order')->read_one( $cso, ['name'] )->{name};
+    $odoo->execute_kw( 'sale.order', 'action_confirm', [ [$cso] ] );
+    my $m = $odoo->model('sale.order')->read_one( $cso, [ 'name', 'state' ] );
+    is( $m->{state}, 'sale', 'sale order: action_confirm makes it an order (state sale)' );
+    my $title = heading( 'sale.report_saleorder', 'sale.order', $cso );
+    diag "TITLE $series sale.order: before confirming '$draft_title', after '$title' ($m->{name})";
+    like( $title, qr/Order/, 'sale order: the printed title is that of an order' );
+    unlike( $title, qr/Quotation/, '... not a quotation' );
+    document( 'sale-order', 'sale.report_saleorder', 'sale.order', $cso );
+}
+
+# customer invoice, posted
+SKIP: {
+    my $j = $odoo->model('account.journal')->search( [ [ 'type', '=', 'sale' ] ], limit => 1 );
+    skip "no sales journal on $series: the invoice cannot be posted", 1 if !@$j;
+    $inv = $odoo->model('account.move')->create( { move_type => 'out_invoice', partner_id => $partner, journal_id => $j->[0],
+        invoice_line_ids => [ [ 0, 0, { name => "OOM $stamp invoice line", quantity => 1, price_unit => 100.0 } ] ] } );
+    $odoo->execute_kw( 'account.move', 'action_post', [ [$inv] ] );
+    my $m = $odoo->model('account.move')->read_one( $inv, [ 'name', 'state', 'payment_state' ] );
+    is( $m->{state}, 'posted', "invoice: posted as $m->{name}" );
+    unlike( $m->{name}, qr{^/?$}, '... and carries a number' );
+    my $rows = op( $ctx, 'Odoo::Ops::Core::Reports', model => 'account.move' )->{rows};
+    my %by = map { $_->{report_name} => $_ } @$rows;
+    ok( $by{'account.report_invoice_with_payments'}, 'core.reports lists account.report_invoice_with_payments' ) or diag explain [ map { $_->{report_name} } @$rows ];
+    my @bound = sort map { $_->{report_name} } grep { is_true( $_->{binding} ) } @$rows;
+    diag "BINDING $series account.move: bound to the print menu: @bound";
+    is( heading( 'account.report_invoice_with_payments', 'account.move', $inv ) =~ /Invoice/ ? 1 : 0, 1, 'invoice: the printed title is that of an invoice' );
+    document( 'invoice', 'account.report_invoice_with_payments', 'account.move', $inv );
+    # where the menu binds another report instead (18 binds account.report_invoice, not the one with payments), print that too
+    for my $other ( grep { $_ eq 'account.report_invoice' } ( is_true( $by{'account.report_invoice_with_payments'}{binding} ) ? () : @bound ) ) {
+        document( 'invoice-menu', $other, 'account.move', $inv );
+    }
+    # and the stored copy a stored report leaves is on the record, named in the row
+    my $atts = $odoo->model('ir.attachment')->search_read( [ [ 'res_model', '=', 'account.move' ], [ 'res_id', '=', $inv ] ], ['name'] );
+    diag "STORED $series account.move $inv: " . ( join( ', ', map { $_->{name} } @$atts ) || 'no attachment' );
+}
+
+# purchase order: the RFQ in draft, the order when confirmed
+SKIP: {
+    my $order = report_row('purchase.report_purchaseorder');
+    my $rfq   = report_row('purchase.report_purchasequotation');
+    if ( !$order || !$rfq ) {
+        diag "purchase not installed on $series: module-install purchase";
+        skip "purchase not installed on $series: module-install purchase", 1;
+    }
+    $partner or die;
+    $po = $odoo->model('purchase.order')->create( { partner_id => $partner,
+        order_line => [ [ 0, 0, { product_id => $prod, name => "OOM $stamp purchase line", product_qty => 3, price_unit => 5.0, date_planned => '2030-01-01 09:00:00' } ] ] } );
+    is( $odoo->model('purchase.order')->read_one( $po, ['state'] )->{state}, 'draft', 'purchase order: a draft is a request for quotation' );
+    my $t1 = heading( 'purchase.report_purchasequotation', 'purchase.order', $po );
+    like( $t1, qr/Request for Quotation/, "RFQ: the printed title is a request for quotation ($t1)" );
+    document( 'rfq', 'purchase.report_purchasequotation', 'purchase.order', $po );
+    $odoo->execute_kw( 'purchase.order', 'button_confirm', [ [$po] ] );
+    my $m = $odoo->model('purchase.order')->read_one( $po, [ 'name', 'state' ] );
+    is( $m->{state}, 'purchase', "purchase order: button_confirm makes it an order ($m->{name})" );
+    my $t2 = heading( 'purchase.report_purchaseorder', 'purchase.order', $po );
+    diag "TITLE $series purchase.order: rfq '$t1', after confirming '$t2' ($m->{name})";
+    like( $t2, qr/Purchase Order/, "purchase order: the printed title is that of an order ($t2)" );
+    document( 'purchase-order', 'purchase.report_purchaseorder', 'purchase.order', $po );
+}
+
 # --- unknown things are named ------------------------------------------------------------------------------------------------------------------------
 {
     like( why( caught { report( $ctx, report => 'sale.no_such_report', model => 'sale.order', ids => $so, %o ) } ), qr/refused\/unknown-report: .*no report 'sale\.no_such_report'/, 'an unknown report' );
@@ -214,6 +403,7 @@ my %o = ( dir => $dir, overwrite => 1 );
 $cleanup->();
 my $left = scalar @{ $odoo->model('ir.attachment')->search( [ [ 'res_model', '=', 'res.partner' ], [ 'res_id', '=', $partner ] ] ) };
 is( $left, 0, 'the attachments this run made are gone' );
+diag 'LEFT ' . $series . ': ' . ( join( '; ', @left ) || 'nothing' );
 undef $partner;
 undef $rA;
 done_testing;
