@@ -22,7 +22,12 @@ use Odoo::Tools::Mailshot;
 # the three ways an approval is given (approval = self, --yes, neither),
 # test with and without a catcher, watch against a queue that moves, status,
 # open-check through a fake catcher and a fake instance, cleanup keeping a
-# sent mailing, and the bin's help and error shapes.
+# sent mailing, and the bin's help and error shapes. Since the third try-out
+# (docs/specs/mailshot-4.md): the named test address (--to, --to me), one line
+# for a bad option value, cleanup --check and the records and catcher mails it
+# names, the refusal of a repeat prepare after a send, click-check, the reasons
+# for no mail, watch on a done mailing, status --archived, and the errors in the
+# tool's words.
 
 my $tmp = tempdir( CLEANUP => 1 );
 my $T   = timegm( 0, 0, 12, 15, 9, 2026 );    # the injected clock
@@ -42,20 +47,27 @@ sub by ($model, $field, $value) { ( grep { ( $_->{$field} // '' ) eq $value } @{
     sub get ($self, $url) {
         push @{ $self->{gets} }, $url;
         my $fx = $self->{fx};
-        if ( $url =~ m{/api/v1/search\?query=(.*)\z} ) {
+        if ( $url =~ m{/api/v1/search\?query=(.*?)(?:&limit=\d+)?\z} ) {
             my $q = _unesc($1);
             my ($subj) = $q =~ /subject:"([^"]*)"/;
             my ($to)   = $q =~ /to:"([^"]*)"/;
+            # Mailpit matches a quoted value as a substring, either case: so does the fake. A caller that names a
+            # subject and a recipient (the tool's own test and open-check reads) wants both to match.
+            my $has = sub ( $hay, $needle ) { index( lc $hay, lc $needle ) >= 0 };
             my @m;
             my $i = 0;
             for my $t ( @{ $fx->{tested} // [] } ) {
                 $i++;
+                next if $self->{deleted}{"test-$i"};
                 push @m, { ID => "test-$i", Subject => $t->{subject}, To => [ { Address => $t->{to} } ] }
-                    if $t->{subject} eq $subj && ( !$to || $t->{to} eq $to );
+                    if ( !defined $subj || $has->( $t->{subject}, $subj ) ) && ( !defined $to || $has->( $t->{to}, $to ) );
             }
             my %subj_sent = map { $_->{subject} => 1 } grep { $_->{state} eq 'done' } @{ main::rows('mailing.mailing') };
             for my $addr ( @{ $fx->{delivered} // [] } ) {
-                push @m, { ID => "sent-$addr", Subject => $subj, To => [ { Address => $addr } ] } if $subj_sent{$subj} && ( !$to || $to eq $addr );
+                next if $self->{deleted}{"sent-$addr"};
+                for my $sub ( grep { !defined $subj || $has->( $_, $subj ) } sort keys %subj_sent ) {
+                    push @m, { ID => "sent-$addr", Subject => $sub, To => [ { Address => $addr } ] } if !defined $to || $has->( $addr, $to );
+                }
             }
             return { success => 1, status => 200, content => JSON::PP::encode_json( { messages => \@m, messages_count => scalar @m } ) };
         }
@@ -73,10 +85,28 @@ sub by ($model, $field, $value) { ( grep { ( $_->{$field} // '' ) eq $value } @{
         }
         return { success => 0, status => 404, content => '' };
     }
+    # DELETE /api/v1/messages with {"IDs": [...]}: the ones the tool lists and nothing else
+    sub request ($self, $method, $url, $opt = {}) {
+        push @{ $self->{requests} }, [ $method, $url, $opt ];
+        return { success => 0, status => 405, content => '' } if $method ne 'DELETE' || $url !~ m{/api/v1/messages\z};
+        $self->{deleted}{$_} = 1 for @{ JSON::PP::decode_json( $opt->{content} )->{IDs} };
+        return { success => 1, status => 200, content => 'ok' };
+    }
     package FakeInstance;
     sub new ($c, %a) { bless { gets => [], %a }, $c }
     sub get ($self, $url) {
         push @{ $self->{gets} }, $url;
+        # a click: the link tracker counts it and the trace is clicked and, as in Odoo, opened
+        if ( $url =~ m{/r/(\w+)/m/(\d+)\z} ) {
+            my ( $code, $tid ) = ( $1, $2 );
+            return { success => 0, status => $self->{click_status} } if $self->{click_status};
+            my $t = $self->{fake}{data}{'mailing.trace'}{$tid} or return { success => 0, status => 404 };
+            $t->{links_click_datetime} = '2026-10-15 12:06:00';
+            @$t{qw(trace_status open_datetime)} = ( 'open', '2026-10-15 12:06:00' ) if ( $t->{trace_status} // '' ) ne 'open';
+            $_->{count}++ for grep { $_->{short_url} =~ m{/r/\Q$code\E\z} } values %{ $self->{fake}{data}{'link.tracker'} // {} };
+            Odoo::Test::MailingFixture::recompute( $self->{fake} );
+            return { success => 1, status => 301 };
+        }
         if ( $url =~ m{/mail/track/(\d+)/} ) {
             my $t = $self->{fake}{data}{'mailing.trace'}{$1};
             @$t{qw(trace_status open_datetime)} = ( 'open', '2026-10-15 12:05:00' );
@@ -126,7 +156,7 @@ my @args = ( list => 'Autumn', contacts => $csv, subject => 'Autumn news', body 
     my $out = `$^X -Ilib bin/oom-mailshot --help 2>&1`;
     is( $? >> 8, 0, 'oom-mailshot --help exits 0' );
     like( $out, qr/audience.*prepare.*test.*send.*watch.*status.*open-check.*cleanup/s, 'and lists every command' );
-    for my $c (qw(audience prepare test send watch status open-check cleanup)) {
+    for my $c (qw(audience prepare test send watch status open-check click-check cleanup)) {
         my $h = `$^X -Ilib bin/oom-mailshot $c --help 2>&1`;
         ok( $? >> 8 == 0 && $h =~ /oom-mailshot $c/, "$c --help needs no config" );
     }
@@ -400,7 +430,7 @@ fresh();
     $tj->status( mailing => $id, traces => 1 );
     is( scalar @{ JSON::PP::decode_json($$outj)->{mailing}{traces} }, 5, 'status --json carries the traces' );
     my $e = caught { tl()->status( mailing => 9999 ) };
-    ok( $e && $e->kind eq 'usage' && $e->message =~ /no mailing 9999/ && $e->fix =~ /^oom-ops run mailing\.status --conf \/etc\/ops\.conf lists the mailings\z/, 'an unknown mailing is a usage error with a fix that finds ids' );
+    ok( $e && $e->kind eq 'refused' && $e->code eq 'unknown-mailing' && $e->message eq 'status: no mailing 9999' && $e->fix =~ /^oom-ops run mailing\.status --conf \/etc\/ops\.conf lists the mailings\z/, 'an unknown mailing is refused unknown-mailing in the tool\'s words, with a fix that finds ids' ) or diag $e;
     like( caught { tl()->status( mailing => 'abc' ) }->message, qr/--mailing must be an id/, 'a non-numeric id is refused' );
 }
 
@@ -416,7 +446,15 @@ fresh();
     my ( $t2, $out2 ) = tool();
     is( $t2->open_check( mailing => $id, email => 'alex@example.com' ), 1, 'the same recipient again: the counter does not move, exit 1' );
     my $e = caught { tl()->open_check( mailing => $id, email => 'nobody@example.com' ) };
-    ok( $e && $e->code eq 'no-mail' && $e->fix, 'a recipient with no caught mail is a refusal with a fix' );
+    ok( $e && $e->kind eq 'refused' && $e->code eq 'not-recipient' && $e->message eq "nobody\@example.com is not a recipient of mailing $id: no trace" && $e->fix =~ /--traces/,
+        'an address with no trace is refused not-recipient, before the catcher is looked at' ) or diag $e;
+    my ($tc) = tool();
+    caught { $tc->open_check( mailing => $id, email => 'nobody@example.com' ) };
+    is( scalar( grep { m{/api/v1/search} } @{ $tc->{http}{gets} } ), 0, 'and the catcher was not asked' );
+    my ( $tg, $outg ) = tool();
+    $tg->{http}{deleted}{'sent-blake@example.com'} = 1;
+    $e = caught { $tg->open_check( mailing => $id, email => 'blake@example.com' ) };
+    ok( $e && $e->code eq 'no-mail' && $e->message =~ /blake\@example\.com is a recipient of mailing $id, but the catcher holds no mail/, 'a traced address with no caught mail is no-mail, naming the catcher' ) or diag $e;
     my ($t3) = tool();
     delete $t3->{config}{mailcatcher};
     $e = caught { $t3->open_check( mailing => $id, email => 'alex@example.com' ) };
@@ -459,9 +497,64 @@ fresh();
     # another record that must not be touched
     my $other = $fake->insert( 'mailing.list', { name => 'Keep me' } );
 
+    # --check (items 4, 5, 15): lists it all, changes and records nothing
+    {
+        my $before = { map { $_ => scalar @{ rows($_) } } qw(mailing.mailing mailing.list mailing.contact mail.blacklist) };
+        my $nruns  = scalar( () = $t->{runs}->list );
+        my ( $tk, $outk ) = tool( conf => { approval => 'required' } );
+        is( $tk->cleanup( stamp => $stamp, check => 1 ), 0, 'cleanup --check exits 0, with no approval' );
+        like( $$outk, qr/^cleanup --check: what a cleanup of the stamp 'OOMX1234' would do; nothing is changed or recorded$/m, 'it says what it is' );
+        like( $$outk, qr/^  would delete mailing $draft_id \(OOMX1234 Draft only\)$/m, 'a draft it would delete' );
+        like( $$outk, qr/^  would cancel mailing $queued_id \(OOMX1234 Queued\)$/m, 'a queued mailing it would cancel' );
+        like( $$outk, qr/^  would delete mailing $queued_id \(OOMX1234 Queued\)$/m, 'and delete' );
+        like( $$outk, qr/^  would archive mailing $sent_id \(OOMX1234 Autumn\)$/m, 'a sent one it would archive' );
+        like( $$outk, qr/^  would keep mailing $sent_id \(OOMX1234 Autumn\): done: the record of what went out/m, 'and what stays' );
+        like( $$outk, qr/^  would unblacklist x\.oomx1234\@example\.com$/m, 'a blacklist row' );
+        like( $$outk, qr/^  would unblacklist nobody\.oomx1234\@example\.com$/m, 'one with no contact' );
+        like( $$outk, qr/^  would revert \S+-mailing\.subscribe \(mailing\.subscribe\)$/m, 'the revert, by run' );
+        like( $$outk, qr/^      list \d+ "OOMX1234 News"$/m, 'and the list it would undo, by id and name' );
+        like( $$outk, qr/^      contacts 1 "alex\@example\.com" \(made by this run\) 2 "blake\@example\.com" \(made by this run\) 3 /m, 'the contacts a run made, by id and address, in id order' );
+        like( $$outk, qr/^      tags 1 "newsletter" \(made by this run\) 2 "trade" \(made by this run\)$/m, 'the tags a run made that carry no stamp, marked' );
+        like( $$outk, qr/^  would delete contact x\.oomx1234\@example\.com outright/m, 'what is deleted outright' );
+        like( $$outk, qr/^  would delete list $orphan \(OOMX1234 Orphans\) outright/m, 'a list nobody made through subscribe' );
+        like( $$outk, qr{^  catcher at http://catcher\.test: would remove (\d+) mail\(s\) whose subject or recipient carries 'OOMX1234':$}m, 'the catcher\'s mails that match' );
+        like( $$outk, qr/^    \d+\s+OOMX1234 Autumn$/m, 'by subject' );
+        is_deeply( { map { $_ => scalar @{ rows($_) } } qw(mailing.mailing mailing.list mailing.contact mail.blacklist) }, $before, 'nothing in the fake Odoo changed' );
+        is( scalar( () = $t->{runs}->list ), $nruns, 'and no run was recorded' );
+        ok( !$tk->{http}{requests}, 'and nothing was deleted from the catcher' );
+        is( $tk->result->{then}[0], 'oom-mailshot cleanup --conf /etc/ops.conf --stamp OOMX1234 --yes', 'it ends with the command that does it' );
+        ok( $tk->result->{check} && @{ $tk->result->{would} } > 6, '--json carries the list' );
+        # reading a revert plan's records leaves the plan as it was (a slice under grep once added keys to the before-image)
+        {
+            my ($sub_run) = $t->_subscribe_runs($stamp);
+            my ( undef, $rplan ) = $t->_revert_of($sub_run);
+            my $json = JSON::PP->new->canonical;
+            my $snap = $json->encode( $rplan->changes );
+            Odoo::Tools::Mailshot::_revert_records( $rplan, $stamp );
+            is( $json->encode( $rplan->changes ), $snap, 'listing the records does not touch the plan' );
+        }
+        # the plan-only mode without --yes prints the same listing, then refuses
+        my ( $tn, $outn ) = tool( conf => { approval => 'required' } );
+        my $e = caught { $tn->cleanup( stamp => $stamp ) };
+        ok( $e && $e->code eq 'needs-approval' && $e->fix =~ /--yes/, 'without --yes and without --check it refuses needs-approval' );
+        like( $$outn, qr/^cleanup \(not approved\): what a cleanup of the stamp 'OOMX1234' would do/m, 'after listing what is at stake' );
+        like( $$outn, qr/^  would archive mailing $sent_id /m, 'the same listing' );
+    }
+
+    my $caught_before = scalar grep { index( lc $_->{subject}, lc $stamp ) >= 0 } map { +{ subject => $_->{subject} } } @{ $fx->{tested} };
     my ( $tc, $outc ) = tool();
     is( $tc->cleanup( stamp => $stamp ), 0, 'cleanup exits 0' );
     my $d = $tc->result;
+    # items 5 and 15: the removed block names records; the catcher's mails of the stamp go too
+    like( $$outc, qr/^removed:\n(?:  .*\n|    .*\n)*  revert \S+-mailing\.subscribe\n    list \d+ "OOMX1234 News"\n    contacts 1 "alex\@example\.com" \(made by this run\) .*\n    tags 1 "newsletter" \(made by this run\) 2 "trade" \(made by this run\)\n/m, 'removed: names the revert\'s lists, contacts and tags by id and name' );
+    is( scalar @{ $d->{removed_records}[0]{records} }, 1 + 5 + 2, '--json lists the records too' );
+    like( $$outc, qr/^catcher: removed (\d+)$/m, 'the catcher\'s mails of the stamp are removed' );
+    ok( $d->{catcher}{removed} > 0 && @{ $d->{catcher}{subjects} }, 'and counted, with their subjects, in --json' );
+    is( scalar @{ $tc->{http}{requests} }, 1, 'by one DELETE' );
+    is( $tc->{http}{requests}[0][0], 'DELETE', 'a DELETE' );
+    like( $tc->{http}{requests}[0][1], qr{^http://catcher\.test/api/v1/messages\z}, 'of the messages' );
+    my $gone_ids = JSON::PP::decode_json( $tc->{http}{requests}[0][2]{content} )->{IDs};
+    is( scalar @$gone_ids, $d->{catcher}{removed}, 'naming exactly the ids it listed' );
     ok( !by( 'mailing.mailing', id => $draft_id ), 'the draft is deleted' );
     ok( !by( 'mailing.mailing', id => $queued_id ), 'the queued mailing is cancelled and deleted' );
     my $kept = $fake->record( 'mailing.mailing', $sent_id );
@@ -502,18 +595,35 @@ fresh();
     tl()->test( mailing => $id, to => 'me@example.com' );
     tl()->send( mailing => $id, now => 1 );
 
-    # item 3: the second prepare says the first was sent, under ids:
+    # item 3 (0.14), then item 6 (0.15): an approved prepare after the send stops; --new-draft is the second mailing
+    my ( $t1, $out1 ) = tool();
+    my $stop = caught { $t1->prepare(@args) };
+    ok( $stop && $stop->kind eq 'refused' && $stop->code eq 'sent-before', 'an approved prepare after the send is refused sent-before' ) or diag $stop;
+    like( $stop->message, qr/^prepare: sent before: mailing $id \(done, 2026-10-15 12:\d\d\) has this subject and these lists/, 'the message is the note' );
+    is( $stop->fix, "pass --new-draft to make another mailing under this subject, or oom-mailshot status --conf /etc/ops.conf --mailing $id", 'the fix names --new-draft and the status of that mailing' );
+    like( $$out1, qr/^  sent before: mailing $id \(done, 2026-10-15 12:\d\d\) has this subject/m, 'the plan with the note is printed before the refusal' );
+    like( $$out1, qr/plan \(not recorded\)/, 'and no run was recorded for it' );
+    is( scalar @{ rows('mailing.mailing') }, 1, 'no second mailing was made' );
+    is( scalar( grep { $_->{state} eq 'planned' } $t1->{runs}->list( op => 'mailing.create' ) ), 0, 'and no planned run is left behind' );
+    {
+        # without approval the plan is shown as before, with the note, and nothing is applied
+        my ( $tp, $outp ) = tool( conf => { approval => 'required' } );
+        is( $tp->prepare(@args), 0, 'without approval the plan is shown (exit 0)' );
+        like( $$outp, qr/^  sent before: mailing $id /m, 'with the note' );
+        ok( $tp->result->{pending}, 'and stops for a person' );
+        is( scalar @{ rows('mailing.mailing') }, 1, 'nothing was applied' );
+    }
     my ( $t2, $out2 ) = tool();
-    is( $t2->prepare(@args), 0, 'a prepare after the send exits 0' );
+    is( $t2->prepare( @args, new_draft => 1 ), 0, '--new-draft applies it' );
     my $new_id = $t2->result->{ids}{mailing};
     ok( $new_id && $new_id != $id, 'and makes a new draft' );
     like( $$out2, qr/^  sent before: mailing $id \(done, 2026-10-15 12:\d\d\) has this subject and these lists; this plan makes a new draft$/m, 'the create plan notes the sent mailing with its state and date' );
     like( $$out2, qr/^ids: .*\n(?:audience: .*\n)?sent before: mailing $id \(done, 2026-10-15 12:\d\d\) has this subject/m, 'prepare prints the note under ids:' );
     like( $$out2, qr{then: oom-mailshot test --conf /etc/ops.conf --mailing $new_id --to}, 'and its then: line is still the test' );
     like( $t2->result->{sent_before}[0], qr/^sent before: mailing $id \(done, 2026-10-15 12:\d\d\) has this subject and these lists; this plan makes a new draft\z/, 'the note is in --json too' );
-    # a draft of the same subject is not a sent mailing: the exists hold, as before
+    # a draft of the same subject is not a sent mailing: the exists hold, as before, and no refusal
     my ( $t3, $out3 ) = tool();
-    $t3->prepare(@args);
+    is( $t3->prepare(@args), 0, 'a prepare that updates the draft is not refused' );
     unlike( $$out3, qr/sent before/, 'a plan that updates a draft carries no sent-before note' );
 
     # item 8: audience of a list a mailing used leads to that mailing
@@ -545,7 +655,7 @@ fresh();
     my %need = (
         'oom-ops'      => { run => [qw(--conf)], approve => [qw(--conf --plan)], apply => [qw(--conf --plan)], runs => [qw(--conf)], show => [qw(--conf)], withdraw => [qw(--conf --run)], revert => [qw(--conf --journal)], doctor => [qw(--conf)] },
         'oom-mailshot' => { audience => [qw(--conf --list)], prepare => [qw(--conf --list --subject --body)], test => [qw(--conf --mailing)], send => [qw(--conf --mailing)],
-            watch => [qw(--conf --mailing)], status => [qw(--conf --mailing)], 'open-check' => [qw(--conf --mailing --email)], cleanup => [qw(--conf --stamp)] },
+            watch => [qw(--conf --mailing)], status => [qw(--conf --mailing)], 'open-check' => [qw(--conf --mailing --email)], 'click-check' => [qw(--conf --mailing --email)], cleanup => [qw(--conf --stamp)] },
     );
     my $runs_ok = Odoo::Ops::Registry->new;
     my $check = sub ( $line, $where, $quiet = 0 ) {
@@ -577,6 +687,9 @@ fresh();
         sub { tl()->status() },
         sub { tl()->watch( mailing => $id, until => 'never' ) },
         sub { tl( conf => { mailcatcher => undef } )->open_check( mailing => $id, email => 'a@example.com' ) },
+        sub { tl()->test( mailing => $id ) },
+        sub { tl()->click_check( mailing => $id, email => 'a@example.com' ) },
+        sub { tl()->open_check( mailing => $id, email => 'nobody@example.com' ) },
     );
     for my $p (@provoked) {
         my $e = caught { $p->() };
@@ -590,6 +703,9 @@ fresh();
     push @lines, @{ $tt->result->{then} };
     ($tt) = tool();
     $tt->test( mailing => $id, to => 'me@example.com' );
+    push @lines, @{ $tt->result->{then} };
+    ($tt) = tool();
+    $tt->cleanup( stamp => 'Autumn', check => 1 );
     push @lines, @{ $tt->result->{then} };
     cmp_ok( scalar(@lines), '>=', 8, 'the provoked errors and the then: lines gave lines to parse' );
     my $bad = grep { !$check->( $_, 'tool' ) } @lines;
@@ -614,6 +730,226 @@ fresh();
     $tc->cleanup( stamp => 'KEEP9876', keep_sent => 1 );
     ok( $fake->record( 'mailing.mailing', $id )->{active}, '--keep-sent leaves the sent mailing live' );
     like( $$outc, qr/kept live \(--keep-sent\)/, 'and says so' );
+}
+
+# --- the third try-out (0.15): the test address is named, one line for a bad value ----------------------------------------------------
+fresh();
+{
+    my ($t) = tool();
+    $t->prepare(@args);
+    my $id = $t->result->{ids}{mailing};
+    my ( $tn, $outn ) = tool();
+    my $e = caught { $tn->test( mailing => $id ) };
+    ok( $e && $e->kind eq 'usage' && $e->message eq 'test: --to is required: name the address the test mail goes to', 'item 1: test without --to is a usage error' ) or diag $e;
+    is( $e->fix, "oom-mailshot test --conf /etc/ops.conf --mailing $id --to <address>, or --to me for the connected user's own address", 'the fix names --to <address> and --to me' );
+    is( scalar @{ $fx->{tested} // [] }, 0, 'and nothing was sent' );
+    ok( caught { tl()->test( mailing => $id, to => '  ' ) }, 'a blank --to is the same refusal' );
+    my ( $tm, $outm ) = tool();
+    is( $tm->test( mailing => $id, to => 'me' ), 0, '--to me sends on purpose' );
+    like( $$outm, qr/^   to tester\@ours\.example \(the connected user\)$/m, 'and the line printed says whose address it is' );
+    is( $fx->{tested}[-1]{to}, 'tester@ours.example', 'the connected user\'s address was mailed' );
+    is( $tm->result->{to}, 'tester@ours.example', 'it is in --json too' );
+    my ( $ta, $outa ) = tool();
+    $ta->test( mailing => $id, to => 'a@example.com' );
+    unlike( $$outa, qr/the connected user/, 'a named address is not described as the connected user' );
+
+    # the bin: a refusal is exit 2 with a fix line (nothing reads Odoo before it)
+    my $f = "$tmp/bare.conf";
+    open my $fh, '>', $f or die;
+    print {$fh} "url = https://odoo.example\ndb = d\nlogin = l\nrecords_dir = x\nruns_dir = $tmp/barer\n" =~ s/records_dir = x\n//r;
+    close $fh;
+    my $out = `$^X -Ilib bin/oom-mailshot test --conf $f --mailing 3 2>&1`;
+    is( $? >> 8, 2, 'bin: test with no --to is exit 2' );
+    like( $out, qr/\Aoom-mailshot: usage: test: --to is required: name the address the test mail goes to\nfix: oom-mailshot test --conf \Q$f\E --mailing 3 --to <address>, or --to me for the connected user's own address\n\z/, 'printed as one line and its fix' ) or diag $out;
+}
+{
+    # item 3: Getopt's warning and the synopsis become one line, for every numeric option of every command
+    my %cases = (
+        'test --mailing abc --to a@x.example'  => 'test: mailing must be a number, got abc',
+        'test -m abc --to a@x.example'         => 'test: mailing must be a number, got abc',
+        'send --mailing 3x'                    => 'send: mailing must be a number, got 3x',
+        'send --mailing 3 --max lots'          => 'send: max must be a number, got lots',
+        'watch --mailing 3 --timeout soon'     => 'watch: timeout must be a number, got soon',
+        'watch --mailing 3 --interval x'       => 'watch: interval must be a number, got x',
+        'audience --list L --limit many'       => 'audience: limit must be a number, got many',
+        'status --mailing x'                   => 'status: mailing must be a number, got x',
+        'open-check --mailing x --email a@x.example'  => 'open-check: mailing must be a number, got x',
+        'click-check --mailing x --email a@x.example' => 'click-check: mailing must be a number, got x',
+        'test --mailing 3 --bogus'             => 'test: unknown option --bogus',
+        'test --mailing'                       => 'test: --mailing needs a value',
+    );
+    for my $c ( sort keys %cases ) {
+        my ( $sub, $rest ) = split ' ', $c, 2;
+        my $out = `$^X -Ilib bin/oom-mailshot $sub --conf /nonexistent $rest 2>&1`;
+        is( $? >> 8, 2, "bin: '$c' is exit 2" );
+        is( $out, "oom-mailshot: usage: $cases{$c}\nfix: oom-mailshot " . ( split ' ', $c )[0] . " --help\n", '...with one line and the help named' );
+    }
+}
+
+# --- ids: the contacts named even when applied earlier (item of the seven sentences) ------------------------------------------------
+fresh();
+{
+    my ($t) = tool();
+    $t->prepare(@args);
+    my ( $t2, $out2 ) = tool();
+    $t2->prepare( @args, subject => 'Autumn again' );
+    like( $$out2, qr/^ids: list \d+, contacts 1 2 3 4 5 \(already subscribed\), mailing \d+$/m, 'ids: names the contacts applied by an earlier call' );
+    is_deeply( $t2->result->{ids}{contacts_already}, [ 1 .. 5 ], '--json: contacts_already' );
+    is_deeply( $t2->result->{ids}{contacts}, [ 1 .. 5 ], 'and contacts holds them all' );
+    # a file with one new address: made now, plus the five already there
+    open my $in, '<', $csv or die;
+    my $five = do { local $/; <$in> };
+    close $in;
+    open my $fh, '>', "$tmp/six.csv" or die;
+    print {$fh} $five, "Fran Example,fran\@example.com,,newsletter\n";
+    close $fh;
+    my ( $t3, $out3 ) = tool();
+    $t3->prepare( list => 'Autumn', contacts => "$tmp/six.csv", subject => 'Autumn six', body => $html );
+    like( $$out3, qr/^ids: list \d+, contacts 6, contacts 1 2 3 4 5 \(already subscribed\), mailing \d+$/m, 'a mixed file: the new one and the earlier ones, each said' );
+}
+
+# --- watch on a mailing that already holds the state (item 13) ------------------------------------------------------------------
+{
+    my $id = by( 'mailing.mailing', subject => 'Autumn again' )->{id};
+    tl()->test( mailing => $id, to => 'me@example.com' );
+    tl()->send( mailing => $id, now => 1 );
+    my ( $t, $out ) = tool();
+    is( $t->watch( mailing => $id, until => 'done' ), 0, 'watch of a done mailing exits 0' );
+    like( $$out, qr/\Amailing $id: done; recipients \d+, expected \d+, sent \d+.*cancelled 0, failed 0 \(already\)\nreached: done\n/, 'it says (already) and reached, with no [+Ns] prefix' );
+    unlike( $$out, qr/\[\+/, 'no wait is implied' );
+    ok( $t->result->{already}, '--json: already' );
+    my ( $t2, $out2 ) = tool();
+    is( $t2->watch( mailing => $id, until => 'sent' ), 0, '--until sent too' );
+    like( $$out2, qr/\(already\)\nreached: sent\n/, 'the same for sent' );
+}
+
+# --- an archived mailing, and the errors in the tool's words (items 2, 16) ------------------------------------------------------------
+fresh();
+{
+    my %own = ( list => 'ARCH4321 News', subject => 'ARCH4321 Autumn', body => $html, contacts => $csv );
+    my ($t) = tool();
+    $t->prepare(%own);
+    my $id = $t->result->{ids}{mailing};
+    tl()->test( mailing => $id, to => 'me@example.com' );
+    tl()->send( mailing => $id, now => 1 );
+    tl()->cleanup( stamp => 'ARCH4321' );
+    ok( !$fake->record( 'mailing.mailing', $id )->{active}, 'the sent mailing is archived' );
+    my $e = caught { tl()->status( mailing => $id ) };
+    ok( $e && $e->kind eq 'refused' && $e->code eq 'archived', 'status of an archived mailing is refused archived' ) or diag $e;
+    is( $e->message, "status: mailing $id is archived; pass --archived to read it", 'in the tool\'s words, naming the flag' );
+    is( $e->fix, "oom-mailshot status --conf /etc/ops.conf --mailing $id --archived", 'the fix is the command that works' );
+    my ( $ts, $outs ) = tool();
+    is( $ts->status( mailing => $id, archived => 1 ), 0, 'status --archived reads it' );
+    like( $$outs, qr/mailing $id: done; recipients 0, expected 5, sent 5/, 'with the record of what went out' );
+    is( $ts->result->{then}[0], "oom-mailshot status --conf /etc/ops.conf --mailing $id --traces --archived", 'and its then: line keeps the flag' );
+    $e = caught { tl()->watch( mailing => $id, until => 'done' ) };
+    ok( $e && $e->code eq 'archived' && $e->message =~ /^watch: mailing $id is archived; oom-mailshot status --archived reads it/, 'another command names itself and points at status --archived' ) or diag $e;
+    # a missing record names the command that was run, not the primitive
+    for my $cmd (qw(test send status watch open-check click-check)) {
+        ( my $m = $cmd ) =~ s/-/_/;
+        my $err = caught { tl()->$m( mailing => 999999, to => 'a@example.com', email => 'a@example.com' ) };
+        ok( $err && $err->kind eq 'refused' && $err->code eq 'unknown-mailing' && $err->message eq "$cmd: no mailing 999999", "$cmd of an unknown mailing: refused/unknown-mailing, '$cmd: no mailing 999999'" ) or diag $err;
+        unlike( $err->message, qr/mailing\.(?:status|preview)/, '...and names no operation' );
+    }
+    # the primitive's own new wording (primitives-3) is kept as it is
+    my ($tp) = tool();
+    $tp->{cmd} = 'status';
+    my $own = $tp->_own( Odoo::Error->new( kind => 'refused', code => 'unknown-mailing', message => 'mailing.status: no mailing 7', fix => 'oom-ops run mailing.status --conf <conf> lists the mailings' ) );
+    is( $own->code, 'unknown-mailing', 'a primitive that already refuses unknown-mailing passes through' );
+    is( $own->message, 'status: no mailing 7', 'in the tool\'s words' );
+}
+
+# --- the stamp that is in the names: plain ids, and --keep-mail, and no catcher ---------------------------------------------------------
+fresh();
+{
+    my $stamp = 'TAGS7777';
+    open my $fh, '>', "$tmp/stamped.csv" or die;
+    print {$fh} "name,email,company,tags\n", ( map { "Person $_,p$_.\L$stamp\E\@example.com,,\L$stamp\E;trade\n" } 1 .. 2 );
+    close $fh;
+    my ($t) = tool();
+    $t->prepare( list => "$stamp List", contacts => "$tmp/stamped.csv", subject => "$stamp Hello", body => $html );
+    my $draft = $t->result->{ids}{mailing};
+    tl()->test( mailing => $draft, to => 'me@example.com' );
+    my ( $tk, $outk ) = tool();
+    $tk->cleanup( stamp => $stamp, check => 1 );
+    like( $$outk, qr/^      list \d+ "TAGS7777 List"$/m, 'a list: id and name' );
+    like( $$outk, qr/^      contacts 1 2$/m, 'contacts whose address carries the stamp: ids only' );
+    like( $$outk, qr/^      tags 1 "tags7777" 2 "trade" \(made by this run\)$/m, 'tags: the stamped one plain, the other marked' );
+    my ( $tm, $outm ) = tool();
+    is( $tm->cleanup( stamp => $stamp, keep_mail => 1 ), 0, 'cleanup --keep-mail' );
+    like( $$outm, qr/^catcher: kept (\d+)$/m, 'says it left the mails' );
+    ok( !$tm->{http}{requests}, 'and deleted none' );
+    is( $tm->result->{catcher}{kept} > 0 ? 1 : 0, 1, 'in --json' );
+    like( $$outm, qr/^    tags 1 "tags7777" 2 "trade" \(made by this run\)$/m, 'the applied block carries the same record lines' );
+    # a second cleanup now removes the mail it left
+    my ( $tr, $outr ) = tool();
+    $tr->cleanup( stamp => $stamp );
+    like( $$outr, qr/^catcher: removed (\d+)$/m, 'a later cleanup removes them' );
+    # with no catcher in the config the catcher is not mentioned at all
+    fresh();
+    my ($t0) = tool( conf => { mailcatcher => undef } );
+    delete $t0->{config}{mailcatcher};
+    $t0->prepare( list => "$stamp List", contacts => "$tmp/stamped.csv", subject => "$stamp Hello", body => $html );
+    for my $mode ( [ check => 1 ], [] ) {
+        my ( $tz, $outz ) = tool();
+        delete $tz->{config}{mailcatcher};
+        $tz->cleanup( stamp => $stamp, @$mode );
+        unlike( $$outz, qr/catcher/i, 'without a catcher in the config cleanup' . ( @$mode ? ' --check' : '' ) . ' says nothing of one' );
+    }
+}
+
+# --- click-check (item 11) and the reasons for no mail (item 14) -------------------------------------------------------------------------
+fresh();
+{
+    my ($t) = tool();
+    $t->prepare(@args);
+    my $id = $t->result->{ids}{mailing};
+    # an address on the blacklist before the send gets a cancelled trace and no mail
+    $fake->insert( 'mail.blacklist', { email => 'drew@example.com', active => 1 } );
+    Odoo::Test::MailingFixture::recompute($fake);
+    tl()->test( mailing => $id, to => 'me@example.com' );
+    tl()->send( mailing => $id, now => 1 );
+    my $e = caught { tl()->click_check( mailing => $id, email => 'alex@example.com' ) };
+    ok( $e && $e->code eq 'no-tracked-link' && $e->kind eq 'refused', 'a mailing with no tracked link is refused no-tracked-link' ) or diag $e;
+    like( $e->message, qr/^mailing $id has no tracked link/, 'saying so' );
+    $fake->insert( 'link.tracker', { mass_mailing_id => $id, url => 'https://example.com/autumn', short_url => 'https://odoo.example/r/AbC', count => 0 } );
+    $fake->insert( 'link.tracker', { mass_mailing_id => $id, url => 'https://example.com/winter', short_url => 'https://odoo.example/r/WxY', count => 0 } );
+
+    $e = caught { tl()->click_check( mailing => $id, email => 'nobody@example.com' ) };
+    ok( $e && $e->code eq 'not-recipient' && $e->message eq "nobody\@example.com is not a recipient of mailing $id: no trace", 'an address with no trace is not-recipient' ) or diag $e;
+    $e = caught { tl()->click_check( mailing => $id, email => 'drew@example.com' ) };
+    ok( $e && $e->kind eq 'refused' && $e->code eq 'no-mail' && $e->message eq "mailing $id made no mail for drew\@example.com: its trace is cancel (blacklisted)", 'a cancelled trace says why' ) or diag $e;
+    $e = caught { tl()->open_check( mailing => $id, email => 'drew@example.com' ) };
+    ok( $e && $e->code eq 'no-mail' && $e->message =~ /its trace is cancel \(blacklisted\)/, 'open-check says the same for it' ) or diag $e;
+    $e = caught { tl()->click_check( mailing => $id, email => 'alex@example.com', link => 'https://example.com/nowhere' ) };
+    ok( $e && $e->code eq 'no-tracked-link' && $e->message =~ /no tracked link https:\/\/example\.com\/nowhere \(it has: https:\/\/example\.com\/autumn, https:\/\/example\.com\/winter\)/, '--link that is not one of them is refused naming them' ) or diag $e;
+
+    my ( $tc, $outc ) = tool( instance_http => FakeInstance->new( fake => $fake ) );
+    is( $tc->click_check( mailing => $id, email => 'alex@example.com' ), 0, 'click-check exits 0 when clicked moves' ) or diag $$outc;
+    like( $tc->{instance_http}{gets}[0], qr{^https://odoo\.example/r/AbC/m/\d+\z}, 'it GETs <short_url>/m/<trace id> through the instance, the first link' );
+    like( $$outc, qr{followed the tracked link https://example\.com/autumn for the trace of alex\@example\.com \(trace \d+\) through https://odoo\.example: HTTP 301}, 'says what it followed' );
+    like( $$outc, qr/^clicked: 0 -> 1$/m, 'and the counter moving' );
+    like( $$outc, qr/^that recipient's trace: open, clicked 2026-10-15 12:06:00, opened 2026-10-15 12:06:00$/m, 'and the trace' );
+    like( $$outc, qr/^a click also marks the trace opened: opened 0 -> 1$/m, 'and that opened moved too' );
+    ok( $tc->result->{also_opened}, '--json: also_opened' );
+    my ($count) = map { $_->{count} } grep { $_->{short_url} =~ /AbC/ } values %{ $fake->{data}{'link.tracker'} };
+    is( $count, 1, 'Odoo\'s link tracker counted it' );
+    my ($tl) = tool( instance_http => FakeInstance->new( fake => $fake ) );
+    is( $tl->click_check( mailing => $id, email => 'blake@example.com', link => 'https://example.com/winter' ), 0, '--link picks the second' );
+    like( $tl->{instance_http}{gets}[0], qr{/r/WxY/m/\d+\z}, 'and follows it' );
+    my ($ts) = tool( instance_http => FakeInstance->new( fake => $fake ) );
+    is( $ts->click_check( mailing => $id, email => 'alex@example.com' ), 1, 'the same recipient again: the counter does not move, exit 1' );
+    # the GET failing names the status and where the CA comes from
+    my ($tf) = tool( instance_http => FakeInstance->new( fake => $fake, click_status => 599 ) );
+    $e = caught { $tf->click_check( mailing => $id, email => 'casey@example.com' ) };
+    ok( $e && $e->kind eq 'transport' && $e->code eq 'click-failed' && $e->message =~ /^click-check: GET https:\/\/odoo\.example\/r\/AbC\/m\/\d+ failed: HTTP 599/, 'a failed GET is transport/click-failed naming the status' ) or diag $e;
+    like( $e->fix, qr/trusts the CA in its ssl_ca_file/, 'and the CA the config names' );
+    $e = caught { tl()->click_check( mailing => $id ) };
+    ok( $e && $e->kind eq 'usage' && $e->message =~ /click-check needs --email/, 'no --email is a usage error' );
+    # no catcher is needed
+    my ($tz) = tool( instance_http => FakeInstance->new( fake => $fake ) );
+    delete $tz->{config}{mailcatcher};
+    is( $tz->click_check( mailing => $id, email => 'emery@example.com' ), 0, 'click-check works with no catcher in the config' );
 }
 
 # --- the old name still loads, once warned --------------------------------------------------------------------------------------------------------

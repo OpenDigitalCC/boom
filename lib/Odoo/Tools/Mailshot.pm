@@ -61,7 +61,21 @@ actor, with a note that names the command, so the registry shows who allowed
 what. With neither, the tool stops after planning and prints the
 C<oom-ops approve> and C<oom-ops apply> lines for a person; a command that
 needs a planned step to have happened first (C<prepare> makes the list
-before the mailing) says so and stops there.
+before the mailing) says so and stops there. C<cleanup> applies several plans
+in one call: without approval it prints what it would do (the listing C<check>
+gives) and refuses C<needs-approval>.
+
+=head2 Errors
+
+What an operation refuses is passed on in the tool's words: the message
+names the command that ran (C<test: no mailing 999999>), not the primitive
+(C<mailing.status>); a missing mailing is C<refused/unknown-mailing> and an
+archived one C<refused/archived> (fix: C<status --archived>), whichever way the
+operation said it (C<usage> until the primitive refuses them itself). The
+refusals the tool raises on its own are C<untested>, C<needs-approval>,
+C<sent-before>, C<not-recipient>, C<no-mail>, C<no-tracking-image>,
+C<no-tracked-link> and C<transport/click-failed>; the agent guide's error table
+has a row for each, and C<t/47> fails when a code has none.
 
 =head2 new(%args)
 
@@ -69,7 +83,7 @@ C<conf> (an ops config path) or C<config>; C<yes>; C<json>; C<out> and
 C<err> (handles); C<context> (a code ref returning a fresh
 L<Odoo::Ops::Context>, for a test); C<http> (an object with C<get($url)>
 that reads the mail catcher; default L<HTTP::Tiny>); C<instance_http> (the
-same, for the instance's own web address, used by C<open_check>); C<sleep>
+same, for the instance's own web address, used by C<open_check> and C<click_check>); C<sleep>
 and C<clock> (code refs, so a test can advance time without waiting).
 
 =cut
@@ -116,8 +130,36 @@ sub _auto ($self) {
 # a report of a read operation
 sub _read ($self, $op, %params) {
     my $class = $self->{reg}->class_for($op);
-    my $p     = $class->check_params( \%params );
-    return $class->new( ctx => $self->_ctx, params => $p )->run;
+    my $r = eval { my $p = $class->check_params( \%params ); $class->new( ctx => $self->_ctx, params => $p )->run };
+    die $self->_own( $@, mailing => $params{mailing} ) if !defined $r;
+    return $r;
+}
+
+# What an operation said, in the tool's words: the command that failed, not the primitive that was asked (item 2),
+# a missing mailing as refused/unknown-mailing (exit 1: nothing is wrong with the command line), an archived one as
+# refused/archived with the flag that reads it (item 16). The primitive says both as a usage error until
+# docs/specs/primitives-3.md lands; this maps either wording, so the tool behaves the same before and after.
+sub _own ($self, $e, %o) {
+    return $e if !blessed($e) || !$e->isa('Odoo::Error');
+    my $cmd = $self->{cmd} // 'oom-mailshot';
+    my ( $kind, $code, $fix, $msg ) = ( $e->kind, $e->code, $e->fix, $e->message // '' );
+    my $named = $msg =~ s/\A[a-z]+\.[a-z]+: //;
+    $msg = "$cmd: $msg" if $named && $msg !~ /\A\Q$cmd\E: /;
+    my $conf = $self->{conf};
+    if ( $msg =~ /\bno mailing (\d+)\b/ ) {
+        ( $kind, $code ) = ( 'refused', 'unknown-mailing' );
+        $fix //= "oom-ops run mailing.status --conf <conf> lists the mailings";
+    }
+    elsif ( $msg =~ /\bmailing (\d+) is archived\b/ ) {
+        my $n = $1;
+        ( $kind, $code ) = ( 'refused', 'archived' );
+        $msg = $cmd eq 'status'
+            ? "status: mailing $n is archived; pass --archived to read it"
+            : "$cmd: mailing $n is archived; oom-mailshot status --archived reads it";
+        $fix = "oom-mailshot status --conf $conf --mailing $n --archived";
+    }
+    $fix =~ s/<conf>/$conf/g if defined $fix;
+    return Odoo::Error->new( kind => $kind, code => $code, message => $msg, fix => $fix, fault_class => $e->fault_class );
 }
 
 sub _fix_for ($self, $e, %o) {
@@ -177,20 +219,25 @@ C<written>, C<custom>, C<verified>.
 
 sub _step ($self, $label, $op, $params, %o) {
     my $class = $self->{reg}->class_for($op);
-    my $p     = $class->check_params($params);
     my $ctx   = $self->_ctx;
-    my $plan  = eval { $class->new( ctx => $ctx, params => $p )->run } // do { die $self->_fix_for( $@, mailing => $p->{mailing} ) };
+    my $plan  = eval { my $p = $class->check_params($params); $class->new( ctx => $ctx, params => $p )->run } // do { die $self->_fix_for( $self->_own( $@, mailing => $params->{mailing} ), mailing => $params->{mailing} ) };
     $self->_p("== $label ($op)");
     my $s = $plan->summary;
     my %step = (
         label => $label, op => $op, buckets => $s->{buckets}, notes => $s->{notes}, held => $s->{held},
         will_write => $s->{will_write}, skip => $s->{skip}, hold => $s->{hold}, nothing_to_apply => $s->{nothing_to_apply} ? 1 : 0,
     );
+    $o{collect}->( $plan, \%step ) if $o{collect};
     push @{ $self->{steps} }, \%step;
     if ( $s->{nothing_to_apply} ) {
         $self->_print_summary( $plan, undef );
         $self->_p('   nothing to apply');
         return \%step;
+    }
+    # a rule of the tool that stops an unattended apply: say it before a run is recorded, so none is left planned
+    if ( $o{refuse} && $self->_auto && ( my $stop = $o{refuse}->($s) ) ) {
+        $self->_print_summary( $plan, undef );
+        die $stop;
     }
     my $dir  = $ctx->run_dir($op);
     my $path = $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
@@ -271,6 +318,7 @@ table of name, email and state (subscribed, opted out, blacklisted).
 =cut
 
 sub audience ($self, %a) {
+    $self->{cmd} = 'audience';
     my $ref = $a{list} // Odoo::Error->throw( kind => 'usage', message => 'audience needs --list', fix => 'oom-mailshot audience --conf C --list <name|id>' );
     my $row = $self->_list_row($ref);
     my $c   = $self->_read( 'mailing.contacts', list => $row->{id}, ( $a{limit} ? ( limit => $a{limit} ) : () ) );
@@ -333,28 +381,46 @@ sub _table ($self, $head, $rows) {
 
 # --- prepare ----------------------------------------------------------------------------------
 
-=head2 prepare(list, contacts, subject, body, from, reply_to, schedule)
+=head2 prepare(list, contacts, subject, body, from, reply_to, schedule, new_draft)
 
 C<mailing.subscribe> then C<mailing.create>, each planned and (when the
 tool may) approved and applied. Prints the ids made (list, contacts,
-mailing) and the reachable audience. A second call with the same subject
-and list finds the draft the C<exists> hold names and updates it (C<mailing=ID>),
-saying so.
+mailing) and the reachable audience; the contacts the file named that were
+subscribed by an earlier call are named too (C<contacts 172 173 (already
+subscribed)>). A second call with the same subject and list finds the draft
+the C<exists> hold names and updates it (C<mailing=ID>), saying so.
+
+When the create plan carries the C<sent before:> note (a mailing of this
+subject and these lists has gone out) and the tool is to approve the step
+(C<yes> or C<approval = self>), the mailing step is not applied: the call
+refuses C<refused/sent-before>, naming the mailing and the fix, so a script
+run twice does not make a draft each time. C<new_draft> (C<--new-draft>)
+is the deliberate second mailing. Without approval the plan is shown with
+the note, as before. The contacts and list steps are not affected.
 
 =cut
 
 sub prepare ($self, %a) {
+    $self->{cmd} = 'prepare';
     for my $need (qw(list subject body)) {
         Odoo::Error->throw( kind => 'usage', message => "prepare needs --$need", fix => 'oom-mailshot prepare --help' ) if !defined $a{$need};
     }
-    my %ids = ( list => undef, contacts => [], mailing => undef );
+    my %ids = ( list => undef, contacts => [], contacts_already => [], mailing => undef );
     my %res = ( ids => \%ids, then => [] );
     my $status = 0;
 
     if ( defined $a{contacts} ) {
-        my $s = $self->_step( 'contacts', 'mailing.subscribe', { list => $a{list}, rows => $a{contacts} }, note => 'oom-mailshot prepare: contacts' );
+        # a contact subscribed by an earlier call is a skipped row: its id is in the row's reason
+        my $already = sub ( $plan, $step ) {
+            $step->{already_contacts} = [ map { /\bcontact (\d+) is on the list\b/ ? 0 + $1 : () }
+                map { $_->{reason} // '' } grep { $_->{action} eq 'skip' && $_->{bucket} eq 'already-subscribed' } @{ $plan->changes } ];
+        };
+        my $s = $self->_step( 'contacts', 'mailing.subscribe', { list => $a{list}, rows => $a{contacts} }, note => 'oom-mailshot prepare: contacts', collect => $already );
         $status = _step_status($s);
-        push @{ $ids{contacts} }, @{ _created( $s, 'mailing.contact' ) };
+        my %fresh = map { $_ => 1 } @{ _created( $s, 'mailing.contact' ) }, @{ $s->{written} && $s->{written}{'mailing.contact'} || [] };
+        push @{ $ids{contacts} }, sort { $a <=> $b } keys %fresh;
+        push @{ $ids{contacts_already} }, sort { $a <=> $b } grep { !$fresh{$_} } @{ $s->{already_contacts} // [] };
+        $ids{contacts} = [ sort { $a <=> $b } @{ $ids{contacts} }, @{ $ids{contacts_already} } ];
         $ids{list} = _created( $s, 'mailing.list' )->[0];
         $res{held} = $s->{held} if @{ $s->{held} };
         if ( $s->{pending} ) {
@@ -367,7 +433,15 @@ sub prepare ($self, %a) {
 
     my %create = ( subject => $a{subject}, lists => $a{list}, body_file => $a{body},
         map { defined $a{$_} ? ( $_ => $a{$_} ) : () } qw(from reply_to schedule) );
-    my $s = $self->_step( 'mailing', 'mailing.create', \%create, note => 'oom-mailshot prepare: mailing' );
+    my $sent_before = sub ($sum) {
+        return if $a{new_draft};
+        my ($note) = grep { /^sent before:/ } @{ $sum->{notes} // [] };
+        return if !$note;
+        my ($n) = $note =~ /mailing (\d+)/;
+        return Odoo::Error->new( kind => 'refused', code => 'sent-before', message => "prepare: $note",
+            fix => "pass --new-draft to make another mailing under this subject, or oom-mailshot status --conf $self->{conf} --mailing $n" );
+    };
+    my $s = $self->_step( 'mailing', 'mailing.create', \%create, note => 'oom-mailshot prepare: mailing', refuse => $sent_before );
     if ( !$s->{applied} && !$s->{pending} ) {
         my ($ex) = grep { $_->{bucket} eq 'exists' } @{ $s->{held} };
         if ($ex) {
@@ -397,8 +471,11 @@ sub prepare ($self, %a) {
     my $row = $self->_list_row( $ids{list} // $a{list} );
     $ids{list} //= $row->{id};
     $res{audience} = { map { $_ => $row->{$_} } qw(contacts subscribed opted_out blacklisted reachable) };
+    my %was = map { $_ => 1 } @{ $ids{contacts_already} };
+    my @new = grep { !$was{$_} } @{ $ids{contacts} };
+    my @contact_words = ( ( @new ? 'contacts ' . join( ' ', @new ) : () ), ( %was ? 'contacts ' . join( ' ', sort { $a <=> $b } keys %was ) . ' (already subscribed)' : () ) );
     $self->_p(
-        'ids: list ' . $ids{list} . ( @{ $ids{contacts} } ? ', contacts ' . join( ' ', @{ $ids{contacts} } ) : '' ) . ', mailing ' . ( $ids{mailing} // '(none)' ),
+        'ids: list ' . $ids{list} . ( @contact_words ? ', ' . join( ', ', @contact_words ) : '' ) . ', mailing ' . ( $ids{mailing} // '(none)' ),
         "audience: $row->{reachable} reachable address(es) of $row->{contacts} subscription(s); $row->{opted_out} opted out, $row->{blacklisted} blacklisted",
     );
     my @sent = grep { /^sent before:/ } @{ $s->{notes} // [] };
@@ -417,13 +494,30 @@ sub prepare ($self, %a) {
 C<mailing.test>, then the mail itself: from the catcher when the config
 names one (C<mailcatcher>), else C<mailing.preview>'s rendering. Says which.
 
+The address is always named: without C<to> the call is a C<usage> error whose
+fix names C<--to E<lt>addressE<gt>> and C<--to me>. C<me> sends to the
+connected user's own address, on purpose, and the line printed says
+C<to E<lt>addressE<gt> (the connected user)>: a mailbox that may be shared is
+never mailed by an omission.
+
 =cut
 
 sub test ($self, %a) {
     my $id = $self->_mailing_id( \%a, 'test' );
+    Odoo::Error->throw( kind => 'usage', message => 'test: --to is required: name the address the test mail goes to',
+        fix => "oom-mailshot test --conf $self->{conf} --mailing $id --to <address>, or --to me for the connected user's own address" )
+        if !defined $a{to} || $a{to} !~ /\S/;
+    my $me  = lc( $a{to} =~ s/\s+//gr ) eq 'me';
     my $row = $self->_mailing_row($id);
-    my $s = $self->_step( 'test', 'mailing.test', { mailing => $id, ( defined $a{to} ? ( to => $a{to} ) : () ) }, note => 'oom-mailshot test' );
+    my $s = $self->_step( 'test', 'mailing.test', { mailing => $id, ( $me ? () : ( to => $a{to} ) ) }, note => 'oom-mailshot test' );
     my %res = ( mailing => $id, then => [] );
+    # the operation names the address it chose in its plan note
+    my ($mine) = map { / to (\S+?); it goes at once/ ? $1 : () } grep { /^test of mailing / } @{ $s->{notes} // [] };
+    if ($me) {
+        $res{to} = $mine;
+        $res{to_connected_user} = 1;
+        $self->_p( '   to ' . ( $mine // 'the connected user' ) . ' (the connected user)' );
+    }
     if ( $s->{pending} ) {
         $res{pending} = 1;
         $res{then} = [ $s->{approve}, $s->{apply} ];
@@ -432,7 +526,7 @@ sub test ($self, %a) {
     my $status = _step_status($s);
     return $self->_finish( 'test', \%res, $status ) if $status || !$s->{applied};
 
-    my ($first) = split /\s*,\s*/, $a{to} // '';
+    my ($first) = $me ? ($mine) : split /\s*,\s*/, $a{to};
     my $mail = $self->_catcher ? $self->_caught( $row->{subject}, $first ) : undef;
     if ($mail) {
         $res{mail} = { %$mail, source => 'catcher' };
@@ -470,6 +564,7 @@ sub _head ($text) {
 sub _no_token ($url) { defined $url ? $url =~ s/(token=)[^&"\s]+/$1<signed>/gr : undef }
 
 sub _mailing_id ($self, $a, $cmd) {
+    $self->{cmd} = $cmd;
     my $id = $a->{mailing};
     Odoo::Error->throw( kind => 'usage', message => "$cmd needs --mailing", fix => "oom-mailshot $cmd --help" ) if !defined $id;
     Odoo::Error->throw( kind => 'usage', message => "--mailing must be an id, not '$id'", fix => "oom-ops run mailing.status --conf $self->{conf} lists the mailings" ) if $id !~ /^\d+\z/;
@@ -590,7 +685,9 @@ sub _counters_line ($r) {
 Polls C<mailing.status> until the state is reached, printing each change of
 counters. C<until> is C<done> (the state is done) or C<sent> (some mail has
 gone and none is still waiting). Exit 0 when reached, 1 on timeout with the
-last status.
+last status. It reads once before it waits: a mailing that already holds the
+condition prints C<mailing N: done; ... (already)> and C<reached: done>, with
+no C<[+Ns]> prefix that would suggest a wait.
 
 =cut
 
@@ -600,17 +697,19 @@ sub watch ($self, %a) {
     Odoo::Error->throw( kind => 'usage', message => "--until must be done or sent, not '$until'", fix => 'oom-mailshot watch --help' ) if $until !~ /^(?:done|sent)\z/;
     my ( $timeout, $every ) = ( $a{timeout} // 300, $a{interval} // 3 );
     my $t0 = $self->{clock}->();
-    my ( $last_key, $row, $reached ) = ('');
+    my ( $last_key, $row, $reached, $already ) = ('');
     while (1) {
         $row = $self->_mailing_row($id);
         my $key = join '|', map { $row->{$_} // '' } qw(state expected scheduled sent delivered opened clicked bounced canceled failed);
-        $self->_p( sprintf '[+%ds] %s', $self->{clock}->() - $t0, _counters_line($row) ) if $key ne $last_key;
-        $last_key = $key;
         $reached = $until eq 'done' ? $row->{state} eq 'done' : ( $row->{sent} > 0 && !$row->{scheduled} );
+        # the first read already holds the condition: nothing was waited for, so no [+Ns] that implies a wait (item 13)
+        if ( $reached && $last_key eq '' ) { $already = 1; $self->_p( _counters_line($row) . ' (already)' ) }
+        elsif ( $key ne $last_key ) { $self->_p( sprintf '[+%ds] %s', $self->{clock}->() - $t0, _counters_line($row) ) }
+        $last_key = $key;
         last if $reached || $self->{clock}->() - $t0 >= $timeout;
         $self->{sleep}->($every);
     }
-    my %res = ( mailing => $id, until => $until, reached => $reached ? 1 : 0, status => $row, then => [] );
+    my %res = ( mailing => $id, until => $until, reached => $reached ? 1 : 0, already => $already ? 1 : 0, status => $row, then => [] );
     if ($reached) {
         $self->_p("reached: $until");
         $res{then} = ["oom-mailshot status --conf $self->{conf} --mailing $id --traces"];
@@ -631,16 +730,18 @@ sub watch ($self, %a) {
 
 # --- status ---------------------------------------------------------------------------------------
 
-=head2 status(mailing, traces, queue)
+=head2 status(mailing, traces, queue, archived)
 
 C<mailing.status> as a table; C<traces> adds one line per recipient and
-C<queue> the mail still waiting in Odoo's mail queue.
+C<queue> the mail still waiting in Odoo's mail queue. An archived mailing
+(a cleanup archives a sent one) is read with C<archived> (C<--archived>);
+without it the read is refused C<refused/archived> and the fix names the flag.
 
 =cut
 
 sub status ($self, %a) {
     my $id = $self->_mailing_id( \%a, 'status' );
-    my $r = $self->_mailing_row( $id, ( $a{traces} ? ( traces => 1 ) : () ), ( $a{queue} ? ( queue => 1 ) : () ) );
+    my $r = $self->_mailing_row( $id, ( $a{traces} ? ( traces => 1 ) : () ), ( $a{queue} ? ( queue => 1 ) : () ), ( $a{archived} ? ( archived => 1 ) : () ) );
     my %res = ( mailing => $r, then => [] );
     $self->_p( _counters_line($r), "  subject: $r->{subject}", '  lists: ' . join( ', ', @{ $r->{lists} } ) );
     $self->_p( "  scheduled for $r->{schedule_date}" ) if $r->{schedule_date};
@@ -655,7 +756,7 @@ sub status ($self, %a) {
     }
     if    ( $r->{state} eq 'draft' )    { $res{then} = [ "oom-mailshot test --conf $self->{conf} --mailing $id --to <your address>" ] }
     elsif ( $r->{state} eq 'in_queue' ) { $res{then} = [ "oom-mailshot watch --conf $self->{conf} --mailing $id --until done" ] }
-    elsif ( !$a{traces} )               { $res{then} = [ "oom-mailshot status --conf $self->{conf} --mailing $id --traces" ] }
+    elsif ( !$a{traces} )               { $res{then} = [ "oom-mailshot status --conf $self->{conf} --mailing $id --traces" . ( $a{archived} ? ' --archived' : '' ) ] }
     return $self->_finish( 'status', \%res, 0 );
 }
 
@@ -668,29 +769,64 @@ instance (the config's C<url> and C<ssl_ca_file>) and reads the status back,
 so a tester sees C<opened> move without reading the HTML by hand. Needs the
 config's C<mailcatcher>.
 
+Before it looks in the catcher it reads the mailing's traces, so the reason
+there is no mail is the right one: an address with no trace is
+C<refused/not-recipient>, one whose trace is C<cancel> (opted out,
+blacklisted, a repeat address) is C<refused/no-mail> saying so, and only an
+address that was mailed and has no caught mail is C<refused/no-mail> naming
+the catcher.
+
 =cut
+
+# Why an address may have no mail (item 14), from the traces: ( its trace, the status row read with traces ).
+# A refusal when it was never a recipient, or its trace says no mail was made. The traces read stops short on a
+# very large mailing; an address not among them is then not judged here.
+sub _recipient_trace ($self, $id, $email) {
+    my $row = $self->_mailing_row( $id, traces => 1 );
+    my ($tr) = grep { lc( $_->{email} // '' ) eq lc $email } @{ $row->{traces} // [] };
+    if ( !$tr ) {
+        Odoo::Error->throw( kind => 'refused', code => 'not-recipient',
+            message => "$email is not a recipient of mailing $id: no trace",
+            fix => "oom-mailshot status --conf $self->{conf} --mailing $id --traces shows who was mailed" ) if !$row->{traces_note};
+        return ( undef, $row );
+    }
+    if ( ( $tr->{status} // '' ) eq 'cancel' ) {
+        my %why = ( mail_optout => 'opted out', mail_bl => 'blacklisted', mail_dup => 'a repeat address' );
+        my $why = $why{ $tr->{failure_type} // '' } // 'opted out, blacklisted or a repeat address';
+        Odoo::Error->throw( kind => 'refused', code => 'no-mail',
+            message => "mailing $id made no mail for $email: its trace is cancel ($why)",
+            fix => "oom-mailshot status --conf $self->{conf} --mailing $id --traces shows each recipient's trace" );
+    }
+    return ( $tr, $row );
+}
+
+# the instance's own web address, through the config's CA: what the tracking GETs go through
+sub _instance_http ($self) {
+    my $cfg = $self->{config};
+    return $self->{instance_http} //= HTTP::Tiny->new( timeout => 30, max_redirect => 0,
+        verify_SSL => ( $cfg->get('ssl_verify') // 1 ) ? 1 : 0,
+        ( $cfg->get('ssl_ca_file') ? ( SSL_options => { SSL_ca_file => $cfg->get('ssl_ca_file') } ) : () ) );
+}
+
+sub _instance_base ($self) { ( my $base = $self->{config}->get('url') ) =~ s{/+\z}{}; $base }
 
 sub open_check ($self, %a) {
     my $id = $self->_mailing_id( \%a, 'open-check' );
     my $email = $a{email} // Odoo::Error->throw( kind => 'usage', message => 'open-check needs --email', fix => 'oom-mailshot open-check --help' );
     Odoo::Error->throw( kind => 'config', message => 'open-check reads the tracking image out of the delivered mail, and the config names no mail catcher',
         fix => 'add mailcatcher = http://127.0.0.1:8025 to the ops config (a development catcher behind the instance\'s outgoing mail)' ) if !$self->_catcher;
-    my $before = $self->_mailing_row($id);
+    my ( undef, $before ) = $self->_recipient_trace( $id, $email );
     my $mail = $self->_caught( $before->{subject}, $email )
         // Odoo::Error->throw( kind => 'refused', code => 'no-mail',
-            message => "the catcher holds no mail for '$before->{subject}' to $email",
-            fix => "oom-mailshot status --conf $self->{conf} --mailing $id --traces shows who was mailed; a recipient who was opted out or blacklisted has no mail" );
+            message => "$email is a recipient of mailing $id, but the catcher holds no mail for '$before->{subject}' to $email",
+            fix => "oom-mailshot status --conf $self->{conf} --mailing $id --traces shows the recipient's trace; the catcher at $self->{config}{mailcatcher} may have been emptied" );
     my $track = $mail->{_track_url}
         // Odoo::Error->throw( kind => 'refused', code => 'no-tracking-image', message => "the mail to $email carries no tracking image",
             fix => 'a test mail has none; open-check is for a recipient of a send' );
     ( my $path = $track ) =~ s{^https?://[^/]+}{};
     $path =~ s/&amp;/&/g;
-    my $cfg = $self->{config};
-    ( my $base = $cfg->get('url') ) =~ s{/+\z}{};
-    my $http = $self->{instance_http} // HTTP::Tiny->new( timeout => 30, max_redirect => 0,
-        verify_SSL => ( $cfg->get('ssl_verify') // 1 ) ? 1 : 0,
-        ( $cfg->get('ssl_ca_file') ? ( SSL_options => { SSL_ca_file => $cfg->get('ssl_ca_file') } ) : () ) );
-    my $r = $http->get( $base . $path );
+    my $base = $self->_instance_base;
+    my $r = $self->_instance_http->get( $base . $path );
     $self->_p("fetched the tracking image of the mail to $email through $base: HTTP $r->{status}");
     my $after = $self->_mailing_row( $id, traces => 1 );
     my ($tr) = grep { lc( $_->{email} // '' ) eq lc $email } @{ $after->{traces} };
@@ -702,9 +838,71 @@ sub open_check ($self, %a) {
     return $self->_finish( 'open-check', \%res, $ok );
 }
 
+=head2 click_check(mailing, email, link)
+
+What C<open_check> is for an open, for a click. Finds the recipient's trace
+(the same refusals: C<not-recipient>, C<no-mail> for a cancelled trace),
+reads the mailing's tracked links from C<mailing.preview> (the first, or the
+one C<link> names by its address or its short address), GETs C<< <short_url>/m/<trace id> >>
+through the instance (the config's C<url> and C<ssl_ca_file>) and reads the
+status back, printing C<clicked: 0 -> 1> and the trace. A click also marks the
+trace opened, and the output says so when C<opened> moved. Refuses
+C<refused/no-tracked-link> when the mailing has none (Odoo shortens links at
+send, so a draft has none) and C<transport/click-failed> naming the HTTP
+status when the GET fails (the CA is the config's C<ssl_ca_file>). It needs no
+catcher: the trace id and the link come from Odoo.
+
+=cut
+
+sub click_check ($self, %a) {
+    my $id = $self->_mailing_id( \%a, 'click-check' );
+    my $email = $a{email} // Odoo::Error->throw( kind => 'usage', message => 'click-check needs --email', fix => 'oom-mailshot click-check --help' );
+    my ( $tr, $before ) = $self->_recipient_trace( $id, $email );
+    Odoo::Error->throw( kind => 'refused', code => 'not-recipient',
+        message => "no trace of $email among the traces read ($before->{traces_note}), so no click can be made for it",
+        fix => "oom-mailshot status --conf $self->{conf} --mailing $id --traces shows who was mailed" ) if !$tr;
+    my $pv    = $self->_read( 'mailing.preview', mailing => $id );
+    my @links = @{ $pv->{tracked_links} // [] };
+    Odoo::Error->throw( kind => 'refused', code => 'no-tracked-link',
+        message => "mailing $id has no tracked link: Odoo shortens the links of a body when it sends, and links the body does not carry are not tracked",
+        fix => "oom-mailshot status --conf $self->{conf} --mailing $id says whether it was sent; a body needs a link besides the unsubscribe anchor" ) if !@links;
+    if ( defined $a{link} ) {
+        my @hit = grep { ( $_->{url} // '' ) eq $a{link} || ( $_->{short_url} // '' ) eq $a{link} } @links;
+        Odoo::Error->throw( kind => 'refused', code => 'no-tracked-link',
+            message => "mailing $id has no tracked link $a{link} (it has: " . join( ', ', map { $_->{url} } @links ) . ')',
+            fix => "oom-mailshot click-check --conf $self->{conf} --mailing $id --email $email --link <one of those>" ) if !@hit;
+        @links = @hit;
+    }
+    my $link = $links[0];
+    ( my $path = $link->{short_url} // '' ) =~ s{^https?://[^/]+}{};
+    my $base = $self->_instance_base;
+    my $url  = "$base$path/m/$tr->{id}";
+    my $r    = $self->_instance_http->get($url);
+    my $st   = $r->{status} // 0;
+    if ( $st < 200 || $st >= 400 ) {
+        my $why = ( $r->{content} // '' ) =~ s/\s+/ /gr =~ s/\A\s+|\s+\z//gr;
+        $why = substr( $why, 0, 160 ) if length $why > 160;
+        Odoo::Error->throw( kind => 'transport', code => 'click-failed',
+            message => "click-check: GET $url failed: HTTP $st" . ( length $why ? " ($why)" : '' ),
+            fix => 'the GET goes to the config\'s url and trusts the CA in its ssl_ca_file: oom-ops doctor --conf ' . $self->{conf} . ' checks both' );
+    }
+    $self->_p("followed the tracked link $link->{url} for the trace of $email (trace $tr->{id}) through $base: HTTP $st");
+    my $after = $self->_mailing_row( $id, traces => 1 );
+    my ($tr2) = grep { $_->{id} == $tr->{id} } @{ $after->{traces} // [] };
+    $self->_p( "clicked: $before->{clicked} -> $after->{clicked}",
+        ( $tr2 ? "that recipient's trace: $tr2->{status}" . ( $tr2->{clicked} ? ", clicked $tr2->{clicked}" : '' ) . ( $tr2->{opened} ? ", opened $tr2->{opened}" : '' ) : () ) );
+    $self->_p("a click also marks the trace opened: opened $before->{opened} -> $after->{opened}") if $after->{opened} > $before->{opened};
+    my %res = ( mailing => $id, email => $email, link => $link->{url}, trace_id => $tr->{id}, http_status => $st,
+        clicked_before => $before->{clicked}, clicked_after => $after->{clicked}, opened_before => $before->{opened}, opened_after => $after->{opened},
+        also_opened => $after->{opened} > $before->{opened} ? 1 : 0, trace => $tr2, then => [] );
+    my $moved = $after->{clicked} > $before->{clicked};
+    $self->_p('the counter did not move (an address that was already counted as clicked does not count twice)') if !$moved;
+    return $self->_finish( 'click-check', \%res, $moved ? 0 : 1 );
+}
+
 # --- cleanup --------------------------------------------------------------------------------------
 
-=head2 cleanup(stamp, keep_sent)
+=head2 cleanup(stamp, keep_sent, keep_mail, check)
 
 Removes what a stamp made: drafts (C<mailing.delete>), blacklist rows
 (C<mailing.blacklisted> finds them, with or without a contact, and
@@ -718,19 +916,204 @@ left live with C<keep_sent>; it is the record of what went out, and the
 report says what stayed and why. Needs a tool that may approve (C<--yes> or
 C<approval = self>), since it applies several plans.
 
+C<check> (C<--check>) lists what a cleanup would do and records and changes
+nothing: each draft deleted, each sent mailing archived, each blacklist row
+taken off, each revert with the records it would undo (the lists, contacts and
+tags of the run's journal, by id and name; one the run made that carries no
+stamp is marked C<(made by this run)>), what would be deleted outright, what
+would stay and why, and, when the config names a C<mailcatcher>, the mails in
+it that match the stamp (count and subjects). Without approval, C<cleanup> prints
+that same listing and then stops with the C<needs-approval> refusal, so what is
+at stake is seen before C<--yes> is passed.
+
+The applied run's C<removed:> block names the records of each revert the same
+way (C<list 59 "T3-1705 List">, C<contacts 172 173>, C<tags 46 "t3-1705" 47
+"trade" (made by this run)>). With a catcher in the config it also deletes the
+catcher's mails that match the stamp (by id, found by subject and by recipient)
+and reports C<catcher: removed N>; C<keep_mail> (C<--keep-mail>) leaves them and
+says C<catcher: kept N>. Without a catcher it says nothing of one.
+
 =cut
 
+# What a mailing carrying the stamp needs: the steps (verb, operation) and, when it stays, why.
+sub _mailing_plan ($m, $keep_sent) {
+    my ( @steps, $why );
+    if    ( $m->{state} eq 'draft' )    { @steps = ( [ delete => 'mailing.delete' ] ) }
+    elsif ( $m->{state} eq 'in_queue' ) { @steps = ( [ cancel => 'mailing.cancel' ], [ delete => 'mailing.delete' ] ) }
+    elsif ( $keep_sent )                { $why = "$m->{state}: the record of what went out, kept live (--keep-sent)" }
+    elsif ( !$m->{active} )             { $why = "$m->{state}: the record of what went out, already archived; its traces are kept" }
+    elsif ( $m->{state} eq 'done' )     { @steps = ( [ archive => 'mailing.archive' ] ); $why = 'done: the record of what went out, archived and kept with its traces' }
+    else                                { $why = "$m->{state}: Odoo is still sending it; cleanup again when it is done" }
+    return ( \@steps, $why );
+}
+
+# the subscribe runs of this registry whose list carries the stamp, newest first, with a journal to revert
+sub _subscribe_runs ($self, $stamp) {
+    return grep { index( lc( $_->{params}{list} // '' ), lc $stamp ) >= 0 && -e File::Spec->catfile( $self->{runs}->dir, $_->{id}, 'journal.jsonl' ) }
+        $self->{runs}->list( op => 'mailing.subscribe', state => 'applied' );
+}
+
+sub _revert_of ($self, $run) {
+    my $ctx  = $self->_ctx;
+    my $plan = $ctx->guard->with_scope( {}, 'revert', sub { Odoo::Ops::Runner->revert_plan( $ctx, File::Spec->catfile( $self->{runs}->dir, $run->{id}, 'journal.jsonl' ) ) } );
+    return ( $ctx, $plan );
+}
+
+# the records a revert plan would unlink: [ { model, id, name, stamped } ], from the journal's read-back images
+sub _revert_records ( $plan, $stamp ) {
+    my @r;
+    for my $c ( grep { $_->{bucket} eq 'undo-create' } @{ $plan->changes } ) {
+        my $b    = $c->{before} // {};
+        # not a slice: grep aliases its list, and that would add the missing keys to the plan's before-image
+        my $text = lc join ' ', grep { defined } map { $b->{$_} } qw(name email);
+        push @r, { model => $c->{model}, id => $c->{id}, name => $c->{model} eq 'mailing.contact' ? $b->{email} // $b->{name} : $b->{name} // $b->{email} // $b->{display_name},
+            stamped => index( $text, lc $stamp ) >= 0 ? 1 : 0 };
+    }
+    return \@r;
+}
+
+# the records as lines, one per model: list 59 "T3-1705 List" / contacts 172 173 / tags 46 "t3-1705" 47 "trade" (made by this run)
+sub _record_lines ($recs) {
+    my %label = ( 'mailing.list' => [ 'list', 'lists' ], 'mailing.contact' => [ 'contact', 'contacts' ], 'res.partner.category' => [ 'tag', 'tags' ] );
+    my @order = ( 'mailing.list', 'mailing.contact', 'res.partner.category' );
+    my %by;
+    push @{ $by{ $_->{model} } }, $_ for @$recs;
+    my %known = map { $_ => 1 } @order;
+    my @lines;
+    for my $model ( @order, sort grep { !$known{$_} } keys %by ) {
+        my @r = sort { $a->{id} <=> $b->{id} } @{ $by{$model} // [] } or next;
+        my ( $one, $many ) = @{ $label{$model} // [ $model, $model ] };
+        my @tok = map {
+            my $x = $_;
+            $model eq 'mailing.contact' && $x->{stamped} ? $x->{id}
+                : join( ' ', $x->{id}, ( defined $x->{name} ? qq("$x->{name}") : () ), ( $x->{stamped} ? () : '(made by this run)' ) )
+        } @r;
+        push @lines, ( @r == 1 ? $one : $many ) . ' ' . join( ' ', @tok );
+    }
+    return \@lines;
+}
+
+# --- the catcher's mails of a stamp ---------------------------------------------------------------
+
+# { mails => [ { id, subject } ] } of the catcher's mail whose subject or recipient carries the stamp, or { error }
+sub _catcher_mails ($self, $stamp) {
+    my $base = $self->_catcher =~ s{/+\z}{}r;
+    my ( %seen, @mails );
+    for my $q ( qq(subject:"$stamp"), qq(to:"$stamp") ) {
+        my $r = $self->_http->get( "$base/api/v1/search?query=" . _urlenc($q) . '&limit=500' );
+        return { error => "the catcher at $base answered HTTP " . ( $r->{status} // 0 ) } if !$r->{success};
+        my $d = eval { JSON::PP::decode_json( $r->{content} ) } // {};
+        for my $m ( @{ $d->{messages} // [] } ) {
+            next if $seen{ $m->{ID} }++;
+            push @mails, { id => $m->{ID}, subject => $m->{Subject} // '' };
+        }
+    }
+    return { mails => \@mails };
+}
+
+sub _catcher_subjects ($mails) {
+    my %n;
+    $n{ $_->{subject} }++ for @$mails;
+    return [ map { +{ subject => $_, count => $n{$_} } } sort keys %n ];
+}
+
+# what a cleanup does with the catcher: nothing said without one; with one, removes the stamp's mails (by id) or, with keep, leaves them
+sub _cleanup_catcher ($self, $stamp, %o) {
+    return undef if !$self->_catcher;
+    my $c = $self->_catcher_mails($stamp);
+    if ( $c->{error} ) { $self->_p("catcher: not read ($c->{error})"); return { error => $c->{error} } }
+    my $n = @{ $c->{mails} };
+    if ( $o{keep} || $o{failed} ) {
+        $self->_p( "catcher: kept $n" . ( $o{failed} && !$o{keep} ? ' (a change failed; run cleanup again once it is put right)' : '' ) );
+        return { kept => $n, subjects => _catcher_subjects( $c->{mails} ) };
+    }
+    if ($n) {
+        my $base = $self->_catcher =~ s{/+\z}{}r;
+        my $r = $self->_http->request( 'DELETE', "$base/api/v1/messages",
+            { headers => { 'Content-Type' => 'application/json' }, content => JSON::PP::encode_json( { IDs => [ map { $_->{id} } @{ $c->{mails} } ] } ) } );
+        if ( !$r->{success} ) { $self->_p( "catcher: kept $n (the delete answered HTTP " . ( $r->{status} // 0 ) . ')'); return { kept => $n, error => "HTTP " . ( $r->{status} // 0 ) } }
+    }
+    $self->_p("catcher: removed $n");
+    return { removed => $n, subjects => _catcher_subjects( $c->{mails} ) };
+}
+
+# --- what a cleanup would do ------------------------------------------------------------------------
+
+# Reads only. { would => [ { text, lines, records } ], kept => [ { what, why } ], catcher => { mails } | { error } | undef }
+sub _cleanup_listing ($self, $stamp, %a) {
+    my ( @would, @kept, %gone );
+    my $ms = $self->_read( 'mailing.status', subject => $stamp, archived => 1 );
+    for my $m ( grep { index( lc $_->{subject}, lc $stamp ) >= 0 } @{ $ms->{rows} } ) {
+        my $what = "mailing $m->{id} ($m->{subject})";
+        my ( $steps, $why ) = _mailing_plan( $m, $a{keep_sent} );
+        push @would, { text => "$_->[0] $what" } for @$steps;
+        push @kept, { what => $what, why => $why } if defined $why;
+    }
+    my $bl = $self->_read( 'mailing.blacklisted', contains => $stamp, limit => 5000 );
+    push @would, { text => "unblacklist $_->{email}" } for @{ $bl->{rows} };
+    for my $r ( $self->_subscribe_runs($stamp) ) {
+        my ( undef, $plan ) = $self->_revert_of($r);
+        my $s = $plan->summary;
+        push @kept, { what => "revert $r->{id}", why => join '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } } if @{ $s->{held} };
+        next if $s->{nothing_to_apply};
+        my $recs = _revert_records( $plan, $stamp );
+        $gone{ $_->{model} }{ $_->{id} } = 1 for @$recs;
+        push @would, { text => "revert $r->{id} (mailing.subscribe)", lines => _record_lines($recs), records => $recs };
+    }
+    my $own_c = $self->_read( 'mailing.contacts', email => $stamp, limit => 5000 );
+    my @left_c = grep { !$gone{'mailing.contact'}{ $_->{id} } } @{ $own_c->{rows} };
+    my @addr = map { $_->{email} } grep { length $_->{email} } @left_c;
+    my @ids  = map { $_->{id} } grep { !length $_->{email} } @left_c;
+    push @would, { text => 'delete ' . join( ', ', map { "contact $_" } @addr ) . ' outright (no mailing.subscribe run of this registry made them)' } if @addr;
+    push @would, { text => 'delete contact ' . join( ', ', @ids ) . ' outright' } if @ids;
+    my $own_l = $self->_read( 'mailing.lists', name => $stamp, archived => 1 );
+    push @would, { text => "delete list $_->{id} ($_->{name}) outright (no mailing.subscribe run of this registry made it)" } for grep { !$gone{'mailing.list'}{ $_->{id} } } @{ $own_l->{rows} };
+    return { would => \@would, kept => \@kept, catcher => ( $self->_catcher ? $self->_catcher_mails($stamp) : undef ) };
+}
+
+sub _print_listing ($self, $stamp, $l, $check) {
+    $self->_p( "cleanup " . ( $check ? '--check' : '(not approved)' ) . ": what a cleanup of the stamp '$stamp' would do; nothing is changed or recorded" );
+    for my $w ( @{ $l->{would} } ) {
+        $self->_p("  would $w->{text}");
+        $self->_p("      $_") for @{ $w->{lines} // [] };
+    }
+    $self->_p('  would do nothing') if !@{ $l->{would} };
+    $self->_p("  would keep $_->{what}: $_->{why}") for @{ $l->{kept} };
+    if ( my $c = $l->{catcher} ) {
+        if ( $c->{error} ) { $self->_p("  catcher: not read ($c->{error})") }
+        else {
+            my $n = @{ $c->{mails} };
+            $self->_p( "  catcher at $self->{config}{mailcatcher}: would remove $n mail(s) whose subject or recipient carries '$stamp'" . ( $n ? ':' : '' ) );
+            $self->_p( sprintf '    %-4d %s', $_->{count}, $_->{subject} ) for @{ _catcher_subjects( $c->{mails} ) };
+        }
+    }
+    return;
+}
+
 sub cleanup ($self, %a) {
+    $self->{cmd} = 'cleanup';
     my $stamp = $a{stamp} // Odoo::Error->throw( kind => 'usage', message => 'cleanup needs --stamp', fix => 'oom-mailshot cleanup --help' );
     Odoo::Error->throw( kind => 'usage', message => "a stamp of fewer than 4 characters would match too much ('$stamp')", fix => 'use the token the stamped records carry' ) if length $stamp < 4;
-    Odoo::Error->throw( kind => 'refused', code => 'needs-approval',
-        message => 'cleanup applies several plans in one call and the tool is not allowed to approve them',
-        fix => 'pass --yes, or put approval = self in the ops config' ) if !$self->_auto;
+    if ( $a{check} || !$self->_auto ) {
+        my $l = $self->_cleanup_listing( $stamp, %a );
+        $self->_print_listing( $stamp, $l, $a{check} );
+        if ( $a{check} ) {
+            my %res = (
+                stamp => $stamp, check => 1, would => [ map { +{ text => $_->{text}, ( $_->{records} ? ( records => $_->{records} ) : () ) } } @{ $l->{would} } ],
+                stayed => $l->{kept}, then => [ "oom-mailshot cleanup --conf $self->{conf} --stamp " . _q($stamp) . ' --yes' ],
+            );
+            $res{catcher} = $l->{catcher}{error} ? { error => $l->{catcher}{error} } : { would_remove => scalar @{ $l->{catcher}{mails} }, subjects => _catcher_subjects( $l->{catcher}{mails} ) } if $l->{catcher};
+            return $self->_finish( 'cleanup', \%res, 0 );
+        }
+        Odoo::Error->throw( kind => 'refused', code => 'needs-approval',
+            message => 'cleanup applies several plans in one call and the tool is not allowed to approve them (the listing above is what it would do)',
+            fix => 'pass --yes, or put approval = self in the ops config' );
+    }
     my ( @removed, @kept, $failed );
     my $do = sub ( $what, $op, $params ) {
         my $s = $self->_step( $what, $op, $params, note => "oom-mailshot cleanup --stamp $stamp: $what" );
         if ( $s->{applied} && !$s->{ok} ) { $failed = 1; push @kept, { what => $what, why => 'the apply failed: ' . join( '; ', @{ $s->{failures} // [] } ) }; return }
-        push @removed, $what if $s->{applied};
+        push @removed, { what => $what } if $s->{applied};
         push @kept, { what => $what, why => join '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } } if @{ $s->{held} };
         return $s;
     };
@@ -738,18 +1121,9 @@ sub cleanup ($self, %a) {
     my $ms = $self->_read( 'mailing.status', subject => $stamp, archived => 1 );
     for my $m ( grep { index( lc $_->{subject}, lc $stamp ) >= 0 } @{ $ms->{rows} } ) {
         my $what = "mailing $m->{id} ($m->{subject})";
-        if ( $m->{state} eq 'draft' ) { $do->( "delete $what", 'mailing.delete', { mailing => $m->{id} } ) }
-        elsif ( $m->{state} eq 'in_queue' ) {
-            $do->( "cancel $what", 'mailing.cancel', { mailing => $m->{id} } );
-            $do->( "delete $what", 'mailing.delete', { mailing => $m->{id} } );
-        }
-        elsif ( $a{keep_sent} ) { push @kept, { what => $what, why => "$m->{state}: the record of what went out, kept live (--keep-sent)" } }
-        elsif ( !$m->{active} ) { push @kept, { what => $what, why => "$m->{state}: the record of what went out, already archived; its traces are kept" } }
-        elsif ( $m->{state} eq 'done' ) {
-            $do->( "archive $what", 'mailing.archive', { mailing => $m->{id} } );
-            push @kept, { what => $what, why => 'done: the record of what went out, archived and kept with its traces' };
-        }
-        else { push @kept, { what => $what, why => "$m->{state}: Odoo is still sending it; cleanup again when it is done" } }
+        my ( $steps, $why ) = _mailing_plan( $m, $a{keep_sent} );
+        $do->( "$_->[0] $what", $_->[1], { mailing => $m->{id} } ) for @$steps;
+        push @kept, { what => $what, why => $why } if defined $why;
     }
 
     # the blacklist is read as itself, so a stamped row with no contact is found too
@@ -759,12 +1133,8 @@ sub cleanup ($self, %a) {
     }
 
     # the lists and contacts a subscribe run of this registry made, newest first
-    for my $r ( $self->{runs}->list( op => 'mailing.subscribe', state => 'applied' ) ) {
-        next if index( lc( $r->{params}{list} // '' ), lc $stamp ) < 0;
-        my $journal = File::Spec->catfile( $self->{runs}->dir, $r->{id}, 'journal.jsonl' );
-        next if !-e $journal;
-        my $ctx  = $self->_ctx;
-        my $plan = $ctx->guard->with_scope( {}, 'revert', sub { Odoo::Ops::Runner->revert_plan( $ctx, $journal ) } );
+    for my $r ( $self->_subscribe_runs($stamp) ) {
+        my ( $ctx, $plan ) = $self->_revert_of($r);
         my $what = "revert $r->{id}";
         $self->_p("== $what (mailing.subscribe)");
         my $s = $plan->summary;
@@ -775,6 +1145,7 @@ sub cleanup ($self, %a) {
             push @{ $self->{steps} }, \%step;
             next;
         }
+        my $recs = _revert_records( $plan, $stamp );
         my $dir = $ctx->run_dir('revert');
         $self->_print_summary( $plan, basename($dir) );
         $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
@@ -792,7 +1163,7 @@ sub cleanup ($self, %a) {
         $self->_p( "applied $step{run_id}: " . ( $result->ok ? 'ok' : 'FAILED' ) . ", undone $h->{counts}{done}, verified $h->{verified}, not verified $h->{not_verified}"
             . ( length $undone ? " ($undone)" : '' )
             . ( $h->{counts}{failed} ? ", FAILED $h->{counts}{failed}" : '' ) . ( $h->{counts}{not_attempted} ? ", not attempted $h->{counts}{not_attempted}" : '' ) );
-        if ( $result->ok ) { push @removed, $what } else { $failed = 1; push @kept, { what => $what, why => 'the revert failed' } }
+        if ( $result->ok ) { push @removed, { what => $what, lines => _record_lines($recs), records => $recs } } else { $failed = 1; push @kept, { what => $what, why => 'the revert failed' } }
         push @kept, { what => $what, why => join '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } } if @{ $s->{held} };
     }
 
@@ -815,9 +1186,12 @@ sub cleanup ($self, %a) {
     my $left_c = $self->_read( 'mailing.contacts', email => $stamp );
     push @kept, { what => "contact $_->{id} ($_->{email})", why => 'still there: deleting it was held (mailing.delete says why above)' } for @{ $left_c->{rows} };
 
-    $self->_p( 'removed:', ( @removed ? map { "  $_" } @removed : '  nothing' ) );
+    $self->_p( 'removed:', ( @removed ? ( map { ( "  $_->{what}", map { "    $_" } @{ $_->{lines} // [] } ) } @removed ) : '  nothing' ) );
     $self->_p( 'stayed:',  ( @kept ? map { "  $_->{what}: $_->{why}" } @kept : '  nothing' ) );
-    return $self->_finish( 'cleanup', { stamp => $stamp, removed => \@removed, stayed => \@kept, then => [] }, $failed ? 3 : 0 );
+    my $catcher = $self->_cleanup_catcher( $stamp, keep => $a{keep_mail}, failed => $failed );
+    return $self->_finish( 'cleanup', { stamp => $stamp, removed => [ map { $_->{what} } @removed ],
+        removed_records => [ map { +{ what => $_->{what}, records => $_->{records} } } grep { $_->{records} } @removed ],
+        stayed => \@kept, ( $catcher ? ( catcher => $catcher ) : () ), then => [] }, $failed ? 3 : 0 );
 }
 
 1;

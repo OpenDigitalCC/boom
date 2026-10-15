@@ -139,8 +139,8 @@ ID                              OP              STATE      BUCKETS           PLA
 20261015123142-mailing.create   mailing.create  applied    mailing-create=1  claude 2026-10-15T12:31:43Z claude 2026-10-15T12:31:47Z mailing.mailing:68
 ```
 
-- `runs` filters: `--state` (`planned approved applied reverted partly-reverted withdrawn expired superseded`), `--op`, `--since`, `--actor`, `--record model:id`; `--json` gives full records. Newest first.
-- On a shared instance filter by `--actor` or `--record` from the start: `runs` lists everyone's runs, and other agents' ids have other shapes.
+- `runs` filters: `--state` (`planned approved applied reverted partly-reverted withdrawn expired superseded`), `--op`, `--since`, `--actor`, `--planned-by`, `--approved-by`, `--applied-by`, `--record model:id`; `--json` gives full records. Newest first.
+- `--actor X` matches the runs X planned or approved. The applier is the OS user the tool ran as, the same name for everyone on a host, so it does not count under `--actor` (`--applied-by` finds it); `--planned-by` and `--approved-by` match one role each. On a shared instance start from `--record model:id`, which finds the runs that touched that record whoever made them, and add `--actor` with the `actor` of your config: `runs` lists everyone's runs, and other agents' ids have other shapes.
 - `show <run-id>` prints the record, the plan's notes, the effects (what Odoo does beside the values, once per model) and the held rows. `show` is the way to read a plan before approving it.
 - `withdraw --run <id> [--note T]` closes a planned or approved run you will not apply: state `withdrawn`, and `apply` refuses it by name. `run --check` and `revert --check` plan and print without recording a run at all.
 - `superseded` means a later plan of the same operation and parameters exists; `expired` means past its time. Both can still be applied if they are not stale, but a newer plan is the one to use.
@@ -176,7 +176,7 @@ summary: 41 ok, 2 warn, 0 fail, 0 skipped, 1 info, series 16, uid 2, exit 1
 
 `doctor` exits 0 when everything is ok, 1 when there is a warning, 2 when something failed. An `info` line is a fact (a missing `mailcatcher` key on an instance that has none): it never changes the exit code. `config.mailcatcher` is `ok` with the URL when the catcher answers, `warn` when the key is set and nothing answers. A warning (an expiring certificate, a `runs_dir` not yet made) exits 1 on a healthy instance: read the lines, do not treat 1 as a stop. 2 is a stop. Run it first, and again whenever something does not work.
 
-The config is a `key = value` file; unknown keys are refused. Keys: `url`, `db`, `login`, `api_key_file` (a file of mode 0600; never the key itself), `ssl_ca_file`, `transport` (`jsonrpc`), `allow_writes = 1` (without it `apply` refuses), `runs_dir`, `actor` (who approves), `plan_ttl` (seconds), `approval` (`required` by default; `self` lets a tool approve the plan it has just made; `none` turns the gate off), `mailcatcher` (URL of a Mailpit, development only), `record_reads` (`1` by default; `0` leaves no run folder for a read). Ask for a config you do not have; do not build one from another. The one addition that is allowed is the `mailcatcher` key, on a development cluster, to the config you were given: copy that file, append `mailcatcher = http://127.0.0.1:8025`, use the copy, and run `oom-mailshot test` again after it.
+The config is a `key = value` file; unknown keys are refused. Keys: `url`, `db`, `login`, `api_key_file` (a file of mode 0600; never the key itself), `ssl_ca_file`, `transport` (`jsonrpc`), `allow_writes = 1` (without it `apply` refuses), `runs_dir`, `actor` (who approves), `plan_ttl` (seconds), `approval` (`required` by default; `self` lets a tool approve the plan it has just made; `none` turns the gate off), `mailcatcher` (URL of a Mailpit, development only), `record_reads` (`1` by default; `0` leaves no run folder for a read). Ask for a config you do not have; do not build one from another. The one addition that is allowed is the `mailcatcher` key, on a development cluster, to the config you were given: copy that file, append `mailcatcher = http://127.0.0.1:8025` on its own line (a file that ends without a newline would merge the key into its last line: add the newline first), use the copy, and run `oom-mailshot test` again after it.
 
 What is known on this instance:
 
@@ -274,9 +274,39 @@ usage               unknown operation or parameter (the message     oom-ops list
 config              an unknown key, an unreadable file              correct the config file
 transport           the server did not answer                       oom-ops doctor; try again when it answers
 fault               Odoo refused the call                           read the message; do not retry blindly
+error               a failure that is none of the others            read the message; report it
+refused/state       the run's state does not allow it (withdraw of a withdrawn one)  oom-ops show <run>; the fix line says what to do
+refused/applied     this plan was applied already from its folder   plan again for a new run
+refused/instance    the plan or journal is of another instance      use the config of the instance it was made for
+refused/plan        resume: the journal is not of this plan.json    resume from the journal beside its own plan.json
+refused/exists      a journal for this run is already there         plan again
+refused/not-a-plan  the file is a result, not a plan                give the plan.json
+refused/changed-since-plan  an attached file changed after planning  plan again
+refused/scope       an operation reached outside its declared scope a defect: report it, do not work around it
+refused/profile     the profile does not match this server          oom-ops doctor; the series is not probed
+refused/max         comms.send: more messages than max              raise max deliberately, naming the number
+refused/over-max    mailing.send: more addresses than --max         raise --max N deliberately, naming the number
+refused/not-draft   the mailing is not a draft (send, create)       oom-mailshot status; a sent mailing stays sent
+refused/not-queued  mailing.cancel: the mailing is not in_queue     oom-mailshot status
+refused/not-testable  test: only a draft or queued mailing is tested  oom-mailshot status
+refused/not-a-list-mailing  the mailing is not to mailing lists     none: the pack handles list mailings only
+refused/no-recipients  nobody on the lists can be mailed           oom-mailshot audience --list L
+refused/redirect    the server answered a redirect; OOM follows none  correct the url in the config
+refused/oversize    the response is over the size cap               none: narrow the read
+refused/http-<status>  a lazysite manager answered that HTTP status  read the message (401: the token expired)
+refused/needs-approval  the tool may not approve (cleanup)          --yes, or approval = self; --check lists first
+refused/untested    send: no applied test since the mailing was last written  oom-mailshot test, then send; --force-untested only when told
+refused/sent-before prepare: a mailing of this subject and lists was sent  --new-draft, or oom-mailshot status
+refused/unknown-mailing  no mailing has that id                     oom-ops run mailing.status lists the mailings
+refused/archived    the mailing is archived                         oom-mailshot status ... --archived
+refused/not-recipient  the address has no trace of the mailing     oom-mailshot status ... --traces
+refused/no-mail     the address's trace is cancel, or the catcher holds no mail for it  oom-mailshot status ... --traces
+refused/no-tracking-image  the caught mail has no tracking image (a test mail)  open-check is for a recipient of a send
+refused/no-tracked-link  the mailing has no tracked link           links are tracked when the mailing is sent
+transport/click-failed  the click GET failed (the status is named)  oom-ops doctor: the url and the CA in ssl_ca_file
 ```
 
-Never retry the same call after `stale`, `expired`, `withdrawn`, `fingerprint` or `series`: the answer does not change. `read-only` and `usage` need a change first; `unapproved` needs the approval; `transport` may be retried once `doctor` is clean. A failed change inside an apply is journalled and the run stops: read `result.json` or `oom-ops show`, then plan the rest with `resume`. Do not start a whole load again hoping for a different answer: creates keep a `unique_by`, so a repeated create is found and skipped, but read the new plan. The `approval-stale`, `series` and `fault` rows are from the code and OPS.md, not provoked here; the others were, on 16:
+Never retry the same call after `stale`, `expired`, `withdrawn`, `fingerprint`, `series` or `sent-before`: the answer does not change. `read-only` and `usage` need a change first; `unapproved` and `needs-approval` need the approval; `transport` may be retried once `doctor` is clean. A failed change inside an apply is journalled and the run stops: read `result.json` or `oom-ops show`, then plan the rest with `resume`. Do not start a whole load again hoping for a different answer: creates keep a `unique_by`, so a repeated create is found and skipped, but read the new plan. The table has a row for every code the tools print: `t/47` collects each `code => '...'` of `lib/Odoo/Ops/`, `lib/Odoo/Tools/` and `bin/` and fails when a row is missing. Provoked on 16 (2026-10-15, the third try-out and `t/83`): `stale`, `unapproved`, `expired`, `withdrawn`, `fingerprint`, `read-only`, `usage`, `transport`, `state`, `needs-approval`, `untested`, `no-mail`, `sent-before`, `unknown-mailing`, `archived`, `not-recipient`; every other row is from the code, not from a live run. The oom-ops ones below were run before `oom-ops` changed its words for a missing or archived mailing: where the output says `usage: mailing.status: no mailing 999999`, the build that carries this guide says `refused/unknown-mailing`, as `oom-mailshot` does (7.1).
 
 ```console
 oom-ops run mailing.nope --conf $C
@@ -347,7 +377,7 @@ Odoo's own mass mailing: contacts on lists, a draft mailing, a test, a send, and
 
 ## 7.1 With oom-mailshot
 
-Seven commands and a cleanup. Each takes `--conf`, `--json` and (for writes) `--yes`, and ends with `then:` lines naming the next one. Without `--yes` or `approval = self` in the config a writing command plans, stops and prints the `oom-ops approve` and `oom-ops apply` lines for a person. Errors are `oom-mailshot: kind/code: message` and `fix:`. Exit 0 ok; 1 refused, held, failed or timed out; 2 usage or configuration; 3 a change failed part-way. The commands below run in the order of the run-book; `$ID` is the mailing id that `prepare` prints.
+Eight commands and a cleanup. Each takes `--conf`, `--json` and (for writes) `--yes`, and ends with `then:` lines naming the next one. Without `--yes` or `approval = self` in the config `prepare`, `test` and `send` plan, stop and print the `oom-ops approve` and `oom-ops apply` lines for a person; `cleanup` applies several plans in one call, so it lists what it would do (the listing `--check` prints) and then refuses `needs-approval`. Errors are `oom-mailshot: kind/code: message` and `fix:`, and they name the command you ran (`test: no mailing 999999`), never the operation underneath. Exit 0 ok; 1 refused, held, failed or timed out; 2 usage or configuration; 3 a change failed part-way. The commands below run in the order of the run-book; `$ID` is the mailing id that `prepare` prints.
 
 Two files first. The body is HTML with an anchor whose `href` is exactly `/unsubscribe_from_list` (Odoo swaps it for each recipient's own link at send time; a body without one is held `no-unsubscribe-link`). The contacts file has the header `name,email,company,tags`, tags separated by `;`. A contact is found by its address, so use addresses you may mail (`@example.com` for a trial).
 
@@ -402,9 +432,20 @@ list 21: G1015c List
   Ben G1 Example  ben@g1015c.example.com  subscribed
 ```
 
-The id (71) is what every later command takes. Run `prepare` again with the same subject and list while the mailing is a draft and it finds the draft the `exists` hold names and updates it, saying so (`the draft already exists: mailing 71; updating it in place`; `mailing 71 already reads as asked` when nothing differs); a plan with nothing to write is not recorded. After a send it makes a new draft under the same subject and says so in the plan and again under `ids:`: `sent before: mailing 71 (done, 2026-10-15 12:47) has this subject and these lists; this plan makes a new draft`. `audience` of a list a mailing already uses ends with `then: oom-mailshot status ... --mailing <id>` for the newest such mailing, and says a new `prepare` makes a new draft. Without approval `prepare` stops after the contacts plan, because the mailing needs the list to exist: apply that plan with `oom-ops`, then run `prepare` again.
+The id (71) is what every later command takes. When the contacts were applied by an earlier call (a repeat `prepare`, or a plan you applied by hand) `ids:` still names them: `ids: list 21, contacts 81 82 (already subscribed), mailing 71`. Run `prepare` again with the same subject and list while the mailing is a draft and it finds the draft the `exists` hold names and updates it, saying so (`the draft already exists: mailing 71; updating it in place`; `mailing 71 already reads as asked` when nothing differs); a plan with nothing to write is not recorded. After a send, a `prepare` that is to apply (`--yes` or `approval = self`) stops and applies nothing: a script run twice would otherwise make a draft each time. The plan is printed with its note `sent before: mailing 71 (done, 2026-10-15 12:47) has this subject and these lists; this plan makes a new draft`, no run is recorded for it, and the refusal is exit 1:
 
-Test it, and read the mail. Give `--to` every time: without it the test goes to the connected user's address.
+```bash
+oom-mailshot prepare --conf $C --list "G1015c List" --subject "Guide try-out g1015c" --body body.html --contacts contacts.csv
+```
+
+```text
+oom-mailshot: refused/sent-before: prepare: sent before: mailing 198 (done, 2026-10-15 17:13) has this subject and these lists; this plan makes a new draft
+fix: pass --new-draft to make another mailing under this subject, or oom-mailshot status --conf $C --mailing 198
+```
+
+`--new-draft` is the deliberate second mailing: it applies, and prints the note under `ids:` again. Without approval the plan is shown with the note, as before. The contacts and list steps are not affected. (The example is from a run on 16 on 2026-10-15, `t/83`'s `prepare` after a send and a hand run under the stamp `m4guide`; the names differ.) `audience` of a list a mailing already uses ends with `then: oom-mailshot status ... --mailing <id>` for the newest such mailing, and says a new `prepare` makes a new draft. Without approval `prepare` stops after the contacts plan, because the mailing needs the list to exist: apply that plan with `oom-ops`, then run `prepare` again.
+
+Test it, and read the mail. `--to` is required: without it the command is refused (`oom-mailshot: usage: test: --to is required: name the address the test mail goes to`, exit 2, with a fix naming `--to <address>` and `--to me`) and nothing is sent. `--to me` mails the connected user's own address, on purpose, and the line printed says `to admin@example.com (the connected user)`: on a real instance that is a real, possibly shared, mailbox.
 
 ```bash
 oom-mailshot test --conf $C --mailing $ID --to test@g1015c.example.com
@@ -470,7 +511,7 @@ oom-mailshot open-check --conf $C --mailing $ID --email ann@g1015c.example.com
 ```
 
 ```text
-[+2s] mailing 71: done; recipients 2, expected 2, sent 2, delivered 2, opened 0, clicked 0, bounced 0, cancelled 0, failed 0
+mailing 71: done; recipients 2, expected 2, sent 2, delivered 2, opened 0, clicked 0, bounced 0, cancelled 0, failed 0 (already)
 reached: done
 mailing 71: done; recipients 2, expected 2, sent 2, delivered 2, opened 0, clicked 0, bounced 0, cancelled 0, failed 0
   subject: Guide try-out g1015c
@@ -485,30 +526,95 @@ opened: 0 -> 1
 that recipient's trace: open, opened 2026-10-15 12:47:16
 ```
 
-`watch` polls every `--interval` seconds (3) until `done` (`--until sent`: some mail has gone and none waits) or `--timeout` seconds (300): exit 0 reached, 1 on timeout. A mailing scheduled ahead never reaches `done` before its date: `watch` times out with `still in_queue: Odoo's queue has not taken it; oom-ops run mailing.process pushes it from here`. That hint fits a mailing whose time has passed; for one scheduled ahead, wait, or take it back with `mailing.cancel` (7.2), and do not push it. `status` without options prints the counters; `--traces` one line per recipient with the trace id; `--queue` the mail still waiting (empty once delivered: a mass mail deletes its row). `open-check` needs `mailcatcher`: it fetches the tracking image of the recipient's caught mail through the instance and reads the counters back; for a recipient who was not mailed (opted out, blacklisted) it refuses `no-mail` and the fix names `status --traces`.
+`watch` reads once before it waits: a mailing that already holds the state (a `send --now` has finished it) prints its counters with `(already)` and `reached: done`, with no `[+Ns]` prefix that would suggest a wait. Otherwise it polls every `--interval` seconds (3) until `done` (`--until sent`: some mail has gone and none waits) or `--timeout` seconds (300): exit 0 reached, 1 on timeout. A mailing scheduled ahead never reaches `done` before its date: `watch` times out with `still in_queue: Odoo's queue has not taken it; oom-ops run mailing.process pushes it from here`. That hint fits a mailing whose time has passed; for one scheduled ahead, wait, or take it back with `mailing.cancel` (7.2), and do not push it. `status` without options prints the counters; `--traces` one line per recipient with the trace id; `--queue` the mail still waiting (empty once delivered: a mass mail deletes its row). `open-check` needs `mailcatcher`: it fetches the tracking image of the recipient's caught mail through the instance and reads the counters back. Before it looks in the catcher it reads the traces, so the refusal is the right one: an address with no trace is `refused/not-recipient` (`nobody@... is not a recipient of mailing 71: no trace`), an address whose trace is `cancel` is `refused/no-mail` and says opted out, blacklisted or a repeat address, and only an address that was mailed and has no caught mail is `no-mail` naming the catcher. A recipient's click is `click-check`.
 
-What moves counters: an open is a GET of the tracking image (what `open-check` does); a click is a GET of `<short_url>/m/<trace id>` (the `short_url` is in `mailing.preview`'s `tracked_links` after a send, the trace id in `status --traces`), and it moves `clicked` and also marks the trace opened; a bounce is a reply to Odoo's bounce address; an unsubscribe is the footer link, and the contact's subscription is flagged opted out (`mailing.contacts --set opted_out=1` shows it with `since`), so a later send skips the address.
-
-Clean up what a trial made:
+`click-check` does for a click what `open-check` does for an open, and needs no catcher: it finds the recipient's trace, reads the mailing's tracked links from `mailing.preview` (the first, or the one `--link URL` names, by its address or its short address), GETs `<short_url>/m/<trace id>` through the instance with the CA the config names, and reads the counters back. A click also marks the trace opened, and the output says so when `opened` moved. A mailing with no tracked link (Odoo shortens links when it sends, so a draft has none; the body needs a link besides the unsubscribe anchor) is `refused/no-tracked-link`; a GET that fails is `transport/click-failed` naming the HTTP status. Run on 16 on 2026-10-15 (`t/83` and a hand run under the stamp `m4guide`):
 
 ```bash
-oom-mailshot cleanup --conf $C --stamp g1015c
+oom-mailshot click-check --conf $C --mailing $ID --email ann@m4guide.example.com
+oom-mailshot click-check --conf $C --mailing $ID --email nobody@m4guide.example.com
 ```
 
 ```text
-== archive mailing 71 (Guide try-out g1015c) (mailing.archive)
-applied 20261015124724-mailing.archive: done 1, verified 1, not verified 0
-== revert 20261015124638-mailing.subscribe (mailing.subscribe)
-  inbound references: 8 row(s) point at 3 record(s) about to be deleted (see effects on each change)
-applied 20261015124729-revert: ok, undone 5, verified 5, not verified 0 (undo-create 5)
-removed:
-  archive mailing 71 (Guide try-out g1015c)
-  revert 20261015124638-mailing.subscribe
-stayed:
-  mailing 71 (Guide try-out g1015c): done: the record of what went out, archived and kept with its traces
+followed the tracked link https://example.com/m4guide for the trace of ann@m4guide.example.com (trace 588) through https://ai-dev:8443: HTTP 301
+clicked: 0 -> 1
+that recipient's trace: open, clicked 2026-10-15 17:13:24, opened 2026-10-15 17:13:24
+a click also marks the trace opened: opened 0 -> 1
+oom-mailshot: refused/not-recipient: nobody@m4guide.example.com is not a recipient of mailing 198: no trace
+fix: oom-mailshot status --conf $C --mailing 198 --traces shows who was mailed
 ```
 
-`cleanup` finds lists, contacts, blacklist rows and mailings whose names, emails or subjects carry the stamp. It deletes drafts (a queued one is cancelled first), removes blacklist rows, reverts the subscribe runs of the stamp (the lists, contacts and tags they made) and archives a sent mailing (`--keep-sent` leaves it live). It reports what stayed and why. A sent mailing stays: it is the record of what went out (the owner's ruling, 2026-10-15, open to change). Cleanup is for stamped trial data; never run it with a stamp that matches real records.
+What moves counters: an open is a GET of the tracking image (what `open-check` does); a click is a GET of `<short_url>/m/<trace id>` (the `short_url` is in `mailing.preview`'s `tracked_links` after a send, the trace id in `status --traces`; `click-check` does it, below), and it moves `clicked` and also marks the trace opened; a bounce is a reply to Odoo's bounce address; an unsubscribe is the footer link, and the contact's subscription is flagged opted out (`mailing.contacts --set opted_out=1` shows it with `since`), so a later send skips the address.
+
+Clean up what a trial made. Look first: `--check` lists what the stamp matches and what would be done, and changes and records nothing; without `--yes` the command prints the same listing and then refuses `needs-approval`, so what is at stake is always seen first.
+
+```bash
+oom-mailshot cleanup --conf $C --stamp m4guide --check
+oom-mailshot cleanup --conf $C --stamp m4guide
+```
+
+```text
+cleanup --check: what a cleanup of the stamp 'm4guide' would do; nothing is changed or recorded
+  would archive mailing 198 (Guide try-out m4guide)
+  would revert 20261015171243-mailing.subscribe (mailing.subscribe)
+      list 81 "M4guide List"
+      contacts 233 234
+      tags 57 "m4guide" 58 "trade" (made by this run)
+  would keep mailing 198 (Guide try-out m4guide): done: the record of what went out, archived and kept with its traces
+  catcher at http://127.0.0.1:8025: would remove 4 mail(s) whose subject or recipient carries 'm4guide':
+    4    Guide try-out m4guide
+then: oom-mailshot cleanup --conf $C --stamp m4guide --yes
+
+== archive mailing 198 (Guide try-out m4guide) (mailing.archive)
+applied 20261015171345-mailing.archive: done 1, verified 1, not verified 0
+== revert 20261015171243-mailing.subscribe (mailing.subscribe)
+  inbound references: 9 row(s) point at 3 record(s) about to be deleted (see effects on each change)
+applied 20261015171350-revert: ok, undone 5, verified 5, not verified 0 (undo-create 5)
+removed:
+  archive mailing 198 (Guide try-out m4guide)
+  revert 20261015171243-mailing.subscribe
+    list 81 "M4guide List"
+    contacts 233 234
+    tags 57 "m4guide" 58 "trade" (made by this run)
+stayed:
+  mailing 198 (Guide try-out m4guide): done: the record of what went out, archived and kept with its traces
+catcher: removed 4
+```
+
+(Run on 16 on 2026-10-15 under the stamp `m4guide`, with the plan lines between the `==` lines shortened.) `cleanup` finds lists, contacts, blacklist rows and mailings whose names, emails or subjects carry the stamp. It deletes drafts (a queued one is cancelled first), removes blacklist rows, reverts the subscribe runs of the stamp (the lists, contacts and tags they made) and archives a sent mailing (`--keep-sent` leaves it live). `removed:` names the records by id and name, as the listing did; a record the run made that carries no stamp, here the tag `trade`, is listed too, marked `(made by this run)`: look at those before you pass `--yes`. It reports what stayed and why. A sent mailing stays: it is the record of what went out (the owner's ruling, 2026-10-15, open to change).
+
+With a `mailcatcher` in the config, cleanup also removes the catcher's mails whose subject or recipient carries the stamp (by their ids, in one delete) and says `catcher: removed 4`; `--keep-mail` leaves them and says `catcher: kept 4`. Without a catcher in the config it says nothing of one. The catcher is a development aid and everything in it is disposable, but a stamp short enough to match someone else's mail would remove that too: `--check` shows the subjects first. A cleaned-up sent mailing is archived, so `status` refuses it, and `--archived` reads it, with `recipients: 0` and the record in `sent` and `expected`:
+
+```bash
+oom-mailshot status --conf $C --mailing 198
+oom-mailshot status --conf $C --mailing 198 --archived
+```
+
+```text
+oom-mailshot: refused/archived: status: mailing 198 is archived; pass --archived to read it
+fix: oom-mailshot status --conf $C --mailing 198 --archived
+mailing 198: done; recipients 0, expected 2, sent 2, delivered 2, opened 1, clicked 1, bounced 0, cancelled 0, failed 0
+  subject: Guide try-out m4guide
+  lists: 
+  sent on 2026-10-15 17:13:13
+then: oom-mailshot status --conf $C --mailing 198 --traces --archived
+```
+
+The tool names its own command in what it refuses, and a missing mailing is a refusal, not a mistake in the command line (exit 1; exit 2 is for the command line itself). A bad number is one line:
+
+```bash
+oom-mailshot test --conf $C --mailing 99999999 --to test@m4guide.example.com
+oom-mailshot test --conf $C --mailing abc --to test@m4guide.example.com
+```
+
+```text
+oom-mailshot: refused/unknown-mailing: test: no mailing 99999999
+fix: oom-ops run mailing.status --conf $C lists the mailings
+oom-mailshot: usage: test: mailing must be a number, got abc
+fix: oom-mailshot test --help
+```
+
+Cleanup is for stamped trial data; never run it with a stamp that matches real records, and run `--check` first to see what it matches.
 
 ## 7.2 With the primitives
 
@@ -612,7 +718,7 @@ A scheduled or queued mailing: `mailing.create --set schedule="2026-11-01 08:00:
 
 # 9. For an MCP consumer
 
-A server that exposes this to an agent would map the calls of this guide one to one, as a pointer and not a design. One call per workflow step: `oom-mailshot`'s commands (`audience`, `prepare`, `test`, `send`, `watch`, `status`, `open-check`, `cleanup`) are already that, each planning, approving under the same gate and applying, and returning the ids and notes. Reads would return rows without the `fields` block (the descriptors from `oom-ops describe`). Errors would be the structured `{ kind, code, message, fix }` that `--json` prints now, where the `fix` is a next step. A run is looked up by the record it touched (`oom-ops runs --record model:id`), not by a path. The gate is unchanged: a plan, an approval recorded as an actor, a journal, a read-back.
+A server that exposes this to an agent would map the calls of this guide one to one, as a pointer and not a design. One call per workflow step: `oom-mailshot`'s commands (`audience`, `prepare`, `test`, `send`, `watch`, `status`, `open-check`, `click-check`, `cleanup`) are already that, each planning, approving under the same gate and applying, and returning the ids and notes. Reads would return rows without the `fields` block (the descriptors from `oom-ops describe`). Errors would be the structured `{ kind, code, message, fix }` that `--json` prints now, where the `fix` is a next step. A run is looked up by the record it touched (`oom-ops runs --record model:id`), not by a path. The gate is unchanged: a plan, an approval recorded as an actor, a journal, a read-back.
 
 # 10. Working on the OOM source
 

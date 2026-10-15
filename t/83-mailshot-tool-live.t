@@ -84,7 +84,18 @@ sub catch ($subject, %o) {
     }
     return $d->{messages};
 }
-sub mailing ($id) { $odoo->model('mailing.mailing')->read_one( $id, [qw(state sent expected opened total active reply_to)] ) }
+sub catcher_count ($q) {
+    ( my $enc = qq(subject:"$q") ) =~ s/([^A-Za-z0-9_.~-])/sprintf '%%%02X', ord $1/ge;
+    ( my $enc2 = qq(to:"$q") ) =~ s/([^A-Za-z0-9_.~-])/sprintf '%%%02X', ord $1/ge;
+    my %ids;
+    for my $e ( $enc, $enc2 ) {
+        my $r = $http->get("$catcher/api/v1/search?query=$e&limit=500");
+        next if !$r->{success};
+        $ids{ $_->{ID} } = 1 for @{ JSON::PP::decode_json( $r->{content} )->{messages} // [] };
+    }
+    return scalar keys %ids;
+}
+sub mailing ($id) { $odoo->model('mailing.mailing')->read_one( $id, [qw(state sent expected opened clicked total active reply_to)] ) }
 
 my $subject = "$stamp October news";
 
@@ -192,6 +203,27 @@ like( $buf, qr/opened: 0 -> 1/, 'the counter moved' );
 is( mailing($mid)->{opened}, 1, 'opened is 1 in Odoo' );
 is( $t->result->{trace}{status}, 'open', "bob's trace is open" );
 
+# --- click-check (item 11): a click moves clicked and, as in Odoo, opens the trace too -------------------------------------------------
+{
+    my $before = mailing($mid);
+    my $e = caught { tool()->click_check( mailing => $mid, email => lc("nobody.$stamp") . '@example.com' ) };
+    ok( $e && $e->kind eq 'refused' && $e->code eq 'not-recipient', 'click-check of an address that was never mailed is not-recipient' ) or diag $e;
+    $e = caught { tool()->open_check( mailing => $mid, email => lc("nobody.$stamp") . '@example.com' ) };
+    ok( $e && $e->code eq 'not-recipient' && $e->message eq lc("nobody.$stamp") . "\@example.com is not a recipient of mailing $mid: no trace", 'and so is open-check, before it looks in the catcher' ) or diag $e;
+    $t = tool();
+    is( $t->click_check( mailing => $mid, email => $addr{cat} ), 0, 'click-check exits 0' ) or diag $buf;
+    like( $buf, qr{followed the tracked link https://example\.com/autumn for the trace of \Q$addr{cat}\E \(trace \d+\) through \S+: HTTP \d+}, 'it says which link it followed' );
+    like( $buf, qr/^clicked: $before->{clicked} -> @{[ $before->{clicked} + 1 ]}$/m, 'clicked moved by one' );
+    like( $buf, qr/^that recipient's trace: open, clicked \S+ \S+, opened \S+ \S+$/m, 'and the trace is clicked and open' );
+    like( $buf, qr/^a click also marks the trace opened: opened \d+ -> \d+$/m, 'it says the click also marked it opened' );
+    my $after = mailing($mid);
+    is( $after->{clicked}, $before->{clicked} + 1, 'clicked moved in Odoo' );
+    is( $after->{opened}, $before->{opened} + 1, 'and so did opened' );
+    ok( $t->result->{also_opened}, 'also_opened in --json' );
+    my $again = tool();
+    is( $again->click_check( mailing => $mid, email => $addr{cat} ), 1, 'the same recipient again does not move it: exit 1' );
+}
+
 # --- a forced untested send --------------------------------------------------------------------------------------------------------
 my $subject2 = "$stamp second";
 $t = tool();
@@ -236,8 +268,13 @@ is( mailing($mid3)->{sent}, 5, 'five sent' );
     my $d = eval { JSON::PP::decode_json($out) };
     is( $d && $d->{mailing}{sent}, 5, 'one JSON object with the counters' ) or diag $out;
     my $err = `$^X -Ilib bin/oom-mailshot send --conf $f --mailing 99999999 2>&1`;
-    is( $? >> 8, 2, 'an unknown mailing is exit 2' );
-    like( $err, qr/oom-mailshot: usage: .*no mailing 99999999\nfix: /, 'printed as kind: message and a fix line' ) or diag $err;
+    is( $? >> 8, 1, 'an unknown mailing is exit 1: the command line is right' );
+    like( $err, qr/\Aoom-mailshot: refused\/unknown-mailing: send: no mailing 99999999\nfix: oom-ops run mailing\.status --conf \S+ lists the mailings\n\z/, 'named for the tool\'s command, with a fix' ) or diag $err;
+    $err = `$^X -Ilib bin/oom-mailshot test --conf $f --mailing 3 2>&1`;
+    is( $? >> 8, 2, 'test with no --to is exit 2' );
+    like( $err, qr/^oom-mailshot: usage: test: --to is required/, 'with the refusal on one line' ) or diag $err;
+    $err = `$^X -Ilib bin/oom-mailshot test --conf $f --mailing abc --to a\@example.com 2>&1`;
+    is( $err, "oom-mailshot: usage: test: mailing must be a number, got abc\nfix: oom-mailshot test --help\n", 'a bad number is one line' );
 }
 
 # --- cleanup -----------------------------------------------------------------------------------------------------------------------------
@@ -248,8 +285,13 @@ is( mailing($mid3)->{sent}, 5, 'five sent' );
     my $draft = $td->result->{ids}{mailing};
     # a repeat of a sent mailing's subject: the plan and prepare say so, and the audience of the list leads to a mailing
     my $tr = tool();
-    is( $tr->prepare( list => $lname, subject => $subject, body => $html_file ), 0, 'a prepare after a send makes a new draft' ) or diag $buf;
-    like( $buf, qr/sent before: mailing $mid \(done, \d{4}-\d\d-\d\d \d\d:\d\d\) has this subject and these lists; this plan makes a new draft/, 'and says that mailing $mid was sent' );
+    my $stop = caught { $tr->prepare( list => $lname, subject => $subject, body => $html_file ) };
+    ok( $stop && $stop->kind eq 'refused' && $stop->code eq 'sent-before', 'an approved prepare after a send is refused sent-before' ) or diag $stop;
+    like( $buf, qr/sent before: mailing $mid \(done, \d{4}-\d\d-\d\d \d\d:\d\d\) has this subject and these lists; this plan makes a new draft/, 'the note is printed' );
+    like( $stop->fix, qr/^pass --new-draft to make another mailing under this subject, or oom-mailshot status --conf \S+ --mailing $mid\z/, 'with the fix' );
+    is( $odoo->model('mailing.mailing')->count( [ [ 'subject', '=', $subject ] ] ), 1, 'and no second mailing was made' );
+    $tr = tool();
+    is( $tr->prepare( list => $lname, subject => $subject, body => $html_file, new_draft => 1 ), 0, '--new-draft makes the new draft' ) or diag $buf;
     my $again = $tr->result->{ids}{mailing};
     $tr = tool();
     $tr->audience( list => $lname );
@@ -272,8 +314,28 @@ is( mailing($mid3)->{sent}, 5, 'five sent' );
     my $orphan_c = $odoo->model('mailing.contact')->create( { name => "Orphan $stamp", email => lc("orphan.$stamp") . '@example.com' } );
     my $orphan_l = $odoo->model('mailing.list')->create( { name => "$stamp Orphans" } );
 
+    # --check lists it and changes nothing (items 4, 5, 15)
+    my $nrun = scalar( () = Odoo::Ops::Runs->new( dir => $runs_dir )->list );
+    my $nmail = catcher_count($stamp);
+    ok( $nmail >= 7, "the catcher holds $nmail mails of the stamp" );
+    $t = tool();
+    is( $t->cleanup( stamp => $stamp, check => 1 ), 0, 'cleanup --check exits 0' ) or diag $buf;
+    like( $buf, qr/^cleanup --check: what a cleanup of the stamp '\Q$stamp\E' would do; nothing is changed or recorded$/m, 'it says what it is' );
+    like( $buf, qr/^  would delete mailing $draft \(\Q$stamp\E draft only\)$/m, 'a draft it would delete' );
+    like( $buf, qr/^  would archive mailing $mid \(/m, 'a sent mailing it would archive' );
+    like( $buf, qr/^  would unblacklist \Q$solo\E$/m, 'a blacklist row with no contact' );
+    like( $buf, qr/^  would revert \S+-mailing\.subscribe \(mailing\.subscribe\)\n      list \d+ "\Q$lname\E"\n      contacts \d+ \d+ \d+ \d+ \d+\n      tag \d+ "\Q$stamp\E-tag"$/m, 'the revert with the list, five contacts and the stamped tag, by id and name' );
+    like( $buf, qr/^  would delete contact \Qorphan.\E\L$stamp\E\@example\.com outright/m, 'what is deleted outright' );
+    like( $buf, qr/^  catcher at \S+: would remove $nmail mail\(s\) whose subject or recipient carries '\Q$stamp\E':$/m, 'the catcher\'s mails of the stamp, counted' );
+    is( $odoo->model('mailing.mailing')->count( [ [ 'id', '=', $draft ] ] ), 1, 'nothing was deleted' );
+    is( scalar( () = Odoo::Ops::Runs->new( dir => $runs_dir )->list ), $nrun, 'and no run was recorded' );
+    is( catcher_count($stamp), $nmail, 'and the catcher still holds them' );
+
     $t = tool();
     is( $t->cleanup( stamp => $stamp ), 0, 'cleanup exits 0' ) or diag $buf;
+    like( $buf, qr/^removed:\n(?:  .*\n|    .*\n)*  revert \S+-mailing\.subscribe\n    list \d+ "\Q$lname\E"\n    contacts \d+ \d+ \d+ \d+ \d+\n    tag \d+ "\Q$stamp\E-tag"\n/m, 'removed: names the lists, contacts and tags of the revert' );
+    like( $buf, qr/^catcher: removed $nmail$/m, 'and the catcher\'s mails of the stamp' );
+    is( catcher_count($stamp), 0, 'none is left in the catcher' );
     is( $odoo->model('mailing.mailing')->count( [ [ 'id', '=', $draft ] ] ), 0, 'the draft is deleted' );
     my $kept = $odoo->model('mailing.mailing')->search_read( [ [ 'subject', 'like', $stamp ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ], [qw(subject active state)] );
     is( scalar @$kept, 3, 'the three sent mailings are kept' );
