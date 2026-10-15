@@ -23,7 +23,7 @@ plan skip_all => 'set ODOO_OOM_OPS_CONF to an ops config for a disposable Odoo' 
 plan skip_all => 'set ODOO_OOM_LIVE_ROLES=1 to run the live roles test' if ( $ENV{ODOO_OOM_LIVE_ROLES} // '' ) ne '1';
 
 use FindBin ();
-use Odoo::Accounts;
+use Odoo::Tools::Accounts;
 use Odoo::Client;
 use Odoo::Error;
 use Odoo::Ops::Config;
@@ -77,7 +77,7 @@ my $acc = sub (%o) {
     $out = $err = '';
     open my $oh, '>', \$out or die;
     open my $eh, '>', \$err or die;
-    return Odoo::Accounts->new( spec => Odoo::Accounts->check_spec( $file, 'live' ), config => $cfg, out => $oh, err => $eh, %o );
+    return Odoo::Tools::Accounts->new( spec => Odoo::Tools::Accounts->check_spec( $file, 'live' ), config => $cfg, out => $oh, err => $eh, %o );
 };
 my $nothing_secret = sub ($what) {
     my @v = map { first_line($_) } grep { -f && !/\.json\z/ } glob("$dir/*");

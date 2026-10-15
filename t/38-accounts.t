@@ -7,7 +7,7 @@ use File::Temp qw(tempdir);
 use JSON::PP ();
 use lib 't/lib';
 
-use Odoo::Accounts;
+use Odoo::Tools::Accounts;
 use Odoo::Client;
 use Odoo::Ops::Config;
 use Odoo::Test::AccountsFixture qw(make_instance ctx_for);
@@ -39,7 +39,7 @@ my $spec_hash = sub ($dir) {
 # --- the file ------------------------------------------------------------------------------
 {
     my $tmp = tempdir( CLEANUP => 1 );
-    my $ok = Odoo::Accounts->check_spec( $spec_hash->($tmp) );
+    my $ok = Odoo::Tools::Accounts->check_spec( $spec_hash->($tmp) );
     is_deeply( [ map { $_->{login} } @{ $ok->{accounts} } ], [qw(conn@oom.example person@oom.example totp@oom.example gone@oom.example)], 'a good file' );
     is( $ok->{accounts}[2]{two_factor}, 1, 'two_factor on is 1' );
     is( $ok->{accounts}[3]{active}, 0, 'active false is 0' );
@@ -48,7 +48,7 @@ my $spec_hash = sub ($dir) {
     my $bad = sub ($why, $mut) {
         my $s = $spec_hash->($tmp);
         $mut->($s);
-        my $e = caught { Odoo::Accounts->check_spec($s) };
+        my $e = caught { Odoo::Tools::Accounts->check_spec($s) };
         ok( ref $e && $e->kind eq 'config', "refused: $why" ) or diag $e;
         return "$e";
     };
@@ -66,14 +66,14 @@ my $spec_hash = sub ($dir) {
     chmod 0755, "$tmp/loose";
     my $s = $spec_hash->($tmp);
     $s->{secrets_dir} = "$tmp/loose";
-    my $e = caught { Odoo::Accounts->new( spec => Odoo::Accounts->check_spec($s), config => Odoo::Ops::Config->new( url => 'u', db => 'd', login => 'l' ) ) };
+    my $e = caught { Odoo::Tools::Accounts->new( spec => Odoo::Tools::Accounts->check_spec($s), config => Odoo::Ops::Config->new( url => 'u', db => 'd', login => 'l' ) ) };
     like( "$e", qr/mode 0755; it must deny group and other/, 'a loose secrets_dir is refused' );
-    $e = caught { Odoo::Accounts->load_file("$tmp/nope.yaml") };
+    $e = caught { Odoo::Tools::Accounts->load_file("$tmp/nope.yaml") };
     like( "$e", qr/does not exist/, 'a missing file is named' );
     open my $yf, '>', "$tmp/a.yaml" or die;
     print {$yf} "secrets_dir: $tmp/sy\nmodels: [res.partner]\naccounts:\n  - login: a\@oom.example\n    name: A\n    password: generate\n    two_factor: on\n    active: false\n";
     close $yf;
-    like( "" . caught { Odoo::Accounts->load_file("$tmp/a.yaml") }, qr/inactive account/, 'YAML read from a file; on/false parsed' );
+    like( "" . caught { Odoo::Tools::Accounts->load_file("$tmp/a.yaml") }, qr/inactive account/, 'YAML read from a file; on/false parsed' );
 }
 
 # --- provision, probe, rotate, handover, list on each series --------------------------------------
@@ -82,15 +82,15 @@ for my $series ( 16, 18, 19 ) {
         my $tmp  = tempdir( CLEANUP => 1 );
         my $runs = "$tmp/runs";
         my $fake = make_instance($series);
-        my $spec = Odoo::Accounts->check_spec( $spec_hash->($tmp) );
+        my $spec = Odoo::Tools::Accounts->check_spec( $spec_hash->($tmp) );
         my $dir  = $spec->{secrets_dir};
         my ( $out, $err ) = ( '', '' );
         my $new = sub (%o) {
             $out = $err = '';
             open my $oh, '>', \$out or die;
             open my $eh, '>', \$err or die;
-            return Odoo::Accounts->new(
-                spec => Odoo::Accounts->check_spec( $spec_hash->($tmp) ), config => Odoo::Ops::Config->new( url => 'https://odoo.example', db => 'd', login => 'tester' ),
+            return Odoo::Tools::Accounts->new(
+                spec => Odoo::Tools::Accounts->check_spec( $spec_hash->($tmp) ), config => Odoo::Ops::Config->new( url => 'https://odoo.example', db => 'd', login => 'tester' ),
                 context => sub { ctx_for( $fake, $runs ) }, out => $oh, err => $eh,
                 client_for => sub ( $login, $kf ) {
                     Odoo::Client->new( url => 'https://odoo.example', db => 'd', login => $login, api_key_file => $kf, transport => $fake, retries => [0] ) },
@@ -227,15 +227,15 @@ for my $series ( 16, 18, 19 ) {
     my $out  = '';
     open my $oh, '>', \$out or die;
     my $asked;
-    my $acc = Odoo::Accounts->new(
-        spec => Odoo::Accounts->check_spec( $spec_hash->($tmp) ), config => Odoo::Ops::Config->new( url => 'u', db => 'd', login => 'tester' ),
+    my $acc = Odoo::Tools::Accounts->new(
+        spec => Odoo::Tools::Accounts->check_spec( $spec_hash->($tmp) ), config => Odoo::Ops::Config->new( url => 'u', db => 'd', login => 'tester' ),
         context => sub { ctx_for( $fake, "$tmp/runs" ) }, out => $oh, confirm => sub { $asked = shift; 0 } );
     is( $acc->provision, 1, 'declined: exit 1' );
     like( $asked, qr/^Apply stage 1 \(create users\) \(4 changes\)\?/, 'the question names the stage and count' );
     like( $out, qr/not confirmed; nothing was written/, 'said' );
     is( scalar( @{ $fake->all_ids('res.users') } ), 1, 'only the administrator exists' );
-    my $quiet = Odoo::Accounts->new(
-        spec => Odoo::Accounts->check_spec( $spec_hash->($tmp) ), config => Odoo::Ops::Config->new( url => 'u', db => 'd', login => 'tester' ),
+    my $quiet = Odoo::Tools::Accounts->new(
+        spec => Odoo::Tools::Accounts->check_spec( $spec_hash->($tmp) ), config => Odoo::Ops::Config->new( url => 'u', db => 'd', login => 'tester' ),
         context => sub { ctx_for( $fake, "$tmp/runs" ) }, out => $oh );
     is( $quiet->provision, 1, 'no yes and no confirm on a non-terminal: declined' );
 }
@@ -256,7 +256,7 @@ for my $series ( 16, 18, 19 ) {
     print {$pf} "given-pw\n";
     close $pf;
     chmod 0600, "$tmp/given.pw";
-    my $acc = Odoo::Accounts->new( spec => Odoo::Accounts->check_spec($s), config => Odoo::Ops::Config->new( url => 'u', db => 'd', login => 'tester' ),
+    my $acc = Odoo::Tools::Accounts->new( spec => Odoo::Tools::Accounts->check_spec($s), config => Odoo::Ops::Config->new( url => 'u', db => 'd', login => 'tester' ),
         context => sub { ctx_for( $fake, "$tmp/runs" ) }, out => $oh, err => $eh, yes => 1 );
     is( $acc->provision, 1, 'keep with no file: a warning and exit 1' );
     like( $err, qr/k\@oom\.example: password: keep, and .* does not exist; the password is left alone/, 'warned' );
@@ -300,13 +300,13 @@ sub spew ($path, $text) { open my $fh, '>', $path or die "$path: $!"; print {$fh
         { login => 'plain@oom.example', name => 'No role', password => 'generate' }, ], %o } };
     mkdir "$tmp/roles";
     spew( "$tmp/roles/lazysite-connection.yaml", $role_text );
-    my $ok = Odoo::Accounts->check_spec( $s->(), 'x' );
+    my $ok = Odoo::Tools::Accounts->check_spec( $s->(), 'x' );
     is_deeply( [ map { $_->{role} } @{ $ok->{roles} } ], ['lazysite-connection'], 'the file lists a role' );
     is( $ok->{accounts}[0]{role}, 'lazysite-connection', 'an account names its role' );
     my $bad = sub ($why, $mut, $re) {
         my $y = $s->();
         $mut->($y);
-        my $e = caught { Odoo::Accounts->check_spec( $y, 'x' ) };
+        my $e = caught { Odoo::Tools::Accounts->check_spec( $y, 'x' ) };
         ok( ref $e && $e->kind eq 'config' && "$e" =~ $re, "refused: $why" ) or diag "$e";
     };
     $bad->( 'an unknown role', sub { $_[0]{accounts}[0]{role} = 'nope' }, qr/rconn\@oom\.example: role 'nope' is not in the roles the file lists \(lazysite-connection\)/ );
@@ -315,7 +315,7 @@ sub spew ($path, $text) { open my $fh, '>', $path or die "$path: $!"; print {$fh
     $bad->( 'a role with no file listed', sub { delete $_[0]{roles} }, qr/role 'lazysite-connection' is not in the roles the file lists \(it lists none\)/ );
     # relative paths resolve beside the accounts file
     spew( "$tmp/acc.yaml", "secrets_dir: $tmp/secrets2\nroles: [roles]\naccounts:\n  - login: a\@oom.example\n    name: A\n    role: lazysite-connection\n    password: generate\n" );
-    is( Odoo::Accounts->load_file("$tmp/acc.yaml")->{accounts}[0]{role}, 'lazysite-connection', 'a relative roles path is read beside the accounts file' );
+    is( Odoo::Tools::Accounts->load_file("$tmp/acc.yaml")->{accounts}[0]{role}, 'lazysite-connection', 'a relative roles path is read beside the accounts file' );
 
     for my $series ( 16, 18, 19 ) {
         subtest "roles on series $series" => sub {
@@ -329,8 +329,8 @@ sub spew ($path, $text) { open my $fh, '>', $path or die "$path: $!"; print {$fh
                 $out = $err = '';
                 open my $oh, '>', \$out or die;
                 open my $eh, '>', \$err or die;
-                return Odoo::Accounts->new(
-                    spec => Odoo::Accounts->check_spec( $s->(), 'x' ), config => Odoo::Ops::Config->new( url => 'https://odoo.example', db => 'd', login => 'tester' ),
+                return Odoo::Tools::Accounts->new(
+                    spec => Odoo::Tools::Accounts->check_spec( $s->(), 'x' ), config => Odoo::Ops::Config->new( url => 'https://odoo.example', db => 'd', login => 'tester' ),
                     context => sub { ctx_for( $fake, $runs ) }, out => $oh, err => $eh,
                     client_for => sub ( $login, $kf ) {
                         Odoo::Client->new( url => 'https://odoo.example', db => 'd', login => $login, api_key_file => $kf, transport => $fake, retries => [0] ) },

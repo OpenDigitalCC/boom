@@ -942,3 +942,64 @@ try-out's) was not touched.
   and restore and its revert, the new status shape, `Runs->find` and the
   removal of `untested`); the whole suite is green (2323 checks in 60 files,
   the live files skipping).
+
+## 2026-10-15 - the tools package: oom-mailshot (0.13), live on 16
+
+Target: demo16 as above (Odoo 16.0, `mass_mailing`, Mailpit at
+`http://127.0.0.1:8025`, `tmp/ops-local16.conf`, `allow_writes = 1`). 17, 18
+and 19 were not probed: the mailing operations refuse them by name, and
+`oom-mailshot` composes them. Mailing 24, `tryout-1015` and the `live-test`
+records were not touched.
+
+- t/83-mailshot-tool-live.t: 74 of 74 (about 105 seconds, most of it waits
+  for the catcher and for Odoo's cron worker), run twice with the same
+  result (the first run found one wrong expectation of the test's own, a
+  count of the catcher's messages that forgot its second test mail). Under
+  a fresh stamp, through `Odoo::Tools::Mailshot` with `approval = self` and
+  `mailcatcher` set in memory and once through `bin/oom-mailshot` with a
+  config file: `audience` of a list that does not exist is a usage error with
+  a fix; `prepare` makes the list, five contacts and the draft (ids printed,
+  five reachable, the subscribe run in the registry approved by the actor
+  with a note naming the command); a second `prepare` finds the draft by the
+  `exists` hold and updates it (a changed reply-to, still one mailing);
+  `audience` prints the counts and the five addresses; `send` of the untested
+  mailing is refused `untested` with the `oom-mailshot test` command as its
+  fix, nothing is sent and no send run exists; `test` shows the caught mail
+  (the mailing's own subject, the text part, the unsubscribe link Odoo
+  rewrote with its token left out) and, with no `mailcatcher` in the config,
+  says it used `mailing.preview` instead; `send` over `--max` is refused;
+  `send --now` after the test names the test run, prints the audience from the
+  plan's notes and leaves the mailing `done` with `sent` 5 and seven messages
+  in the catcher (five recipients and the test twice); `status --traces
+  --queue` shows five traces and an empty mail queue; `open-check` fetches
+  one recipient's tracking image through the instance and `opened` goes 0 to
+  1 with that trace `open`; a second mailing sent with `--force-untested`
+  says so and its approval note records the override; a third queued without
+  `--now` is followed by `watch --until done` until Odoo's cron worker has
+  sent it; the bin prints `status --json` as one object and an unknown
+  mailing as `usage` with a `fix:` line and exit 2; `cleanup` deletes the
+  stamped draft, removes the blacklist row's effect, reverts the list and the
+  contacts, archives the three sent mailings (their traces kept) and reports
+  why they stay; a second `cleanup` is quiet. The test then removes the
+  archived stamped mailings itself, which the tool keeps on purpose, and a
+  check afterwards found nothing under the stamp.
+- Findings: a `mailing.test` run counts for a send straight after it: its
+  applied time is not earlier than the mailing's `write_date` once the test
+  has gone, so `Odoo::Ops::Runs->find(..., since => write_date)` finds it
+  (proved by the send above; the tool reads the date in a read-only scope of
+  its own, since no operation returns it). A later write to the mailing
+  (offline, a changed reply-to) voids the test. The caught mail's `From` is
+  the system's notification address, as in the second pass.
+- Offline: t/46-mailshot-tool.t, 156 checks on the mailing fixture (help and
+  the error shapes of the bin without a config; the two config keys; `prepare`
+  and its second run finding the draft with no orphan run folders;
+  `audience` text and `--json`; `test` with a catcher and without; the
+  `untested` refusal, `--force-untested` and its note, `over-max`, a test
+  voided by a later write; the three approvals: `approval = self`, `--yes`
+  against `approval = required`, none, and the stop that prints the `oom-ops
+  approve` and `apply` lines; `watch` reaching `done` on a fixture whose queue
+  moves, timing out, and `--until sent`; `status`; `open-check` against a fake
+  catcher and instance; `cleanup` keeping a sent mailing, refusing without
+  approval, and `--keep-sent`; the `Odoo::Accounts` stub warning once).
+  t/31 and t/44 gain checks that `approval = self` is the required gate for
+  the Runner and `oom-ops`. The whole offline suite: 66 files, 2903 tests.

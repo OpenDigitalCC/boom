@@ -381,6 +381,62 @@ rows:
     18: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: upgrade of a changed role file, then a quiet second upgrade, on 16, 18 and 19" }
     19: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: upgrade of a changed role file, then a quiet second upgrade, on 16, 18 and 19" }
     20: { grade: not-probed }
+  - name: mailshot.audience
+    kind: tool
+    16: { grade: live, evidence: "t/83-mailshot-tool-live.t 2026-10-15: 74/74 on 16 (demo16, mail catcher), the whole run-book through oom-mailshot" }
+    17: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only; oom-mailshot composes its operations, so it is a profile and a probe away" }
+    18: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    19: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    20: { grade: not-probed }
+  - name: mailshot.prepare
+    kind: tool
+    16: { grade: live, evidence: "t/83-mailshot-tool-live.t 2026-10-15: 74/74 on 16 (demo16, mail catcher), the whole run-book through oom-mailshot" }
+    17: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only; oom-mailshot composes its operations, so it is a profile and a probe away" }
+    18: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    19: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    20: { grade: not-probed }
+  - name: mailshot.test
+    kind: tool
+    16: { grade: live, evidence: "t/83-mailshot-tool-live.t 2026-10-15: 74/74 on 16 (demo16, mail catcher), the whole run-book through oom-mailshot" }
+    17: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only; oom-mailshot composes its operations, so it is a profile and a probe away" }
+    18: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    19: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    20: { grade: not-probed }
+  - name: mailshot.send
+    kind: tool
+    16: { grade: live, evidence: "t/83-mailshot-tool-live.t 2026-10-15: 74/74 on 16 (demo16, mail catcher), the whole run-book through oom-mailshot" }
+    17: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only; oom-mailshot composes its operations, so it is a profile and a probe away" }
+    18: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    19: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    20: { grade: not-probed }
+  - name: mailshot.watch
+    kind: tool
+    16: { grade: live, evidence: "t/83-mailshot-tool-live.t 2026-10-15: 74/74 on 16 (demo16, mail catcher), the whole run-book through oom-mailshot" }
+    17: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only; oom-mailshot composes its operations, so it is a profile and a probe away" }
+    18: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    19: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    20: { grade: not-probed }
+  - name: mailshot.status
+    kind: tool
+    16: { grade: live, evidence: "t/83-mailshot-tool-live.t 2026-10-15: 74/74 on 16 (demo16, mail catcher), the whole run-book through oom-mailshot" }
+    17: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only; oom-mailshot composes its operations, so it is a profile and a probe away" }
+    18: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    19: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    20: { grade: not-probed }
+  - name: mailshot.open-check
+    kind: tool
+    16: { grade: live, evidence: "t/83-mailshot-tool-live.t 2026-10-15: 74/74 on 16 (demo16, mail catcher), the whole run-book through oom-mailshot" }
+    17: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only; oom-mailshot composes its operations, so it is a profile and a probe away" }
+    18: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    19: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    20: { grade: not-probed }
+  - name: mailshot.cleanup
+    kind: tool
+    16: { grade: live, evidence: "t/83-mailshot-tool-live.t 2026-10-15: 74/74 on 16 (demo16, mail catcher), the whole run-book through oom-mailshot" }
+    17: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only; oom-mailshot composes its operations, so it is a profile and a probe away" }
+    18: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    19: { grade: not-probed, evidence: "the mailing pack has a profile for 16 only" }
+    20: { grade: not-probed }
   - name: behaviours
     kind: feature
     16: { grade: source, evidence: "behaviours/<model>/16.yaml for crm.lead, mail.activity, res.partner, stock.move.line, stock.picking, stock.quant; some effects met live (t/92-partner-behaviour-live.t 28/28 2026-10-13, the no-email probe) but each file mixes live and source rules, so the row takes the weaker grade" }

@@ -101,11 +101,72 @@ oom-ops runs --conf C --op mailing.send
 oom-ops show <run-id> --conf C
 ```
 
-Each run folder holds the plan, the approval, the journal and the result; the test run is there too, and the mailshot tool finds it with `Odoo::Ops::Runs->find( op => 'mailing.test', param => { mailing => ID }, since => <the mailing's write_date>, state => 'applied', ok => 1 )`.
+Each run folder holds the plan, the approval, the journal and the result; the test run is there too, and the mailshot tool (`oom-mailshot send`, below) finds it with `Odoo::Ops::Runs->find( op => 'mailing.test', param => { mailing => ID }, since => <the mailing's write_date>, state => 'applied', ok => 1 )`.
 
 # 8. Keeping, archiving and deleting
 
 A sent mailing is the record of what went out and is kept (the owner's position, 2026-10-15, open to change). `mailing.delete --set mailing=ID` deletes a draft (a revert recreates it with a new id) and holds anything else as `sent-kept`, naming the traces and the contacts they point at, because Odoo deletes a mailing's traces with it. `mailing.archive --set mailing=ID` takes a sent mailing out of the default lists and keeps its traces and counters; `--set active=1` restores it; the reads take `archived=1` to include archived mailings.
+
+# With the tool
+
+The seven steps above are `oom-ops` commands, one primitive at a time; what
+to do first, what must be true before a send and when the three-command loop
+may collapse into one belong to a workflow, so they live in `oom-mailshot`
+(the package `odoo-oom-tools`, beside the mapper and not in it). It composes
+the same operations, behind the same plans, run registry, approval line and
+journal: nothing it does is invisible to `oom-ops runs` and `oom-ops show`.
+`C` is the ops config as before; two optional keys serve the tool:
+
+```
+approval = self                        # the tool may approve the plan it has just made (oom-ops still treats it as required)
+mailcatcher = http://127.0.0.1:8025    # a Mailpit behind a development instance's outgoing mail
+```
+
+Without `approval = self` a writing command takes `--yes`; with neither it
+plans, stops and prints the `oom-ops approve` and `oom-ops apply` lines for a
+person. Every command ends with `then:` lines naming the next one, takes
+`--json`, and fails as `oom-mailshot: kind/code: message` and a `fix:` line
+(`{ "error": { kind, code, message, fix } }` with `--json`). Exit 0 ok, 1
+refused, held, failed or timed out, 2 usage or configuration, 3 a change
+failed part-way.
+
+```bash
+oom-mailshot audience   --conf C --list Newsletter                       # 1. what is there
+oom-mailshot prepare    --conf C --list Newsletter --subject "Autumn news" \
+    --contacts docs/examples/mailing/contacts.csv \
+    --body docs/examples/mailing/newsletter.html                         # 2 and 3. contacts, then the draft
+oom-mailshot test       --conf C --mailing ID --to you@example.com       # 4. test it, read the mail
+oom-mailshot send       --conf C --mailing ID --now                      # 5. send it
+oom-mailshot watch      --conf C --mailing ID --until done               #    (without --now: wait for the queue)
+oom-mailshot status     --conf C --mailing ID --traces                   # 7. the record
+oom-mailshot open-check --conf C --mailing ID --email a@example.com      # 6. see opened move
+oom-mailshot cleanup    --conf C --stamp TOKEN                           #    remove what a test made
+```
+
+`audience` prints the list's counts (subscriptions, subscribed, opted out,
+blacklisted, reachable: the addresses a send would mail) and a table of name,
+email and state. `prepare` is `mailing.subscribe` then `mailing.create`, each
+planned and applied in the call, and prints the ids made (list, contacts,
+mailing) and the reachable audience; run again with the same subject and list
+it finds the draft the `exists` hold names and updates it, saying so.
+`test` is `mailing.test` followed by the mail itself: the catcher's copy when
+the config names one (subject, sender, the first lines of the text part, the
+unsubscribe link with its token left out), else `mailing.preview`'s rendering,
+and it says which. `send` carries the rule `mailing.send` no longer has: it
+refuses `untested` unless the run registry holds an applied `mailing.test`
+for this mailing since the mailing was last written (a later edit voids the
+test), refuses `over-max`, prints the audience from the plan's notes and then
+sends; `--force-untested` overrides the first and the approval note of the run
+records that it did. `watch` polls `mailing.status` and prints each change of
+counters until `done` (or, with `--until sent`, until some mail has gone and
+none waits); exit 0 reached, 1 on timeout with what moves a stuck queue.
+`open-check` fetches the tracking image of a recipient's caught mail through
+the instance (the config's `url` and `ssl_ca_file`) and reads the counters
+back. `cleanup` deletes what a stamp made as far as the primitives allow
+(drafts deleted, a queued mailing cancelled and deleted, blacklist rows
+removed, the lists and contacts of a `mailing.subscribe` run reverted) and
+archives a sent mailing, or leaves it live with `--keep-sent`; it reports what
+stayed and why: a sent mailing is the record of what went out.
 
 # What the orchestrator needs from OOM
 

@@ -110,7 +110,14 @@ is( code_of( caught { $runs->approve($id_a) } ), 'state', 'an applied run cannot
     ok( Odoo::Ops::Runner->apply( ctx_for( approval => 'none' ), $p, dir => $d )->ok, 'approval = none applies unapproved' );
     is( $runs->get( File::Spec->abs2rel( $d, $root ) )->{state}, 'applied', 'and the run is recorded applied' );
 }
-like( caught { Odoo::Ops::Config->new( %$inst, approval => 'maybe' ) }->message, qr/approval must be required or none/,
+{
+    # approval = self is for the workflow tools, which approve their own plan; the gate itself is the required one
+    my $p = mkplan( name => 'selfgate', op => 'test.selfgate' );
+    my $d = plan_run( $p, '20261013101500' );
+    my $e = caught { Odoo::Ops::Runner->apply( ctx_for( approval => 'self' ), $p, dir => $d ) };
+    ok( $e && $e->code eq 'unapproved', 'approval = self still refuses an unapproved plan: only a tool approves for itself' );
+}
+like( caught { Odoo::Ops::Config->new( %$inst, approval => 'maybe' ) }->message, qr/approval must be required, self or none/,
     'a bad approval value is a config error' );
 
 # --- failed -------------------------------------------------------------------------------------

@@ -19,7 +19,7 @@ my $conf_path = $ENV{ODOO_OOM_OPS_CONF} // '';
 plan skip_all => 'set ODOO_OOM_OPS_CONF to an ops config for a disposable Odoo' if !-r $conf_path;
 plan skip_all => 'set ODOO_OOM_LIVE_ACCOUNTS=1 to run the live accounts test' if ( $ENV{ODOO_OOM_LIVE_ACCOUNTS} // '' ) ne '1';
 
-use Odoo::Accounts;
+use Odoo::Tools::Accounts;
 use Odoo::Client;
 use Odoo::Error;
 use Odoo::Ops::Config;
@@ -62,7 +62,7 @@ my $acc = sub (%o) {
     $out = $err = '';
     open my $oh, '>', \$out or die;
     open my $eh, '>', \$err or die;
-    return Odoo::Accounts->new( spec => Odoo::Accounts->check_spec($file), config => $cfg, out => $oh, err => $eh, %o );
+    return Odoo::Tools::Accounts->new( spec => Odoo::Tools::Accounts->check_spec($file), config => $cfg, out => $oh, err => $eh, %o );
 };
 my $nothing_secret = sub ($what) {
     my @v = map { first_line($_) } grep { -f && !/\.json\z/ } glob("$dir/*");
@@ -107,11 +107,11 @@ $nothing_secret->('probe');
 
 # a mismatch is an exit 1: two-factor turned off by someone else
 {
-    my $y = Odoo::Accounts->check_spec($file);
+    my $y = Odoo::Tools::Accounts->check_spec($file);
     $y->{accounts}[1]{two_factor} = 1;    # the file now says the person should have two-factor
     open my $oh, '>', \my $o or die;
     open my $eh, '>', \my $e or die;
-    is( Odoo::Accounts->new( spec => $y, config => $cfg, out => $oh, err => $eh )->probe, 1, 'probe exits 1 when an account is not as the file says' );
+    is( Odoo::Tools::Accounts->new( spec => $y, config => $cfg, out => $oh, err => $eh )->probe, 1, 'probe exits 1 when an account is not as the file says' );
     like( $o, qr/MISMATCH: two-factor is off and the file says on/, 'and names it' );
 }
 
@@ -205,11 +205,11 @@ ok( scalar( grep { $_->{xmlid} } @{ $who->{groups} } ), 'core.whoami: an adminis
 
 # --- two-factor off, again, through the action ------------------------------------------------------------------
 {
-    my $y = Odoo::Accounts->check_spec($file);
+    my $y = Odoo::Tools::Accounts->check_spec($file);
     $y->{accounts}[2]{two_factor} = 0;
     open my $oh, '>', \my $o or die;
     open my $eh, '>', \my $e or die;
-    is( Odoo::Accounts->new( spec => $y, config => $cfg, out => $oh, err => $eh, yes => 1 )->provision, 0, 'two_factor off applies' ) or diag "$o\n$e";
+    is( Odoo::Tools::Accounts->new( spec => $y, config => $cfg, out => $oh, err => $eh, yes => 1 )->provision, 0, 'two_factor off applies' ) or diag "$o\n$e";
     ok( !$odoo->model('res.users')->read_one( $u{ lc $logins[2] }{id}, ['totp_enabled'] )->{totp_enabled}, 'Odoo says two-factor is off' );
     my $t = Odoo::Transport::Session->new(%http);
     ok( eval { $t->authenticate( $cfg->get('db'), $logins[2], first_line("$dir/$logins[2].password") ) }, 'and the password signs in' );
