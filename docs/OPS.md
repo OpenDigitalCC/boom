@@ -895,6 +895,53 @@ in `res_ids` and not to send at once, so each mail waits in Odoo's queue
 for its cron; on 16 the composer sends at once. One-to-one follow-up only — bulk
 marketing belongs in Odoo mass mailing with its unsubscribe handling.
 
+## What runs where (`oom-ops matrix`)
+
+`oom-ops matrix` answers "what can I do on which Odoo series, and how is
+that known". It reads `matrix.yaml` (at the repository root, installed to
+`/usr/share/odoo-oom/matrix.yaml`, found the way profiles are; set
+`ODOO_OOM_MATRIX` to a file to use another) and needs no config:
+
+```
+operation          16    17    18    19    20
+comms.send         live  src   live  live  ref
+transport.json2    n/a   ref   n/a   live  -
+```
+
+`live` is proved on that series by a named live test or a dated run in
+`docs/TEST-RESULTS.md`; `src` is written from that series' source and not
+run; `ref` is refused by name (the operation or transport throws a
+`refused` error for it); `n/a` is a series that does not have the feature;
+`-` is not probed: nothing known, the operation does not refuse, it has not
+been tried. Where the file is unsure the cell is `-`.
+
+```
+oom-ops matrix --series 16            what runs on series 16
+oom-ops matrix --kind tool            operation | transport | tool | feature
+oom-ops matrix --pack stock           the operations of one pack
+oom-ops matrix --name comms.send      one row, the evidence of every cell
+oom-ops matrix --verbose              the evidence under every row
+oom-ops matrix --json                 the rows as a list (what an agent reads)
+oom-ops matrix --conf site.conf       the column of the instance the config names
+```
+
+`--conf` asks the instance for its version, as `oom-ops doctor` does, and
+prints `series 16 (demo16)` above that series' column; it reads nothing
+else. `--series` and `--conf` are alternatives.
+
+Adding a row: a new operation, transport, tool or feature gets a row in
+`matrix.yaml` in the commit that adds it. `t/43-matrix.t` fails when a
+registered operation has no row, when an operation row names nothing
+registered, when a series is missing from a row, when a `live` cell does
+not name an existing test file or a dated heading of `docs/TEST-RESULTS.md`,
+and when a `refused`, `source` or `n/a` cell has no evidence. The spec of
+a new operation says which series it was proved on; the merge writes the
+row from that. A live run on a new series upgrades the cell, with the test
+and the date, in the same commit as its `docs/TEST-RESULTS.md` entry.
+A pack operation is not graded `live` or `source` on a series below every
+profile of its pack: the loader falls back to the nearest lower profile, so
+"has a profile" means one at or below the series.
+
 ## Series
 
 Operations speak logical names; `profiles/<pack>/<series>.yaml` maps

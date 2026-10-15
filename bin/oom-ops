@@ -29,6 +29,7 @@ use Odoo::Ops::Runs;
 #   oom-ops apply --conf F --plan P                 writes; needs allow_writes = 1
 #   oom-ops revert --conf F --journal J             plans an undo (not applied)
 #   oom-ops approve --conf F --plan P [--note T]   records the approval apply needs
+#   oom-ops matrix [--series N] [--kind K] [--pack P] [--name O] [--verbose] [--json] [--conf F]
 #   oom-ops runs --conf F [--state S] [--op O] [--since D] [--json]
 #   oom-ops show <run-id> --conf F
 #   oom-ops resume --conf F --journal J             plans the rest of a run that failed or stopped
@@ -42,6 +43,7 @@ my $PRETTY = JSON::PP->new->utf8->canonical->pretty;
 my %COMMAND = (
     list     => \&cmd_list,
     doctor   => \&cmd_doctor,
+    matrix   => \&cmd_matrix,
     describe => \&cmd_describe,
     run      => \&cmd_run,
     apply    => \&cmd_apply,
@@ -57,7 +59,7 @@ my $cmd = shift @ARGV // '';
 if ( $cmd eq '--version' ) { say "oom-ops $Odoo::Ops::VERSION"; exit 0 }
 my $impl = $COMMAND{$cmd};
 if ( !$impl ) {
-    print STDERR "usage: oom-ops {list|describe|run|apply|approve|runs|show|revert|resume|doctor|mapping-skeleton} ...  (oom-ops <command> --help)\n";
+    print STDERR "usage: oom-ops {list|describe|run|apply|approve|runs|show|revert|resume|doctor|matrix|mapping-skeleton} ...  (oom-ops <command> --help)\n";
     exit( $cmd eq '--help' || $cmd eq 'help' ? 0 : 2 );
 }
 
@@ -173,6 +175,64 @@ sub cmd_mapping_skeleton () {
     print $op->run->{mapping};
     return 0;
 }
+
+# ---- matrix (self-contained: registers itself, one block) --------------------
+
+=pod
+
+=head2 matrix
+
+  oom-ops matrix [--series N] [--kind K] [--pack P] [--name O] [--verbose] [--json] [--conf F]
+
+What OOM offers on which Odoo series and how that is known, from
+F<matrix.yaml>: a row per operation, transport, tool and feature, a
+column per series, graded C<live>, C<src> (source), C<ref> (refused),
+C<n/a> or C<-> (not probed). C<--series N> lists that series only;
+C<--conf F> reads the instance's series the way C<doctor> does and
+prints its column under C<series N (db)>; C<--name> prints one row with
+the evidence of every cell; C<--verbose> adds the evidence to every row;
+C<--json> prints the rows as a list. It needs no config unless
+C<--conf> is given and writes nothing.
+
+=cut
+
+sub cmd_matrix () {
+    my $opt = options(
+        'matrix %o',
+        [ 'series|s=i', 'only this series (what can I do on it?)' ],
+        [ 'kind|k=s',   'only rows of this kind: operation, transport, tool or feature' ],
+        [ 'pack|p=s',   'only the operations of this pack' ],
+        [ 'name|n=s',   'one row, with the evidence of every cell' ],
+        [ 'verbose|v',  'the evidence under every row' ],
+        [ 'json',       'the rows as JSON' ],
+        [ 'conf|c=s',   'a connection config: use the series of the instance it names' ],
+    );
+    require Odoo::Ops::Matrix;
+    my $m = Odoo::Ops::Matrix->load;
+    die Odoo::Error->new( kind => 'usage', message => '--series and --conf both name a series; give one' )
+        if defined $opt->series && defined $opt->conf;
+    my ( $series, $heading ) = ( $opt->series );
+    if ( defined $opt->conf ) {
+        my $i = Odoo::Ops::Matrix->instance_series( $opt->conf );
+        ( $series, $heading ) = ( $i->{series}, "series $i->{series} ($i->{db})" );
+    }
+    die Odoo::Error->new( kind => 'usage', message => "series $series is not in the matrix (" . join( ', ', $m->series ) . ')' )
+        if defined $series && !defined $opt->conf && !grep { $_ == $series } $m->series;
+    my @rows = $m->select( map { defined $opt->$_ ? ( $_ => $opt->$_ ) : () } qw(kind pack name) );
+    if ( $opt->json ) {
+        print $PRETTY->encode( $m->to_data( rows => \@rows, series => $series ) );
+    }
+    elsif ( defined $opt->name ) {
+        print $heading, "\n" if defined $heading;
+        print $m->format_row($_) for @rows;
+    }
+    else {
+        print $m->format_text( rows => \@rows, series => $series, verbose => $opt->verbose, heading => $heading );
+    }
+    return 0;
+}
+
+# ---- end matrix -----------------------------------------------------------------
 
 # ---- doctor (self-contained: registers itself, one block) -------------------
 
@@ -350,6 +410,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops list
   oom-ops describe <op>
   oom-ops run <op> --conf F [--set k=v ...]
+  oom-ops matrix [--series N] [--kind K] [--pack P] [--name O] [--verbose] [--json] [--conf F]
   oom-ops approve --conf F --plan P [--note T]
   oom-ops apply --conf F --plan P
   oom-ops runs --conf F [--state S] [--op O] [--since D] [--json]
