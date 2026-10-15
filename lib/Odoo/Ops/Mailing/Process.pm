@@ -53,6 +53,16 @@ Odoo 16; another series is refused by name until its profile is probed.
 sub op_name ($class) { 'mailing.process' }
 sub summary ($class) { 'Plan pushing Odoo\'s mass-mailing and mail queues now, instead of waiting for their crons' }
 sub pack    ($class) { 'mailing' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'mass-queue', meaning => 'Odoo\'s mass-mailing queue cron is run now' },
+        { name => 'mail-queue', meaning => 'the outgoing mails are sent now' },
+    ];
+}
+sub holds ($class) { [] }
+
 sub params ($class) {
     {   mailing => { type => 'int', help => 'a mailing to narrow the mail push and the read-back to (optional)' } };
 }

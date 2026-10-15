@@ -74,6 +74,29 @@ Odoo by marking it done or cancelling it.
 sub op_name ($class) { 'crm.activity' }
 sub summary ($class) { 'Schedule reviewed to-do activities for each lead\'s salesperson' }
 sub pack    ($class) { 'crm' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'schedule', meaning => 'a to-do activity is scheduled on the lead; its brief is appended to the lead\'s Internal Notes unless already there' },
+        { name => 'brief', meaning => 'the full brief is written to the lead\'s Internal Notes (body)' },
+        { name => 'edit', meaning => 'an open activity of the lead is changed (due date, note, user or summary), with a before-image' },
+        { name => 'done', meaning => 'an open activity is marked done through Odoo\'s action_feedback' },
+        { name => 'cancel', meaning => 'an open activity is removed' },
+        { name => 'unchanged', meaning => 'the lead already has an open activity with this summary; nothing to add' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'lead-gone', meaning => 'the lead is not readable: it does not exist or this user cannot see it' },
+        { name => 'no-assignee', meaning => 'the lead has no salesperson and the row names no user to give the activity to' },
+        { name => 'won', meaning => 'the lead is won; no follow-up is scheduled on it' },
+        { name => 'blocked', meaning => 'the lead carries the block tag (default "OCA - do not canvass")' },
+        { name => 'no-activity', meaning => 'edit, done or cancel names no open activity of the lead' },
+        { name => 'ambiguous', meaning => 'edit, done or cancel names more than one open activity of the lead' },
+    ];
+}
+
 sub params ($class) {
     {   file      => { type => 'path', required => 1, help => 'JSON lines: {id, action?, summary, note, due, user?, type?, brief?} | {id, action: edit|done|cancel, activity|summary, set|feedback}' },
         block_tag => { type => 'str', default => 'OCA - do not canvass', help => 'leads with this tag are never scheduled' },

@@ -64,6 +64,30 @@ left there is waiting or failed.
 sub op_name ($class) { 'mailing.status' }
 sub summary ($class) { 'Read mailing progress from Odoo\'s counters: state, sent, opened, bounced, per recipient' }
 sub pack    ($class) { 'mailing' }
+# The keys of the descriptors this read returns in its fields block.
+sub fields ($class) {
+    return [
+        { name => 'id', meaning => 'Id' },
+        { name => 'subject', meaning => 'Subject' },
+        { name => 'state', meaning => 'State' },
+        { name => 'schedule_date', meaning => 'Scheduled for' },
+        { name => 'sent_date', meaning => 'Sent on' },
+        { name => 'recipients', meaning => 'Recipients addressed (opted-out included)' },
+        { name => 'expected', meaning => 'Traces made' },
+        { name => 'scheduled', meaning => 'Waiting to go' },
+        { name => 'sent', meaning => 'Sent' },
+        { name => 'delivered', meaning => 'Delivered' },
+        { name => 'opened', meaning => 'Opened' },
+        { name => 'clicked', meaning => 'Clicked' },
+        { name => 'replied', meaning => 'Replied' },
+        { name => 'bounced', meaning => 'Bounced' },
+        { name => 'failed', meaning => 'Failed' },
+        { name => 'canceled', meaning => 'Cancelled (opted out, blacklisted, duplicate)' },
+        { name => 'received_ratio', meaning => 'Received %' },
+        { name => 'opened_ratio', meaning => 'Opened %' },
+    ];
+}
+
 sub params ($class) {
     {   mailing => { type => 'int',  help => 'a mailing by id' },
         subject => { type => 'str',  help => 'mailings whose subject contains this' },

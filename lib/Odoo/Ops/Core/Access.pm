@@ -92,6 +92,33 @@ Two roles with the same C<role> id in one run are refused by name.
 sub op_name ($class) { 'core.access' }
 sub summary ($class) { 'Bring an app\'s groups, model access and record rules to its role file' }
 sub pack    ($class) { undef }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'role-create', meaning => 'a role (a group) is made' },
+        { name => 'role-update', meaning => 'an existing role\'s name, category or implied groups are written' },
+        { name => 'access-create', meaning => 'a model access row (create, read, write, unlink rights) is made for the role' },
+        { name => 'access-update', meaning => 'an existing access row is written' },
+        { name => 'access-remove', meaning => 'an access row the file no longer lists is removed (remove=1)' },
+        { name => 'rule-create', meaning => 'a record rule is made for the role' },
+        { name => 'rule-update', meaning => 'an existing record rule is written' },
+        { name => 'rule-remove', meaning => 'a record rule the file no longer lists is removed (remove=1)' },
+        { name => 'support-create', meaning => 'a category the roles need is made first (a support row)' },
+        { name => 'xmlid-create', meaning => 'an external id is recorded so the next run finds the row again (a support row)' },
+        { name => 'xmlid-remove', meaning => 'an external id goes with the row it named (a support row)' },
+        { name => 'unchanged', meaning => 'the role, access row or rule already matches' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'unknown-model', meaning => 'the model is not on this instance (is its module installed?)' },
+        { name => 'unknown-implied-group', meaning => 'an implied group does not exist' },
+        { name => 'invalid-domain', meaning => 'a rule\'s domain cannot be read, names a field the model lacks, or uses a name Odoo does not provide' },
+        { name => 'role-held', meaning => 'the rows of a role whose group is held for one of the reasons above' },
+    ];
+}
+
 sub params ($class) {
     {   file  => { type => 'path', help => 'one role file (YAML)' },
         dir   => { type => 'path', help => 'a directory: every *.yaml in it is a role file' },

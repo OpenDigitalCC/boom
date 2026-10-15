@@ -63,6 +63,23 @@ transfers, named by its journal - the undo.
 sub op_name ($class) { 'stock.net' }
 sub summary ($class) { 'Plan internal transfers netting negative quants against certain counterparts' }
 sub pack    ($class) { 'stock' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'net', meaning => 'an internal transfer raises a negative quant and lowers its counterpart by the same quantity' },
+        { name => 'reverse', meaning => 'reverse=JOURNAL: the opposite of a previous run\'s transfer' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'uncovered', meaning => 'no counterpart of an allowed kind; a count is the only repair' },
+        { name => 'partial', meaning => 'the counterpart covers part of the negative; the transfer is planned for the part' },
+        { name => 'reserved-counterpart', meaning => 'the only counterpart is reserved by an open picking' },
+        { name => 'split-package', meaning => 'the only transfer would put a package in two places' },
+    ];
+}
+
 sub params ($class) {
     {   kinds   => { type => 'list', default => 'same-place,mirror', help => 'counterpart kinds to net: same-place, mirror, unknown, same-package' },
         unknown => { type => 'str',  default => 'WH/Unknown', help => 'complete name of the "location unknown" bin' },

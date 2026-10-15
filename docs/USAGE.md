@@ -87,6 +87,27 @@ check (`ok`, `warn`, `fail`, `skipped`), and exits 0, 1 for warnings or
 2 for a failure. It writes nothing and fixes nothing; `--json` gives the
 same report for a script. See `docs/OPS.md` for the checks.
 
+## What `oom-ops` prints
+
+`oom-ops --help` lists the commands; `oom-ops <command> --help` needs no
+config. `oom-ops list` names the operations and `oom-ops describe <op>`
+gives an operation's parameters (the `--set` keys of `run`), the buckets
+a plan of it sorts rows into and the holds that wait for a person.
+`oom-ops run <op> --conf site.conf --set k=v` of a write prints the plan
+as `will write`, `skip` and `hold` with counts, the plan's notes, the
+held rows with their reasons, and the commands to approve and apply it;
+with nothing to write it says `nothing to apply` and prints neither.
+`--check` plans without recording a run; `--json` prints the summary as
+one object for a script. `apply` prints what was made (`created`,
+`written`, `unlinked`: model and ids) and `--json` the whole result. A
+read prints its rows first and its `fields` block only with `--schema`.
+`oom-ops withdraw --run ID` closes a run you will not apply;
+`oom-ops runs` filters by `--actor` and `--record model:id`. An error
+prints as `oom-ops: kind/code: message` then `fix: ...`; with `--json` as
+`{ "error": { kind, code, message, fix } }`. Exit: 0 ok, 1 refused or
+failed, 2 usage, 3 apply stopped before the end. The full account is in
+`docs/OPS.md`, section "What the command line prints".
+
 ## What runs on this instance: `oom-ops matrix`
 
 `oom-ops matrix --conf site.conf --json` lists every operation, transport,

@@ -112,7 +112,7 @@ my $csv = File::Spec->catfile( $dir, 'partners.csv' );
 open my $fh, '>', $csv or die $!;
 print {$fh} "ref,name,country_id\n$stamp-5,$stamp Epsilon,GB\n$stamp-1,$stamp Alpha Limited,GB\n";
 close $fh;
-my $out = qx(perl -Ilib bin/oom-ops run core.import --conf $conf_path --set model=res.partner --set key=ref --set rows=$csv --set 'lookup={"country_id":"code"}' 2>/dev/null);
+my $out = qx(perl -Ilib bin/oom-ops run core.import --conf $conf_path --set model=res.partner --set key=ref --set rows=$csv --set 'lookup={"country_id":"code"}' --json 2>/dev/null);
 my $j = eval { JSON::PP->new->decode($out) };
 ok( $j && $j->{plan}, 'oom-ops run core.import wrote a plan' ) or diag $out;
 is_deeply( $j->{buckets}, { create => 1, unchanged => 1 }, 'csv: one new, one already there' ) or diag explain $j->{buckets};
@@ -120,7 +120,7 @@ my $refused = qx(perl -Ilib bin/oom-ops apply --conf $conf_path --plan $j->{plan
 like( $refused, qr{refused/unapproved}, 'oom-ops apply refuses a plan nobody approved' ) or diag $refused;
 my $appr = qx(perl -Ilib bin/oom-ops approve --conf $conf_path --plan $j->{plan} --note live 2>/dev/null);
 is( eval { JSON::PP->new->decode($appr)->{state} }, 'approved', 'oom-ops approve records the approval' ) or diag $appr;
-my $ap = qx(perl -Ilib bin/oom-ops apply --conf $conf_path --plan $j->{plan} 2>/dev/null);
+my $ap = qx(perl -Ilib bin/oom-ops apply --conf $conf_path --plan $j->{plan} --json 2>/dev/null);
 my $aj = eval { JSON::PP->new->decode($ap) };
 ok( $aj && $aj->{counts}{done} == 1, 'oom-ops apply did the one create' ) or diag $ap;
 

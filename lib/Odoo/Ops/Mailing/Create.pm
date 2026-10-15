@@ -66,6 +66,23 @@ profile is probed.
 sub op_name ($class) { 'mailing.create' }
 sub summary ($class) { 'Plan a mailshot as a draft to mailing lists, or change a draft (nothing is sent)' }
 sub pack    ($class) { 'mailing' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'mailing-create', meaning => 'a draft mailing is made; the plan note counts who would receive it now' },
+        { name => 'mailing-update', meaning => 'mailing=ID: that draft is changed, with before-images' },
+        { name => 'unchanged', meaning => 'mailing=ID: nothing differs' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'unknown-list', meaning => 'a list does not exist' },
+        { name => 'exists', meaning => 'a draft with this subject and these lists is there already; pass mailing=ID to change it' },
+        { name => 'no-unsubscribe-link', meaning => 'the body has no anchor to /unsubscribe_from_list, the path Odoo rewrites for each recipient (allow_no_unsubscribe=1 lets it through)' },
+    ];
+}
+
 sub params ($class) {
     {   subject  => { type => 'str',  help => 'the subject (required to create)' },
         lists    => { type => 'list', help => 'the lists, names or ids, comma-separated' },

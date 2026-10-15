@@ -141,7 +141,8 @@ is_deeply( run_op( 'stock.relocate', from => 'WH/Output', to => 'WH/Stock/Bay A'
 # (no reverse= parameter: the handler's undo_custom is what revert_plan asks)
 sub oom ($cmd, @args) {
     my $bin = "$FindBin::Bin/../bin/oom-ops";
-    my $out = qx{$^X $bin $cmd --conf $conf_path @args 2>/dev/null};
+    my $json = $cmd =~ /^(?:revert|apply)\z/ ? '--json' : '';    # the default stdout is for people
+    my $out = qx{$^X $bin $cmd --conf $conf_path @args $json 2>/dev/null};
     return ( $? >> 8, eval { JSON::PP::decode_json($out) } );
 }
 my ( $rc, $rv ) = oom( 'revert', '--journal', $rlr->to_hash->{journal} );

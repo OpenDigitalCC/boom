@@ -108,6 +108,30 @@ on), so a load leaves no chatter and sends no mail.
 sub op_name ($class) { 'core.import' }
 sub summary ($class) { 'Plan a keyed load of records (in Odoo field names) into any model' }
 sub pack    ($class) { undef }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'create', meaning => 'no record matched the key; one is made' },
+        { name => 'update', meaning => 'one record matched and a value differs' },
+        { name => 'unchanged', meaning => 'one record matched and nothing differs' },
+        { name => 'new-<model>', meaning => 'a related record named by rows that is absent is made first (model in create_missing; a support row)' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'no-key', meaning => 'a key field is empty; a created record could not be recognised on a re-run' },
+        { name => 'ambiguous', meaning => 'the key matches more than one record' },
+        { name => 'matches-archived', meaning => 'the key matches an archived record (archived=update would update it)' },
+        { name => 'duplicate-in-source', meaning => 'an earlier row carries the same key' },
+        { name => 'unresolved', meaning => 'a related record is named but absent and its model is not in create_missing' },
+        { name => 'invalid', meaning => 'a value does not fit its field\'s type, or the row carries an error' },
+        { name => 'held-flag', meaning => 'the source or the caller flagged the row as held' },
+        { name => 'held-rule', meaning => 'a mapping rule held the row' },
+        { name => 'held-override', meaning => 'a person held the row in the source\'s overrides, with the reason' },
+    ];
+}
+
 sub params ($class) {
     {   model   => { type => 'str',  help => 'physical model, e.g. res.partner (a mapping may name it as target)' },
         key     => { type => 'list', help => 'field(s) identifying a record, e.g. ref or default_code' },

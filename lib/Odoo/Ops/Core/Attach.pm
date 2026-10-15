@@ -68,6 +68,28 @@ our %MIME = (
 sub op_name ($class) { 'core.attach' }
 sub summary ($class) { 'Attach files to records of any model' }
 sub pack    ($class) { undef }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'attach', meaning => 'a file is attached to the record' },
+        { name => 'replaced', meaning => 'the record holds a different file of that name and replace is on; the old one goes first' },
+        { name => 'unchanged', meaning => 'a file of that name with that content is already on the record' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'exists', meaning => 'a different file of that name is on the record and replace is off' },
+        { name => 'unknown-record', meaning => 'the model or the record is not found' },
+        { name => 'ambiguous-record', meaning => 'the record key matches more than one record' },
+        { name => 'file-missing', meaning => 'the file cannot be read' },
+        { name => 'too-large', meaning => 'the file is over max_bytes (default 25 MB)' },
+        { name => 'duplicate-in-source', meaning => 'an earlier row names the same record and file name' },
+        { name => 'invalid', meaning => 'the row is malformed' },
+        { name => 'held-flag', meaning => 'the source flagged the row as held' },
+    ];
+}
+
 sub params ($class) {
     {   records   => { type => 'json', help => 'in-process rows (a list) - for a program, not the command line' },
         rows      => { type => 'path', help => 'rows file: .jsonl, .json (a list) or .csv with model, record, file, name, mimetype, replace' },

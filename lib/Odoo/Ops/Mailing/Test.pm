@@ -55,6 +55,15 @@ profile is probed.
 sub op_name ($class) { 'mailing.test' }
 sub summary ($class) { 'Plan a test send of a draft mailing to a few addresses (mailing.send checks it was done)' }
 sub pack    ($class) { 'mailing' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'test-send', meaning => 'a test mail of the mailing goes to the addresses in to; no counter moves' },
+    ];
+}
+sub holds ($class) { [] }
+
 sub params ($class) {
     {   mailing => { type => 'int',  required => 1, help => 'the mailing id' },
         to      => { type => 'list', help => 'addresses to test to, comma-separated; default your own' },

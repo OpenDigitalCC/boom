@@ -89,24 +89,36 @@ my $plan = Odoo::Ops::Core::Import->new( ctx => ctx_for($fake), params => {
 } )->run;
 my %by = map { $_->{key} => $_ } @{ $plan->changes };
 my $w = $by{'src:row1'};
-is( scalar @{ $w->{effects} }, 1, 'the write carries its effect' );
-like( $w->{effects}[0]{effect}, qr/renames the company/, 'named' );
-ok( !$w->{effects}[0]{suppressed}, 'standing: nothing in the context suppresses it' );
+# the effects are stated once per model on the plan; each change names its model's entry
+is( $w->{effects_ref}, 'res.partner', 'the write points at its model\'s effects' );
+my $fx = $plan->effects->{'res.partner'};
+is( scalar @$fx, 2, 'two effects stated once for the model, not once per row' );
+my ($rename) = grep { $_->{effect} =~ /renames the company/ } @$fx;
+is( $rename->{changes}, 1, 'the rename is triggered by one change' );
+is( $rename->{suppressed}, 0, 'standing: nothing in the context suppresses it' );
 my $cr = $by{'src:row2'};
-ok( $cr->{effects}[0]{suppressed}, 'the create under the quiet context has its mail suppressed' );
+my ($welcome) = grep { $_->{effect} =~ /welcome mail/ } @$fx;
+is( $welcome->{suppressed}, 1, 'the create under the quiet context has its mail suppressed' );
+is( $cr->{effects_ref}, 'res.partner', 'and points at the model too' );
 like( $plan->to_hash->{notes}[-1], qr/side effects: 1 standing, 1 suppressed/, 'the plan counts them' ) or diag explain $plan->to_hash->{notes};
+# the commentary is outside the seal: the same plan without it has the same fingerprint
+my $sealed = Odoo::Ops::Plan->from_hash( $plan->to_hash );
+is( $sealed->fingerprint, $plan->fingerprint, 'a saved and loaded plan keeps its fingerprint and its effects_ref' );
+is( $sealed->changes->[0]{effects_ref}, 'res.partner', 'effects_ref survives the round trip' );
+is_deeply( $sealed->effects, $plan->effects, 'so do the effects' );
 # quiet off: both stand
 my $loud = Odoo::Ops::Core::Import->new( ctx => ctx_for($fake), params => {
     model => 'res.partner', key => ['ref'], quiet => 0, records => [ { ref => 'C2', name => 'Made', email => 'c2@x.example' } ],
 } )->run;
-ok( !$loud->changes->[0]{effects}[0]{suppressed}, 'without the quiet context the mail stands' );
+is( $loud->effects->{'res.partner'}[0]{suppressed}, 0, 'without the quiet context the mail stands' );
 
 # --- a transfer is annotated with the picking's validation effects ----------------------------
 my $stock = Odoo::Test::StockFixture->new;
 my $reg   = Odoo::Ops::Registry->new;
 my $net   = $reg->class_for('stock.net')->new( ctx => ctx_for($stock), params => {} )->run;
 my ($t) = grep { $_->{action} eq 'custom' } @{ $net->changes };
-ok( $t->{effects} && @{ $t->{effects} } >= 3, 'a transfer carries the validation effects of stock.picking 16' ) or diag explain $t->{effects};
-ok( grep( { $_->{requires}{acting_user_email} } @{ $t->{effects} } ), 'one of them requires the acting user to have an email address' );
+my $teff = $net->effects->{ $t->{model} } // [];
+ok( $t->{effects_ref} && @$teff >= 3, 'a transfer plan states the validation effects of stock.picking 16 once' ) or diag explain $net->effects;
+ok( grep( { $_->{requires}{acting_user_email} } @$teff ), 'one of them requires the acting user to have an email address' );
 
 done_testing;

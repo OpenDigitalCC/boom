@@ -77,6 +77,33 @@ undone by a return, a separate write.
 sub op_name ($class) { 'stock.dispatch' }
 sub summary ($class) { 'Plan the recording of dispatches that left without being recorded: stage, validate, backdate, note' }
 sub pack    ($class) { 'stock' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'dispatch', meaning => 'the order\'s pick and delivery are validated for the paper\'s lots and dated to the paper (one custom change)' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'no-order', meaning => 'the row names no order, or no sale order (or more than one) has that name' },
+        { name => 'invoiced', meaning => 'the order has invoice records, draft or posted, or ones this user cannot read (check with Accounts)' },
+        { name => 'multi-out', meaning => 'the order has more than one outgoing picking, or more than one pick: not one chain' },
+        { name => 'no-delivery', meaning => 'the order has no delivery to record on' },
+        { name => 'already-done', meaning => 'the delivery is already done: the portal rows are stale' },
+        { name => 'stage-out', meaning => 'the pick is done, so the facts would be staged on the delivery and drawn from the output location (allow stage-out permits)' },
+        { name => 'quantity-differs', meaning => 'the paper\'s quantity does not agree: qty differs from the lots, is not above zero, or would over-deliver the order line' },
+        { name => 'no-move', meaning => 'a paper line does not match exactly one move: no lines, an unknown product, a product twice, not on the order, or several moves' },
+        { name => 'reserved', meaning => 'stock the lots need is reserved by another move (allow reserved releases it)' },
+        { name => 'shortfall', meaning => 'the stock bay holds less of a lot than the paper says left' },
+        { name => 'expired', meaning => 'a lot is past its expiry (allow expired dispatches it)' },
+        { name => 'paper-date', meaning => 'the paper has no dispatch date, or it is not YYYY-MM-DD' },
+        { name => 'staff-edit', meaning => 'a person changed a move line since the paper date; a person decides' },
+        { name => 'blocker', meaning => 'the acting user has no email address, which would make validating a differing quantity fail (SA1)' },
+        { name => 'held-<kind>', meaning => 'the row carried held (or an error, or no values), with the reason' },
+    ];
+}
+
 sub params ($class) {
     {   rows    => { type => 'path', help => 'orders file: .jsonl or .json (a list) of { key, values: { order, date, lines, note, allow }, held? }' },
         records => { type => 'json', help => 'in-process rows (a list) - for a program, not the command line' },

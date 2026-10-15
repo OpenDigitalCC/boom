@@ -44,6 +44,21 @@ its profile is probed.
 sub op_name ($class) { 'mailing.lists' }
 sub summary ($class) { 'Read the mailing lists and how many are on, opted out and reachable' }
 sub pack    ($class) { 'mailing' }
+# The keys of the descriptors this read returns in its fields block.
+sub fields ($class) {
+    return [
+        { name => 'id', meaning => 'Id' },
+        { name => 'name', meaning => 'Name' },
+        { name => 'active', meaning => 'Active' },
+        { name => 'contacts', meaning => 'Subscriptions' },
+        { name => 'subscribed', meaning => 'Subscribed (not opted out)' },
+        { name => 'opted_out', meaning => 'Opted out' },
+        { name => 'blacklisted', meaning => 'Blacklisted' },
+        { name => 'reachable', meaning => 'Reachable (valid address, subscribed, not blacklisted)' },
+        { name => 'mailings', meaning => 'Mailings using the list' },
+    ];
+}
+
 sub params ($class) {
     {   name     => { type => 'str',  help => 'only lists whose name contains this' },
         archived => { type => 'bool', default => 0, help => 'include archived lists' },

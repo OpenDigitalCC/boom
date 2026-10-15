@@ -36,6 +36,21 @@ C<unchanged>, so re-runs add nothing. Leads carrying C<block_tag>
 sub op_name ($class) { 'crm.note' }
 sub summary ($class) { 'Log reviewed internal notes on lead chatter' }
 sub pack    ($class) { 'crm' }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'note', meaning => 'an internal note is logged in the lead\'s chatter' },
+        { name => 'unchanged', meaning => 'the chatter already holds a note with this title' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'lead-gone', meaning => 'the lead is not readable' },
+        { name => 'blocked', meaning => 'the lead carries the block tag (default "OCA - do not canvass")' },
+    ];
+}
+
 sub params ($class) {
     {   file      => { type => 'path', required => 1, help => 'JSON lines: {id, title, body}' },
         block_tag => { type => 'str', default => 'OCA - do not canvass', help => 'leads with this tag are held' },

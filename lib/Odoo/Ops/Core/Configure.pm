@@ -115,6 +115,37 @@ an error; Odoo stores the record and checks the host at login.
 sub op_name ($class) { 'core.configure' }
 sub summary ($class) { 'Bring modules, parameters, settings, company, users and languages to a desired state' }
 sub pack    ($class) { undef }    # physical models only: no profile pack
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'settings', meaning => 'res.config.settings values are written, as the Settings page would' },
+        { name => 'install', meaning => 'a module is installed' },
+        { name => 'chart', meaning => 'the chart of accounts is loaded for the company' },
+        { name => 'company', meaning => 'the company\'s name, email, country or other fields are written' },
+        { name => 'company-currency', meaning => 'the company\'s currency is changed' },
+        { name => 'param-create', meaning => 'a system parameter is made' },
+        { name => 'param-write', meaning => 'a system parameter\'s value is changed' },
+        { name => 'param-unset', meaning => 'a parameter given as ~ is removed' },
+        { name => 'user-create', meaning => 'a user is made, without a password' },
+        { name => 'user-write', meaning => 'a user\'s groups or active flag are written' },
+        { name => 'language', meaning => 'a language is installed' },
+        { name => 'ldap-create', meaning => 'an LDAP server entry is made' },
+        { name => 'ldap-write', meaning => 'an LDAP server entry is changed' },
+        { name => 'unchanged', meaning => 'the setting, parameter, user or entry already matches' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'unknown-module', meaning => 'the module is not in the instance\'s list, even after refreshing it' },
+        { name => 'module-missing', meaning => 'auth_ldap is neither installed nor in this file\'s modules.install' },
+        { name => 'unknown-template', meaning => 'the LDAP user template login does not exist (archived users included)' },
+        { name => 'unknown-company', meaning => 'no single company has that name' },
+        { name => 'ambiguous', meaning => 'two LDAP entries share the company and host' },
+        { name => 'currency-locked', meaning => 'the company has accounting entries, so Odoo will not change its currency' },
+    ];
+}
+
 sub params ($class) {
     {   file => { type => 'path', required => 1, help => 'desired state, YAML or JSON' } };
 }

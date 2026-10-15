@@ -1,0 +1,369 @@
+use strict;
+use warnings;
+use Test::More;
+use File::Temp qw(tempdir);
+use File::Spec;
+use JSON::PP ();
+
+use lib 't/lib';
+use Odoo::Ops;
+use Odoo::Ops::Plan;
+use Odoo::Ops::Registry;
+use Odoo::Ops::Runs;
+
+# What oom-ops prints, says and accepts (docs/specs/cli-ergonomics.md): help with
+# no config, describe with buckets and holds, the plan summary, what apply made,
+# reads without their descriptors, withdraw, --check, runs by actor and record,
+# and errors with a fix. The commands run end to end against a small fake Odoo
+# (OOM_OPS_TEST_TRANSPORT) so nothing here needs a server.
+
+my $tmp  = tempdir( CLEANUP => 1 );
+my $runs = "$tmp/runs";
+mkdir $runs;
+my $key = "$tmp/key";
+open my $kf, '>', $key or die $!;
+print {$kf} "k\n";
+close $kf;
+chmod 0600, $key;
+my $conf = "$tmp/ops.conf";
+open my $cf, '>', $conf or die $!;
+print {$cf} "url = https://odoo.example\ndb = local16\nlogin = tester\napi_key_file = $key\nruns_dir = $runs\nallow_writes = 1\nactor = alice\n";
+close $cf;
+
+$ENV{OOM_OPS_TEST_TRANSPORT} = 'Odoo::Test::CliFake';
+$ENV{ODOO_OPS_NAMESPACES}    = 'Odoo::Test::Ops';
+$ENV{PERL5LIB} = join ':', 'lib', 't/lib', grep { defined } $ENV{PERL5LIB};
+
+sub spew { my ( $path, $text ) = @_; open my $fh, '>', $path or die $!; print {$fh} $text; close $fh }
+sub oom {
+    my $err = "$tmp/stderr";
+    my $cmd = join ' ', $^X, 'bin/oom-ops', @_, "2>$err";
+    my $out = qx($cmd);
+    my $rc  = $? >> 8;
+    open my $fh, '<', $err or die $!;
+    my $e = do { local $/; <$fh> };
+    close $fh;
+    return ( $out, $rc, $e );
+}
+sub json { my $t = shift; my $j = eval { JSON::PP->new->decode($t) }; return $j }
+sub run_dirs { opendir my $dh, $runs or die $!; my @d = grep { !/^\./ } readdir $dh; closedir $dh; return sort @d }
+
+# --- help needs no config (items 1, 2) ---------------------------------------------
+{
+    local $ENV{OOM_OPS_TEST_TRANSPORT};
+    for my $c (qw(list describe run apply revert approve withdraw runs show resume doctor matrix mapping-skeleton)) {
+        my ( $out, $rc, $err ) = oom( $c, '--help' );
+        is( $rc, 0, "$c --help exits 0 with no config" ) or diag $err;
+        like( $out, qr/\S/, "$c --help prints a usage" );
+        unlike( $out . $err, qr/Mandatory parameter/, "$c --help does not complain about the config" );
+    }
+    my ( $out, $rc ) = oom('--help');
+    is( $rc, 0, 'oom-ops --help exits 0' );
+    like( $out, qr/^\s+list\s+name every operation/m, 'the top help lists the subcommands' );
+    like( $out, qr/oom-ops list\s+names the operations/, 'and says list names the operations' );
+    like( $out, qr/oom-ops describe <op>\s+gives an operation's parameters \(the --set keys/, 'and describe gives the --set keys, buckets and holds' );
+    like( $out, qr/^\s+0\s+ok\n\s+1\s+refused or failed.*\n\s+2\s+usage.*\n\s+3\s+apply stopped/m, 'and states the exit codes' );
+    ( $out, $rc ) = oom( 'run', '--help' );
+    like( $out, qr/oom-ops describe <op>\s+gives its parameters \(the --set keys\)/, 'run --help points at describe' );
+    ( undef, $rc ) = oom();
+    is( $rc, 2, 'no command at all is a usage error' );
+    ( undef, $rc, my $e ) = oom('frobnicate');
+    is( $rc, 2, 'an unknown command is a usage error' );
+    like( $e, qr/unknown command 'frobnicate'/, 'named' );
+}
+
+# --- describe: buckets and holds (item 3) ------------------------------------------
+{
+    my ( $out, $rc ) = oom( 'describe', 'mailing.subscribe' );
+    my $d = json($out);
+    is( $rc, 0, 'describe exits 0' );
+    my %b = map { $_->{name} => $_->{meaning} } @{ $d->{buckets} };
+    my %h = map { $_->{name} => $_->{meaning} } @{ $d->{holds} };
+    ok( $b{'already-subscribed'} && $b{subscribe}, 'buckets name what the plan sorts into, each with a meaning' ) or diag $out;
+    ok( $h{blacklisted} && $h{ambiguous}, 'holds name what waits for a person, each with a meaning' );
+    ok( !grep( { !length } values %b, values %h ), 'no empty meaning' );
+    $d = json( ( oom( 'describe', 'core.import' ) )[0] );
+    ok( ( grep { $_->{name} eq 'no-key' } @{ $d->{holds} } ), 'core.import holds no-key' );
+    $d = json( ( oom( 'describe', 'stock.net' ) )[0] );
+    ok( ( grep { $_->{name} eq 'net' } @{ $d->{buckets} } ) && ( grep { $_->{name} eq 'uncovered' } @{ $d->{holds} } ), 'stock.net' );
+    $d = json( ( oom( 'describe', 'mailing.lists' ) )[0] );
+    ok( ( grep { $_->{name} eq 'reachable' } @{ $d->{fields} } ), 'a read declares the keys of its descriptor block' );
+    ok( !exists $d->{buckets}, 'and no buckets' );
+}
+
+# every write operation in the registry declares both; a read declares none
+{
+    my $reg = Odoo::Ops::Registry->new( namespaces => [qw(Odoo::Ops::Core Odoo::Ops::CRM Odoo::Ops::Comms Odoo::Ops::Stock Odoo::Ops::Mailing)] );
+    my ( $writes, @bad ) = (0);
+    for my $name ( $reg->names ) {
+        my $class = $reg->class_for($name);
+        my ( $b, $h, $f ) = ( $class->buckets, $class->holds, $class->fields );
+        if ( $class->writes ) {
+            $writes++;
+            next if ( $class->buckets_from // '' ) eq 'dynamic';
+            push @bad, "$name declares no buckets" if !@$b;
+            my %seen;
+            for my $x ( @$b, @$h ) {
+                push @bad, "$name: bucket '" . ( $x->{name} // '' ) . "' has no name or meaning" if !length( $x->{name} // '' ) || !length( $x->{meaning} // '' );
+                push @bad, "$name: '$x->{name}' declared twice (or as both a bucket and a hold)" if $seen{ $x->{name} }++;
+            }
+            push @bad, "$name is a write and declares fields" if @$f;
+        }
+        else {
+            push @bad, "$name is a read and declares buckets or holds" if @$b || @$h;
+            for my $x (@$f) { push @bad, "$name: field '" . ( $x->{name} // '' ) . "' has no meaning" if !length( $x->{meaning} // '' ) }
+        }
+    }
+    ok( $writes >= 26, "$writes write operations checked" );
+    is_deeply( \@bad, [], 'every operation declares what it produces' );
+}
+
+# --- the plan summary (items 5, 6, 7) -----------------------------------------------
+my $rows = "$tmp/rows.jsonl";
+spew( $rows, join '', map { JSON::PP->new->canonical->encode($_) . "\n" }
+    { ref => 'N001', name => 'Brand New' }, { ref => 'C001', name => 'ACME Ltd', email => 'hello@acme.example' }, { ref => 'C002', name => 'Same', email => 'same@acme.example' } );
+my @import = ( 'run', 'core.import', '--conf', $conf, '--set', 'model=res.partner', '--set', 'key=ref', '--set', "rows=$rows" );
+
+my ( $out, $rc, $err ) = oom(@import);
+is( $rc, 0, 'run exits 0' ) or diag $err;
+my ($id) = $out =~ /^plan (\S+-core\.import)\s+\(core\.import on local16\)$/m;
+ok( $id, 'the header names the run, the operation and the instance' ) or diag $out;
+like( $out, qr/^  will write  2    create: 1  update: 1$/m, 'will write counts create and write changes, with their buckets' );
+like( $out, qr/^  skip        1    unchanged: 1$/m, 'skip counts the skips' );
+like( $out, qr/^  hold        0$/m, 'hold counts the holds' );
+my $plan_path = "$runs/$id/plan.json";
+like( $out, qr/^then: oom-ops approve --conf \Q$conf\E --plan \Q$plan_path\E\n      oom-ops apply   --conf \Q$conf\E --plan \Q$plan_path\E$/m, 'both next commands' );
+unlike( $out, qr/nothing to apply/, 'there is something to apply' );
+my $rec = json( do { local ( @ARGV, $/ ) = "$runs/$id/run.json"; <> } );
+is( $rec->{nothing_to_apply}, 0, 'the run record says there is something to apply' );
+
+( $out, $rc ) = oom( @import, '--json' );
+my $j = json($out);
+is( $j->{will_write}, 2, '--json: will_write' );
+is( $j->{skip}, 1, 'skip' );
+is( $j->{hold}, 0, 'hold' );
+is( $j->{nothing_to_apply}, 0, 'nothing_to_apply' );
+is_deeply( $j->{buckets}, { create => 1, update => 1, unchanged => 1 }, 'buckets keep their meaning' );
+is_deeply( $j->{by_group}{will_write}, { create => 1, update => 1 }, 'and are also split by group' );
+ok( $j->{plan} && -e $j->{plan} && $j->{run_id}, 'plan and run_id' );
+is( $j->{support}, 0, 'support' );
+
+# notes are on stdout
+{
+    my ( $o ) = oom( @import );
+    my $p = Odoo::Ops::Plan->load( ( $o =~ /--plan (\S+)\n/ )[0] );
+    $p->{notes} = $p->notes;    # the plan as saved
+    my @notes = @{ $p->notes };
+    SKIP: {
+        skip 'this plan carries no notes', 1 if !@notes;
+        like( $o, qr/^notes:\n(?:  .*\n)*\Q  $notes[0]\E$/m, 'the plan\'s notes are printed' );
+    }
+}
+
+# --- an all-hold plan: nothing to apply -------------------------------------------
+my $hold_rows = "$tmp/hold.jsonl";
+spew( $hold_rows, join '', map { JSON::PP->new->canonical->encode($_) . "\n" } { name => 'No Key One' }, { name => 'No Key Two' } );
+my @hold = ( 'run', 'core.import', '--conf', $conf, '--set', 'model=res.partner', '--set', 'key=ref', '--set', "rows=$hold_rows" );
+( $out, $rc ) = oom(@hold);
+is( $rc, 0, 'an all-hold plan still exits 0' );
+like( $out, qr/^  will write  0$/m, 'will write 0' );
+like( $out, qr/^  hold        2    no-key: 2$/m, 'hold 2' );
+like( $out, qr/^held:\n  no-key \[[^\]]+\]: /m, 'the held rows and their reasons are printed' );
+like( $out, qr/^nothing to apply$/m, 'it says nothing to apply' );
+unlike( $out, qr/then:|oom-ops approve|oom-ops apply/, 'and prints neither command' );
+($id) = $out =~ /^plan (\S+)\s+\(/m;
+$rec = json( do { local ( @ARGV, $/ ) = "$runs/$id/run.json"; <> } );
+is( $rec->{nothing_to_apply}, 1, 'the run record carries nothing_to_apply: 1' );
+( $out, $rc ) = oom( @hold, '--json' );
+$j = json($out);
+is( $j->{nothing_to_apply}, 1, '--json: nothing_to_apply' );
+is( scalar @{ $j->{held} }, 2, 'and the held rows with their reasons' );
+like( $j->{held}[0]{reason}, qr/\S/, 'a reason' );
+
+# more than ten held rows: ten, then "and N more"
+my $many = "$tmp/many.jsonl";
+spew( $many, join '', map { JSON::PP->new->canonical->encode( { name => "No Key $_" } ) . "\n" } 1 .. 12 );
+( $out, $rc ) = oom( 'run', 'core.import', '--conf', $conf, '--set', 'model=res.partner', '--set', 'key=ref', '--set', "rows=$many" );
+is( scalar( () = $out =~ /^  no-key \[/mg ), 10, 'ten held rows are printed' );
+like( $out, qr/^  and 2 more \(oom-ops show \S+-core\.import\S* --conf \Q$conf\E\)$/m, 'then and N more, naming show' );
+
+# --- --check leaves no folder ------------------------------------------------------
+{
+    my @before = run_dirs();
+    ( $out, $rc ) = oom( @import, '--check' );
+    is( $rc, 0, '--check exits 0' );
+    is_deeply( [ run_dirs() ], \@before, '--check leaves no run folder' );
+    like( $out, qr/^plan \(not recorded\)\s+\(core\.import on local16\)$/m, 'the header says it is not recorded' );
+    like( $out, qr/^  will write  2 /m, 'it still shows the plan' );
+    unlike( $out, qr/oom-ops approve|oom-ops apply/, 'and no commands to apply a plan that was not kept' );
+    ( $out, $rc ) = oom( @import, '--check', '--json' );
+    $j = json($out);
+    ok( !defined $j->{plan} && !defined $j->{run_id} && $j->{checked_only}, '--check --json: no plan, no run id' );
+}
+
+# --- approve, apply: what was made (item 4) ----------------------------------------
+( $out, $rc ) = oom( @import, '--json' );
+$j = json($out);
+my ( $pp, $rid ) = ( $j->{plan}, $j->{run_id} );
+
+( $out, $rc, $err ) = oom( 'apply', '--conf', $conf, '--plan', $pp );
+is( $rc, 1, 'apply of an unapproved plan exits 1' );
+like( $err, qr{^oom-ops: refused/unapproved: run \Q$rid\E .*\nfix: oom-ops approve --conf \Q$conf\E --plan \Q$pp\E\n}, 'the refusal prints its fix on the next line, with the command filled in' ) or diag $err;
+( $out, $rc ) = oom( 'apply', '--conf', $conf, '--plan', $pp, '--json' );
+is( $rc, 1, '--json: the same exit code' );
+$j = json($out);
+is( $j->{error}{kind}, 'refused', 'the error as JSON: kind' );
+is( $j->{error}{code}, 'unapproved', 'code' );
+like( $j->{error}{message}, qr/not approved/, 'message' );
+like( $j->{error}{fix}, qr/^oom-ops approve --conf \Q$conf\E --plan/, 'fix' );
+
+( undef, $rc ) = oom( 'approve', '--conf', $conf, '--plan', $pp );
+is( $rc, 0, 'approved' );
+( $out, $rc, $err ) = oom( 'apply', '--conf', $conf, '--plan', $pp );
+is( $rc, 0, 'apply exits 0' ) or diag $err;
+like( $out, qr/^apply \Q$rid\E  \(core\.import\)$/m, 'the result names the run' );
+like( $out, qr/^  done          2    verified: 2  not verified: 0$/m, 'counts' );
+like( $out, qr/^created:\n  res\.partner: (\d+)$/m, 'created: the ids made, per model' ) or diag $out;
+my ($new_id) = $out =~ /^created:\n  res\.partner: (\d+)$/m;
+like( $out, qr/^written:\n  res\.partner: 1$/m, 'written: the ids written' );
+like( $out, qr/^result: \Q$runs\E\/\Q$rid\E\/result\.json$/m, 'and where the result is' );
+my $res = json( do { local ( @ARGV, $/ ) = "$runs/$rid/result.json"; <> } );
+is_deeply( $res->{created}, { 'res.partner' => [ 0 + $new_id ] }, 'result.json: created' );
+is_deeply( $res->{written}, { 'res.partner' => [1] }, 'written' );
+is_deeply( $res->{unlinked}, {}, 'unlinked' );
+is_deeply( $res->{custom}, [], 'custom' );
+( $out, $rc, $err ) = oom( 'apply', '--conf', $conf, '--plan', $pp, '--json' );
+is( json($out)->{error}{code}, 'applied', 'applying twice is refused, as JSON' );
+like( json($out)->{error}{fix}, qr/oom-ops run core\.import/, 'with a fix' );
+
+# --- revert prints the same shape ------------------------------------------------------
+my $journal = "$runs/$rid/journal.jsonl";
+( $out, $rc, $err ) = oom( 'revert', '--conf', $conf, '--journal', $journal );
+is( $rc, 0, 'revert exits 0' ) or diag $err;
+like( $out, qr/^plan \S+-revert\s+\(revert on local16\)$/m, 'revert: the same header' );
+like( $out, qr/^  will write  2    undo-create: 1  undo-write: 1$/m, 'revert: will write' );
+like( $out, qr/^then: oom-ops approve --conf \Q$conf\E --plan \S+\n      oom-ops apply   --conf \Q$conf\E --plan \S+$/m, 'revert: both next commands, as run prints them' );
+{
+    my @before = run_dirs();
+    ( $out, $rc ) = oom( 'revert', '--conf', $conf, '--journal', $journal, '--check' );
+    is_deeply( [ run_dirs() ], \@before, 'revert --check leaves no folder' );
+    like( $out, qr/checked only/, 'and says so' );
+}
+
+# --- runs: actor, record, touched (item 14) -----------------------------------------
+( $out, $rc ) = oom( 'runs', '--conf', $conf, '--record', 'res.partner:1' );
+like( $out, qr/\Q$rid\E/, '--record: the applied run that wrote partner 1' );
+unlike( $out, qr/hold|nothing/, 'and only the runs that touched it' );
+my @lines = grep { /core\.import/ } split /\n/, $out;
+is( scalar @lines, 4, 'the applied run and the superseded plans that would write it' ) or diag $out;
+( $out, $rc ) = oom( 'runs', '--conf', $conf, '--record', "res.partner:$new_id", '--state', 'applied' );
+like( $out, qr/\Q$rid\E.*res\.partner:1 res\.partner:\Q$new_id\E|\Q$rid\E.*res\.partner:\Q$new_id\E res\.partner:1/, 'the touched column lists model:id pairs from the journal' ) or diag $out;
+( $out, $rc ) = oom( 'runs', '--conf', $conf, '--record', 'res.partner:999' );
+unlike( $out, qr/core\.import/, '--record: a record nothing touched' );
+( $out, $rc ) = oom( 'runs', '--conf', $conf, '--actor', 'alice' );
+like( $out, qr/\Q$rid\E/, '--actor alice' );
+( $out, $rc ) = oom( 'runs', '--conf', $conf, '--actor', 'nobody' );
+unlike( $out, qr/core\.import/, '--actor nobody' );
+( $out, $rc ) = oom( 'runs', '--conf', $conf, '--state', 'applied', '--json' );
+is_deeply( [ sort @{ json($out)->[0]{touched} } ], [ sort map { "res.partner:$_" } 1, $new_id ], '--json carries touched' ) or diag $out;
+( undef, $rc, $err ) = oom( 'runs', '--conf', $conf, '--record', 'nonsense' );
+is( $rc, 2, 'a malformed --record is a usage error' );
+like( $err, qr/^fix: for example --record mailing\.mailing:24$/m, 'with a fix' );
+( undef, $rc, $err ) = oom( 'runs', '--conf', $conf, '--nonesuch' );
+is( $rc, 2, 'an unknown option is a usage error' );
+
+# --- withdraw (item 13) ------------------------------------------------------------------
+( $out, $rc ) = oom( @import, '--json' );
+my ( $wp, $wid ) = ( json($out)->{plan}, json($out)->{run_id} );
+( $out, $rc, $err ) = oom( 'withdraw', '--conf', $conf, '--run', $wid, '--note', 'not needed' );
+is( $rc, 0, 'withdraw exits 0' ) or diag $err;
+like( $out, qr/^withdrawn \Q$wid\E  \(by alice at /, 'and says so' );
+( $out, $rc ) = oom( 'runs', '--conf', $conf, '--state', 'withdrawn' );
+like( $out, qr/\Q$wid\E\s+core\.import\s+withdrawn/, 'runs shows it withdrawn' );
+$rec = json( do { local ( @ARGV, $/ ) = "$runs/$wid/run.json"; <> } );
+is( $rec->{withdrawn}{by}, 'alice', 'run.json records who' );
+ok( $rec->{withdrawn}{at}, 'and when' );
+oom( 'approve', '--conf', $conf, '--plan', $wp );    # approval does not undo it
+( $out, $rc, $err ) = oom( 'apply', '--conf', $conf, '--plan', $wp );
+is( $rc, 1, 'apply of a withdrawn plan exits 1' );
+like( $err, qr{^oom-ops: refused/withdrawn: run \Q$wid\E was withdrawn by alice}m, 'refused by name' ) or diag $err;
+like( $err, qr/^fix: plan again with oom-ops run core\.import/m, 'with a fix' );
+( undef, $rc, $err ) = oom( 'withdraw', '--conf', $conf, '--run', $rid );
+is( $rc, 1, 'an applied run cannot be withdrawn' );
+like( $err, qr{refused/state: run \Q$rid\E is applied}, 'named' );
+like( $err, qr/fix: to undo it, plan the undo: oom-ops revert --conf \Q$conf\E --journal/, 'with the way to undo it' );
+( undef, $rc, $err ) = oom( 'withdraw', '--conf', $conf, '--run', 'no-such-run' );
+is( $rc, 2, 'an unknown run is a usage error' );
+( undef, $rc ) = oom( 'withdraw', '--conf', $conf );
+is( $rc, 2, 'withdraw needs --run' );
+
+# a superseded run can be closed too
+( $out, $rc ) = oom( 'runs', '--conf', $conf, '--state', 'superseded' );
+my ($sup) = $out =~ /^(\S+-core\.import)\s/m;
+ok( $sup, 'there are superseded runs to close' );
+( undef, $rc ) = oom( 'withdraw', '--conf', $conf, '--run', $sup );
+is( $rc, 0, 'a superseded run can be withdrawn' );
+
+# --- reads: rows first, the descriptor block on request (item 17) -----------------------
+{
+    my @before = run_dirs();
+    ( $out, $rc, $err ) = oom( 'run', 'test.echo', '--conf', $conf );
+    is( $rc, 0, 'a read exits 0' ) or diag $err;
+    like( $out, qr/\A\{\n  "rows" : \[/, 'rows come first' );
+    unlike( $out, qr/"fields"/, 'the fields block is not printed' );
+    like( $err, qr/fields .* not shown: --schema or --set fields=1 prints them; they are in \S+report\.json/, 'a hint says where they are' );
+    my ($dir) = grep { !{ map { $_ => 1 } @before }->{$_} } run_dirs();
+    my $rep = json( do { local ( @ARGV, $/ ) = "$runs/$dir/report.json"; <> } );
+    ok( $rep->{fields}{n}, 'report.json keeps the descriptors' );
+    ( $out ) = oom( 'run', 'test.echo', '--conf', $conf, '--schema' );
+    like( $out, qr/"fields"/, '--schema prints them' );
+    like( $out, qr/\A\{\n  "rows"/, 'rows still first' );
+    ( $out ) = oom( 'run', 'test.echo', '--conf', $conf, '--set', 'fields=1' );
+    like( $out, qr/"fields"/, '--set fields=1 prints them too' );
+    ok( json($out)->{fields}{n}{portable_type}, 'and it is still valid JSON' );
+}
+
+# --- effects once per model, in show --------------------------------------------------------
+{
+    my $inst = { url => 'https://odoo.example', db => 'local16', login => 'tester' };
+    my $p = Odoo::Ops::Plan->new( op => 'test.fx', instance => $inst, input_count => 2, created => Odoo::Ops::iso_time( time - 60 ), actor => 'alice' );
+    $p->add( bucket => 'create', action => 'create', model => 'x.item', vals => { name => 'one' }, effects_ref => 'x.item' );
+    $p->add( bucket => 'create', action => 'create', model => 'x.item', vals => { name => 'two' }, effects_ref => 'x.item' );
+    $p->set_effects( { 'x.item' => [ { effect => 'sends a welcome mail', evidence => 'test', changes => 2, suppressed => 0 } ] } );
+    $p->set_scope( { 'x.item' => [qw(create read)] } );
+    $p->finalize;
+    my $dir = "$runs/20261015120000-test.fx";
+    mkdir $dir;
+    $p->save("$dir/plan.json");
+    Odoo::Ops::Runs->index_plan( $dir, $p, by => 'alice' );
+    my $h = json( do { local ( @ARGV, $/ ) = "$dir/plan.json"; <> } );
+    is_deeply( $h->{effects}, $p->effects, 'plan.json carries the effects once, at the top' );
+    ok( !exists $h->{changes}[0]{effects}, 'and the changes do not repeat them' );
+    is( $h->{changes}[1]{effects_ref}, 'x.item', 'each change names its model' );
+    ( $out ) = oom( 'show', '20261015120000-test.fx', '--conf', $conf );
+    like( $out, qr/^effects:\n  x\.item:\n    sends a welcome mail  \(2 change\(s\), 0 with the effect suppressed by context\)$/m, 'show renders the effects once per model' );
+    # the seal covers the changes, not the commentary
+    my $again = Odoo::Ops::Plan->load("$dir/plan.json");
+    is( $again->fingerprint, $p->fingerprint, 'loading keeps the fingerprint' );
+    $h->{effects}{'x.item'}[0]{effect} = 'something else';
+    $h->{changes}[0]{effects_ref} = 'y.item';
+    ok( eval { Odoo::Ops::Plan->from_hash($h); 1 }, 'editing the effects or effects_ref does not break the seal' );
+    $h->{changes}[0]{vals}{name} = 'edited';
+    ok( !eval { Odoo::Ops::Plan->from_hash($h); 1 }, 'editing a change does' );
+}
+
+# --- errors that name the next step -----------------------------------------------------------
+( undef, $rc, $err ) = oom( 'run', 'nope.nothing', '--conf', $conf );
+is( $rc, 2, 'an unknown operation is a usage error' );
+like( $err, qr/^oom-ops: usage: no operation 'nope\.nothing' \(known: .*\)\nfix: oom-ops list names the operations$/m, 'with a fix' );
+( undef, $rc, $err ) = oom( 'run', 'core.import', '--conf', $conf, '--set', 'bogus=1' );
+is( $rc, 2, 'an unknown parameter is a usage error' );
+like( $err, qr/^fix: oom-ops describe core\.import lists the parameters$/m, 'with a fix' );
+( $out, $rc ) = oom( 'run', 'core.import', '--conf', $conf, '--set', 'bogus=1', '--json' );
+is( json($out)->{error}{fix}, 'oom-ops describe core.import lists the parameters', 'and in JSON' );
+is( json($out)->{error}{code}, undef, 'a missing code is null' );
+( undef, $rc, $err ) = oom( 'run', 'core.import' );
+is( $rc, 2, 'run without --conf is a usage error' );
+like( $err, qr/--conf is required/, 'naming the option' );
+
+done_testing;

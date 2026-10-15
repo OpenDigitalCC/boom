@@ -113,6 +113,44 @@ plan again after the apply.
 sub op_name ($class) { 'core.user' }
 sub summary ($class) { 'Create, secure and manage users and portal users through Odoo\'s own flows' }
 sub pack    ($class) { undef }
+# What a plan of this operation sorts rows into (oom-ops describe prints them;
+# t/99-declared-buckets.t checks them against what the tests plan).
+sub buckets ($class) {
+    return [
+        { name => 'create', meaning => 'a user is made (internal, or a portal user for an existing partner)' },
+        { name => 'new-partner', meaning => 'the partner a portal user needs is made first' },
+        { name => 'password', meaning => 'a password is set from a 0600 file; its value is never in the plan' },
+        { name => 'reset', meaning => 'Odoo\'s own password-reset email is sent' },
+        { name => 'api-key', meaning => 'an API key is made and written to a 0600 file' },
+        { name => 'api-key-revoke', meaning => 'the user\'s API keys are removed' },
+        { name => 'totp', meaning => 'two-factor is turned on or off for the user' },
+        { name => 'deactivate', meaning => 'the user is archived' },
+        { name => 'activate', meaning => 'the user is restored' },
+        { name => 'groups', meaning => 'the user\'s groups are written' },
+        { name => 'unchanged', meaning => 'the user already matches' },
+    ];
+}
+sub holds ($class) {
+    return [
+        { name => 'unknown-user', meaning => 'the login names no user' },
+        { name => 'exists', meaning => 'a user with this login (or for this partner) exists already, or an earlier row of the file creates it' },
+        { name => 'unknown-group', meaning => 'a group does not exist' },
+        { name => 'unknown-partner', meaning => 'the partner a portal user is for is not found' },
+        { name => 'ambiguous-partner', meaning => 'the partner key matches more than one partner' },
+        { name => 'unknown-company', meaning => 'no company has that name' },
+        { name => 'no-email', meaning => 'the user (a reset) or the portal partner has no email address' },
+        { name => 'login-not-email', meaning => 'a portal login must be the partner\'s email address' },
+        { name => 'password-file-missing', meaning => 'the password file the row names cannot be read' },
+        { name => 'not-internal', meaning => 'the user is a portal user; API keys and two-factor are for internal users' },
+        { name => 'key-file-exists', meaning => 'key_file exists and its key does not authenticate the user; remove it to mint a new one' },
+        { name => 'no-totp', meaning => 'this instance has no two-factor (auth_totp is not installed)' },
+        { name => 'inactive-user', meaning => 'the user is archived and cannot sign in to set two-factor up; activate it first' },
+        { name => 'two-factor-on', meaning => 'two-factor is on, so the password session an API key is made or removed in cannot open; turn it off first' },
+        { name => 'invalid', meaning => 'the row is malformed: no action or login, an unknown action, a secret in the row, a value that does not fit' },
+        { name => 'held-flag', meaning => 'the source flagged the row as held' },
+    ];
+}
+
 sub params ($class) {
     {   records => { type => 'json', help => 'in-process rows (a list) - for a program, not the command line' },
         rows    => { type => 'path', help => 'rows file: .jsonl, .json (a list) or .csv; one row per user with an action' },
