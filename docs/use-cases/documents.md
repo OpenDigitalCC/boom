@@ -1,0 +1,39 @@
+---
+title: "Print this invoice and give me the file"
+subtitle: "An invoice, a sale order and a purchase order brought to the calling service as files - core.reports and core.report"
+brand: plain
+---
+
+# The question
+
+A service is asked to "print this invoice and give me the file". Odoo renders the document; OOM brings it from the remote end to the service, as a file with its size, SHA-1 and page count. What the service does with the file (printing, a command) is a later tool's. `docs/OPS.md` ("Documents") has every parameter.
+
+# Two routes
+
+- Render: Odoo makes the PDF in the answer to a request on a web session. The config needs `credential = password` with `login` and a `password_file`; an API key cannot open a web session. This is `source=render`, the default.
+- Stored copy: a report whose `attachment` is set leaves a PDF on the record, and `source=attachment` (or `auto`) reads it with any credential. Only the invoice on Odoo 16 does it among these three.
+
+Where Odoo runs several hosts without a shared session directory or a sticky session cookie, a request can land on a host that does not know the session; the tool reopens it once and then refuses `transport/session-lost`, and the fix is on the server.
+
+# The three commands
+
+`C` is the ops config. Confirm the order, post the invoice and confirm the purchase order first: a draft prints as a quotation, a draft invoice or a request for quotation.
+
+```bash
+oom-ops run core.reports --conf C --set model=account.move
+oom-ops run core.report  --conf C --set report=account.report_invoice_with_payments --set model=account.move --set record=name=INV/2026/00005 --set dir=out/
+oom-ops run core.report  --conf C --set report=sale.report_saleorder --set model=sale.order --set record=name=S00042 --set dir=out/
+oom-ops run core.report  --conf C --set report=purchase.report_purchaseorder --set model=purchase.order --set record=name=P00007 --set dir=out/
+```
+
+`core.reports` says which report the Print menu binds. On 16 and 19 that includes `account.report_invoice_with_payments`; on 18 it is `account.report_invoice`, so print that one there.
+
+# What to expect on disk
+
+One file per record under `out/` (made 0700), mode 0600, named `<report_name>-<id>.pdf` because these three reports' file names are Python expressions. A second print of the same record is refused unless `overwrite=1`. Each row carries `id` and `display_name` (the invoice's number), `size`, `sha1` (of the file) and `pages`. A PDF is about 25 to 32 KB and one page for a one-line document. A render carries its creation date, so printing again changes the SHA-1; a stored copy does not change.
+
+On Odoo 16 the invoice report stores its copy under the number with `/` turned to `_` (`INV_2026_00005.pdf`); the row's `stored` names it, Odoo makes no second copy while that one exists, and `source=attachment` returns the first print with `checksum_ok` and a `note` that the newest PDF on the record was chosen. On 18 and 19 none of the three reports stores a copy.
+
+# Proof
+
+`t/48-core-report-live.t` on 16, 18 and 19 on 15 October 2026, recorded in `docs/TEST-RESULTS.md`; 17 is not probed.
