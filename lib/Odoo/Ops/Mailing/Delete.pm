@@ -136,7 +136,7 @@ sub _plan_mailing ($self, $p) {
     my $f = sub ($lf) { $p->field( mailing => $lf ) };
     my $id = $self->param('mailing');
     my $m  = $self->model('mailing')->read( [$id], [ map { $f->($_) } qw(state model lists active), @KEEP ] )->[0]
-        or Odoo::Error->throw( kind => 'usage', message => "mailing.delete: no mailing $id",
+        or Odoo::Error->throw( kind => 'refused', code => 'unknown-mailing', message => "mailing.delete: no mailing $id",
             fix => q(oom-ops run mailing.status --conf <conf> lists the mailings) );
     my $state = $m->{ $f->('state') };
     my $subject = $m->{ $f->('subject') };

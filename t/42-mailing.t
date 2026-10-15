@@ -58,6 +58,7 @@ sub revert_of ($fake, $dir) {
     $plan->save("$rdir/plan.json");
     return ( $plan, Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1, approval => 'none' ), $plan, dir => $rdir ) );
 }
+sub wr ($fake, $model, $ids, $v) { @{ $fake->record( $model, $_ ) }{ keys %$v } = values %$v for @$ids }
 sub rows ($fake, $model) { [ map { $fake->record( $model, $_ ) } @{ $fake->all_ids($model) } ] }
 sub by ($fake, $model, $field, $value) { ( grep { ( $_->{$field} // '' ) eq $value } @{ rows( $fake, $model ) } )[0] }
 sub buckets ($plan) { my %b; $b{ $_->{bucket} }++ for grep { !$_->{support} } @{ $plan->changes }; \%b }
@@ -608,6 +609,16 @@ my ( $PM, $PN, @PC );
     like( caught { run_op( $fake, 'mailing.preview', mailing => $PM, email => 'nobody@example.com' ) }->message, qr/no contact has the address nobody\@example\.com/, 'an unknown address is refused by name' );
     like( caught { run_op( $fake, 'mailing.preview', mailing => $PM, email => 'a@example.com', contact => 1 ) }->message, qr/email or contact, not both/, 'email and contact together are refused' );
     like( caught { run_op( $fake, 'mailing.preview', mailing => 999 ) }->message, qr/no mailing 999/, 'an unknown mailing' );
+    {
+        my $ex = caught { run_op( $fake, 'mailing.preview', mailing => 999 ) };
+        ok( $ex->kind eq 'refused' && $ex->code eq 'unknown-mailing' && $ex->fix =~ /mailing\.status/, 'an unknown mailing is a refusal, code unknown-mailing, with a fix' );
+        my $uc = caught { run_op( $fake, 'mailing.preview', mailing => $PM, contact => 9999 ) };
+        ok( $uc->kind eq 'refused' && $uc->code eq 'unknown-contact', 'an unknown contact id is a refusal, code unknown-contact' );
+        my $ue = caught { run_op( $fake, 'mailing.preview', mailing => $PM, email => 'nobody@example.com' ) };
+        ok( $ue->kind eq 'refused' && $ue->code eq 'unknown-contact', 'so is an address no contact has' );
+        my $ub = caught { run_op( $fake, 'mailing.preview', mailing => $PM, html => 'maybe' ) };
+        ok( $ub->kind eq 'usage' && $ub->fix =~ /oom-ops describe mailing\.preview/, 'a bad html value stays a usage error, with the describe fix' );
+    }
     my $lone = $fake->insert( 'mailing.list', { name => 'Lone' } );
     $fake->insert( 'mailing.contact.subscription', { contact_id => $PC[0], list_id => $lone, opt_out => 1 } );
     my $nm = $fake->insert( 'mailing.mailing', { subject => 'Nobody', state => 'draft', body_html => $body, mailing_model_id => 1, contact_list_ids => [$lone], write_date => stamp($T) } );
@@ -635,6 +646,86 @@ my ( $PM, $PN, @PC );
     my $st = run_op( $fake, 'mailing.status', mailing => $PM, traces => 1 );
     my ($ct) = grep { $_->{email} eq 'cat@example.com' } @{ $st->{rows}[0]{traces} };
     is( $ct->{mail_id}, $mail, 'mailing.status carries the trace\'s mail_id while the mail exists' );
+}
+
+# --- the preview's sender, shape and the unknown-record kinds (third try-out items 2, 9, 10, 16) ---------------------------
+{
+    my $pe = sub { run_op( $fake, 'mailing.preview', mailing => $PM, email => 'bob@example.com', @_ ) };
+    my $setp = sub ($key, $val) {
+        my ($row) = grep { $_->{key} eq $key } @{ rows( $fake, 'ir.config_parameter' ) };
+        if ($row) { wr( $fake, 'ir.config_parameter', [ $row->{id} ], { value => $val } ) }
+        else { $fake->insert( 'ir.config_parameter', { key => $key, value => $val } ) }
+    };
+    my ( $mfrom, $mrow ) = ( 'Newsroom <news@example.com>', undef );
+    wr( $fake, 'mailing.mailing', [$PM], { email_from => $mfrom } );
+    $fake->insert( 'ir.mail_server', { name => 'catcher', sequence => 10, from_filter => '', active => 1 } );
+    $setp->( 'mail.default.from', 'notifications' );
+    $setp->( 'mail.catchall.domain', 'example.org' );
+
+    my $r = $pe->();
+    is( $r->{from}, $mfrom, 'from is the mailing\'s email_from, unchanged' );
+    is( $r->{sent_from}, '"Newsroom" <notifications@example.org>', 'sent_from: a server with no filter, default sender from the two parameters; the author\'s name stays' );
+    like( $r->{from_note}, qr/has none.*default sender notifications\@example\.org/, 'from_note names the case' );
+
+    $setp->( 'mail.default.from', 'alerts@example.org' );
+    is( $pe->()->{sent_from}, '"Newsroom" <alerts@example.org>', 'a default.from with an @ is the sender as it stands' );
+
+    $fake->insert( 'ir.mail_server', { name => 'own', sequence => 5, from_filter => 'example.com', active => 1 } );
+    $r = $pe->();
+    is( $r->{sent_from}, $mfrom, 'a server whose from_filter covers the author\'s domain: no rewrite' );
+    like( $r->{from_note}, qr/no rewrite: server 'own' has a from_filter for the domain example\.com/, '... and says which server' );
+
+    wr( $fake, 'ir.mail_server', [ ( grep { $_->{name} eq 'own' } @{ rows( $fake, 'ir.mail_server' ) } )[0]{id} ], { from_filter => 'news@example.com' } );
+    is( $pe->()->{sent_from}, $mfrom, 'a from_filter of exactly the author: no rewrite' );
+
+    wr( $fake, 'ir.mail_server', [ ( grep { $_->{name} eq 'own' } @{ rows( $fake, 'ir.mail_server' ) } )[0]{id} ], { from_filter => 'example.org' } );
+    $r = $pe->();
+    is( $r->{sent_from}, '"Newsroom" <alerts@example.org>', 'a server covering the default sender takes the mail, sent as the default sender' );
+    like( $r->{from_note}, qr/server 'own' covers the default sender alerts\@example\.org/, '... and says so' );
+
+    wr( $fake, 'ir.mail_server', [ ( grep { $_->{name} eq 'own' } @{ rows( $fake, 'ir.mail_server' ) } )[0]{id} ], { active => 0 } );
+    wr( $fake, 'mailing.mailing', [$PM], { email_from => 'news@example.com' } );
+    is( $pe->()->{sent_from}, '"news" <alerts@example.org>', 'a bare address: the local part is the name, as Odoo does' );
+    wr( $fake, 'mailing.mailing', [$PM], { email_from => 'alerts@example.org' } );
+    is( $pe->()->{sent_from}, 'alerts@example.org', 'an author that is already the default sender: no rewrite' );
+
+    # html=0 and html=inner, and text before html in what oom-ops prints
+    wr( $fake, 'mailing.mailing', [$PM], { email_from => 'news@example.com' } );
+    my $h0 = $pe->( html => 0 );
+    ok( !exists $h0->{html} && $h0->{text} && $h0->{unsubscribe_url} && exists $h0->{tracked_links}, 'html=0: no html string; text, links and the rest stay' );
+    my $hi = $pe->( html => 'inner' );
+    unlike( $hi->{html}, qr/o_layout/, 'html=inner: no layout wrapper' );
+    like( $hi->{html}, qr{href="https://odoo\.example/offers"}, '... local links made absolute' );
+    unlike( $hi->{html}, qr{/unsubscribe_from_list}, '... the unsubscribe anchor rewritten' );
+    like( $hi->{html}, qr{<p>Hello <t t-out="object\.name"/></p>}, '... the body as the mailing holds it (not rendered per recipient)' );
+    like( $hi->{fields}{html}{string}, qr/html=inner.*without the layout wrapper/s, 'the fields block says what inner is' );
+    like( $pe->( html => 1 )->{html}, qr/o_layout/, 'html=1 is the default full rendering' );
+}
+
+# --- the unknown-record kinds across the pack (item 2, 16) ----------------------------------------------------------------
+{
+    my $kind = sub ($op, %p) { my $e = caught { run_op( $fake, $op, %p ) }; $e };
+    for my $op (qw(mailing.status mailing.preview mailing.test mailing.send mailing.cancel mailing.process mailing.archive mailing.delete)) {
+        my %p = $op eq 'mailing.test' ? ( mailing => 9999, to => 'a@example.com' ) : $op eq 'mailing.process' ? ( mailing => 9999 ) : ( mailing => 9999 );
+        my $e = $kind->( $op, %p );
+        ok( $e && ref $e && $e->kind eq 'refused' && ( $e->code // '' ) eq 'unknown-mailing' && length( $e->fix // '' ), "$op: an id with no mailing is refused, unknown-mailing, with a fix" ) or diag "$op: " . ( $e // 'no error' );
+    }
+    my $arch = by( $fake, 'mailing.mailing', subject => 'Preview me' );
+    wr( $fake, 'mailing.mailing', [ $arch->{id} ], { active => 0 } );
+    for my $op (qw(mailing.status mailing.preview)) {
+        my $e = $kind->( $op, mailing => $arch->{id} );
+        ok( $e && $e->kind eq 'refused' && $e->code eq 'archived' && $e->fix =~ /archived=1/ && $e->message =~ /archived; pass archived=1/, "$op: an archived mailing is refused, code archived, with the fix" );
+    }
+    wr( $fake, 'mailing.mailing', [ $arch->{id} ], { active => 1 } );
+    my $ul = $kind->( 'mailing.contacts', list => 99999 );
+    ok( $ul->kind eq 'refused' && $ul->code eq 'unknown-list', 'mailing.contacts: a list id with no row is unknown-list' );
+    my $us = $kind->( 'mailing.subscribe', list => 99999, rows => "$tmp/people.csv" );
+    ok( $us->kind eq 'refused' && $us->code eq 'unknown-list', 'mailing.subscribe: so is a list id on subscribe' );
+    # a parameter mistake stays usage, and its fix is the describe line
+    my $ex = $kind->( 'mailing.blacklist', rows => "$tmp/people.csv", email => 'a@example.com' );
+    ok( $ex->kind eq 'usage' && $ex->fix eq 'oom-ops describe mailing.blacklist lists the parameters' && $ex->message =~ /give exactly one of .*\(got (?:email rows|rows email)\)/, 'two exclusive parameters: usage, and the fix is the describe line' ) or diag "$ex";
+    my $ed = $kind->( 'mailing.delete', mailing => 1, list => 1 );
+    ok( $ed->kind eq 'usage' && $ed->fix =~ /oom-ops describe mailing\.delete/, 'mailing.delete: the same for its exclusive parameters' ) or diag "$ed";
 }
 
 # --- mailing.archive and mailing.delete ------------------------------------------------------------------------------

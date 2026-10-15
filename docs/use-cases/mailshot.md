@@ -286,6 +286,8 @@ Run on 2026-10-15 (stamp `t3-1705`) by an agent that had `oom-ops guide` (the 0.
 
 2. `oom-mailshot test --conf C --mailing 999999 --to x@t3-1705.example.com --yes`. Printed `oom-mailshot: usage: mailing.status: no mailing 999999`, exit 2, naming an operation the agent did not call; `status` prints the same text. Ask: name the tool command that failed, and exit 1 for a missing record, since the guide says 2 is for command-line mistakes.
 
+   Done in 0.15 (OOM side): an id with no mailing behind it is `refused/unknown-mailing` (exit 1) with the fix `oom-ops run mailing.status --conf <conf> lists the mailings`, not `usage`; `usage` stays for the command line and the parameters.
+
 3. `oom-mailshot test --conf C --mailing abc --to ...`. Printed `Value "abc" invalid for option mailing (number expected)` then `oom-mailshot: usage: test: oom-mailshot test [-chmy] [long options...]`, the synopsis jammed into the message. Ask: one line, "mailing must be a number, got abc".
 
 4. `oom-mailshot cleanup --conf C --stamp t3-1705`. Printed `refused/needs-approval: cleanup applies several plans in one call and the tool is not allowed to approve them`. There is no way to see what cleanup would remove before it removes it: no `--check`, and the plan-only mode refuses; the guide warns against a stamp that matches real records and gives no way to check the match. Ask: `cleanup --check` listing what it would take, recording nothing.
@@ -296,15 +298,25 @@ Run on 2026-10-15 (stamp `t3-1705`) by an agent that had `oom-ops guide` (the 0.
 
 7. `oom-ops runs --conf C --actor claude --since ...` listed ten `live-test` runs too: `--actor` matches planner, approver and applier, and the applier is the same OS user for everyone on the host. Ask: say so in the guide and prefer `--record`, or add a filter per role.
 
+   Done in 0.15: `runs --actor X` matches a run X planned or approved (the applier is the OS user and no longer counts); `--planned-by`, `--approved-by` and `--applied-by` match one role each.
+
 8. `oom-ops run mailing.subscribe ... --set email=a,b --set rows=contacts.csv` printed `usage: mailing.subscribe: give exactly one of rows, records, mapping, email (got rows email)` with no `fix:` line. Ask: a fix line.
+
+   Done in 0.15: every parameter usage error carries `fix: oom-ops describe <op> lists the parameters`; `t/44` walks the registry and provokes one per operation.
 
 9. `mailing.preview` printed `"from": "\"Administrator\" <admin@example.com>"` while the caught mail came from `notifications@example.com`. The preview does not show the address mail leaves from. Ask: show it, or say where it comes from.
 
+   Done in 0.15: `mailing.preview` carries `sent_from` (the `From` header after Odoo's sender rewrite, worked out from the outgoing servers' `from_filter` and `mail.default.from` / `mail.catchall.domain`) and `from_note` (which case applied); `from` stays the mailing's `email_from`. Proved on 16 against the catcher (`t/85`).
+
 10. `mailing.preview` prints the whole HTML (about 4 KB of layout CSS) as one JSON string; the body is buried. Ask: a way to leave the layout out, or the text part first.
+
+   Done in 0.15: `mailing.preview` prints `text` before `html`; `html=0` leaves the html string out and `html=inner` returns the mailing body without the layout wrapper.
 
 11. The guide says a click is "a GET of `<short_url>/m/<trace id>`"; there is no tool command for it as there is `open-check` for an open, and the GET needs the CA from the config. Not tried; `clicked` stayed 0. Ask: `oom-mailshot click-check`.
 
 12. Every read prints to stderr `fields (what each row key means) not shown: --schema or --set fields=1 prints them; they are in <runs dir>/.../report.json`: the fields are said to be "in" a file the agent is told not to read, and each read leaves a run folder that fills `runs` listings. Ask: say in the guide that reads are registered, and point the hint at `--schema` only.
+
+   Done in 0.15: a read prints one stderr line, `fields (what each row key means): oom-ops run <op> --schema --conf <conf>`; the run folder is no longer named.
 
 13. `oom-mailshot watch --until done` on a done mailing printed `[+2s] mailing 147: done; ...` then `reached: done`; the `+2s` implies a wait that did not happen. Ask: "already done".
 
@@ -313,6 +325,8 @@ Run on 2026-10-15 (stamp `t3-1705`) by an agent that had `oom-ops guide` (the 0.
 15. The catcher is never cleaned: after `cleanup`, the search for the stamp gives `messages_count: 7`. The guide says cleanup "reports what stayed and why" and never mentions the catcher. Ask: say what stays in the catcher and what an agent may do about it.
 
 16. After cleanup, `oom-ops run mailing.status --conf C --set mailing=149` printed `usage: mailing.status: mailing 149 is archived; pass archived=1 to read it`, as the guide says, but as a usage error; `oom-mailshot status` has no flag for archived mailings. Ask: `--archived` on `status`, and a refused kind for the message.
+
+   Done in 0.15 (OOM side): an archived mailing read without `archived=1` is `refused/archived` (exit 1) with the fix `pass --set archived=1`.
 
 17. `oom-ops withdraw` of a withdrawn run printed `refused/state: run ... is withdrawn; only a planned or approved run can be withdrawn`, fix "nothing to do". `refused/state` is not in the table in section 5, nor are `refused/needs-approval`, `no-mail` and `untested`. Ask: add them.
 

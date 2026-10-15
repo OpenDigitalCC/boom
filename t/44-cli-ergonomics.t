@@ -209,12 +209,12 @@ like( $out, qr/^  and 2 more \(oom-ops show \S+-core\.import\S* --conf \Q$conf\E
     is( $rc, 0, 'a read accepts --check' ) or diag $err;
     like( $out, qr/\A\{\n  "rows" : \[/, '... and still prints its rows' );
     is_deeply( [ run_dirs() ], \@before, '... leaving no run folder' );
-    is( scalar( () = $err =~ /fields .* not shown/g ), 1, 'the fields hint is printed once' );
-    unlike( $err, qr/report:/, '... and no report path is named for a report that was not kept' );
+    is( scalar( () = $err =~ /^fields \(what each row key means\): oom-ops run test\.echo --schema --conf \S+$/mg ), 1, 'the fields hint is one line' );
+    unlike( $err, qr/report:|report\.json|not shown/, '... and no run folder or report path is named' );
 
     ( $out, $rc, $err ) = oom( 'run', 'test.echo', '--conf', $conf );
-    is( scalar( () = $err =~ /fields .* not shown/g ), 1, 'a recorded read: the fields hint once per invocation' );
-    is( scalar( () = $err =~ /^report: /mg ), 1, '... and the report line once' );
+    is( scalar( () = $err =~ /fields \(what each row key means\)/g ), 1, 'a recorded read: the fields hint once per invocation' );
+    is( scalar( () = $err =~ /^report: /mg ), 0, '... and no report line: the folder is not for the reader' );
     is_deeply( [ grep { !{ map { $_ => 1 } @before }->{$_} } run_dirs() ] > 0 ? [1] : [0], [1], 'a read is recorded by default (record_reads defaults to 1)' );
 
     my $conf0 = "$tmp/ops-noreads.conf";
@@ -228,7 +228,7 @@ like( $out, qr/^  and 2 more \(oom-ops show \S+-core\.import\S* --conf \Q$conf\E
     is( $rc, 0, 'record_reads = 0: a read still prints' ) or diag $err;
     like( $out, qr/"rows"/, '... its rows' );
     is_deeply( [ run_dirs() ], \@mid, '... and leaves no folder' );
-    is( scalar( () = $err =~ /fields .* not shown/g ), 1, '... with the hint once' );
+    is( scalar( () = $err =~ /fields \(what each row key means\)/g ), 1, '... with the hint once' );
     ( $out, $rc, $err ) = oom( ( map { $_ eq $conf ? $conf0 : $_ } @import ), '--check' );
     is( $rc, 0, 'record_reads = 0 does not touch a write: it still plans' ) or diag $err;
     open my $bad, '>', "$tmp/ops-badreads.conf" or die $!;
@@ -303,6 +303,34 @@ unlike( $out, qr/core\.import/, '--record: a record nothing touched' );
 like( $out, qr/\Q$rid\E/, '--actor alice' );
 ( $out, $rc ) = oom( 'runs', '--conf', $conf, '--actor', 'nobody' );
 unlike( $out, qr/core\.import/, '--actor nobody' );
+# the roles are separate: the applier is the OS user and says nothing about who decided it
+{
+    my $rd = "$tmp/roles-runs";
+    mkdir $rd or die $!;
+    my $mk = sub {
+        my ( $id, $planner, $approver, $applier ) = @_;
+        mkdir "$rd/$id" or die $!;
+        spew( "$rd/$id/run.json", JSON::PP->new->canonical->encode( {
+            id => $id, op => 'test.roles', instance => { url => 'https://odoo.example' }, params => {}, state => 'applied',
+            planned => { at => '2026-10-15T10:00:00Z', by => $planner },
+            approval => $approver ? { at => '2026-10-15T10:01:00Z', by => $approver } : undef,
+            applied => { at => '2026-10-15T10:02:00Z', by => $applier },
+        } ) );
+    };
+    $mk->( '20261015T100000Z-test.roles-a', 'pat', 'ann', 'svc' );
+    $mk->( '20261015T100100Z-test.roles-b', 'ann', undef, 'pat' );
+    my $r  = Odoo::Ops::Runs->new( dir => $rd );
+    my $ids = sub { join ',', map { substr $_->{id}, -1 } $r->list(@_) };
+    is( $ids->( actor => 'ann' ),         'b,a', '--actor ann: planned one, approved the other' );
+    is( $ids->( actor => 'svc' ),         '',    '--actor svc: the applier is not an actor' );
+    is( $ids->( actor => 'pat' ),         'a',   '--actor pat: planned a; applying b does not count' );
+    is( $ids->( planned_by => 'ann' ),    'b',   'planned_by: the planner only' );
+    is( $ids->( approved_by => 'ann' ),   'a',   'approved_by: the approver only' );
+    is( $ids->( applied_by => 'pat' ),    'b',   'applied_by: the applier only' );
+    is( $ids->( approved_by => 'nobody' ), '',   'a role nobody held finds nothing' );
+    ( $out, $rc, $err ) = oom( 'runs', '--conf', $conf, '--planned-by', 'nobody', '--approved-by', 'nobody', '--applied-by', 'nobody' );
+    is( $rc, 0, 'runs takes the three role options' ) or diag $err;
+}
 ( $out, $rc ) = oom( 'runs', '--conf', $conf, '--state', 'applied', '--json' );
 is_deeply( [ sort @{ json($out)->[0]{touched} } ], [ sort map { "res.partner:$_" } 1, $new_id ], '--json carries touched' ) or diag $out;
 ( undef, $rc, $err ) = oom( 'runs', '--conf', $conf, '--record', 'nonsense' );
@@ -350,7 +378,8 @@ is( $rc, 0, 'a superseded run can be withdrawn' );
     is( $rc, 0, 'a read exits 0' ) or diag $err;
     like( $out, qr/\A\{\n  "rows" : \[/, 'rows come first' );
     unlike( $out, qr/"fields"/, 'the fields block is not printed' );
-    like( $err, qr/fields .* not shown: --schema or --set fields=1 prints them; they are in \S+report\.json/, 'a hint says where they are' );
+    like( $err, qr/^fields \(what each row key means\): oom-ops run test\.echo --schema --conf \Q$conf\E$/m, 'a hint says how to get them, in one line' );
+    is( scalar( () = $err =~ /\n/g ), 1, '... and it is the only stderr line' );
     my ($dir) = grep { !{ map { $_ => 1 } @before }->{$_} } run_dirs();
     my $rep = json( do { local ( @ARGV, $/ ) = "$runs/$dir/report.json"; <> } );
     ok( $rep->{fields}{n}, 'report.json keeps the descriptors' );
@@ -428,6 +457,24 @@ like( $err, qr/--conf is required/, 'naming the option' );
     ( $out, $rc, $err ) = oom( 'approve', '--conf', $conf, '--plan', $plan_path, '--json' );
     ok( json($out) && json($out)->{state} eq 'approved', 'approve --json: stdout is the JSON and nothing else' ) or diag $out;
     is( $err, '', '... and stderr is empty' );
+}
+
+# --- a fix on every parameter usage error (item 8) -----------------------------------------
+{
+    my $reg = Odoo::Ops::Registry->new;
+    my ( $walked, @none );
+    for my $name ( sort $reg->names ) {
+        my $class  = $reg->class_for($name);
+        my $params = $class->params;
+        my @req    = grep { $params->{$_}{required} } sort keys %$params;
+        # one usage error per operation: a missing required parameter where it has one, else an unknown parameter
+        my $e = do { local $@; eval { $class->check_params( @req ? {} : { no_such_parameter => 1 } ) }; $@ };
+        $walked++;
+        push @none, $name if !@req;
+        ok( ref $e && $e->kind eq 'usage' && defined $e->fix && $e->fix =~ /oom-ops describe \Q$name\E/, "$name: a parameter usage error carries the describe fix" ) or diag "$e";
+    }
+    ok( $walked > 40, "the walk reached $walked operations" );
+    diag 'no required parameter, provoked with an unknown one instead: ' . join( ' ', @none ) if @none;
 }
 
 done_testing;

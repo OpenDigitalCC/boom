@@ -163,11 +163,11 @@ sub plan ($self) {
     Odoo::Error->throw( kind => 'usage', message => "mailing.subscribe: '$ref' names " . scalar(@$lists) . ' lists (ids ' . join( ', ', map { $_->{id} } @$lists ) . '); give the id' )
         if @$lists > 1;
     my $list = $lists->[0];
-    Odoo::Error->throw( kind => 'usage', message => "mailing.subscribe: list '$ref' is archived; unarchive it in Odoo first" )
+    Odoo::Error->throw( kind => 'refused', code => 'archived', message => "mailing.subscribe: list '$ref' is archived; unarchive it in Odoo first", fix => 'unarchive the list in Odoo, or name another' )
         if $list && !$list->{ $f->( list => 'active' ) };
     my $make = 0;
     if ( !$list ) {
-        Odoo::Error->throw( kind => 'usage', message => "mailing.subscribe: no list '$ref' (mailing.lists shows them)" )
+        Odoo::Error->throw( kind => 'refused', code => 'unknown-list', message => "mailing.subscribe: no list '$ref'", fix => 'oom-ops run mailing.lists --conf <conf> lists the mailing lists; create_list=1 makes one by name' )
             if $ref =~ /^\d+\z/ || $mode ne 'subscribe' || !$self->param('create_list');
         $make = 1;
     }

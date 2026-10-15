@@ -148,8 +148,8 @@ sub report ($self) {
     if ( defined $self->param('mailing') && !@$rows ) {
         my $gone = !$self->param('archived')
             && $mm->count( [ [ 'id', '=', $self->param('mailing') ], [ $f->( mailing => 'active' ), 'in', [ JSON::PP::true, JSON::PP::false ] ] ] );
-        Odoo::Error->throw( kind => 'usage', message => 'mailing.status: mailing ' . $self->param('mailing') . ' is archived; pass archived=1 to read it' ) if $gone;
-        Odoo::Error->throw( kind => 'usage', message => 'mailing.status: no mailing ' . $self->param('mailing'),
+        Odoo::Error->throw( kind => 'refused', code => 'archived', message => 'mailing.status: mailing ' . $self->param('mailing') . ' is archived; pass archived=1 to read it', fix => 'pass --set archived=1' ) if $gone;
+        Odoo::Error->throw( kind => 'refused', code => 'unknown-mailing', message => 'mailing.status: no mailing ' . $self->param('mailing'),
             fix => 'oom-ops run mailing.status --conf <conf> lists the mailings' );
     }
 

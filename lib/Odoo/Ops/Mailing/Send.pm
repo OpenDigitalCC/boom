@@ -114,7 +114,7 @@ sub plan ($self) {
     my $f = sub ($lf) { $p->field( mailing => $lf ) };
     my $id = $self->param('mailing');
     my $m  = $self->model('mailing')->read( [$id], [ map { $f->($_) } qw(subject state lists model_real total updated) ] )->[0]
-        or Odoo::Error->throw( kind => 'usage', message => "mailing.send: no mailing $id",
+        or Odoo::Error->throw( kind => 'refused', code => 'unknown-mailing', message => "mailing.send: no mailing $id",
             fix => q(oom-ops run mailing.status --conf <conf> lists the mailings) );
     my $state = $m->{ $f->('state') };
     Odoo::Error->throw( kind => 'refused', code => 'not-draft',

@@ -68,6 +68,8 @@ sub fields () {
         'mail.message' => { model => $c->(), res_id => $i->(), body => { type => 'html' } },
         'ir.model' => { model => $c->(), name => $c->() },
         'ir.model.data' => { module => $c->(), name => $c->(), model => $c->(), res_id => $i->() },
+        'ir.mail_server' => { name => $c->(), sequence => $i->(), from_filter => $c->(), active => $bool->() },
+        'ir.config_parameter' => { key => $c->(), value => $c->() },
     };
 }
 

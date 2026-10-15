@@ -141,12 +141,12 @@ sub plan ($self) {
     my @domain = ( [ $f->( quant => 'location' ), 'in', [ map { 0 + $_ } keys %loc_name ] ] );
     if ( my $code = $self->param('product') ) {
         my $pr = $self->client->model('product.product')->search_read( [ [ 'default_code', '=', $code ] ], ['id'] );
-        Odoo::Error->throw( kind => 'usage', message => "stock.net: no product with default_code '$code'" ) if !@$pr;
+        Odoo::Error->throw( kind => 'refused', code => 'unknown-product', message => "stock.net: no product with default_code '$code'", fix => 'give the default_code of a product that exists' ) if !@$pr;
         push @domain, [ $f->( quant => 'product' ), 'in', [ map { $_->{id} } @$pr ] ];
     }
     if ( my $ln = $self->param('lot') ) {
         my $lots = $self->model('lot')->search_read( [ [ $f->( lot => 'name' ), '=', $ln ] ], ['id'] );
-        Odoo::Error->throw( kind => 'usage', message => "stock.net: no lot named '$ln'" ) if !@$lots;
+        Odoo::Error->throw( kind => 'refused', code => 'unknown-lot', message => "stock.net: no lot named '$ln'", fix => 'give the name of a lot that exists' ) if !@$lots;
         push @domain, [ $f->( quant => 'lot' ), 'in', [ map { $_->{id} } @$lots ] ];
     }
     my @fields = map { $f->( quant => $_ ) } qw(product lot location package quantity reserved);

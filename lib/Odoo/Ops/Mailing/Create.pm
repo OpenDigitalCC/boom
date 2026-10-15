@@ -132,7 +132,7 @@ sub plan ($self) {
     my $current;
     if ( defined $upd ) {
         $current = $self->model('mailing')->read( [$upd], [ map { $f->($_) } qw(subject state lists body_html body_arch email_from reply_to schedule_date schedule_type) ] )->[0]
-            or Odoo::Error->throw( kind => 'usage', message => "mailing.create: no mailing $upd",
+            or Odoo::Error->throw( kind => 'refused', code => 'unknown-mailing', message => "mailing.create: no mailing $upd",
             fix => q(oom-ops run mailing.status --conf <conf> lists the mailings) );
         Odoo::Error->throw( kind => 'refused', code => 'not-draft',
             message => "mailing $upd is $current->{ $f->('state') }, not draft: only a draft can be changed" )
