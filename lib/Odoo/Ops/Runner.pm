@@ -77,7 +77,12 @@ the differing fields named (the comparison leaves out C<write_date>,
 C<write_uid>, C<__last_update>, C<message_ids>, C<activity_ids>). An
 undo-create of a record that others point at carries C<effects> naming
 them (found through C<ir.model.fields>), and one with a C<restrict>
-reference is held C<referenced>. An unlink is read back as absence and
+reference is held C<referenced>. An undo-create of a record whose model's
+behaviour says Odoo deletes it only from certain states (C<unlink_requires>)
+is read at plan time and held C<state> when the record is in another: the
+reason names the state and the operation that gets there (C<purchase.order
+3 is in state purchase; Odoo deletes an order only from cancel: oom-ops run
+purchase.cancel --set order=3>). An unlink is read back as absence and
 is C<verified>; a C<unique_by> is C<'field'> (exact), C<< { field =>
 'email', fold => 1 } >> (case-insensitive, wildcards escaped) or, for a
 composite key, C<< { fields => [ 'order_id', { field => 'name', fold => 1 } ] } >>
@@ -639,6 +644,7 @@ sub revert_plan ($class, $ctx, $journal_path) {
         $undo_ids{ $c->{model} }{ $c->{id} } = 1 if $c->{action} eq 'create' && !$moved{ $c->{seq} };
     }
     my $inbound = $class->_inbound( $ctx, \%undo_ids );
+    my $states  = $class->_states_of( $ctx, \%undo_ids );
     my ( $ref_rows, $ref_records ) = ( 0, 0 );
 
     for my $c (@done) {
@@ -656,6 +662,13 @@ sub revert_plan ($class, $ctx, $journal_path) {
             }
         }
         if ( $c->{action} eq 'create' ) {
+            if ( my $why = _state_hold( $ctx, $c, $states ) ) {
+                $plan->add(
+                    bucket => 'state', action => 'hold', model => $c->{model}, id => $c->{id},
+                    of_seq => $c->{seq}, undoes => $c->{seq}, reason => $why,
+                );
+                next;
+            }
             my $refs = $inbound->{refs}{ $c->{model} }{ $c->{id} } // [];
             my @effects = map { { effect => _inbound_words($_), suppressed => 0, evidence => 'ir.model.fields', references => $_ } } @$refs;
             my ($restrict) = grep { $_->{on_delete} eq 'restrict' } @$refs;
@@ -734,6 +747,36 @@ sub revert_plan ($class, $ctx, $journal_path) {
         if %{ $inbound->{unknown} };
     $plan->set_scope($ps);
     return $plan->finalize;
+}
+
+# { model => { id => state } } for the records about to be unlinked whose model
+# says Odoo deletes it only from certain states (a behaviour file's
+# unlink_requires): one read per such model, of the state field alone.
+sub _states_of ($class, $ctx, $undo_ids) {
+    my %out;
+    for my $m ( sort keys %$undo_ids ) {
+        my $beh = $ctx->behaviour($m);
+        next if !$beh->unlink_requires || !$beh->state_rule;
+        my $sf  = $beh->state_rule->{field};
+        my @ids = sort { $a <=> $b } keys %{ $undo_ids->{$m} };
+        my $rows = $ctx->guard->with_scope( { $m => ['read'] }, 'revert', sub { $ctx->client->model($m)->read( \@ids, [$sf] ) } );
+        $out{$m} = { map { $_->{id} => $_->{$sf} } @$rows };
+    }
+    return \%out;
+}
+
+# The reason a created record cannot be deleted yet, or undef: its state is
+# not one its model's behaviour says Odoo deletes from. It names the state
+# and the operation that gets there; the state is changed by Odoo's action,
+# never written.
+sub _state_hold ($ctx, $c, $states) {
+    my $state = $states->{ $c->{model} }{ $c->{id} };
+    return undef if !defined $state;
+    my $u = $ctx->behaviour( $c->{model} )->unlink_requires;
+    return undef if grep { $_ eq $state } @{ $u->{state} };
+    my $via = ( $u->{via} // '' ) =~ s/\{id\}/$c->{id}/gr;
+    return "$c->{model} $c->{id} is in state $state; Odoo deletes " . ( $u->{noun} ? "an $u->{noun}" : 'a record of this model' )
+        . ' only from ' . join( ' or ', @{ $u->{state} } ) . ( length $via ? ": oom-ops run $via" : '' );
 }
 
 # seq => { diffs => [...] } or { gone => 1 } for every done create and write

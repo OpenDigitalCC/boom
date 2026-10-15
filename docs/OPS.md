@@ -95,6 +95,16 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   totals the rows and names the models this user cannot read, which are
   counted unknown. Cost: one `search_read` per referencing field for all
   the records of a model together.
+- An undo-create of a record whose model Odoo deletes only from certain
+  states (the behaviour file's `unlink_requires`: a purchase order from
+  `cancel`, a sale order from `draft` or `cancel`, an account move from
+  `draft` or `cancel`) reads the record's state at plan time and holds the
+  row in bucket `state` when it is in another. The reason names the state
+  and the operation that gets there: `purchase.order 3 is in state
+  purchase; Odoo deletes an order only from cancel: oom-ops run
+  purchase.cancel --set order=3`. Run that, plan the revert again, and the
+  delete is planned. The state is never written to get out (see "Confirming,
+  cancelling and posting"). One `read` of the state field per such model.
 - A revert's unlink is read back as absence and counts `verified`; an
   undo-write compares what it read back with the values it meant to
   restore, and a field that did not take is named (`unrestored` in the
@@ -372,6 +382,13 @@ session (`is_no_session`). `oom-ops doctor` shows the file on
 | `mailing.send` | write | send a tested draft (`now=1` in the apply, or into Odoo's queue) |
 | `mailing.process` | write | push Odoo's mass-mailing and mail queues now |
 | `mailing.cancel` | write | take a queued mailing back to draft |
+| `sale.confirm` | write | a quotation (draft or sent) into a sales order, through `action_confirm` (see "Confirming, cancelling and posting") |
+| `sale.cancel` | write | cancel a sale order through `action_cancel`; `draft=1` makes it editable again |
+| `purchase.confirm` | write | a request for quotation into a purchase order, through `button_confirm` |
+| `purchase.cancel` | write | cancel a purchase order through `button_cancel`; `draft=1` returns it to draft |
+| `account.post` | write | post a draft journal entry or invoice through `action_post`; the number is read back |
+| `account.cancel` | write | cancel a draft account move through `button_cancel` |
+| `account.draft` | write | return a posted or cancelled account move to draft through `button_draft` |
 
 `oom-ops describe <op>` prints params and the exact models/methods the
 op may touch; the guard refuses anything else before it leaves.
@@ -548,7 +565,11 @@ never written and never clears. Buckets: `create`, `update`,
 `unchanged`, `no-key`, `ambiguous`, `duplicate-in-source`,
 `matches-archived` (`archived=update` to update), `unresolved`
 (a related name that does not exist and is not in `create_missing`),
-`invalid` (a value that does not fit its type, named), `held-*`.
+`invalid` (a value that does not fit its type, named), `state-field`
+(the row sets `state` on a model whose behaviour says Odoo changes the state
+through its own action - `sale.order`, `purchase.order`, `account.move` - held,
+naming the operation that does it: `sale.confirm`, `purchase.confirm`,
+`account.post`; take `state` out of the row), `held-*`.
 Unknown, one2many and read-only computed fields refuse the plan by
 name before anything is read. A re-run after apply is all
 `unchanged`: that is the test that the load is keyed.
@@ -1041,7 +1062,7 @@ prints (`t/48-core-report-live.t`) are these. `C` is a config with
 it stores a copy (`attachment`): on 16 and 19 `account.report_invoice_with_payments`
 is bound, on 18 only `account.report_invoice` is (print that one there). Use
 `source=render` for all three (the default; an order or invoice that is still a
-draft prints as a quotation or a draft invoice, so confirm or post first). The
+draft prints as a quotation or a draft invoice, so confirm or post first: `sale.confirm`, `purchase.confirm`, `account.post`). The
 row says `source: render`, the `path`, `size`, `sha1`, `pages`, and the record's
 `id` and `display_name` (the invoice's number). Where `core.reports` shows
 `attachment` set and `attachment_use` off, which is the invoice on 16, the row
@@ -1054,6 +1075,85 @@ order prints as a request for quotation with `purchase.report_purchasequotation`
 
 Live on 16, 18 and 19 (`t/48-core-report-live.t`, which also prints a sale order, an
 invoice and a purchase order, see `docs/use-cases/documents.md`); 17 is not probed.
+
+## Confirming, cancelling and posting (`sale.*`, `purchase.*`, `account.*`)
+
+A state is changed through Odoo's own action, never written. A sale order's
+`state`, a purchase order's and an account move's are driven by methods that
+make the delivery, the receipt, the number and the accounting entries; a
+write of `state` skips all of that and leaves a record Odoo does not
+recognise. Seven operations run the actions, each as one change in bucket
+`transition` with the state before and the state it must read afterwards:
+
+    oom-ops run sale.confirm     --conf C --set order=12          # or order=name=S00012
+    oom-ops run sale.cancel      --conf C --set order=12 [--set draft=1]
+    oom-ops run purchase.confirm --conf C --set order=7
+    oom-ops run purchase.cancel  --conf C --set order=7  [--set draft=1]
+    oom-ops run account.post     --conf C --set move=31           # or move=name=INV/2026/00005
+    oom-ops run account.cancel   --conf C --set move=31
+    oom-ops run account.draft    --conf C --set move=31
+
+The record is an id or `name=` with the number Odoo shows. The transitions,
+the states each works from, the context and the method names are in
+`profiles/sale|purchase|account/<series>.yaml` (16, 18 and 19; 17 and 20 are
+refused by name, code `series`), so a series is a profile and a probe away.
+
+| Operation | Odoo's action | Works from | Ends in | Undo (a revert runs) |
+|---|---|---|---|---|
+| `sale.confirm` | `action_confirm` | `draft`, `sent` | `sale` (`done` where the company locks on confirmation, 16 and 18) | `action_cancel` then `action_draft`: a draft again; the deliveries it made stay, cancelled |
+| `sale.cancel` | `action_cancel`, with `disable_cancel_warning` | `draft`, `sent`, `sale` | `cancel`; with `draft=1` also `action_draft`, ending `draft` | a plain cancel: `action_draft`; with `draft=1`: held, nothing to take back |
+| `purchase.confirm` | `button_confirm` | `draft`, `sent` | `purchase` (`done` where locked); with double validation `to approve`, reported unverified | `button_cancel` then `button_draft`; the vendor price line stays |
+| `purchase.cancel` | `button_cancel` | `draft`, `sent`, `to approve`, `purchase` | `cancel`; with `draft=1` also `button_draft` | a plain cancel: `button_draft` |
+| `account.post` | `action_post` | `draft` | `posted`, with its number | `button_draft`; the number stays consumed |
+| `account.cancel` | `button_cancel` | `draft` | `cancel` | `button_draft` |
+| `account.draft` | `button_draft` | `posted`, `cancel` | `draft` | a move that was posted: `action_post` (the same number); one that was cancelled: `button_cancel` |
+
+`sale.cancel` sends the context that skips the confirmation wizard Odoo 16
+and 18 open for an order that is not a draft (`disable_cancel_warning`):
+without it the call returns the wizard's action, changes nothing, and the
+state would not read `cancel`. 19 has no wizard and refuses a locked order.
+With `draft=1` the plan is still one change (cancel then draft); on a
+cancelled order it is `action_draft` alone. Cancelling is the step before
+deleting: Odoo deletes a purchase order only from `cancel`, a sale order
+from `draft` or `cancel`, an account move from `draft` or `cancel` (and a
+posted move not at all).
+
+Holds, each with the reason a person acts on:
+
+- `already`: the record is in a state the operation ends in.
+- `state`: Odoo's action does not work from this state. The reason names the
+  state, the states it works from and what gets there: `sale.order 12
+  (S00012) is in state cancel; sale.confirm works from draft, sent: oom-ops
+  run sale.cancel --set order=12 --set draft=1`. Also a locked order on 19
+  (`locked` set; unlock it in Odoo), and a purchase order in `to approve`
+  (it waits for an approver in Odoo; OOM has no operation for approval).
+- `posted` (`account.cancel`): the move is posted; `account.draft` returns it
+  to draft first. Odoo 18 and 19 would take it through draft themselves; OOM
+  puts the step in its own operation so the plan shows it.
+- `ambiguous`: `name=` matches more than one record; give the id.
+- `unknown-<model>`: no record matches (`unknown-sale.order`,
+  `unknown-purchase.order`, `unknown-account.move`).
+
+Apply reads the state back and verifies it. A purchase order that Odoo left
+in `to approve` (double validation) is reported unverified with the state it
+reached in the journal's `returned`. `account.post` records the number Odoo
+assigned in `returned.name`; a draft carries `/` (16) or no name (18, 19)
+until it is posted.
+
+What each action makes Odoo do is in the behaviour files
+(`behaviours/sale.order|purchase.order|account.move/<series>.yaml`) and shown
+on the plan like any effect: a sale confirm makes the deliveries of the
+warehouse's route for the goods lines and invoices nothing; a purchase
+confirm makes a receipt and adds the vendor's price line to each product
+(it stays after a cancel); a post takes the number and consumes the sequence
+for good. The undo cannot restore these: a revert of a confirm returns the
+record to draft, and the delivery or receipt it made stays, cancelled.
+
+Not here: invoicing an order (the invoicing wizard), receiving or delivering
+(`stock.dispatch`), payments, approval of a purchase order, unlocking.
+
+Live on 16, 18 and 19 (`t/49-documents-pack-live.t`, offline `t/49-documents-pack.t`;
+the live runs are in `docs/TEST-RESULTS.md`); 17 is not probed.
 
 ## Stock (`stock.inspect`, `stock.net`)
 
@@ -1154,7 +1254,10 @@ how many stand. `core.check --set pack=<pack>` lists the behaviours
 known for the pack's models and reports their probes as instance
 facts (`acting_user_email`, `module:<name>`). Shipped: `crm.lead`,
 `mail.activity`, `stock.move.line`, `stock.picking`, `stock.quant` and
-`res.partner`, each for 16, 17, 18 and 19. Every rule carries its evidence line: `source` with the
+`res.partner`, each for 16, 17, 18 and 19; `sale.order`, `purchase.order` and
+`account.move` for 16, 18 and 19, which also say that the model's state is
+action-driven (`state:`) and from which states Odoo deletes a record
+(`unlink_requires:`). Every rule carries its evidence line: `source` with the
 series' own file and symbol, `live <date>` with the test or run that
 met it, or "inherited from 16, not read". 17 is not reachable on this
 host, so no 17 rule is live. Where a series changed a rule the file

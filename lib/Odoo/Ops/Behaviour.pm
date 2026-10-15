@@ -51,6 +51,14 @@ series, so every operation on that model inherits it:
     routes:
       log_note: { via: mail.message.create, why: message_post refuses an author without an email }
     probes: [acting_user_email]        # instance facts core.check reports for this model
+    state:                             # a state Odoo changes through its own actions
+      field: state
+      written_by: actions
+      operations: [sale.confirm, sale.cancel]
+    unlink_requires:                   # Odoo deletes a record only from these states
+      state: [cancel]
+      noun: order
+      via: sale.cancel --set order={id}
 
     invariants:                        # checked around every apply, see L<Odoo::Ops::Invariant>
       - name: probability-manual
@@ -113,9 +121,18 @@ sub from_file ($class, $path) {
         push @effects, { %$e, fields => $e->{fields} // [] };
     }
     Odoo::Ops::Invariant->check_definition( $path, $_ ) for @{ $d->{invariants} // [] };
+    if ( my $st = $d->{state} ) {
+        Odoo::Error->throw( kind => 'config', message => "behaviour $path: state needs a field and written_by (actions)" )
+            if ref $st ne 'HASH' || !$st->{field} || ( $st->{written_by} // '' ) ne 'actions';
+    }
+    if ( my $u = $d->{unlink_requires} ) {
+        Odoo::Error->throw( kind => 'config', message => "behaviour $path: unlink_requires needs a state list" )
+            if ref $u ne 'HASH' || ref $u->{state} ne 'ARRAY' || !@{ $u->{state} };
+    }
     return bless {
         model => $d->{model}, series => 0 + $d->{series}, effects => \@effects,
         routes => $d->{routes} // {}, probes => $d->{probes} // [], invariants => $d->{invariants} // [],
+        state => $d->{state}, unlink_requires => $d->{unlink_requires},
         warnings => [], path => $path,
     }, $class;
 }
@@ -130,6 +147,23 @@ sub routes   ($self) { $self->{routes} }
 sub route    ($self, $name) { $self->{routes}{$name} }
 sub invariants ($self) { $self->{invariants} // [] }
 sub known    ($self) { defined $self->{path} }
+
+=head2 state_rule / action_driven / unlink_requires
+
+C<state_rule> is the file's C<state> block (undef when none): the state
+field, C<written_by: actions> (Odoo changes it through its own methods and
+a write of it is not how a state is changed), and C<operations>, the OOM
+operations that change it. C<action_driven> is true when the block is
+there. C<unlink_requires> is C<< { state => [..], via => '...' } >>, the
+states from which Odoo deletes a record, what the record is called in a
+sentence (C<noun>) and the operation (with C<{id}> for the record) that
+gets a record there; undef when the file says nothing.
+
+=cut
+
+sub state_rule      ($self) { $self->{state} }
+sub action_driven   ($self) { $self->{state} ? 1 : 0 }
+sub unlink_requires ($self) { $self->{unlink_requires} }
 
 =head2 effects_for($on, $what)
 
@@ -172,12 +206,14 @@ sub annotate ($self, $c) {
     elsif ( $c->{action} eq 'write' )  { ( $on, $what ) = ( write  => [ keys %{ $c->{vals} // {} } ] ) }
     elsif ( $c->{action} eq 'call' )   { ( $on, $what ) = ( call   => $c->{method} ) }
     elsif ( $c->{action} eq 'custom' && ( $c->{kind} // '' ) eq 'transfer' ) { $on = 'validate' }
+    # a state change is a run of Odoo's own methods; each method's effects stand
+    elsif ( $c->{action} eq 'custom' && ( $c->{kind} // '' ) eq 'state' ) { ( $on, $what ) = ( call => [ map { $_->{method} } @{ $c->{vals}{steps} // [] } ] ) }
     # an operation that deletes by a custom change (so a revert can recreate the record) is an unlink to the model
     elsif ( $c->{action} eq 'custom' && ( $c->{kind} // '' ) =~ /^delete-/ ) { ( $on, $what ) = ( call => 'unlink' ) }
     else { return 0 }
     # effects the operation worked out for this very change (the traces that point at it) come first
     my @own = $on eq 'call' && ( $c->{kind} // '' ) =~ /^delete-/ ? @{ $c->{effects} // [] } : ();
-    my @effects = $self->effects_for( $on, $what );
+    my @effects = ref $what eq 'ARRAY' && $on eq 'call' ? ( map { $self->effects_for( call => $_ ) } @$what ) : $self->effects_for( $on, $what );
     if ( !@effects ) {
         return scalar grep { !$_->{suppressed} } @own if @own;
         return 0;

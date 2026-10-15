@@ -66,6 +66,14 @@ use_ok($_) for qw(
     Odoo::Ops::Mailing::Preview
     Odoo::Ops::Mailing::Delete
     Odoo::Ops::Mailing::Archive
+    Odoo::Ops::Documents::Common
+    Odoo::Ops::Documents::SaleConfirm
+    Odoo::Ops::Documents::SaleCancel
+    Odoo::Ops::Documents::PurchaseConfirm
+    Odoo::Ops::Documents::PurchaseCancel
+    Odoo::Ops::Documents::AccountPost
+    Odoo::Ops::Documents::AccountCancel
+    Odoo::Ops::Documents::AccountDraft
     Odoo::Tools::Accounts
     Odoo::Tools::Mailshot
 );

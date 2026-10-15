@@ -17,7 +17,7 @@ my $file = $ENV{OOM_PLAN_OBSERVE};
 plan skip_all => 'run through scripts/run-tests.sh (OOM_PLAN_OBSERVE names the file the other tests write)'
     if !$file || !-s $file;
 
-my $reg = Odoo::Ops::Registry->new( namespaces => [qw(Odoo::Ops::Core Odoo::Ops::CRM Odoo::Ops::Comms Odoo::Ops::Stock Odoo::Ops::Mailing)] );
+my $reg = Odoo::Ops::Registry->new( namespaces => [qw(Odoo::Ops::Core Odoo::Ops::CRM Odoo::Ops::Comms Odoo::Ops::Stock Odoo::Ops::Mailing Odoo::Ops::Documents)] );
 my %seen;    # op => bucket => { action => 1 }
 open my $fh, '<', $file or die "cannot read $file: $!";
 while ( my $line = <$fh> ) {

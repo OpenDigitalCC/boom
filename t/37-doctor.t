@@ -44,10 +44,10 @@ my %fields = (
     'ir.mail_server'     => { name => { type => 'char', store => 1 } },
     'ir.actions.report'  => { name => { type => 'char', store => 1 } },
 );
-for my $pack (qw(crm stock mailing)) {
+for my $pack (qw(crm stock mailing sale purchase account)) {
     my $p = Odoo::Ops::Profile->load( pack => $pack, series => 16 );
     for my $lm ( $p->models ) {
-        $fields{ $p->model_name($lm) } = { map { $_ => { type => 'char', store => 1 } } @{ $p->physical_fields($lm) } };
+        $fields{ $p->model_name($lm) } = { %{ $fields{ $p->model_name($lm) } // {} }, map { $_ => { type => 'char', store => 1 } } @{ $p->physical_fields($lm) } };
     }
 }
 

@@ -132,6 +132,7 @@ sub new ($class, %data) {
         requested_series => 0 + $data{series},
         models           => $data{models},
         actions          => $data{actions} // {},
+        states           => $data{states} // {},
         field_opts       => \%opts,
         path             => $data{_path},
         warnings         => [],
@@ -154,6 +155,25 @@ sub action ($self, $name) {
     Odoo::Error->throw(
         kind    => 'config',
         message => "profile $self->{pack}/$self->{series} names no action '$name'",
+    );
+}
+
+=head2 states($verb)
+
+The state rule a pack keeps beside its actions, for a state operation:
+C<< { from => [..], to => [..], context => {..}, hints => { state => text } } >>
+(C<from> the states Odoo's action works from, C<to> the states that count
+as done, C<hints> what to do from a state the action refuses). A profile
+that has none for the verb is a finding, not a guess: C<config>.
+
+=cut
+
+sub states ($self, $verb) {
+    my $v = $self->{states}{$verb};
+    return $v if ref $v eq 'HASH';
+    Odoo::Error->throw(
+        kind    => 'config',
+        message => "profile $self->{pack}/$self->{series} names no state rule '$verb'",
     );
 }
 

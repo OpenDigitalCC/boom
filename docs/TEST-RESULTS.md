@@ -1338,3 +1338,72 @@ Findings:
 - `t/96` had one failing check before this piece (`oom-ops approve` prints a hint line before the record unless
   `--json`; the test decoded the whole output): the test now passes `--json`.
 - t/96 does not clean up its partners, products and tag; the stamp is `OOMI<digits>`.
+## 2026-10-15 - documents: confirm, cancel, post and the state holds (0.17), live on 16, 18 and 19
+
+`docs/specs/documents-pack.md`: sale.confirm, sale.cancel, purchase.confirm, purchase.cancel,
+account.post, account.cancel and account.draft; the `state` hold on the revert of a create; the
+`state-field` hold of core.import. A state is changed through Odoo's own action, never written.
+
+Offline: `t/49-documents-pack.t` 474 tests on a fake 16, 18 and 19 that keeps the state rules of the
+source (`t/lib/Odoo/Test/DocumentsFixture.pm`). Whole offline suite: 71 files, 4239 tests, green (the live
+files skipping).
+
+Live: `t/49-documents-pack-live.t` through the API-key configs (an action needs no web session),
+`./scripts/live-proof.sh <S> t/49-documents-pack-live.t t/48-core-report-live.t`, each series on its own
+fresh stamp (`oomD<n>` for t/49, `oomR<n>` for t/48):
+
+Series | t/49-documents-pack-live.t | t/48-core-report-live.t | LEFT
+--- | --- | --- | ---
+16 | 108/108 | 133/133 | nothing
+18 | 110/110 | 144/144 | nothing
+19 | 111/111 | 128/128 | nothing
+
+17 is not probed (it shares the host's one spare name with 18). `t/48-core-report-live.t` confirms its
+sale order and purchase order and posts its invoice through `sale.confirm`, `purchase.confirm` and
+`account.post`, so it proves them beside the reports.
+
+What t/49 proved on each series (facts with their evidence are in MAPPER-SPEC section 9):
+
+- Each operation's transition with the state read back (`verified`), by id and by `name=`; the plan
+  writes no state (its only change is the action); the plan carries the effects of the model.
+- Holds: `already` for each operation, `state` naming the state and the operation that gets there,
+  `posted` for `account.cancel` of a posted move, `unknown-<model>` for a name nobody has; `locked` on
+  18 and 19 (sale) and 19 (purchase) holds `state` before Odoo is asked, and Odoo's own refusal was
+  seen. `ambiguous` and `to approve` are offline only.
+- Effects: a sale confirm made the deliveries (16: a pick and an out; 18 and 19: one), none for the
+  service line, no invoice; a purchase confirm made a receipt and added the vendor's price line, which
+  stays after the undo; a post took the number; the cancel of an order cancelled its deliveries and
+  receipts.
+- Undo by `Runner->revert_plan`: a confirm returns to draft (its deliveries cancelled, not restored), a
+  cancel returns to draft, a post returns to draft keeping the number, `account.draft` of a posted move is
+  undone by posting again under the same number, and of a cancelled move by cancelling again.
+- The wizard: 16 and 18 return `sale.order.cancel` and cancel nothing without
+  `disable_cancel_warning`; 19 has no wizard.
+- The revert hold: a purchase order a `core.import` run created and `purchase.confirm` confirmed is held
+  `state` with `purchase.order N is in state purchase; Odoo deletes an order only from cancel: oom-ops
+  run purchase.cancel --set order=N`, no delete planned; after `purchase.cancel` the revert deletes it.
+- The import hold: a `core.import` row that sets `state` on `sale.order`, `purchase.order` or
+  `account.move` is held `state-field` naming `sale.confirm`, `purchase.confirm`, `account.post`; the
+  same row without `state` is a create.
+
+Findings:
+
+- The spec says a sale order is deleted from `cancel`; the source (16, 18, 19) deletes from `draft` or
+  `cancel`, so the sale.order behaviour says `draft`, `cancel` and the revert of a created draft order
+  deletes without a hold. Purchase deletes from `cancel` only; an account move from `draft` or `cancel`.
+- 18 and 19 keep a sale order's lock in the `locked` flag (no `done` state on 18 either); only 16 has the
+  `done` state. 19 purchase orders have `locked`; 16 and 18 purchase keep `done`.
+- A purchase order's receipt, and a sale order's deliveries, stay (cancelled) after the order is deleted,
+  and they hold the product: it cannot be deleted while a stock move of it exists
+  (`stock_move_product_id_fkey`). The test deletes the cancelled pickings first.
+- The spec names the change bucket and one hold both `state`; `t/99-declared-buckets.t` refuses a name
+  that is a bucket in one plan and a hold in another, so the change bucket is `transition` and the hold
+  stays `state`.
+- A killed run (my own, on 16) left a t/48 partner and its documents; they were removed by hand with a
+  script under tmp/ (stamp `oomR2094227`).
+
+What stays: nothing. Each run printed `LEFT <series>: nothing` (orders cancelled before they were
+deleted, their cancelled pickings deleted, invoices put back to draft and deleted, the stamped products
+and partner deleted). Sequence numbers an invoice consumed stay consumed. The accidental leftovers of the
+early runs of this piece (archived products with a stock move) were deleted with their cancelled moves
+and pickings.

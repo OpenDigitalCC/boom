@@ -86,6 +86,7 @@ Every row lands in exactly one bucket:
     duplicate-in-source  an earlier row carries the same key
     unresolved           a related record named by the row does not exist and may not be created
     invalid              a value does not fit its field's type, or the row carries an error
+    state-field          the row sets the state of a model whose behaviour says Odoo changes it through its own action - held, naming the operation
     held-flag, held-rule, held-override   held by the source or the caller, with the reason
 
 Field policies on a matched record, per field through C<policy> or a
@@ -126,6 +127,7 @@ sub holds ($class) {
         { name => 'duplicate-in-source', meaning => 'an earlier row carries the same key' },
         { name => 'unresolved', meaning => 'a related record is named but absent and its model is not in create_missing' },
         { name => 'invalid', meaning => 'a value does not fit its field\'s type, or the row carries an error' },
+        { name => 'state-field', meaning => 'the row sets the state of a model whose state Odoo changes through its own action (sale.order, purchase.order, account.move); the operation that does it is named' },
         { name => 'held-flag', meaning => 'the source or the caller flagged the row as held' },
         { name => 'held-rule', meaning => 'a mapping rule held the row' },
         { name => 'held-override', meaning => 'a person held the row in the source\'s overrides, with the reason' },
@@ -337,6 +339,19 @@ sub _row_key ($self, $f, $keys, $vals) {
     return ( join( "\0", @parts ), undef );
 }
 
+# A row that sets the state of a model whose behaviour says Odoo changes it
+# through its own actions is held: a state is changed by the action, never
+# written. The reason names the operations that do it.
+sub _state_field_hold ($self, $model, $vals) {
+    my $rule = $self->ctx->behaviour($model)->state_rule or return undef;
+    my $sf   = $rule->{field};
+    my $v    = $vals->{$sf};
+    return undef if !defined $v || ref $v || $v !~ /\S/;
+    my @ops = @{ $rule->{operations} // [] };
+    return "$model $sf is changed through Odoo's own action, never written"
+        . ( @ops ? ': ' . join( ', ', map { "oom-ops run $_" } @ops ) : '' ) . "; take $sf out of the row";
+}
+
 # the composite key of a record or a row: normalised, undef when any part is empty
 sub _key_of ($f, $keys, $vals, $from_odoo) {
     my @parts;
@@ -362,6 +377,7 @@ sub _decide ($self, $model, $f, $keys, $row, $index, $by_id, $seen, $on_match, $
     }
     my $vals = $row->{values};
     return _hold( 'invalid', $row, 'no values' ) if ref $vals ne 'HASH';
+    if ( my $why = $self->_state_field_hold( $model, $vals ) ) { return _hold( 'state-field', $row, $why ) }
 
     my ( $k, $empty ) = $self->_row_key( $f, $keys, $vals );
     return _hold( 'no-key', $row, "key field $empty is empty - a created record could not be recognised on a re-run" )
