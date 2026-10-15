@@ -1,3 +1,10 @@
+libodoo-oom-perl (0.17) UNRELEASED; urgency=medium
+
+  * After the fourth try-out (docs/use-cases/mailshot.md): three pieces,
+    docs/specs/primitives-4.md, documents-pack.md and guide-5.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 22:00:00 +0100
+
 libodoo-oom-perl (0.16) trixie; urgency=medium
 
   * Documents (docs/specs/report-fetch.md): core.reports lists an

@@ -378,3 +378,60 @@ Guide sentences that were wrong or incomplete:
 - "It reports what stayed and why" (7.1, cleanup): the stayed mailings only; nothing of the catcher mail, nor of the unstamped tag it removed (items 5, 15).
 
 Verdict: the guide alone was enough to run the whole mailshot both ways, and nothing had to be asked of a human. Without the catcher URL the agent would have stopped at the `test` step of the primitive flow (`doctor` says "no mailcatcher key"; the URL appears only in the config section and 7.2) and would have asked whether `mailing.preview` is proof enough before a send. It would also have asked before `cleanup` (no way to see what it matches, item 4) and about the seven mails left in the catcher (item 15).
+
+# Fourth try-out, with the guide only (0.16): the mailshot and the documents
+
+Run on 2026-10-15 (stamp `t4-2017`) by an agent that had `oom-ops guide` (the 0.16 guide), the tools' `--help`, the 16 configs for an API key and for a password credential, the catcher's URL as its one extra fact, and nothing else. Two tasks: the mailshot both ways, and three documents (an invoice, a sale order, a purchase order) printed to local files.
+
+The mailshot: `doctor` on both configs (one warning: the proxy certificate expires in 0 days); `audience` on an absent list (refused); `prepare --yes` (list 102, contacts 286 287 288, tags 66 67, mailing 243); `send` before a test (refused `untested`); `test` with a bad id (refused `unknown-mailing`, exit 1), with no `--to` (usage, nothing sent), with `--mailing abc` (one line, usage); `test --to qa@t4-2017.example.com --yes` and the caught copy read through the catcher (HTML unsubscribe link real, text part raw, as 7.1 says); `send --now --yes`; `watch` (`(already)`); `status --traces --queue`; `open-check` (ann), `click-check` (ben), `open-check` on an address with no trace (refused `not-recipient`); a repeat `prepare` after the send (refused `sent-before`, no run recorded). Primitives: `mailing.subscribe email=` (list 103, contacts 289 290), `apply` unapproved (refused), `mailing.create` (244), `mailing.test` without `to` (planned to the connected user; withdrawn), `mailing.send` before any test (planned without a note; withdrawn), approve and apply of the withdrawn plan (refused `state`, `withdrawn`), `mailing.test to=`, `mailing.preview`, `mailing.send now=1`, `mailing.status traces=1`, open and click checks on 244. Final counters: 243 recipients 3, sent 3, opened 2, clicked 1; 244 recipients 2, sent 2, opened 2, clicked 1. `cleanup --check` listed 2 archives, 2 reverts, the tag `trade` as made by the run, 7 catcher mails; without `--yes` it listed and refused; with `--yes` it did all of it and a second `--check` said `would do nothing`. Left: 243 and 244 archived with their traces, by the ruling; nothing in the catcher.
+
+The documents, with the password config: `core.import` with `key=` made partner 163, product 67, sale order 83 and its line (a second import with `key=order_id` and a `lookup`), purchase order 3 and its line, draft invoice 23 and its line. No primitive confirms an order or posts an invoice, so the three prints are a quotation, a draft purchase order and a draft invoice: `core.reports` then `core.report source=render` wrote three PDFs of one page each, mode 0600 (24,985 bytes, 25,823, 32,095), the invoice with `stored: 248`; `source=attachment` on it gave `checksum_ok: 1` and the same sha1. Through the API-key config: render refused `needs-session` with its fix; `source=attachment` on the sale order refused `no-stored-copy`; `source=auto` on the invoice returned the stored copy without a session. Cleanup: eight `revert` runs; the purchase order's revert FAILED ("In order to delete a purchase order, you must cancel it first") and `apply` printed `failed 1` with no reason on stdout; the partner's revert held `referenced` while the order stood; the agent set the order's state to cancel through `core.import on_match=overwrite` (a direct state write, which it flagged for a ruling), then `resume` unlinked the order and a fresh revert removed the partner. Nothing of the stamp is left.
+
+1. `core.import` with a nested `order_line` printed `oom-ops: config: core.import: 'order_line' is a one2many field; load sale.order.line with its own import` then the config fix line (`check the config file ... oom-ops doctor`), exit 2; the same fix on a text key and on an existing output file. The message is right, the kind and fix are wrong. Ask: usage kind, a fix that matches.
+
+2. Lines need their own import with `key=order_id` (or `move_id`), found by trial; the plan said `existing records considered: 91` (every line of every order), and a many2one key means a second line for the same order matches the first. Ask: a worked order-with-lines example in the guide, and a key that suits more than one line per order.
+
+3. No primitive confirms an order or posts an invoice; section 4 says "confirm it first, or the title is a quotation's" and names nothing. Ask: say none exists, or add one.
+
+4. BUG: `oom-ops apply` of a revert whose single change failed printed `done 0 verified: 0 not verified: 0`, `failed 1` and no reason; Odoo's message was only in `journal.jsonl`. Ask: print the failed change (model, id, message) under the summary and a `fix:` naming `resume`.
+
+5. A revert of a purchase order cannot succeed unless the order is cancelled first, and the plan did not warn (the partner's did, `referenced`). Ask: hold with a state reason naming the cancel.
+
+6. Cleaning up task 2's data has no tool; `cleanup --stamp` finds mailing data only; section 6 says `revert` undoes creates but not that order matters (lines, headers, product, partner). Ask: a cleanup for imported data, or a note on revert order.
+
+7. `mailing.test` without `to` planned `test of mailing 244 ... to admin@example.com`; `describe` says `default your own`. Ask: a plan note that the address is a real mailbox, as the tool says for `--to me`.
+
+8. `mailing.send now=1` before any test planned with no note. Ask: a plan note `no applied mailing.test in this registry`.
+
+9. Setting `state=cancel` on a purchase order through `core.import on_match=overwrite` is a direct state write, not Odoo's cancel; used only because the revert could not otherwise finish. Ask: say whether that is allowed, or give a cancel primitive.
+
+10. `mailing.subscribe email=` names contacts by the address's local part (`dee`, `eli`), with no stamp in the name. Ask: `name=` beside `email=`, or say the address is enough.
+
+11. The guide's example tag `trade` was created unstamped and cleanup removed it as made by the run; had it existed, it would have been shared. Ask: a note in 7.1.
+
+12. `runs --actor claude` returned earlier try-outs' runs too: every config here has the same actor. Ask: suggest `--since`, or an actor that carries the stamp.
+
+13. `cleanup --check` on a clean instance printed `would do nothing` and then a `then:` line for `--yes`. Ask: no `then:` when nothing would be done.
+
+14. Retracted by the agent: `mailing.status subject=` is a known key; an unknown key is refused as usage.
+
+15. `pages` (approximate) matched `pdfinfo` on all three; `file` reports 0 pages for these PDFs. Nothing to ask.
+
+16. `doctor` prints the key file's and the password file's paths with their modes. Not secret. Ask: nothing, or the base name only.
+
+17. `core.report` of a DRAFT invoice stored a copy (`stored: 248`), and `source=auto` returned that draft print; once posted, the stored copy would still be the draft's. Ask: say whether Odoo regenerates it (MAPPER-SPEC: it does not), or warn on a draft.
+
+Guide sentences that were wrong or incomplete:
+
+- Section 4: "confirm it first, or the title is a quotation's": no way to confirm is given (item 3).
+- Section 4: "`docs/use-cases/documents.md` has the whole story": the file is in the repository, not the installed package.
+- Section 4: a partner, an order and a draft invoice "can be made through `core.import`": lines are not covered (item 2).
+- Section 5, `config`: "an unknown key, an unreadable file / correct the config file" does not match what the tool uses the kind for (item 1).
+- Section 2, `--actor` with the config's actor: separates nobody when every config says `claude` (item 12).
+- Section 6: what a revert can undo, but not that Odoo's state rules (cancel before delete) fail the apply (item 5).
+
+What now works that used to be awkward, checked by the agent against the guide's own text: `unknown-mailing` exit 1 in both tools; `test` without `--to` refused before anything is sent; `untested`; `sent-before` with no run recorded; `already-subscribed` on a repeat prepare; `watch` `(already)`; `open-check` and `click-check` moving the counters; `cleanup --check` with the made-by-this-run tag and the catcher subjects, and the catcher purge; `--archived`; `core.report` files with size, sha1 and pages; the `needs-session` refusal with its fix; a withdrawn plan refused by name on approve and apply.
+
+What worked well: the loop never failed (every apply's `verified` equalled `done`); the `then:` and `fix:` lines carried the whole mailshot without a guess; the test shows the caught mail as a recipient sees it; the cleanup listing let the agent check before removing; `resume` repaired the failed revert; `revert` held the partner correctly while the order stood; the documents path was two commands and three PDFs with a checksum that matched the stored copy.
+
+Verdict: the guide alone was enough for the mailshot both ways, with no human needed. For the documents it printed the three PDFs, but only after trial and error on lines, and it could not reach a confirmed order or a posted invoice. Stops for a human: confirming and posting (no primitive), the purchase order that would not delete until cancelled (the direct state write needs a ruling), and the cleanup order for imported data.
