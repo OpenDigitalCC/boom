@@ -15,6 +15,8 @@ if [[ ${1:-} =~ ^[0-9]+$ ]]; then
     shift
 fi
 conf=$repo/tmp/ops-local$series.conf
+# a worktree has no tmp/: the main checkout's config then (docs/specs/README.md)
+[[ -f $conf ]] || conf=/srv/projects/odoo/oom/tmp/ops-local$series.conf
 if [[ ! -f $conf ]]; then
     echo "live-proof: no config $conf" >&2
     exit 2

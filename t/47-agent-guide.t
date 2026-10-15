@@ -15,13 +15,20 @@ ok( -f $guide, 'docs/AGENT-GUIDE.md exists' ) or BAIL_OUT('no guide');
 my $text = do { open my $fh, '<:encoding(UTF-8)', $guide or die $!; local $/; <$fh> };
 my @lines = split /\n/, $text, -1;
 # 600 until the second try-out added the stream table and the corrected sentences (docs/specs/second-try-out.md)
-cmp_ok( scalar(@lines), '<', 640, 'under 640 lines' );
+# 660 since section 10 (the repository's scripts) was added for agents working on the source
+cmp_ok( scalar(@lines), '<', 660, 'under 660 lines' );
 like( $text, qr/\A---\ntitle: ".+"\nsubtitle: ".+"\nbrand: plain\n---\n/, 'the house front matter' );
 unlike( $text, qr/\x{2014}/, 'no em-dashes' );
 
 # sections, in the order the specification gives
 my @h = $text =~ /^# (\d+)\. /mg;
-is_deeply( \@h, [ 1 .. 9 ], 'nine numbered sections in order' );
+is_deeply( \@h, [ 1 .. 10 ], 'ten numbered sections in order' );
+like( $text, qr/^\| `run-tests\.sh/m, 'section 10 tables the repository scripts' );
+for my $s ( glob 'scripts/*' ) {
+    my ($n) = $s =~ m{([^/]+)\z};
+    next if $n eq 'deb-install-test.sh' || $n eq 'keep-both.pl';    # called by check-deb.sh and worktree-merge.sh
+    like( $text, qr/^\| `\Q$n\E/m, "the guide tables scripts/$n" );
+}
 
 sub run_out {
     my @c = @_;

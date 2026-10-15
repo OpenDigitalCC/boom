@@ -614,4 +614,22 @@ A scheduled or queued mailing: `mailing.create --set schedule="2026-11-01 08:00:
 
 A server that exposes this to an agent would map the calls of this guide one to one, as a pointer and not a design. One call per workflow step: `oom-mailshot`'s commands (`audience`, `prepare`, `test`, `send`, `watch`, `status`, `open-check`, `cleanup`) are already that, each planning, approving under the same gate and applying, and returning the ids and notes. Reads would return rows without the `fields` block (the descriptors from `oom-ops describe`). Errors would be the structured `{ kind, code, message, fix }` that `--json` prints now, where the `fix` is a next step. A run is looked up by the record it touched (`oom-ops runs --record model:id`), not by a path. The gate is unchanged: a plan, an approval recorded as an actor, a journal, a read-back.
 
+# 10. Working on the OOM source
+
+The installed package has no scripts. These live in the repository (`/srv/projects/odoo/oom` on the development host) and apply only when you are changing OOM itself, under `docs/specs/README.md`. Each runs as `./scripts/<name>` from the repository root with no environment prefix, pipe or `cd` around it: that is the form the permission rules allow without a prompt.
+
+| Script | What it does |
+|---|---|
+| `run-tests.sh [--summary] [t/file]` | the offline suite; `--summary` keeps the log in `tmp/test-log.txt` and prints the closing lines |
+| `live-proof.sh [16] [t/file...]` | `t/83` and `t/85` against the local series, every live gate set |
+| `live-series.sh <S>` | the whole live suite on one series |
+| `worktree-add.sh <name>` | a worktree on branch `build/<name>` for a spec-driven build |
+| `worktree-merge.sh <name>` | merge with `--no-ff`; append-only conflicts keep both sides, then a hand commit |
+| `worktree-rm.sh <name>` | remove the worktree and the branch |
+| `build-deb.sh` | both debs into `dist/`, lintian, older versions pruned |
+| `check-deb.sh` | install the debs in a clean container and smoke test them |
+| `release.sh` | close the changelog, set every `$VERSION`, build, check; the `Package N` commit is by hand |
+
+A one-off diagnostic goes in `tmp/<name>.sh` and runs as `bash tmp/<name>.sh`; the command line itself carries no loop, no `$(...)` and no pipeline of three stages.
+
 Read more: `perldoc oom-ops`, `perldoc oom-mailshot`, `perldoc oom-accounts`; `/usr/share/doc/libodoo-oom-perl/OPS.md` (the manual: every operation and parameter), `USAGE.md` (install and the mapper from Perl), `/usr/share/doc/odoo-oom-tools/mailshot.md` (the mailshot run-book and the try-out that shaped this guide). `oom-ops guide` prints where this file is and its first section.
