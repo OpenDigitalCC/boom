@@ -17,7 +17,7 @@ bold: 1
 `headless-erp.md` | Odoo behind an application: a lead with a scanned card, basket to paid order, expense from a receipt, portal self-service over the web session | `t/95`, 7 of 7 on 16 and 19 | the code in the note
 `configuration-as-code.md` | an instance brought to a declared state: modules, parameters, settings, company, users, languages | `t/16`, live on 16 and 19 | `docs/examples/configure.yaml`
 `crm-operations.md` | the crm pack as run on a live CRM: leads from a web-form source, activities with a brief, display reads with portable types, follow-up mail | the crm-ops's runs | `docs/OPS.md`
-`mailshot.md` | a mailshot through Odoo's mass mailing: contacts onto a list from a file, a draft from HTML with the unsubscribe link, a test read in a mail catcher, the send, and progress from Odoo's counters (opens, clicks, cancelled opt-outs); driven by `oom-ops` alone | `t/85`, 95 checks on 16 | `docs/examples/mailing/`
+`mailshot.md` | a mailshot through Odoo's mass mailing: contacts onto a list from a file, a draft from HTML with the unsubscribe link, a test read in a mail catcher, the send, and progress from Odoo's counters (opens, clicks, cancelled opt-outs); driven by `oom-ops` alone | `t/85`, 142 checks on 16 | `docs/examples/mailing/`
 `lazysite.md` | a Perl web platform on Odoo: a form becomes a record, a person acts as themselves over the session, pages read portable descriptors and write through named operations; written to survive the platform's own changes | the session and import proofs above; the platform side is design | `docs/MAPPER-SPEC.md`
 ```
 

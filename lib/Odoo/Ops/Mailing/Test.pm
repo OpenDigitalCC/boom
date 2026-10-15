@@ -43,9 +43,9 @@ recipient's inbox.
 Allowed while the mailing is draft or in_queue; any other state is
 refused (C<not-testable>) naming the state. A test that went out cannot
 be recalled, so a revert holds it. The run is kept in the run registry
-like every run, and C<mailing.send> reads it back: a mailing is tested
-when a C<mailing.test> run of its id was applied and succeeded after
-the mailing was last written.
+like every run; the mailshot tool finds it there
+(C<< Odoo::Ops::Runs->find >>) to enforce its rule that a mailing is
+tested before it is sent. C<mailing.send> does not look.
 
 Series: written for Odoo 16; another series is refused by name until its
 profile is probed.

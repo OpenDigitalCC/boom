@@ -10,13 +10,12 @@ use JSON::PP ();
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Mailing::Common;
-use Odoo::Ops::Runs;
 
 use parent 'Odoo::Ops::Operation';
 
 =head1 NAME
 
-Odoo::Ops::Mailing::Send - send a tested draft mailing
+Odoo::Ops::Mailing::Send - send a draft mailing
 
 =head1 SYNOPSIS
 
@@ -34,9 +33,6 @@ by name, a send that should not go:
     no-recipients  nobody would be mailed: the lists are empty, or everyone is opted out
                    or blacklisted (the refusal says how many of each)
     over-max       more than C<max> (default 500) would be mailed; raise it deliberately
-    untested       C<require_test> (default on) and the run registry holds no applied,
-                   successful C<mailing.test> run for this mailing since the mailing was
-                   last written; the refusal gives the command
 
 "Would be mailed" is worked out as Odoo's send does it (distinct
 addresses, subscribed to some list, not blacklisted); Odoo's own
@@ -61,6 +57,14 @@ and C<expected>, read back; a queued mailing may already read
 C<sending> or C<done>, and a state other than the one asked for is not
 verified.
 
+Whether the mailing was tested first is a workflow rule, not a fact about
+Odoo, so it is not enforced here: this operation sends (or queues) what it
+is given. C<oom-mailshot> (the tools package) enforces the test-before-send
+rule from the run registry, with
+C<< Odoo::Ops::Runs->find( op => 'mailing.test', param => { mailing => $id },
+since => $write_date, state => 'applied', ok => 1 ) >>, where C<$write_date>
+is the mailing's C<write_date> as C<mailing.status> or a read gives it.
+
 A send cannot be taken back (a mail that left is gone), so a revert
 holds it.
 
@@ -70,7 +74,7 @@ profile is probed.
 =cut
 
 sub op_name ($class) { 'mailing.send' }
-sub summary ($class) { 'Plan sending a tested draft mailing to its lists (now, or into Odoo\'s queue)' }
+sub summary ($class) { 'Plan sending a draft mailing to its lists (now, or into Odoo\'s queue)' }
 sub pack    ($class) { 'mailing' }
 # What a plan of this operation sorts rows into (oom-ops describe prints them;
 # t/99-declared-buckets.t checks them against what the tests plan).
@@ -84,7 +88,6 @@ sub holds ($class) { [] }
 sub params ($class) {
     {   mailing      => { type => 'int',  required => 1, help => 'the mailing id' },
         now          => { type => 'bool', default => 0, help => 'send in this apply, not at Odoo\'s next queue run' },
-        require_test => { type => 'bool', default => 1, help => 'refuse unless a mailing.test run succeeded since the mailing was last written' },
         max          => { type => 'int',  default => 500, help => 'refuse to send to more recipients than this' },
     };
 }
@@ -129,17 +132,8 @@ sub plan ($self) {
         message => "mailing $id would mail $aud->{reachable} addresses, over max=" . $self->param('max') . '; raise max deliberately' )
         if $aud->{reachable} > $self->param('max');
 
-    my $tested = $self->_tested( $id, $m->{ $f->('updated') } );
-    if ( $self->param('require_test') && !$tested ) {
-        my $conf = $self->ctx->config->path;
-        Odoo::Error->throw( kind => 'refused', code => 'untested',
-            message => "mailing $id has not been tested since it was last written (" . Odoo::Ops::Mailing::Common::text( $m->{ $f->('updated') } )
-                . " UTC). Run: oom-ops run mailing.test --conf " . ( $conf // '<conf>' ) . " --set mailing=$id --set to=<your address>, approve and apply it, read the mail, then plan this again; or --set require_test=0" );
-    }
-
     my $plan = $self->new_plan( input_count => 1 );
     $plan->note("mailing $id ('$m->{ $f->('subject') }') to $aud->{reachable} address(es): $aud->{subscriptions} subscription(s), $aud->{opted_out} opted out, $aud->{blacklisted} blacklisted, $aud->{no_email} without an address");
-    $plan->note( $tested ? "tested by run $tested->{id} at $tested->{applied}{at}" : 'NOT tested (require_test is off)' );
     if ( $self->param('now') ) {
         $plan->note('now: the mailing is sent and its mails handed to the mail server in this apply; a send cannot be taken back');
     }
@@ -167,26 +161,6 @@ sub plan ($self) {
         reason => $self->param('now') ? 'send now' : 'put in the queue',
     );
     return $plan;
-}
-
-# the applied, successful mailing.test run of this mailing since it was last written
-sub _tested ($self, $id, $written) {
-    my $dir = $self->ctx->config->get('runs_dir')
-        or Odoo::Error->throw( kind => 'refused', code => 'untested',
-            message => 'this config has no runs_dir, so no mailing.test run can be found; give the config a runs_dir, or --set require_test=0' );
-    my $since = Odoo::Ops::Mailing::Common::epoch($written);
-    my $inst  = $self->ctx->instance;
-    # a test run whose revert was applied is 'reverted' to the registry, though a held revert recalled nothing
-    for my $r ( Odoo::Ops::Runs->new( dir => $dir )->list( op => 'mailing.test' ) ) {
-        next if $r->{state} !~ /^(?:applied|reverted)\z/;
-        next if ( $r->{params}{mailing} // -1 ) != $id;
-        next if !$r->{result} || !$r->{result}{ok};
-        next if $r->{instance}{url} ne $inst->{url} || ( $r->{instance}{db} // '' ) ne $inst->{db};
-        my $at = Odoo::Ops::Mailing::Common::epoch( $r->{applied}{at} );
-        next if defined $since && $at < $since;
-        return $r;
-    }
-    return undef;
 }
 
 sub _next_call ($self, $p) {

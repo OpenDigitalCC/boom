@@ -16,8 +16,12 @@ use HTTP::Tiny;
 # and a click are made through the instance, a contact is opted out and
 # another blacklisted and a second mailing shows their cancelled traces, a
 # queued mailing is cancelled, a queued mailing whose schedule has passed is
-# pushed by mailing.process in the request, and everything the stamp made is
-# removed. Gated twice, like t/94: an ops config with allow_writes = 1 and
+# pushed by mailing.process in the request; mailing.preview renders the mail
+# for one recipient before and after the send and is compared with the mail
+# the catcher holds; email= opts a contact out; a click path is built from
+# the status and preview reads alone; a stamped draft is deleted (and the
+# revert recreates it with a new id), a sent mailing is held as sent-kept and
+# archived and restored; and everything the stamp made is removed. Gated twice, like t/94: an ops config with allow_writes = 1 and
 # ODOO_OOM_LIVE_MAILING=1. ODOO_OOM_MAILCATCHER (default http://127.0.0.1:8025)
 # is the catcher's address.
 
@@ -125,11 +129,29 @@ is_deeply( run_op( 'mailing.create', subject => "$stamp x", lists => "$stamp Now
 my $upd = run_op( 'mailing.create', mailing => $mid, reply_to => lc("reply.$stamp") . '@example.com' );
 is_deeply( $upd->buckets, { 'mailing-update' => 1 }, 'a draft can be updated' );
 
-# --- send refused before a test --------------------------------------------------------------------
+# --- the test-before-send rule is the mailshot tool's, so the send plans untested --------------------------------------
 my $e = refused { run_op( 'mailing.send', mailing => $mid, now => 1 ) };
-ok( $e && $e->code eq 'untested', 'mailing.send is refused as untested before the test' ) or diag $e;
+ok( !$e, 'mailing.send plans with no test run: the rule left the pack' ) or diag $e;
 $res = apply($upd);
 ok( $res->ok, 'the update applied' );
+my $runs_reg = Odoo::Ops::Runs->new( dir => $runs );
+ok( !$runs_reg->find( op => 'mailing.test', param => { mailing => $mid }, state => 'applied', ok => 1 ), 'Runs->find: no test run of this mailing yet' );
+
+# --- the preview of a draft, rendered by Odoo for one recipient, sends nothing -------------------------------------
+my $pre = run_op( 'mailing.preview', mailing => $mid, email => $addr{eve} );
+is( $pre->{rendered_by}, 'odoo', 'preview: rendered by Odoo (the composer\'s public get_mail_values)' );
+is( $pre->{recipient}{email}, $addr{eve}, 'for the contact asked for' );
+is( $pre->{subject}, $subject, 'the subject' );
+like( $pre->{from}, qr/\@/, 'a sender' );
+like( $pre->{html}, qr{<h1>Autumn news</h1>}, 'the body in HTML' );
+unlike( $pre->{html}, qr{/unsubscribe_from_list"}, 'the unsubscribe anchor is rewritten' );
+like( $pre->{unsubscribe_url}, qr{/mailing/$mid/confirm_unsubscribe\?res_id=\d+&email=eve\.}i, 'the unsubscribe URL names the mailing, the contact and the address' );
+like( $pre->{text}, qr/Autumn news/, 'a text part' );
+like( $pre->{text}, qr{/unsubscribe_from_list}, 'which keeps the raw unsubscribe URL, as the sent mail does' );
+is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid ] ] ), 0, 'a preview makes no trace' );
+is( $odoo->model('link.tracker')->count( [ [ 'mass_mailing_id', '=', $mid ] ] ), 0, 'and no tracked link' );
+my $def = run_op( 'mailing.preview', mailing => $mid );
+ok( $def->{recipient}{email}, 'the default recipient is a reachable subscription' );
 
 # --- the test, found in the catcher ----------------------------------------------------------------------
 ( $plan, $res ) = go( 'mailing.test', mailing => $mid, to => $test_to );
@@ -145,7 +167,9 @@ is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid ] ] )
 # --- send now ------------------------------------------------------------------------------------------------
 my $sp = run_op( 'mailing.send', mailing => $mid, now => 1 );
 is_deeply( $sp->buckets, { send => 1 }, 'after the test the send plans' );
-ok( ( grep { /tested by run/ } @{ $sp->to_hash->{notes} } ), 'finding the test run in the registry' );
+my $test_run = $runs_reg->find( op => 'mailing.test', param => { mailing => $mid }, state => 'applied', ok => 1,
+    since => $odoo->model('mailing.mailing')->read_one( $mid, ['create_date'] )->{create_date} );
+ok( $test_run, 'Runs->find: the applied test run of this mailing, found in the registry' );
 $res = apply($sp);
 ok( $res->ok && $res->verified == 1, 'the send applied and was verified' ) or diag explain [ failed_lines($res) ];
 my $c = counters($mid);
@@ -153,10 +177,14 @@ is( $c->{state}, 'done', 'done' );
 is( $c->{sent}, 5, 'sent is 5' );
 is( $c->{expected}, 5, 'expected is 5' );
 $st = status( $mid, traces => 1, queue => 1 );
-is( scalar @{ $st->{traces} }, 5, 'a trace per recipient' );
-is_deeply( [ sort keys %{ { map { $_->{status} => 1 } @{ $st->{traces} } } } ], ['sent'], 'every trace is sent' );
-is_deeply( [ sort map { $_->{email} } @{ $st->{traces} } ], [ sort values %addr ], 'to the five addresses' );
-is_deeply( $st->{queue}{$mid}{states}, {}, 'no mail left in the queue' );
+my @tr = @{ $st->{rows}[0]{traces} };
+is( scalar @tr, 5, 'a trace per recipient, inside the mailing\'s row' );
+is_deeply( [ sort keys %{ { map { $_->{status} => 1 } @tr } } ], ['sent'], 'every trace is sent' );
+is_deeply( [ sort map { $_->{email} } @tr ], [ sort values %addr ], 'to the five addresses' );
+ok( !( grep { !$_->{id} || !$_->{contact_id} } @tr ), 'each trace carries its id and the contact it is of' );
+my %cid = map { $_->{id} => lc $_->{email} } @{ $odoo->model('mailing.contact')->search_read( [ [ 'email', 'like', $stamp ] ], ['email'] ) };
+is_deeply( { map { $_->{email} => $cid{ $_->{contact_id} } } @tr }, { map { $_ => $_ } values %addr }, 'and contact_id is the contact with that address' );
+is_deeply( $st->{rows}[0]{queue}, [], 'no mail left in the queue' );
 my %caught;
 for my $who (@who) {
     my $r = catch( $subject, to => $addr{$who} );
@@ -168,6 +196,29 @@ is( scalar @$all, 6, 'six in all: five recipients and the test' );
 like( body_of( $caught{ann} ), qr{/mailing/$mid/confirm_unsubscribe\?res_id=\d+&amp;email=ann\.}i, 'each carries its own unsubscribe link' );
 $e = refused { run_op( 'mailing.send', mailing => $mid ) };
 ok( $e && $e->code eq 'not-draft', 'a sent mailing cannot be sent again' );
+
+# --- the preview after the send, against the mail the catcher holds -----------------------------------------------
+{
+    my $after = run_op( 'mailing.preview', mailing => $mid, email => $addr{bob} );
+    my $msg = $caught{bob};
+    is( $after->{subject}, $msg->{Subject}, 'preview: the subject is the caught mail\'s' );
+    # the sender is not compared: the outgoing server rewrites From (here to notifications@..., from_filter), which is not in the composer's values
+    my $sent = body_of($msg);
+    ( my $norm = $sent ) =~ s{<img src="[^"]*/mail/track/[^"]+/blank\.gif"\s*/>}{}g;
+    $norm =~ s{href="https?://[^"]*/mailing/$mid/confirm_unsubscribe[^"]*"}{href="UNSUB"}g;
+    $norm =~ s{href="https?://[^"]*/r/[^"/]+/m/\d+"}{href="LINK"}g;
+    ( my $mine = $after->{html} ) =~ s{href="https?://[^"]*/mailing/$mid/confirm_unsubscribe[^"]*"}{href="UNSUB"}g;
+    $mine =~ s{href="https://example\.com/autumn"}{href="LINK"}g;
+    s/\s+//g for $norm, $mine;
+    is( $mine, $norm, 'the previewed HTML is the sent HTML but for the unsubscribe token, the tracked links and the tracking image' );
+    my ($sent_unsub) = $sent =~ m{href="(https?://[^"]*/mailing/$mid/confirm_unsubscribe[^"]*)"};
+    ( my $pre_unsub = $after->{unsubscribe_url} ) =~ s{&token=.*}{};
+    ok( index( $sent_unsub =~ s/&amp;/&/gr, $pre_unsub ) == 0, 'and the unsubscribe URL is the sent one up to the token' ) or diag "$sent_unsub vs $pre_unsub";
+    ok( $after->{tracking}{trace_id}, 'after a send, tracking names the recipient\'s trace' );
+    ok( !$after->{tracking}{mail_id}, 'the delivered mass mail is deleted, so there is no mail id' );
+    is( scalar @{ $after->{tracked_links} }, 1, 'the one tracked link Odoo made' );
+    like( $after->{tracked_links}[0]{short_url}, qr{/r/[^/]+\z}, 'with its short URL' );
+}
 
 # --- an open and a click, through the instance -----------------------------------------------------------------
 {
@@ -182,19 +233,27 @@ ok( $e && $e->code eq 'not-draft', 'a sent mailing cannot be sent again' );
     is( $c->{opened}, 0, 'nothing opened yet' );
     my $o = $go->($track);
     is( $o->{status}, 200, 'the tracking image answers' );
-    my $k = $go->($click);
+    # the click path is built from the tool's own reads: the preview's short_url and the status read's trace id
+    my $links = run_op( 'mailing.preview', mailing => $mid, email => $addr{bob} )->{tracked_links};
+    my $bob_trace = ( grep { lc $_->{email} eq $addr{bob} } @{ status( $mid, traces => 1 )->{rows}[0]{traces} } )[0]{id};
+    my $built = $links->[0]{short_url} . "/m/$bob_trace";
+    ( my $in_mail = $click ) =~ s{^https?://[^/]+}{};
+    ( my $mine = $built ) =~ s{^https?://[^/]+}{};
+    is( $mine, $in_mail, 'the click path built from preview and status is the link in the caught mail' );
+    my $k = $go->($built);
     is( $k->{status}, 301, 'the tracked link redirects' );
     $c = counters($mid);
     is( $c->{opened}, 1, 'opened becomes 1' );
     is( $c->{clicked}, 1, 'clicked becomes 1' );
-    my ($tr) = grep { $_->{status} eq 'open' } @{ status( $mid, traces => 1 )->{traces} };
+    is( run_op( 'mailing.preview', mailing => $mid, email => $addr{bob} )->{tracked_links}[0]{clicks}, 1, 'the preview\'s tracked link counts the click' );
+    my ($tr) = grep { $_->{status} eq 'open' } @{ status( $mid, traces => 1 )->{rows}[0]{traces} };
     is( $tr->{email}, $addr{bob}, 'on the right recipient\'s trace' );
     ok( $tr->{opened} && $tr->{clicked}, 'with its times' );
 }
 
 # --- opt one out, blacklist another; a second mailing shows the cancelled traces ------------------------
-( $plan, $res ) = go( 'mailing.subscribe', list => $lname, records => [ { email => $addr{ann} } ], mode => 'unsubscribe' );
-is_deeply( $plan->buckets, { unsubscribe => 1 }, 'ann opts out' );
+( $plan, $res ) = go( 'mailing.subscribe', list => $lname, email => uc( $addr{ann} ), mode => 'unsubscribe' );
+is_deeply( $plan->buckets, { unsubscribe => 1 }, 'ann opts out by email= alone' );
 ok( $res->ok, 'applied' );
 my $oo = run_op( 'mailing.contacts', list => $lname, opted_out => 1 );
 is( $oo->{matching}, 1, 'mailing.contacts shows one opted out' );
@@ -225,7 +284,7 @@ $res = apply($sp);
 ok( $res->ok, 'sent' );
 $c = counters($mid2);
 is_deeply( [ @$c{qw(state sent canceled expected)} ], [ 'done', 3, 2, 5 ], 'three sent, two cancelled' );
-my %fail = map { $_->{email} => $_->{failure_type} } grep { $_->{status} eq 'cancel' } @{ status( $mid2, traces => 1 )->{traces} };
+my %fail = map { $_->{email} => $_->{failure_type} } grep { $_->{status} eq 'cancel' } @{ status( $mid2, traces => 1 )->{rows}[0]{traces} };
 is_deeply( \%fail, { $addr{ann} => 'mail_optout', $addr{bob} => 'mail_bl' }, 'the opted-out and the blacklisted are cancelled with their reasons' );
 is( scalar @{ catch( $subj2, count => 4 ) }, 4, 'four messages: three recipients and the test' );
 
@@ -233,7 +292,7 @@ is( scalar @{ catch( $subj2, count => 4 ) }, 4, 'four messages: three recipients
 ( $plan, $res ) = go( 'mailing.create', subject => "$stamp by the cron", lists => $lname, body_file => $html_file );
 my $mid5 = ( grep { ( $_->{bucket} // '' ) eq 'mailing-create' } journal($res) )[0]{id};
 push @mailings, $mid5;
-$sp = run_op( 'mailing.send', mailing => $mid5, require_test => 0 );
+$sp = run_op( 'mailing.send', mailing => $mid5, );
 ok( ( grep { /one-off cron trigger/ } @{ $sp->to_hash->{notes} } ), 'the plan tells how the queue moves' );
 $res = apply($sp);
 ok( $res->ok, 'queued (the state read straight after may be in_queue, sending or done)' ) or diag explain [ failed_lines($res) ];
@@ -254,8 +313,8 @@ my $later = do { my @g = gmtime( time + 5 * 86400 ); sprintf '%04d-%02d-%02d %02
 ( $plan, $res ) = go( 'mailing.create', subject => "$stamp queued", lists => $lname, body_file => $html_file, schedule => $later );
 my $mid3 = ( grep { ( $_->{bucket} // '' ) eq 'mailing-create' } journal($res) )[0]{id};
 push @mailings, $mid3;
-( $plan, $res ) = go( 'mailing.send', mailing => $mid3, require_test => 0 );
-ok( $res->ok, 'queued without a test (require_test off)' );
+( $plan, $res ) = go( 'mailing.send', mailing => $mid3, );
+ok( $res->ok, 'queued (no test needed: that rule is the mailshot tool\'s)' );
 select undef, undef, undef, 6;    # a running cron worker would have taken a due mailing by now
 $st = status($mid3);
 is( $st->{rows}[0]{state}, 'in_queue', 'a mailing scheduled ahead stays in_queue' );
@@ -270,7 +329,7 @@ ok( $e && $e->code eq 'not-queued', 'a draft cannot be cancelled' );
 ( $plan, $res ) = go( 'mailing.create', subject => "$stamp pushed", lists => $lname, body_file => $html_file, schedule => $later );
 my $mid4 = ( grep { ( $_->{bucket} // '' ) eq 'mailing-create' } journal($res) )[0]{id};
 push @mailings, $mid4;
-( undef, $res ) = go( 'mailing.send', mailing => $mid4, require_test => 0 );
+( undef, $res ) = go( 'mailing.send', mailing => $mid4, );
 ok( $res->ok, 'queued for the future' );
 $odoo->model('mailing.mailing')->write( $mid4, { schedule_date => '2026-01-01 00:00:00' } );    # due now, but nothing triggers the cron
 select undef, undef, undef, 5;
@@ -283,6 +342,48 @@ $c = counters($mid4);
 is( $c->{state}, 'done', 'the cron job ran in the request: done as soon as the call returned' );
 is( $c->{sent}, 3, 'three sent' );
 is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in the catcher' );
+
+# --- delete a draft, keep a sent mailing, archive and restore ---------------------------------------------------------
+{
+    ( $plan, $res ) = go( 'mailing.create', subject => "$stamp doomed", lists => $lname, body_file => $html_file );
+    my $doomed = ( grep { ( $_->{bucket} // '' ) eq 'mailing-create' } journal($res) )[0]{id};
+    my $dp = run_op( 'mailing.delete', mailing => $doomed );
+    is_deeply( $dp->buckets, { delete => 1 }, 'a stamped draft is planned for deletion' );
+    my $dres = apply($dp);
+    ok( $dres->ok && $dres->verified == 1, 'deleted, absence read back' ) or diag explain [ failed_lines($dres) ];
+    is( $odoo->model('mailing.mailing')->count( [ [ 'id', '=', $doomed ] ] ), 0, 'the draft is gone from Odoo' );
+    my $rev = Odoo::Ops::Runner->revert_plan( ctx(), $dres->to_hash->{journal} );
+    my $rres = apply($rev);
+    ok( $rres->ok, 'the revert recreates it' ) or diag explain [ failed_lines($rres) ];
+    my $again = $odoo->model('mailing.mailing')->search_read( [ [ 'subject', '=', "$stamp doomed" ] ], [ 'state', 'contact_list_ids', 'body_html' ] );
+    is( scalar @$again, 1, 'one mailing with that subject again' );
+    ok( $again->[0]{id} != $doomed, 'with a new id' );
+    push @mailings, $again->[0]{id};
+    is( $again->[0]{state}, 'draft', 'a draft' );
+    like( $again->[0]{body_html}, qr{/unsubscribe_from_list}, 'with the body' );
+
+    my $hold = run_op( 'mailing.delete', mailing => $mid );
+    is_deeply( $hold->buckets, { 'sent-kept' => 1 }, 'a sent mailing is held: sent-kept' );
+    my ($h) = grep { $_->{bucket} eq 'sent-kept' } @{ $hold->changes };
+    like( $h->{reason}, qr/archive it with mailing\.archive/, 'the hold says what to do' );
+    like( $h->{reason}, qr/\Q$addr{bob}\E \(trace \d+, contact \d+, /i, 'and names a trace and its contact' );
+
+    my $ap = run_op( 'mailing.archive', mailing => $mid );
+    is_deeply( $ap->buckets, { archive => 1 }, 'archive is planned' );
+    $res = apply($ap);
+    ok( $res->ok && $res->verified == 1, 'archived and read back' );
+    my $arch = $odoo->model('mailing.mailing')->search_read( [ [ 'id', '=', $mid ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ], ['active'] )->[0];
+    ok( $arch && !$arch->{active}, 'active is false in Odoo' );
+    is( scalar( grep { $_->{id} == $mid } @{ run_op( 'mailing.status' )->{rows} } ), 0, 'out of the default status list' );
+    my $incl = run_op( 'mailing.status', archived => 1, mailing => $mid );
+    ok( !$incl->{rows}[0]{active} && $incl->{rows}[0]{sent} == 5, 'archived=1 reads it, counters intact' );
+    is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid ] ] ), 5, 'its traces are kept' );
+    $e = refused { run_op( 'mailing.status', mailing => $mid ) };
+    like( $e && $e->message, qr/archived; pass archived=1/, 'status names it as archived' );
+    $res = apply( run_op( 'mailing.archive', mailing => $mid, active => 1 ) );
+    ok( $res->ok, 'restored' );
+    is( status($mid)->{rows}[0]{active} ? 1 : 0, 1, 'active again' );
+}
 
 # --- the revert of the blacklist add, then the list is as it should be ---------------------------------------------
 {
@@ -297,6 +398,15 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
 {
     my $lm = run_op( 'mailing.lists', name => $stamp )->{rows}[0];
     is( $lm->{mailings}, scalar @mailings, 'the list knows the mailings that use it' );
+}
+
+# --- series fact: Odoo 16 lets a sent mailing be unlinked, and its traces go with it (why mailing.delete holds it) ----------
+{
+    my $n = $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid4 ] ] );
+    is( $n, 5, 'the pushed mailing has its five traces (three sent, two cancelled)' );
+    my $ok = eval { $odoo->model('mailing.mailing')->unlink( [$mid4] ); 1 };
+    ok( $ok, 'Odoo 16 unlinks a done mailing' ) or diag $@;
+    is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid4 ] ] ), 0, 'and its traces are deleted with it (ondelete cascade)' );
 }
 
 # --- clean up what the stamp made -------------------------------------------------------------------------------------

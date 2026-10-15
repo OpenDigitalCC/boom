@@ -1108,13 +1108,21 @@ profile and a probe.
   list of `{ name, opt_out, since }`. The report says `matching` and `shown`,
   so a cut-off is never silent.
 - `mailing.status` (`mailing` id, `subject` contains, neither for the
-  latest 20; `traces`, `queue`): per mailing the state, lists, dates,
-  `recipients` and every counter Odoo computes (`expected`, `scheduled`,
-  `sent`, `delivered`, `opened`, `clicked`, `replied`, `bounced`, `failed`,
-  `canceled`, `received_ratio`, `opened_ratio`). `traces` adds a row per
-  recipient (`status`, `failure_type`, and the `sent`, `opened`, `clicked`,
-  `replied` times when Odoo recorded them); `queue` the `mail.mail` rows of
-  the mailing by state with `failure_reason`. `queue_due` says when Odoo
+  latest 20; `traces`, `queue`, `archived`): per mailing the state, lists,
+  dates, `active`, `recipients` and every counter Odoo computes (`expected`,
+  `scheduled`, `sent`, `delivered`, `opened`, `clicked`, `replied`,
+  `bounced`, `failed`, `canceled`, `received_ratio`, `opened_ratio`). One
+  shape: `rows` is a list of mailings and what a mailing has more of is in
+  its own row. `traces` puts a `traces` list in each row, one entry per
+  recipient: `id` (the trace), `mail_id` (the `mail.mail`; absent once Odoo
+  deleted a delivered mail), `contact_id` (the `mailing.contact`), `email`,
+  `status`, `failure_type`, and the `sent`, `opened`, `clicked`, `replied`
+  times when Odoo recorded them, with `traces_total` beside it. `queue` puts
+  a `queue` list in each row, the `mail.mail` rows of the mailing as
+  `{ state, count, failure_reason? }`. `archived=1` includes archived
+  mailings (a mailing named by `mailing` that is archived is refused with
+  that advice). `queue_due` (the one thing left at the top, because it is
+  the instance's and not a mailing's) says when Odoo
   will next move a queued mailing by itself: each cron's interval, next
   scheduled call and any pending one-off trigger. Three things read as
   bugs and are not: `expected` counts traces, so it is 0 on a draft;
@@ -1124,9 +1132,16 @@ profile and a probe.
 
 **Contacts**
 
-- `mailing.subscribe` (`list`, `rows` or `records` or `mapping`, `mode`
-  `subscribe`/`unsubscribe`/`remove`, `create_list` on): rows with `name`,
-  `email`, `company` and `tags` (names; made when absent). A contact is
+- `mailing.subscribe` (`list`, `rows` or `records` or `mapping` or `email`,
+  `mode` `subscribe`/`unsubscribe`/`remove`, `create_list` on): rows with
+  `name`, `email`, `company` and `tags` (names; made when absent). `email`
+  is one address or a comma-separated list, in every mode, for a handful of
+  addresses with no file: each is a row with an address and no name. A
+  contact made from an address alone is named from its local part
+  (`ann.smith@example.com` becomes `ann.smith`; the plan note says so); an
+  existing contact keeps its name; `unsubscribe` and `remove` only need the
+  address to match. Giving two of `rows`, `records`, `mapping`, `email` is
+  refused, naming them. A contact is
   found by its normalised address (trimmed, lower-cased) against Odoo's
   `email_normalized`. Buckets: `list-create`, `contact-create`
   (`unique_by` email), `subscribe`, `resubscribe`, `contact-update`
@@ -1164,20 +1179,24 @@ profile and a probe.
   recipient's own link at send time; `allow_no_unsubscribe=1` lets it through
   and the plan says recipients would have no way to opt out). A mailing that
   is not a draft is refused (`not-draft`). The plan note says how many
-  addresses would receive it now.
+  addresses would receive it now, and that the unsubscribe anchor is
+  rewritten in the HTML part only: Odoo derives the plain-text part from the
+  HTML at send time and its `/unsubscribe_from_list` URL stays in it (16.0;
+  a note and not a hold, because nothing in the body changes it).
 - `mailing.test` (`mailing`, `to`: addresses, default the connected user's):
   drives Odoo's test wizard. The mail is the mailing as a recipient gets it,
   under the mailing's own subject, sent at once, and no counter moves. Apply
   reads the outcome Odoo logs on the mailing and fails the change if any
   address did not get it. A mailing that is not draft or in_queue is refused
   (`not-testable`). A test cannot be recalled, so a revert holds it.
-- `mailing.send` (`mailing`, `now`, `require_test` on, `max` 500): refuses
-  by name `not-draft`, `not-a-list-mailing`, `no-recipients` (the refusal
-  counts opted-out, blacklisted and address-less contacts), `over-max` and
-  `untested`: with `require_test` on, the run registry (`runs_dir`) must
-  hold an applied, successful `mailing.test` run of this mailing since the
-  mailing was last written, and the refusal gives the command to run. Who
-  would be mailed is worked out as Odoo's send does it: distinct addresses,
+- `mailing.send` (`mailing`, `now`, `max` 500): refuses by name
+  `not-draft`, `not-a-list-mailing`, `no-recipients` (the refusal counts
+  opted-out, blacklisted and address-less contacts) and `over-max`, and
+  nothing else: it sends or queues what it is given. Whether a mailing was
+  tested first is a workflow rule, and `oom-mailshot` (the tools package)
+  enforces it from the run registry with `Odoo::Ops::Runs->find( op =>
+  'mailing.test', param => { mailing => $id }, since => $write_date, state
+  => 'applied', ok => 1 )`; the pack no longer looks. Who would be mailed is worked out as Odoo's send does it: distinct addresses,
   subscribed to some list, not blacklisted (Odoo's `total` and `expected`
   cannot say). One `custom` change with the state and `total` as its
   before-image, so a mailing edited, or whose lists grew, between plan and
@@ -1204,6 +1223,47 @@ profile and a probe.
   in_queue, as a verified call: back to draft, schedule cleared. Any other
   state is refused (`not-queued`). Note that an unscheduled mailing leaves
   the queue within seconds; cancel is for one scheduled ahead.
+- `mailing.preview` (`mailing`, `email` or `contact`, `archived`; a read):
+  the mail one recipient would get, without sending and without a catcher.
+  The recipient is the contact with that address (or id), else the first
+  reachable subscription. Returns `subject`, `from`, `reply_to`, `html` and
+  `text`, `recipient`, `unsubscribe_url`, `placeholders` and, after a send,
+  `tracking` (the recipient's trace, and the mail while Odoo still has it)
+  and `tracked_links` (`url`, `short_url`, `clicks`: a click on a trace is
+  its `short_url` followed by `/m/<trace id>`). `rendered_by: odoo`: Odoo's
+  rendering methods are private over RPC, but the composer's public
+  `get_mail_values` is the method Odoo's own send calls for each recipient,
+  and preview asks it for one (a transient composer, nothing kept: no
+  trace, no mail, no link tracker). Three things differ from the mail that
+  goes out, and the report lists them: the unsubscribe link's token (an
+  HMAC under `database.secret`, which OOM does not read) is a placeholder;
+  tracked links are shortened only when a send runs, so before it they read
+  as written; the tracking image is appended to the sent body. The `text`
+  part is derived by OOM (`text_derived_by: oom`) from the HTML before the
+  unsubscribe rewrite, so it keeps the raw `/unsubscribe_from_list` URL
+  exactly as Odoo's does. Refused: `not-a-list-mailing`, `no-recipients`,
+  an address no contact has, `email` with `contact`.
+
+**Deleting and archiving**
+
+The owner's position (2026-10-15, open to change): a sent mailing is the
+record of what went out and is kept.
+
+- `mailing.delete` (`mailing`): a mailing in `draft` (which includes one
+  `mailing.cancel` took back from the queue) is unlinked: bucket `delete`,
+  one change with a before-image. A mailing that is `in_queue`, `sending` or
+  `done` is held as `sent-kept`: a sent mailing is kept as the record of what
+  went out, archive it with `mailing.archive`; the hold names its traces and
+  the contacts they point at, because Odoo deletes a mailing's traces with
+  it (ondelete cascade, proved on demo16). A revert recreates a deleted
+  draft from the before-image (subject, body, sender, reply-to, schedule,
+  lists); the recreated mailing is a new record with a new id.
+- `mailing.archive` (`mailing`, `active` 0): `active` false on the mailing,
+  a plain write with a before-image (bucket `archive`); `active=1` restores
+  it (bucket `restore`); a mailing already as asked is `unchanged`. An
+  archived mailing keeps its traces and counters and drops out of the
+  default lists and of Odoo's queue (the plan says so for a queued one);
+  `mailing.status` and `mailing.preview` take `archived=1` to include it.
 
 Offline: `t/42-mailing.t` on `t/lib/Odoo/Test/MailingFixture.pm` (a fake
 mass_mailing that keeps the facts above). Live: `t/85-mailing-live.t`,

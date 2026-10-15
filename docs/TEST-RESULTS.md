@@ -892,3 +892,53 @@ them by name.
   stale send, and the refusal of series 17, 18 and 19); the whole suite is
   green (2139 checks in 59 files, the live files skipping). t/37-doctor.t
   and t/00-load.t were extended for the new pack.
+
+## 2026-10-15 - mailing, second pass: primitives, email=, preview, delete and archive (0.13), live on 16
+
+Target: demo16 as above (Odoo 16.0, `mass_mailing`, Mailpit at
+`http://127.0.0.1:8025`, `tmp/ops-local16.conf`, `allow_writes = 1`). 17, 18
+and 19 were not probed: the operations refuse them by name. Mailing 24 (the
+try-out's) was not touched.
+
+- t/85-mailing-live.t: 142 of 142 (about 135 seconds, most of it deliberate
+  waits for the cron worker), run twice with the same result. New against the
+  first pass: `mailing.send` plans with no test run (the rule left the pack;
+  `Odoo::Ops::Runs->find` then finds the applied `mailing.test` run of the
+  mailing); `mailing.preview` before the send (rendered by Odoo for a named
+  contact and for the default recipient, subject and HTML, the unsubscribe
+  anchor rewritten to the real shape, the text part keeping the raw
+  `/unsubscribe_from_list` URL, no trace and no `link.tracker` row made) and
+  after it (the previewed HTML equals the caught mail's HTML but for the
+  unsubscribe token, the tracked link and the tracking image; the
+  recipient's trace is named; the delivered mail is gone, so no `mail_id`;
+  one tracked link with its `short_url`); the click path built from the
+  preview's `short_url` and the status read's trace id equals the link in
+  the caught mail, answers 301 and moves `clicked` to 1 and the link's count
+  to 1, with no catcher regular expression; `mailing.status traces=1` carries
+  `id` and `contact_id` on each of five traces and holds them inside the
+  mailing's row, `queue` empty as a list; `mailing.subscribe email=` opts a
+  contact out by an upper-cased address alone; a stamped draft deleted by
+  `mailing.delete` (verified absent) and recreated by the revert with a new
+  id and its body; the sent mailing held `sent-kept` naming a trace and its
+  contact; the sent mailing archived (verified), out of the default status
+  list, read with `archived=1` with its counters and its five traces, refused
+  by name without it, restored. Cleaned up as before; a check afterwards
+  found nothing under the stamp or the probe stamp.
+- Findings (details in MAPPER-SPEC section 9): the composer's
+  `mail.compose.message.get_mail_values` is public and renders one
+  recipient's mass mail without making a mail, a trace or a link tracker,
+  while `_render_field` and `_get_unsubscribe_url` answer "Private methods
+  cannot be called remotely"; the unsubscribe and tracking tokens are HMACs
+  under `database.secret`, so a preview cannot carry them; the plain-text
+  part keeps the raw unsubscribe URL; `get_base_url` is public; a `done`
+  mailing can be unlinked and its traces go with it (ondelete cascade);
+  `active` can be written at any state and an archived mailing keeps its
+  traces; a delivered mass mail clears the trace's `mail_mail_id`; the sender
+  of the caught mail is the system's notification address, not the mailing's
+  `email_from`, so the preview's `from` (the mailing's) is not compared.
+- Offline: t/42-mailing.t, 298 checks (email= in the three modes and its
+  refusals, the create note, preview with both recipient paths and the
+  after-send trace and link, delete and `sent-kept` and its revert, archive
+  and restore and its revert, the new status shape, `Runs->find` and the
+  removal of `untested`); the whole suite is green (2323 checks in 60 files,
+  the live files skipping).

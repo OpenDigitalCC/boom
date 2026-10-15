@@ -27,6 +27,14 @@ effects:
     fields: [contact_list_ids]
     effect: mailing_domain is recomputed, so the recipients follow the lists
     evidence: source 16.0 mailing._compute_mailing_domain
+  - on: call
+    method: unlink
+    effect: "the mailing is deleted (proved on a draft and a done mailing; queued states not probed) and its traces go with it (mailing.trace.mass_mailing_id is ondelete cascade), so the record of who was mailed is lost; mailing.delete therefore deletes drafts only and holds a sent mailing as sent-kept"
+    evidence: "source 16.0 mailing_trace.py (ondelete cascade); live 2026-10-15 (t/85, a done mailing with five traces unlinked, its traces count 0 afterwards)"
+  - on: write
+    fields: [active]
+    effect: active false archives the mailing (proved on a done mailing); it keeps its traces and counters and drops out of the default searches, including the queue cron's, so an archived in_queue mailing is not sent
+    evidence: "source 16.0 mailing.py (active, tracking); live 2026-10-15 (t/85, a done mailing archived and restored, five traces kept)"
 routes:
   test_send: { via: mailing.mailing.test.send_mail_test, why: the wizard sends at once as the acting user and deletes its mail.mail rows, so a test leaves no queue row and no trace; failures are logged on the mailing's chatter }
   push_queue: { via: ir.cron.method_direct_trigger, why: _process_mass_mailing_queue is private and cannot be called over RPC }

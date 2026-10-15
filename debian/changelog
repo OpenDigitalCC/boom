@@ -36,7 +36,28 @@ libodoo-oom-perl (0.13) UNRELEASED; urgency=medium
     printed as `fix: ...` (and in `--json` errors) and set on the runner's,
     the runs registry's and the command line's refusals.
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 14:00:00 +0100
+  * Mailing, second pass (docs/specs/mailing-2.md): primitives only, and
+    what the try-out of 2026-10-15 could not do. mailing.send drops
+    require_test and its `untested` refusal: whether a mailing was tested
+    first is a workflow rule for oom-mailshot, which finds the test run with
+    the new Odoo::Ops::Runs->find (op, param, since, state, ok). mailing.subscribe
+    takes email= (one address or a comma-separated list) in every mode;
+    a contact made from an address alone is named from its local part and
+    the plan says so. mailing.status is one shape: rows hold their own
+    traces (each with id, mail_id, contact_id) and queue ({ state, count,
+    failure_reason? }); archived=1 includes archived mailings. New:
+    mailing.preview (the mail one recipient gets, rendered by Odoo through
+    the composer's public get_mail_values, sending and keeping nothing; the
+    unsubscribe token, the tracking image and the tracked links are
+    placeholders because they need database.secret or a send, and the text
+    part is derived by OOM), mailing.delete (a draft is unlinked and a
+    revert recreates it with a new id; a sent mailing holds as sent-kept
+    and names its traces) and mailing.archive (active false, or active=1 to
+    restore). mailing.create notes that the unsubscribe rewrite reaches the
+    HTML part only. Offline t/42-mailing.t extended; live t/85-mailing-live.t
+    on 16.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 16:00:00 +0100
 
 libodoo-oom-perl (0.12) trixie; urgency=medium
 

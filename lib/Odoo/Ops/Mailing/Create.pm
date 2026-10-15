@@ -51,6 +51,12 @@ One row, one bucket:
                       the path Odoo rewrites to the recipient's own link at send time;
                       allow_no_unsubscribe=1 lets it through and the plan says so
 
+The plan notes that the unsubscribe anchor is rewritten in the HTML part
+only: Odoo derives the plain-text part from the HTML at send time and the
+raw C</unsubscribe_from_list> URL stays in it (16.0, proved by the
+try-out of 2026-10-15). It is a note and not a hold, because nothing the
+author can do in the body changes it.
+
 A mailing that is not a draft refuses by name (C<not-draft>). The read
 back after apply includes C<total>, Odoo's count of the lists' contacts
 in the lists; it counts opted-out and blacklisted ones, so the number
@@ -174,6 +180,11 @@ sub plan ($self) {
         return sprintf 'audience now: %d reachable address(es) of %d subscription(s); %d opted out, %d blacklisted, %d without an address', @$aud{qw(reachable subscriptions opted_out blacklisted no_email)};
     };
 
+    # proved on 16 by the try-out of 2026-10-15: nothing the author can do in the body, so a note and not a hold
+    my $text_part = sub () {
+        return "the unsubscribe anchor is rewritten to the recipient's own link in the HTML part only; Odoo derives the plain-text part from the HTML at send time and its $href link stays as written (a text-only reader gets a link that does not unsubscribe)";
+    };
+
     if ( defined $upd ) {
         my ( %set, %before );
         my $same = sub ($old, $new) { Odoo::Ops::Mailing::Common::text($old) eq $new };
@@ -199,6 +210,7 @@ sub plan ($self) {
             return $plan;
         }
         $plan->note( $note->() ) if @ids;
+        $plan->note( $text_part->() ) if defined $body;
         $plan->add( bucket => 'mailing-update', action => 'write', model => $p->model_name('mailing'), id => $upd, key => $key,
             vals => \%set, before => \%before, reason => 'changes ' . join( ', ', sort keys %set ) );
         return $plan;
@@ -220,6 +232,7 @@ sub plan ($self) {
         $vals{ $f->('schedule_date') } = Odoo::Ops::Mailing::Common::datetime( 'mailing.create', 'schedule', $self->param('schedule') );
     }
     $plan->note( $note->() );
+    $plan->note( $text_part->() );
     $plan->note('a draft: nothing is sent until mailing.send; test it first with mailing.test');
     $plan->add( bucket => 'mailing-create', action => 'create', model => $p->model_name('mailing'), key => $key, vals => \%vals,
         readback => [ map { $f->($_) } qw(subject state total email_from reply_to lists model) ],

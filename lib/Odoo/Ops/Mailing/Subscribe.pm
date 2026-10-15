@@ -23,6 +23,8 @@ Odoo::Ops::Mailing::Subscribe - put contacts on a mailing list, opt them out, or
         --set rows=docs/examples/mailing/contacts.csv
     oom-ops run mailing.subscribe --conf ops.conf --set list=Newsletter \
         --set rows=gone.csv --set mode=unsubscribe
+    oom-ops run mailing.subscribe --conf ops.conf --set list=Newsletter \
+        --set email=ann@example.com,bob@example.com --set mode=unsubscribe
 
 =head1 DESCRIPTION
 
@@ -35,6 +37,15 @@ and brings the list C<list> (a name or an id) to match, in C<mode>:
     subscribe     (default) the contact is on the list and subscribed
     unsubscribe   opt out: the subscription stays, flagged opted out
     remove        the subscription row goes; the contact stays
+
+C<email> (one address, or several comma-separated) is the fourth way in,
+for a person or an agent with a handful of addresses and no file: each
+becomes a row with C<email> and no name. In C<subscribe> mode a contact
+made from an address alone is named from the local part of the address
+(C<ann.smith@example.com> is named C<ann.smith>; the plan says so), and
+an existing contact keeps its name; C<unsubscribe> and C<remove> only
+need the address to match. C<email> together with C<rows>, C<records> or
+C<mapping> is refused by name.
 
 A contact is found by its normalised address (trimmed, lower-cased)
 against Odoo's C<email_normalized>, never by name. A missing list is
@@ -112,6 +123,7 @@ sub holds ($class) {
 
 sub params ($class) {
     {   list        => { type => 'str',  required => 1, help => 'the list, by name or id' },
+        email       => { type => 'list', help => 'one address or a comma-separated list, instead of rows, records or mapping' },
         Odoo::Ops::Mailing::Common::rows_params(),
         mode        => { type => 'str',  default => 'subscribe', help => 'subscribe (default), unsubscribe or remove' },
         create_list => { type => 'bool', default => 1, help => 'make the list when no list has the name (subscribe mode)' },
@@ -143,7 +155,7 @@ sub plan ($self) {
     my $mode = $self->param('mode');
     Odoo::Error->throw( kind => 'usage', message => "mailing.subscribe: mode must be subscribe, unsubscribe or remove, not '$mode'" ) if !$MODE{$mode};
     my $f = sub ( $lm, $lf ) { $p->field( $lm => $lf ) };
-    my $rows = Odoo::Ops::Mailing::Common::rows($self);
+    my $rows = Odoo::Ops::Mailing::Common::rows( $self, email => 1 );
 
     # the list: found, or made in this plan
     my $ref   = $self->param('list');
@@ -186,15 +198,18 @@ sub plan ($self) {
     my $tm = $self->model('tag');
     $tags{ lc $_->{ $f->( tag => 'name' ) } } //= $_->{id} for @{ $tm->all( [], [ $f->( tag => 'name' ) ] ) };
 
-    my ( @decisions, %seen, %need_tag );
+    my ( @decisions, %seen, %need_tag, %named_from_address );
     my $i = 0;
     for my $row (@$rows) {
         $i++;
-        push @decisions, $self->_decide( $p, $mode, $row, $i, $lid, $make, \%contacts, \%subs, \%black, \%tags, \%seen, \%need_tag );
+        push @decisions, $self->_decide( $p, $mode, $row, $i, $lid, $make, \%contacts, \%subs, \%black, \%tags, \%seen, \%need_tag, \%named_from_address );
     }
 
     my $plan = $self->new_plan( input_count => scalar(@$rows) + $make );
     $plan->note( 'list ' . ( $make ? "'$ref' will be created" : "'$list->{ $f->( list => 'name' ) }' (id $list->{id})" ) . "; mode $mode; " . scalar(@$rows) . ' rows' );
+    if ( my @n = sort keys %named_from_address ) {
+        $plan->note( 'named from the address (no name was given): ' . join( ', ', map { "$_ as '$named_from_address{$_}'" } @n ) );
+    }
     if ($make) {
         $plan->add( bucket => 'list-create', action => 'create', model => $p->model_name('list'), ref => 'list', key => "list:$ref",
             vals => { $f->( list => 'name' ) => $ref }, unique_by => $f->( list => 'name' ) );
@@ -213,7 +228,7 @@ sub plan ($self) {
     return $plan;
 }
 
-sub _decide ($self, $p, $mode, $row, $n, $lid, $make, $contacts, $subs, $black, $tags, $seen, $need_tag) {
+sub _decide ($self, $p, $mode, $row, $n, $lid, $make, $contacts, $subs, $black, $tags, $seen, $need_tag, $named_from_address) {
     my $f   = sub ( $lm, $lf ) { $p->field( $lm => $lf ) };
     my $key = "row:$row->{key}";
     my $hold = sub ($bucket, $reason) { +{ main => { bucket => $bucket, action => 'hold', key => $key, reason => $reason } } };
@@ -280,6 +295,8 @@ sub _decide ($self, $p, $mode, $row, $n, $lid, $make, $contacts, $subs, $black, 
     }
 
     if ( !$c ) {
+        # an address on its own carries no name; Odoo's list import shows the local part for want of one
+        if ( !length $name && $row->{from_email} ) { ( $name = $e ) =~ s/\@.*//s; $named_from_address->{$e} = $name }
         my %vals = (
             $f->( contact => 'email' ) => $raw =~ s/^\s+|\s+\z//gr,
             ( length $name    ? ( $f->( contact => 'name' )    => $name )    : () ),

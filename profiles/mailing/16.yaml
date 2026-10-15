@@ -20,6 +20,8 @@ actions:
   mass_queue_cron: mass_mailing.ir_cron_mass_mailing_queue
   mail_queue_cron: mail.ir_cron_mail_scheduler_action
   unsubscribe_href: /unsubscribe_from_list # the anchor Odoo rewrites to the recipient's own link
+  render_one: get_mail_values              # on mail.compose.message; public, renders a mass mail per recipient and sends nothing
+  base_url: get_base_url                   # on mailing.mailing; public, the instance's web.base.url
 models:
   mailing:
     model: mailing.mailing
@@ -94,6 +96,7 @@ models:
       replied: reply_datetime
       mail: mail_mail_id
       res_id: res_id
+      model: model                        # mailing.contact for a mailing to lists
   blacklist:
     model: mail.blacklist
     fields:
@@ -136,3 +139,22 @@ models:
     fields:
       cron: cron_id
       call_at: call_at
+  composer:
+    model: mail.compose.message     # a transient record; get_mail_values renders a mass mail for given res_ids
+    fields:
+      mode: composition_mode
+      model: model
+      subject: subject
+      body: body
+      mailing: mass_mailing_id
+      lists: mailing_list_ids
+      email_from: email_from
+      reply_to: reply_to
+      reply_to_force_new: reply_to_force_new
+  link_tracker:
+    model: link.tracker             # one row per tracked link, made at send
+    fields:
+      mailing: mass_mailing_id
+      url: url
+      short_url: short_url
+      count: count
