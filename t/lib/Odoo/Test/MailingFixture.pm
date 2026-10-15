@@ -93,6 +93,9 @@ sub recompute ($fake) {
     my @subs = values %{ $d->{'mailing.contact.subscription'} // {} };
     # the one2many sides of a subscription, as Odoo derives them from the rows
     for my $ct ( values %{ $d->{'mailing.contact'} // {} } ) { $ct->{subscription_list_ids} = [ sort { $a <=> $b } map { $_->{id} } grep { ( $_->{contact_id} // 0 ) == $ct->{id} } @subs ] }
+    for my $ct ( values %{ $d->{"mailing.contact"} // {} } ) { my %seen; $ct->{list_ids} = [ sort { $a <=> $b } grep { !$seen{$_}++ } map { $_->{list_id} } grep { ( $_->{contact_id} // 0 ) == $ct->{id} } @subs ] }
+    # Odoo defaults active to true; a row inserted without it is live, as a domain on active must see it
+    $_->{active} //= 1 for values %{ $d->{"mailing.mailing"} // {} };
     for my $l ( values %{ $d->{'mailing.list'} // {} } ) { $l->{subscription_ids} = [ sort { $a <=> $b } map { $_->{id} } grep { ( $_->{list_id} // 0 ) == $l->{id} } @subs ] }
     for my $l ( values %{ $d->{'mailing.list'} // {} } ) {
         my @mine = grep { ( $_->{list_id} // 0 ) == $l->{id} } @subs;

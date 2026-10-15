@@ -1,3 +1,28 @@
+libodoo-oom-perl (0.14) UNRELEASED; urgency=medium
+
+  * After the second try-out (docs/specs/second-try-out.md): `oom-ops
+    doctor` gains config.mailcatcher (info when the key is absent, ok when
+    the catcher answers /api/v1/info, warn when it does not) and a new
+    `info` status that never changes the exit code; oom-mailshot test says
+    the same sentence without a catcher. A usage error carries code `usage`
+    in --json (a code is never null) and every `no mailing N` refusal fixes
+    with `oom-ops run mailing.status --conf C lists the mailings`.
+    mailing.create notes a mailing of any other state with the same subject
+    and lists (`sent before: ...`), which prepare prints under ids:; audience
+    of a list a mailing uses ends with `status --mailing N`. The effect for
+    an unlinked contact that traces point at reads `N traces of mailing M
+    keep its id and email; the contact is gone`; mailing.status rows gain
+    recipients_now; cleanup prints a revert's counts. oom-ops run of a read
+    accepts --check (no folder) and the config gains record_reads = 0|1; its
+    two stderr hints print once per invocation. approve prints its hint on
+    stdout and, with --json, the record alone. The agent guide corrects its
+    seven sentences, names the catcher's messages_count, advises filtering
+    runs by --actor or --record on a shared instance and tabulates which
+    stream carries what. t/37, t/42, t/44, t/46, t/47 offline; t/83 and t/85
+    live on 16.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 19:00:00 +0100
+
 libodoo-oom-perl (0.13) trixie; urgency=medium
 
   * Runner fixes (docs/specs/runner-fixes.md): a create's unique_by is exact

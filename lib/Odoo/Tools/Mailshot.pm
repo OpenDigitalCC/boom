@@ -121,8 +121,10 @@ sub _read ($self, $op, %params) {
 }
 
 sub _fix_for ($self, $e, %o) {
-    return $e if !blessed($e) || !$e->isa('Odoo::Error') || ( defined $e->fix && length $e->fix );
+    return $e if !blessed($e) || !$e->isa('Odoo::Error');
     my $conf = $self->{conf};
+    # an operation's own fix names <conf>; the tool knows which config it runs with
+    if ( defined $e->fix && length $e->fix ) { $e->{fix} =~ s/<conf>/$conf/g; return $e }
     my %fix = (
         'not-draft'     => "oom-mailshot status --conf $conf --mailing $o{mailing}; a queued mailing goes back to draft with oom-ops run mailing.cancel",
         'no-recipients' => "oom-mailshot audience --conf $conf --list <name>: nobody on the lists can be mailed",
@@ -130,7 +132,7 @@ sub _fix_for ($self, $e, %o) {
         'not-testable'  => "oom-mailshot status --conf $conf --mailing $o{mailing}: only a draft or queued mailing is tested",
     );
     $e->{fix} = $fix{ $e->code // '' } if $e->code && $fix{ $e->code };
-    $e->{fix} //= "oom-mailshot status --conf $conf" if $e->kind eq 'usage' && ( $e->message // '' ) =~ /no mailing/;
+    $e->{fix} //= "oom-ops run mailing.status --conf $conf lists the mailings" if $e->kind eq 'usage' && ( $e->message // '' ) =~ /no mailing/;
     return $e;
 }
 
@@ -283,13 +285,28 @@ sub audience ($self, %a) {
         people => \@people, matching => $c->{matching}, shown => $c->{shown},
         then => [ "oom-mailshot prepare --conf $self->{conf} --list " . _q( $row->{name} ) . ' --subject <subject> --body <file.html> [--contacts <file.csv>]' ],
     );
+    # A list a mailing already used leads to that mailing's record, not to a second draft (item 8).
+    my $used = $row->{mailings} ? $self->_newest_mailing_of($row) : undef;
+    if ($used) {
+        $res{used_by} = { id => $used->{id}, state => $used->{state}, subject => $used->{subject} };
+        $res{then} = [ "oom-mailshot status --conf $self->{conf} --mailing $used->{id}" ];
+    }
     $self->_p(
         "list $row->{id}: $row->{name}",
         "  subscriptions $row->{contacts}, subscribed $row->{subscribed}, opted out $row->{opted_out}, blacklisted $row->{blacklisted}, reachable $row->{reachable} (the addresses a send would mail), used by $row->{mailings} mailing(s)",
     );
     $self->_table( [qw(name email state)], [ map { [ @$_{qw(name email state)} ] } @people ] );
     $self->_p("  showing $c->{shown} of $c->{matching}; --limit N shows more") if $c->{matching} > $c->{shown};
+    $self->_p("this list is used by mailing $used->{id} ($used->{state}); a new prepare with a subject makes a new draft, not a change to it") if $used;
     return $self->_finish( 'audience', \%res, 0 );
+}
+
+# The newest mailing (archived ones too) whose lists include this list, from the
+# twenty newest mailings that mailing.status reads; undef when none is among them.
+sub _newest_mailing_of ($self, $row) {
+    my $rep = $self->_read( 'mailing.status', archived => 1 );
+    my ($hit) = sort { $b->{id} <=> $a->{id} } grep { my $m = $_; grep { $_ eq $row->{name} } @{ $m->{lists} } } @{ $rep->{rows} };
+    return $hit;
 }
 
 sub _q ($s) { $s =~ /^[\w.@-]+\z/ ? $s : q(') . ( $s =~ s/'/'\\''/gr ) . q(') }
@@ -384,6 +401,11 @@ sub prepare ($self, %a) {
         'ids: list ' . $ids{list} . ( @{ $ids{contacts} } ? ', contacts ' . join( ' ', @{ $ids{contacts} } ) : '' ) . ', mailing ' . ( $ids{mailing} // '(none)' ),
         "audience: $row->{reachable} reachable address(es) of $row->{contacts} subscription(s); $row->{opted_out} opted out, $row->{blacklisted} blacklisted",
     );
+    my @sent = grep { /^sent before:/ } @{ $s->{notes} // [] };
+    if (@sent) {
+        $res{sent_before} = \@sent;
+        $self->_p(@sent);
+    }
     $res{then} = [ "oom-mailshot test --conf $self->{conf} --mailing $ids{mailing} --to <your address>" ] if $ids{mailing};
     return $self->_finish( 'prepare', \%res, 0 );
 }
@@ -420,7 +442,7 @@ sub test ($self, %a) {
         $self->_p("the catcher at $self->{config}{mailcatcher} has no mail for '$row->{subject}' to $first yet; mailing.preview's rendering instead (not the delivered mail):");
     }
     else {
-        $self->_p("no mailcatcher in the config: mailing.preview's rendering instead (what Odoo renders for the first reachable recipient, not a delivered mail):");
+        $self->_p( Odoo::Ops::Config->no_catcher_sentence . '; what follows is what Odoo renders for the first reachable recipient, not a delivered mail (add the key to the config you were given and run test again to see the caught copy):' );
     }
     if ( !$mail ) {
         my $pv = eval { $self->_read( 'mailing.preview', mailing => $id ) };
@@ -450,7 +472,7 @@ sub _no_token ($url) { defined $url ? $url =~ s/(token=)[^&"\s]+/$1<signed>/gr :
 sub _mailing_id ($self, $a, $cmd) {
     my $id = $a->{mailing};
     Odoo::Error->throw( kind => 'usage', message => "$cmd needs --mailing", fix => "oom-mailshot $cmd --help" ) if !defined $id;
-    Odoo::Error->throw( kind => 'usage', message => "--mailing must be an id, not '$id'", fix => "oom-mailshot status --conf $self->{conf} lists the mailings" ) if $id !~ /^\d+\z/;
+    Odoo::Error->throw( kind => 'usage', message => "--mailing must be an id, not '$id'", fix => "oom-ops run mailing.status --conf $self->{conf} lists the mailings" ) if $id !~ /^\d+\z/;
     return 0 + $id;
 }
 
@@ -763,7 +785,13 @@ sub cleanup ($self, %a) {
         $result->save( File::Spec->catfile( $dir, 'result.json' ) );
         @step{qw(run_id applied ok)} = ( basename($dir), 1, $result->ok ? 1 : 0 );
         push @{ $self->{steps} }, \%step;
-        $self->_p( "applied $step{run_id}: " . ( $result->ok ? 'ok' : 'FAILED' ) );
+        # the same counts a delete prints, so a revert is not the one write of a cleanup without a verified count
+        my $h = $result->to_hash;
+        my $undone = join ', ', map { "$_ $h->{by_bucket}{$_}{done}" } grep { $h->{by_bucket}{$_}{done} } sort keys %{ $h->{by_bucket} // {} };
+        @step{qw(verified not_verified)} = @$h{qw(verified not_verified)};
+        $self->_p( "applied $step{run_id}: " . ( $result->ok ? 'ok' : 'FAILED' ) . ", undone $h->{counts}{done}, verified $h->{verified}, not verified $h->{not_verified}"
+            . ( length $undone ? " ($undone)" : '' )
+            . ( $h->{counts}{failed} ? ", FAILED $h->{counts}{failed}" : '' ) . ( $h->{counts}{not_attempted} ? ", not attempted $h->{counts}{not_attempted}" : '' ) );
         if ( $result->ok ) { push @removed, $what } else { $failed = 1; push @kept, { what => $what, why => 'the revert failed' } }
         push @kept, { what => $what, why => join '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } } if @{ $s->{held} };
     }

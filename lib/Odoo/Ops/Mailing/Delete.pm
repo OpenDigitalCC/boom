@@ -136,7 +136,8 @@ sub _plan_mailing ($self, $p) {
     my $f = sub ($lf) { $p->field( mailing => $lf ) };
     my $id = $self->param('mailing');
     my $m  = $self->model('mailing')->read( [$id], [ map { $f->($_) } qw(state model lists active), @KEEP ] )->[0]
-        or Odoo::Error->throw( kind => 'usage', message => "mailing.delete: no mailing $id" );
+        or Odoo::Error->throw( kind => 'usage', message => "mailing.delete: no mailing $id",
+            fix => q(oom-ops run mailing.status --conf <conf> lists the mailings) );
     my $state = $m->{ $f->('state') };
     my $subject = $m->{ $f->('subject') };
     my $plan = $self->new_plan( input_count => 1 );
@@ -244,7 +245,7 @@ sub _plan_contacts ($self, $p) {
         my @on   = map { ( $lname{ Odoo::Ops::Mailing::Common::id_of( $_->{ $f->( subscription => 'list' ) } ) } // 'a list' ) . ( $_->{ $f->( subscription => 'opt_out' ) } ? ' (opted out)' : '' ) } @subs;
         my @effects;
         for my $mid ( sort { $a <=> $b } keys %{ $traces{$id} // {} } ) {
-            push @effects, { effect => "$traces{$id}{$mid} trace(s) of mailing $mid keep the email and lose the contact", suppressed => 0, evidence => 'mailing.trace.res_id is not a foreign key; source 16.0 mailing_trace.py' };
+            push @effects, { effect => "$traces{$id}{$mid} trace" . ( $traces{$id}{$mid} == 1 ? "" : "s" ) . " of mailing $mid keep" . ( $traces{$id}{$mid} == 1 ? "s" : "" ) . " its id and email; the contact is gone", suppressed => 0, evidence => 'mailing.trace.res_id is not a foreign key; source 16.0 mailing_trace.py' };
         }
         my $email = Odoo::Ops::Mailing::Common::text( $c->{ $f->( contact => 'email' ) } );
         my $name  = Odoo::Ops::Mailing::Common::text( $c->{ $f->( contact => 'name' ) } );

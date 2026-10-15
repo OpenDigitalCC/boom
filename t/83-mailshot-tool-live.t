@@ -140,7 +140,30 @@ is( scalar @{ catch( $subject, to => $test_to ) }, 1, 'one test mail in the catc
     my $p = Odoo::Tools::Mailshot->new( config => $nocfg, conf => $conf_path, out => $fh );
     is( $p->test( mailing => $mid, to => $test_to ), 0, 'test with no catcher in the config' );
     is( $p->result->{mail}{source}, 'preview', 'falls back to mailing.preview' );
-    like( $b, qr/no mailcatcher in the config: mailing\.preview's rendering instead/, 'and says plainly which it did' );
+    like( $b, qr/no mailcatcher key: oom-mailshot test shows mailing\.preview's rendering instead; on a development cluster add `mailcatcher = http:\/\/127\.0\.0\.1:8025`/, 'and says plainly which it did, in the words doctor uses' );
+}
+
+# doctor's line for the key, on the live instance: absent is information and the exit code is the
+# instance's own; present and answering is ok. The copy is the config given plus the one key.
+{
+    require Odoo::Ops::Core::Doctor;
+    my $bare = Odoo::Ops::Core::Doctor->examine($conf_path);
+    my ($line) = grep { $_->{name} eq 'config.mailcatcher' } @{ $bare->{checks} };
+    is( $line && $line->{status}, 'info', 'doctor: no mailcatcher key is an info line' ) if !defined $base_cfg->get('mailcatcher');
+    my $copy = File::Spec->catfile( $tmp, 'ops-with-catcher.conf' );
+    open my $in, '<', $conf_path or die $!;
+    my $text = do { local $/; <$in> };
+    close $in;
+    $text =~ s/^mailcatcher\s*=.*\n//mg;
+    open my $out, '>', $copy or die $!;
+    print {$out} $text, ( $text =~ /\n\z/ ? '' : "\n" ), "mailcatcher = $catcher\n";
+    close $out;
+    chmod 0600, $copy;
+    my $with = Odoo::Ops::Core::Doctor->examine($copy);
+    ($line) = grep { $_->{name} eq 'config.mailcatcher' } @{ $with->{checks} };
+    is( $line && $line->{status}, 'ok', 'doctor: with the key and a catcher that answers, the line is ok' ) or diag explain $line;
+    like( $line->{detail}, qr/\Q$catcher\E/, 'naming the catcher' );
+    is( $with->{summary}{exit}, $bare->{summary}{exit}, 'and the exit code is the same with and without the key' );
 }
 
 # --- send now --------------------------------------------------------------------------------------------------------------
@@ -223,6 +246,18 @@ is( mailing($mid3)->{sent}, 5, 'five sent' );
     my $td = tool();
     $td->prepare( list => $lname, subject => "$stamp draft only", body => $html_file );
     my $draft = $td->result->{ids}{mailing};
+    # a repeat of a sent mailing's subject: the plan and prepare say so, and the audience of the list leads to a mailing
+    my $tr = tool();
+    is( $tr->prepare( list => $lname, subject => $subject, body => $html_file ), 0, 'a prepare after a send makes a new draft' ) or diag $buf;
+    like( $buf, qr/sent before: mailing $mid \(done, \d{4}-\d\d-\d\d \d\d:\d\d\) has this subject and these lists; this plan makes a new draft/, 'and says that mailing $mid was sent' );
+    my $again = $tr->result->{ids}{mailing};
+    $tr = tool();
+    $tr->audience( list => $lname );
+    like( $tr->result->{then}[0], qr/^oom-mailshot status --conf \S+ --mailing \d+\z/, 'audience of a list a mailing used ends with status' );
+    unlike( $buf, qr/then: oom-mailshot prepare/, 'not prepare' );
+    $tr = tool();
+    my $bad = caught { $tr->status( mailing => 99999999 ) };
+    like( $bad->fix, qr/^oom-ops run mailing\.status --conf \S+ lists the mailings\z/, 'an unknown mailing: a fix that finds ids' );
     my $bl = Odoo::Ops::Registry->new->class_for('mailing.blacklist');
     my $ctx = Odoo::Ops::Context->new( config => $cfg );
     my $plan = $bl->new( ctx => $ctx, params => $bl->check_params( { email => lc("black.$stamp") . '@example.com', reason => 'live test' } ) )->run;
@@ -249,6 +284,15 @@ is( mailing($mid3)->{sent}, 5, 'five sent' );
     my $b = $odoo->model('mail.blacklist')->search_read( [ [ 'email', 'like', $stamp ] ], ['active'], context => { active_test => JSON::PP::false } );
     ok( !( grep { $_->{active} } @$b ), 'no stamped address stays on the blacklist' );
     like( $buf, qr/stayed:.*the record of what went out/s, 'the report says why the sent mailings stay' );
+    like( $buf, qr/^applied \S+-revert: ok, undone \d+, verified \d+, not verified 0 \(undo-create \d+/m, 'a revert prints its counts' );
+    my $after = $odoo->model('mailing.mailing')->read( [$mid], [qw(sent total)], context => { active_test => JSON::PP::false } )->[0];
+    is( $after->{sent}, 5, 'a sent mailing keeps its sent count after cleanup' );
+    {
+        my $st = Odoo::Ops::Registry->new->class_for('mailing.status');
+        my $row = $st->new( ctx => Odoo::Ops::Context->new( config => $cfg ), params => $st->check_params( { mailing => $mid, archived => 1 } ) )->run->{rows}[0];
+        is( $row->{recipients_now}, 0, 'recipients_now: no contact is left on its lists' );
+        is( $row->{sent}, 5, 'while sent keeps the record' );
+    }
     ok( !( grep { $_->{email} eq $solo && $_->{active} } @{ $odoo->model('mail.blacklist')->search_read( [ [ 'email', '=', $solo ] ], [qw(email active)], context => { active_test => JSON::PP::false } ) } ), 'a stamped blacklist row with no contact is taken off too' );
     like( $buf, qr/unblacklist \Q$solo\E/, 'and the report says so' );
     is( $odoo->model('mailing.list')->count( [ [ 'name', '=', "$stamp Orphans" ] ] ), 0, 'a stamped list no subscribe run made is deleted outright' );

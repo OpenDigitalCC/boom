@@ -5,6 +5,7 @@ no warnings 'experimental::signatures';
 use Test::More;
 use File::Temp qw(tempdir);
 use JSON::PP ();
+use Scalar::Util qw(blessed);
 use Time::Local qw(timegm);
 use lib 't/lib';
 
@@ -244,7 +245,7 @@ my ( $mid, $list_id );
     my ( $t2, $out2 ) = tool( conf => { mailcatcher => undef } );
     delete $t2->{config}{mailcatcher};
     is( $t2->test( mailing => $mid, to => 'you@example.com' ), 0, 'test without a catcher exits 0' );
-    like( $$out2, qr/no mailcatcher in the config: mailing\.preview's rendering instead/, 'and says plainly it used the preview' );
+    like( $$out2, qr/no mailcatcher key: oom-mailshot test shows mailing\.preview's rendering instead; on a development cluster add `mailcatcher = http:\/\/127\.0\.0\.1:8025`/, 'and says plainly it used the preview, in the words doctor uses' );
     is( $t2->result->{mail}{source}, 'preview', 'source: preview' );
     like( $$out2, qr/unsubscribe link: .*confirm_unsubscribe.*token=<signed>/, 'the preview carries the unsubscribe link with the token elided' );
 }
@@ -399,7 +400,7 @@ fresh();
     $tj->status( mailing => $id, traces => 1 );
     is( scalar @{ JSON::PP::decode_json($$outj)->{mailing}{traces} }, 5, 'status --json carries the traces' );
     my $e = caught { tl()->status( mailing => 9999 ) };
-    ok( $e && $e->kind eq 'usage' && $e->message =~ /no mailing 9999/ && $e->fix =~ /oom-mailshot status/, 'an unknown mailing is a usage error with a fix' );
+    ok( $e && $e->kind eq 'usage' && $e->message =~ /no mailing 9999/ && $e->fix =~ /^oom-ops run mailing\.status --conf \/etc\/ops\.conf lists the mailings\z/, 'an unknown mailing is a usage error with a fix that finds ids' );
     like( caught { tl()->status( mailing => 'abc' ) }->message, qr/--mailing must be an id/, 'a non-numeric id is refused' );
 }
 
@@ -473,6 +474,7 @@ fresh();
     my $bld = by( 'mail.blacklist', email => "x.\L$stamp\E\@example.com" );
     ok( $bld && !$bld->{active}, 'the blacklist row is archived (the unblacklist)' );
     like( $$outc, qr/removed:.*delete mailing $draft_id/s, 'removed lists the draft' );
+    like( $$outc, qr/^applied \S+-revert: ok, undone \d+, verified \d+, not verified 0 \(undo-create \d+/m, 'a revert prints its counts and buckets as a delete does' );
     like( $$outc, qr/stayed:.*mailing $sent_id .*the record of what went out/s, 'stayed says why the sent mailing stays' );
     ok( !by( 'mailing.contact', name => 'Stamped' ), 'the contact no run of this registry made is deleted outright' );
     like( $$outc, qr/removed:.*delete contact x\.oomx1234\@example\.com outright/si, 'and the report names it as deleted outright' );
@@ -489,6 +491,114 @@ fresh();
     unlike( $$outc2, qr/removed:\n\s+(?:delete|archive|revert)/, 'and removes nothing' );
 
     like( caught { tl()->cleanup( stamp => 'ab' ) }->message, qr/fewer than 4/, 'a short stamp is refused' );
+}
+
+# --- the second try-out: a repeat after a send, a list in use, the fix lines ---------------------------------------
+fresh();
+{
+    my ($t) = tool();
+    $t->prepare(@args);
+    my $id = $t->result->{ids}{mailing};
+    tl()->test( mailing => $id, to => 'me@example.com' );
+    tl()->send( mailing => $id, now => 1 );
+
+    # item 3: the second prepare says the first was sent, under ids:
+    my ( $t2, $out2 ) = tool();
+    is( $t2->prepare(@args), 0, 'a prepare after the send exits 0' );
+    my $new_id = $t2->result->{ids}{mailing};
+    ok( $new_id && $new_id != $id, 'and makes a new draft' );
+    like( $$out2, qr/^  sent before: mailing $id \(done, 2026-10-15 12:\d\d\) has this subject and these lists; this plan makes a new draft$/m, 'the create plan notes the sent mailing with its state and date' );
+    like( $$out2, qr/^ids: .*\n(?:audience: .*\n)?sent before: mailing $id \(done, 2026-10-15 12:\d\d\) has this subject/m, 'prepare prints the note under ids:' );
+    like( $$out2, qr{then: oom-mailshot test --conf /etc/ops.conf --mailing $new_id --to}, 'and its then: line is still the test' );
+    like( $t2->result->{sent_before}[0], qr/^sent before: mailing $id \(done, 2026-10-15 12:\d\d\) has this subject and these lists; this plan makes a new draft\z/, 'the note is in --json too' );
+    # a draft of the same subject is not a sent mailing: the exists hold, as before
+    my ( $t3, $out3 ) = tool();
+    $t3->prepare(@args);
+    unlike( $$out3, qr/sent before/, 'a plan that updates a draft carries no sent-before note' );
+
+    # item 8: audience of a list a mailing used leads to that mailing
+    my ( $ta, $outa ) = tool();
+    is( $ta->audience( list => 'Autumn' ), 0, 'audience of a used list' );
+    is( $ta->result->{then}[0], "oom-mailshot status --conf /etc/ops.conf --mailing $new_id", 'ends with status of the newest mailing that uses it' );
+    like( $$outa, qr/this list is used by mailing $new_id \(draft\); a new prepare with a subject makes a new draft/, 'and says a new prepare makes a new draft' );
+    unlike( $$outa, qr/then: oom-mailshot prepare/, 'not prepare' );
+    my ( $tb, $outb ) = tool();
+    $tb->prepare( list => 'Fresh List', contacts => $csv, subject => 'Fresh', body => $html );
+    my ( $tc, $outc ) = tool();
+    $tc->audience( list => $tb->result->{ids}{list} );
+    is( $tc->result->{then}[0] =~ /^oom-mailshot status/ ? 1 : 0, 1, 'a list its own prepare made a draft for also leads to status' );
+    my ( $td, $outd ) = tool();
+    $fake->insert( 'mailing.list', { name => 'Never used' } );
+    Odoo::Test::MailingFixture::recompute($fake);
+    $td->audience( list => 'Never used' );
+    like( $td->result->{then}[0], qr/^oom-mailshot prepare/, 'a list no mailing uses still leads to prepare' );
+}
+
+# every then: and fix: line the tool prints names a command that runs: the first word, the subcommand and the
+# required options are checked against the two programs' own command lists
+{
+    my %sub;
+    for my $prog (qw(oom-ops oom-mailshot)) {
+        my $help = `$^X -Ilib bin/$prog --help 2>&1`;
+        $sub{$prog}{$1} = 1 while $help =~ /^  ([a-z][\w-]*)\s{2,}\S/mg;
+    }
+    my %need = (
+        'oom-ops'      => { run => [qw(--conf)], approve => [qw(--conf --plan)], apply => [qw(--conf --plan)], runs => [qw(--conf)], show => [qw(--conf)], withdraw => [qw(--conf --run)], revert => [qw(--conf --journal)], doctor => [qw(--conf)] },
+        'oom-mailshot' => { audience => [qw(--conf --list)], prepare => [qw(--conf --list --subject --body)], test => [qw(--conf --mailing)], send => [qw(--conf --mailing)],
+            watch => [qw(--conf --mailing)], status => [qw(--conf --mailing)], 'open-check' => [qw(--conf --mailing --email)], cleanup => [qw(--conf --stamp)] },
+    );
+    my $runs_ok = Odoo::Ops::Registry->new;
+    my $check = sub ( $line, $where, $quiet = 0 ) {
+        return 1 if $line !~ /^oom-(?:ops|mailshot)\s/;    # prose fixes ('pass --yes') name no command
+        my @w = split ' ', $line;
+        my ( $prog, $cmd ) = @w[ 0, 1 ];
+        my $ok = $sub{$prog}{$cmd} ? 1 : 0;
+        my %have = map { $_ => 1 } grep { /^--[\w-]+\z/ } @w;
+        if ( !$have{'--help'} ) {
+            for my $o ( @{ $need{$prog}{$cmd} // [] } ) { $ok = 0 if !$have{$o} }
+        }
+        if ( $prog eq 'oom-ops' && $cmd =~ /^(?:run|describe)\z/ && @w > 2 && $w[2] !~ /^--/ && $w[2] !~ /^</ && $w[2] !~ /\.\.\./ ) {
+            $ok = 0 if !eval { $runs_ok->class_for( $w[2] ); 1 };
+        }
+        diag("$where: '$line' does not name a command that runs") if !$ok && !$quiet;
+        return $ok;
+    };
+    my @lines;
+    fresh();
+    my ($t) = tool();
+    $t->prepare(@args);
+    my $id = $t->result->{ids}{mailing};
+    my @provoked = (
+        sub { tl()->status( mailing => 99999 ) },
+        sub { tl()->status( mailing => 'abc' ) },
+        sub { tl()->audience( list => 'No such list' ) },
+        sub { tl()->send( mailing => $id, now => 1 ) },
+        sub { tl()->open_check( mailing => $id, email => 'a@example.com' ) },
+        sub { tl()->status() },
+        sub { tl()->watch( mailing => $id, until => 'never' ) },
+        sub { tl( conf => { mailcatcher => undef } )->open_check( mailing => $id, email => 'a@example.com' ) },
+    );
+    for my $p (@provoked) {
+        my $e = caught { $p->() };
+        push @lines, $e->fix if $e && blessed($e) && defined $e->fix;
+    }
+    my ($tt) = tool();
+    $tt->status( mailing => $id );
+    push @lines, @{ $tt->result->{then} };
+    ($tt) = tool();
+    $tt->audience( list => 'Autumn' );
+    push @lines, @{ $tt->result->{then} };
+    ($tt) = tool();
+    $tt->test( mailing => $id, to => 'me@example.com' );
+    push @lines, @{ $tt->result->{then} };
+    cmp_ok( scalar(@lines), '>=', 8, 'the provoked errors and the then: lines gave lines to parse' );
+    my $bad = grep { !$check->( $_, 'tool' ) } @lines;
+    is( $bad, 0, 'every then: and fix: line the tool prints names a command that runs' );
+    ok( scalar( grep { /^oom-ops run mailing\.status --conf \/etc\/ops\.conf lists the mailings\z/ } @lines ) >= 2, 'and the no-mailing fix is among them' );
+    # the checker itself rejects a line that cannot run
+    ok( !$check->( 'oom-mailshot status --conf C', 'probe', 1 ), 'a line that omits a required option (status without --mailing) is rejected' );
+    ok( !$check->( 'oom-ops frobnicate --conf C', 'probe', 1 ), 'and one with a subcommand that does not exist' );
+    ok( !$check->( 'oom-ops run mailing.nope --conf C', 'probe', 1 ), 'and one naming an operation that does not exist' );
 }
 
 # --- --keep-sent -------------------------------------------------------------------------------------------------------------------------------------

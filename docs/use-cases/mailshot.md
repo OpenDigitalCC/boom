@@ -226,23 +226,43 @@ Run on 2026-10-15 (stamp `t2-1309`) by an agent that had `oom-ops guide`, the fi
 
 1. `oom-mailshot test --conf ops-local16.conf --mailing 103 --to test@t2-1309.example.com --yes`. Applied, then printed `no mailcatcher in the config: mailing.preview's rendering instead`. Nothing before that said whether the config had a catcher: `doctor` prints no line for `mailcatcher` whether the key is absent or present (checked on both configs), and section 3 lists what `doctor` checks without it. The guide also says "Ask for a config you do not have; do not build one from another", so with the guide alone the agent would have stopped here and asked; the task's standing permission for a working copy got it past. Ask: a `doctor` line `config.mailcatcher` (absent, or the URL and whether it answers), and one sentence in 7.1 saying a test may be run again after adding the key.
 
+   Done in 0.14: `oom-ops doctor` has a `config.mailcatcher` line (`info` when the key is absent, `ok` with the URL when the catcher answers, `warn` when it is set and silent; the exit code ignores `info`), `oom-mailshot test` says the same sentence without a catcher, and the guide allows adding that one key to a copy of the config given and running `test` again.
+
 2. `oom-mailshot status --conf C --mailing 999999`. `oom-mailshot: usage: mailing.status: no mailing 999999` with `fix: oom-mailshot status --conf C`; that command fails with `usage: status: --mailing is required` and `fix: oom-mailshot status --help`. With `--json` the object has `"code": null`. Ask: a fix that finds ids (`oom-ops run mailing.status --conf C` lists the mailings) and a code for a missing record.
+
+   Done in 0.14: a usage error carries `code: usage` in `--json` (a code is never null: with no finer one it is the kind); every `no mailing N` refusal in the tool fixes with `oom-ops run mailing.status --conf C lists the mailings`; t/46 collects the `then:` and `fix:` lines the tool prints and checks that each names a command that exists with its required options.
 
 3. `oom-mailshot prepare` again, same list and subject, after mailing 103 was sent. The contacts step was `skip 3 already-subscribed`, not recorded, as the guide says; the mailing step made a new draft 106 under the same subject without a word about the sent 103. The guide covers the draft case only ("it finds the draft the `exists` hold names and updates it"). Ask: a note on the create plan naming the sent mailing with that subject and date, so a reviewer sees the repeat before approving.
 
+   Done in 0.14: `mailing.create` adds a plan note `sent before: mailing N (done, <date>) has this subject and these lists; this plan makes a new draft`, and `oom-mailshot prepare` prints it under `ids:`; its `then:` line is unchanged.
+
 4. `curl .../api/v1/search?query=subject:...` (section 7.2's hint, used for the primitives path). The JSON's `total` is every mail in the box (25, later 28), the matches are `messages_count`; the guide names neither key. On the tool path no curl was needed at all: `oom-mailshot test` shows the caught copy. Ask: name `messages_count`, or say that only a flow of primitives needs the API.
+
+   Done in 0.14: the guide (7.2) names `messages_count` as the matches and `total` as the whole box, and says that only a flow of primitives needs the API.
 
 5. `oom-ops run mailing.status --set mailing=103 --set archived=1` after cleanup. `recipients: 0, expected: 3, sent: 3, delivered: 3, opened: 1`, and each trace still carries `contact_id: 118`, `119`, `120` although those contacts were unlinked by the revert whose effects said the traces would "keep the email and lose the contact". Section 4 defines `recipients` as "every contact of the lists" and does not say it falls to 0 once the lists are reverted. Ask: a sentence in section 4 or 7.1 ("after cleanup a sent mailing reads `recipients: 0`; `expected` and `sent` are the record"), and the trace row to show what it really holds once the contact is gone.
 
+   Done in 0.14: the effect of an unlinked contact that traces point at reads `N traces of mailing M keep its id and email; the contact is gone` (Odoo does not clear a `many2one_reference`, MAPPER-SPEC section 9); `mailing.status` rows carry `recipients_now` beside `recipients`; the guide says a done mailing reads `recipients: 0` after cleanup while `sent` and `expected` are the record. A trace row keeps showing the `contact_id` it holds, which is what the effect now says.
+
 6. `oom-mailshot cleanup` output. Each delete and archive step prints `applied <run>: done 1, verified 1, not verified 0`; each revert step prints `applied <run>: ok` and no counts, so the reverts are the only writes of the trial without a verified count on the screen (the registry shows `undo-create=6` and `undo-create=4`, both `applied`). Ask: the same line for a revert.
+
+   Done in 0.14: a revert step of `cleanup` prints `applied <run>: ok, undone N, verified N, not verified 0 (undo-create N)`.
 
 7. `oom-ops runs --since 2026-10-15T13:09:00Z`. The try-out's 17 runs sit between some 20 `live-test` runs planned in the same minute, with ids of another shape (`mailing-g3M4`); `--record` and `--actor` cut them out, and the guide names both, so this is a note rather than an ask: an agent on a shared instance should filter by actor or record from the start, and the guide could say so in the registry section.
 
+   Done in 0.14: guide section 2 says to filter `runs` by `--actor` or `--record` from the start on a shared instance.
+
 8. `oom-mailshot audience` on a list already used by a mailing ends with `then: oom-mailshot prepare ... --subject <subject>`, the step that would make a second draft. Ask: when the list is used by a mailing, the `then:` line to name `status --mailing <id>` instead.
+
+   Done in 0.14: `audience` of a list a mailing already uses ends with `then: oom-mailshot status ... --mailing <id>` for the newest such mailing and says a new `prepare` makes a new draft.
 
 9. `oom-ops run mailing.status` (and every read). Each read leaves a run folder with `report.json` and prints two hint lines on stderr about the `fields` block; six folders for this try-out's reads. The guide says a read is recorded. No ask beyond noting that `--check` exists for writes and not for reads.
 
+   Done in 0.14: `oom-ops run <read> --check` keeps no run folder and no `report.json`; the config key `record_reads = 0` does the same for every read (default `1`, as before); the two stderr hint lines print once per invocation.
+
 10. Nothing in the guide says that `approve` prints `approved. Apply with: ...` on stderr and the approval JSON on stdout; it was found by redirecting. Harmless; worth one clause in the machine-readable section.
+
+   Done in 0.14: `approve` prints `approved. Apply with: ...` on stdout and then the record; `--json` prints the record alone; guide section 2 has one table of which stream carries what for every command.
 
 What worked well, with the guide alone: `--yes` carried every tool step in one call and still left a plan, an approval and a journal per step in the registry; every `then:` line carried the full config path and the id, so the next command was a paste; the `untested` refusal, its fix and the send's `tested by run ...` line; `--check` on `run` and `revert`; `withdraw` and the refusal that follows; `runs --record mailing.mailing:103`; `describe` as JSON without a config; the `created` block with ids in every apply result; `show` printing the notes, the effects once per model and the held rows; `revert --check` holding a send as `irreversible` with the `mailing.cancel` alternative; `mailing.delete --check` on a sent mailing naming its three traces and contacts; `mailing.preview` after a send carrying `tracked_links` and `tracking`; the catcher copy of the test showing the text part's unrewritten unsubscribe URL exactly as 7.1 warns; `cleanup` reporting `removed` and `stayed` with the reason.
 

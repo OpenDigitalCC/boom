@@ -835,7 +835,7 @@ sub _inbound ($class, $ctx, $undo_ids) {
 sub _inbound_words ($r) {
     my $n = "$r->{count} $r->{model} row" . ( $r->{count} == 1 ? '' : 's' );
     return "$n link to it through $r->{field} (many2many): the links are removed with it" if $r->{ttype} eq 'many2many';
-    return "$n point here ($r->{field}, with $r->{model_field} = this model): Odoo does not follow this pointer, so they will keep it pointing at nothing"
+    return "$n point here ($r->{field}, with $r->{model_field} = this model): Odoo does not clear this pointer: they keep this record's id after it is gone"
         if $r->{ttype} eq 'many2one_reference';
     my %then = (
         'set null' => 'they will keep their other values and lose this link',

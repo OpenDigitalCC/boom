@@ -62,6 +62,7 @@ exit status:
 
 errors print as 'oom-mailshot: kind/code: message' and, when there is one,
 'fix: what to do'; with --json as { "error": { kind, code, message, fix } }.
+code is never null: the kind again when there is no finer code.
 EOT
     return $t;
 }
@@ -90,12 +91,12 @@ my $rc = eval { $impl->() } // do {
     $fix =~ s/<conf>/$CONF_SEEN/g if defined $fix && defined $CONF_SEEN;
     my $code = !$e ? 1 : $e->kind =~ /^(?:usage|config)\z/ ? 2 : 1;
     if ($WANT_JSON) {
-        my %o = $e ? ( kind => $e->kind, code => $e->code, message => $e->message, fix => $fix )
-                   : ( kind => 'error', code => undef, message => "$err" =~ s/\n+\z//r, fix => undef );
+        my %o = $e ? ( kind => $e->kind, code => $e->code // $e->kind, message => $e->message, fix => $fix )
+                   : ( kind => 'error', code => 'error', message => "$err" =~ s/\n+\z//r, fix => undef );
         print JSON::PP->new->utf8->canonical->pretty->encode( { error => \%o } );
     }
     elsif ($e) {
-        print STDERR 'oom-mailshot: ', $e->kind, ( $e->code ? '/' . $e->code : '' ), ': ', $e->message, "\n";
+        print STDERR 'oom-mailshot: ', $e->kind, ( $e->code && $e->code ne $e->kind ? '/' . $e->code : '' ), ': ', $e->message, "\n";
         print STDERR "fix: $fix\n" if defined $fix && length $fix;
     }
     else { print STDERR "oom-mailshot: $err" }

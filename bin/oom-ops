@@ -88,6 +88,7 @@ exit status:
 
 errors print as 'oom-ops: kind/code: message' and, when there is one, 'fix: what to do';
 with --json they print as { "error": { kind, code, message, fix } } on stdout.
+code is never null: a usage error carries 'usage' (the kind again when there is no finer code).
 EOT
     return $t;
 }
@@ -121,12 +122,12 @@ my $rc = eval { $impl->(); } // do {
     $fix =~ s/<conf>/$CONF_SEEN/g if defined $fix && defined $CONF_SEEN;
     my $code = !$e ? 1 : $e->kind =~ /^(usage|config)\z/ ? 2 : 1;
     if ($WANT_JSON) {
-        my %o = $e ? ( kind => $e->kind, code => $e->code, message => $e->message, fix => $fix )
-                   : ( kind => 'error', code => undef, message => "$err" =~ s/\n+\z//r, fix => undef );
+        my %o = $e ? ( kind => $e->kind, code => $e->code // $e->kind, message => $e->message, fix => $fix )
+                   : ( kind => 'error', code => 'error', message => "$err" =~ s/\n+\z//r, fix => undef );
         print $PRETTY->encode( { error => \%o } );
     }
     elsif ($e) {
-        print STDERR 'oom-ops: ', $e->kind, ( $e->code ? '/' . $e->code : '' ), ': ', $e->message, "\n";
+        print STDERR 'oom-ops: ', $e->kind, ( $e->code && $e->code ne $e->kind ? '/' . $e->code : '' ), ': ', $e->message, "\n";
         print STDERR "fix: $fix\n" if defined $fix && length $fix;
     }
     else { print STDERR "oom-ops: $err" }
@@ -176,7 +177,9 @@ contain, and for a read the fields it returns.
 
 A write operation plans and writes nothing: it prints the plan as will write /
 skip / hold with the notes and the held rows, and the commands to approve and
-apply it. --check plans and prints without recording a run (no folder).
+apply it. --check plans and prints without recording a run (no folder); on a read
+it prints the rows and keeps no report.json. The config key record_reads = 0 does
+the same for every read.
 --json prints the same as one object. A read prints its rows; the descriptor
 block 'fields' is printed with --schema (or --set fields=1).
 EOT
@@ -372,7 +375,7 @@ sub cmd_run () {
         'run <op> %o',
         [ 'conf|c=s', 'connection config', { required => 1 } ],
         [ 'set|s=s@', 'parameter as name=value (repeatable); oom-ops describe <op> lists the names' ],
-        [ 'check',    'plan and print without recording a run (no folder, no plan.json)' ],
+        [ 'check',    'plan (or read) and print without recording a run: no folder, no plan.json, no report.json' ],
         [ 'json',     'a plan as one JSON object (will_write, skip, hold, buckets, by_group, notes, held, nothing_to_apply, plan, run_id)' ],
         [ 'schema',   'a read: also print its fields block (the descriptors of the rows)' ],
     );
@@ -387,14 +390,16 @@ sub cmd_run () {
     }
     $params = $class->check_params($params);    # refuse before connecting
     my $ctx = context( $opt->conf );
-    my $dir = $opt->check ? undef : $ctx->run_dir($name);
+    # a read leaves a folder unless --check or the config's record_reads = 0 says not; a write always plans into one
+    my $keep = !$opt->check && ( $class->writes || $ctx->config->record_reads );
+    my $dir  = $keep ? $ctx->run_dir($name) : undef;
     my $op  = $class->new( ctx => $ctx, params => $params );
     my $out = $op->run;
 
     return emit_plan( $out, $ctx, $opt, dir => $dir ) if blessed($out) && $out->isa('Odoo::Ops::Plan');
 
     my $path;
-    if ( !$opt->check ) {
+    if ( $dir ) {
         $path = File::Spec->catfile( $dir, 'report.json' );
         open my $fh, '>', $path or die "cannot write $path: $!\n";
         print {$fh} $PRETTY->encode($out);    # the file keeps everything
@@ -589,6 +594,7 @@ sub cmd_approve () {
         [ 'conf|c=s', 'connection config', { required => 1 } ],
         [ 'plan|p=s', 'plan.json from a run', { required => 1 } ],
         [ 'note|n=s', 'why it is approved' ],
+        [ 'json',     'print only the approval record as JSON on stdout (no "approved. Apply with" line)' ],
     );
     my ( $cfg ) = registry( $opt->conf );
     my $plan = Odoo::Ops::Plan->load( $opt->plan );    # refuses an edited plan
@@ -599,8 +605,9 @@ sub cmd_approve () {
     my $dir = dirname( File::Spec->rel2abs( $opt->plan ) );
     my $rec = Odoo::Ops::Runs->approve_plan( $dir, $plan, by => $cfg->get('actor') // $ENV{USER} // 'unknown',
         note => $opt->note, ttl => $cfg->plan_ttl );
+    # stdout carries the answer: the hint line first for a person, the record alone with --json (the guide's stream table)
+    say 'approved. Apply with: oom-ops apply --conf ', $opt->conf, ' --plan ', $opt->plan if !$opt->json;
     print $PRETTY->encode( { id => $rec->{id}, state => $rec->{state}, approval => $rec->{approval}, expires => $rec->{expires} } );
-    say STDERR "approved. Apply with: oom-ops apply --conf ", $opt->conf, " --plan ", $opt->plan;
     return 0;
 }
 
@@ -729,7 +736,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops describe <op>
   oom-ops run <op> --conf F [--set k=v ...] [--check] [--json] [--schema]
   oom-ops matrix [--series N] [--kind K] [--pack P] [--name O] [--verbose] [--json] [--conf F]
-  oom-ops approve --conf F --plan P [--note T]
+  oom-ops approve --conf F --plan P [--note T] [--json]
   oom-ops apply --conf F --plan P [--json]
   oom-ops withdraw --conf F --run ID [--note T]
   oom-ops runs --conf F [--state S] [--op O] [--since D] [--actor A] [--record M:ID] [--json]
@@ -765,7 +772,8 @@ buckets and counts), the plan's notes, the held rows with their reasons
 to write says C<nothing to apply>, prints no commands, and its run record
 carries C<nothing_to_apply: 1>. C<revert> and C<resume> print the same.
 C<--json> prints the same as one object. C<--check> plans and prints
-without recording a run. A read prints C<rows> first and its C<fields>
+without recording a run. On a read C<--check> keeps no C<report.json>, as does the
+config key C<record_reads = 0> (default 1). A read prints C<rows> first and its C<fields>
 block only with C<--schema> or C<--set fields=1>.
 
 C<apply> prints the counts and what was made: C<created>, C<written> and

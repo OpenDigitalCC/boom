@@ -132,7 +132,8 @@ sub plan ($self) {
     my $current;
     if ( defined $upd ) {
         $current = $self->model('mailing')->read( [$upd], [ map { $f->($_) } qw(subject state lists body_html body_arch email_from reply_to schedule_date schedule_type) ] )->[0]
-            or Odoo::Error->throw( kind => 'usage', message => "mailing.create: no mailing $upd" );
+            or Odoo::Error->throw( kind => 'usage', message => "mailing.create: no mailing $upd",
+            fix => q(oom-ops run mailing.status --conf <conf> lists the mailings) );
         Odoo::Error->throw( kind => 'refused', code => 'not-draft',
             message => "mailing $upd is $current->{ $f->('state') }, not draft: only a draft can be changed" )
             if $current->{ $f->('state') } ne 'draft';
@@ -173,6 +174,10 @@ sub plan ($self) {
     if (@problems) {
         return $hold->( $problems[0][0], join( '; ', map { $_->[1] } @problems ) );
     }
+
+    # A repeat after a send makes a new draft under the same subject; the reviewer
+    # sees the earlier mailing before approving, not after (second try-out, item 3).
+    my @sent_before = !defined $upd && @ids ? $self->_sent_before( \@ids ) : ();
 
     my $aud = @ids ? Odoo::Ops::Mailing::Common::audience( $self, \@ids ) : undef;
     my $note = sub () {
@@ -233,11 +238,33 @@ sub plan ($self) {
     }
     $plan->note( $note->() );
     $plan->note( $text_part->() );
+    $plan->note($_) for @sent_before;
     $plan->note('a draft: nothing is sent until mailing.send; test it first with mailing.test');
     $plan->add( bucket => 'mailing-create', action => 'create', model => $p->model_name('mailing'), key => $key, vals => \%vals,
         readback => [ map { $f->($_) } qw(subject state total email_from reply_to lists model) ],
         reason => 'a draft mailing to ' . scalar(@ids) . ' list(s)' );
     return $plan;
+}
+
+# Mailings in any state but draft that carry this subject and exactly these
+# lists, newest first (archived ones too: a cleaned-up send is still a send).
+sub _sent_before ($self, $ids) {
+    my $f = sub ($lf) { $self->profile->field( mailing => $lf ) };
+    my %want = map { $_ => 1 } @$ids;
+    my $rows = $self->model('mailing')->search_read(
+        [ [ $f->('state'), '!=', 'draft' ], [ $f->('subject'), '=', $self->param('subject') ],
+          [ $f->('active'), 'in', [ JSON::PP::true, JSON::PP::false ] ] ],
+        [ map { $f->($_) } qw(subject state lists sent_date updated) ], order => 'id desc', limit => 20 );
+    my @note;
+    for my $m (@$rows) {
+        my %have = map { $_ => 1 } @{ $m->{ $f->('lists') } // [] };
+        next if keys %have != keys %want || grep { !$have{$_} } keys %want;
+        my $when = Odoo::Ops::Mailing::Common::text( $m->{ $f->('sent_date') } ) || Odoo::Ops::Mailing::Common::text( $m->{ $f->('updated') } );
+        $when = substr( $when, 0, 16 ) if length $when > 16;
+        push @note, "sent before: mailing $m->{id} ($m->{ $f->('state') }" . ( length $when ? ", $when" : '' ) . ') has this subject and these lists; this plan makes a new draft';
+        last if @note >= 3;
+    }
+    return @note;
 }
 
 sub _body ($self) {

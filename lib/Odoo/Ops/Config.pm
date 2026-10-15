@@ -45,6 +45,9 @@ line, C<#> comments, blank lines ignored. Recognised keys:
                           http://127.0.0.1:8025) that oom-mailshot reads to
                           show a test mail; a development aid, never a target
     plan_ttl              seconds a plan stays applicable, default 86400
+    record_reads          1 (default): oom-ops run of a read leaves a run folder with
+                          its report.json; 0: it prints and leaves nothing, as
+                          --check does (a shared instance, an agent that reads a lot)
 
 An unknown key is refused, so a typo in C<allow_writes> can never
 silently read as "writes off" or "writes on".
@@ -58,7 +61,7 @@ my %KNOWN = map { $_ => 1 } qw(
     url db login credential api_key_file transport timeout
     max_response_bytes lang tz actor runs_dir profile_dir
     profile_series allow_writes name ssl_ca_file ssl_verify session
-    approval plan_ttl mailcatcher
+    approval plan_ttl mailcatcher record_reads
 );
 
 sub load ($class, $path) {
@@ -102,7 +105,15 @@ sub new ($class, %conf) {
         if defined $conf{mailcatcher} && $conf{mailcatcher} !~ m{^https?://[^\s/]+(?::\d+)?(?:/\S*)?\z};
     Odoo::Error->throw( kind => q(config), message => "plan_ttl must be a whole number of seconds, not '$conf{plan_ttl}'" )
         if defined $conf{plan_ttl} && $conf{plan_ttl} !~ /^[1-9]\d*\z/;
+    Odoo::Error->throw( kind => q(config), message => "record_reads must be 0 or 1, not '$conf{record_reads}'" )
+        if defined $conf{record_reads} && $conf{record_reads} !~ /^[01]\z/;
     return bless {%conf}, $class;
+}
+
+# One sentence, said by doctor and by oom-mailshot test, so an agent meets the
+# same words wherever the missing key shows (second try-out, item 1).
+sub no_catcher_sentence ($class) {
+    return 'no mailcatcher key: oom-mailshot test shows mailing.preview\'s rendering instead; on a development cluster add `mailcatcher = http://127.0.0.1:8025`';
 }
 
 sub get ($self, $key) { $self->{$key} }
@@ -114,6 +125,9 @@ sub allow_writes ($self) { ( $self->{allow_writes} // '' ) eq '1' }
 sub approval ($self) { $self->{approval} // q(required) }
 
 sub plan_ttl ($self) { $self->{plan_ttl} // 86400 }
+
+# whether a read leaves a run folder; a write always does
+sub record_reads ($self) { ( $self->{record_reads} // 1 ) eq '1' }
 
 # Stable identity of the target, for binding plans to an instance.
 sub instance ($self) {

@@ -107,6 +107,7 @@ sub conf (%o) {
 sub examine ( $path, %o ) {
     return Odoo::Ops::Core::Doctor->examine(
         $path,
+        catcher_http => $o{catcher_http},
         now       => sub { $NOW },
         transport => $o{fake} // fake(),
         http      => StubHttp->new( %{ $o{http} // {} } ),
@@ -116,7 +117,7 @@ sub examine ( $path, %o ) {
 
 sub by_name ($r) { return { map { $_->{name} => $_ } @{ $r->{checks} } } }
 sub status ( $r, $n ) { my $c = by_name($r)->{$n}; return $c ? $c->{status} : 'absent' }
-sub nonok ($r) { return join ',', map { "$_->{name}=$_->{status}" } grep { $_->{status} ne 'ok' } @{ $r->{checks} } }
+sub nonok ($r) { return join ',', map { "$_->{name}=$_->{status}" } grep { $_->{status} !~ /^(?:ok|info)\z/ } @{ $r->{checks} } }
 
 # the operation is registered and is a read operation
 my $reg = Odoo::Ops::Registry->new;
@@ -133,7 +134,7 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     for my $n (qw(config.file config.keys config.url config.fields config.transport config.runs_dir config.writes credential.key_file
         tls.ca tls.chain reach.version reach.login_page reach.clock db.list auth.transport auth.login auth.user auth.groups
         db.served profile.crm profile.stock profile.mailing behaviour.crm.lead behaviour.stock.picking probe.acting_user_email modules
-        write.base_url write.catchall write.mail_server write.notification_type runs)) {
+        write.base_url write.catchall write.mail_server write.notification_type runs config.mailcatcher)) {
         isnt( status( $r, $n ), 'absent', "check $n is present" );
     }
     like( by_name($r)->{'tls.chain'}{detail}, qr/subject \/CN=odoo\.example; expires 2026-\d\d-\d\dT.* \(90 days\)/, 'TLS subject and expiry reported' );
@@ -150,8 +151,37 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     # JSON shape
     is_deeply( [ sort keys %$r ], [qw(checks series summary uid)], 'JSON top-level keys' );
     ok( !( grep { join( ',', sort keys %$_ ) ne 'detail,name,status' } @{ $r->{checks} } ), 'each check is { name, status, detail }' );
-    ok( !( grep { $_->{status} !~ /^(?:ok|warn|fail|skipped)\z/ } @{ $r->{checks} } ), 'statuses are ok, warn, fail, skipped' );
-    is_deeply( [ sort keys %{ $r->{summary} } ], [qw(exit fail ok skipped text warn)], 'summary keys' );
+    ok( !( grep { $_->{status} !~ /^(?:ok|warn|fail|skipped|info)\z/ } @{ $r->{checks} } ), 'statuses are ok, warn, fail, skipped, info' );
+    is_deeply( [ sort keys %{ $r->{summary} } ], [qw(exit fail info ok skipped text warn)], 'summary keys' );
+}
+
+# --- the mail catcher key: three outcomes ------------------------------------
+{
+    package CatcherHttp {
+        sub new ($c, %a) { bless {%a, urls => []}, $c }
+        sub get ($s, $url) {
+            push @{ $s->{urls} }, $url;
+            return { success => 0, status => 599, content => 'Could not connect' } if $s->{down};
+            return { success => 1, status => 200, reason => 'OK', content => '{"Version":"v1"}' };
+        }
+    }
+    my $none = examine( conf() );
+    is( status( $none, 'config.mailcatcher' ), 'info', 'no mailcatcher key is information' );
+    like( by_name($none)->{'config.mailcatcher'}{detail}, qr/no mailcatcher key: oom-mailshot test shows mailing\.preview's rendering instead; on a development cluster add `mailcatcher = http:\/\/127\.0\.0\.1:8025`/, '... saying what the test does and what to add' ) if 1;
+    is( $none->{summary}{exit}, $have_ssl ? 0 : 2, '... and the exit code is unchanged' );
+    like( Odoo::Ops::Core::Doctor->format_text($none), qr/^info\s+config\.mailcatcher\s/m, '... printed as an info line' );
+    like( $none->{summary}{text}, qr/, 1 info\z/, '... counted apart from the warnings' );
+
+    my $up = CatcherHttp->new;
+    my $r  = examine( conf( extra => ['mailcatcher = http://127.0.0.1:8025'] ), fake => fake(), catcher_http => $up );
+    is( status( $r, 'config.mailcatcher' ), 'ok', 'a catcher that answers is ok' );
+    like( by_name($r)->{'config.mailcatcher'}{detail}, qr{http://127\.0\.0\.1:8025}, '... naming the URL' );
+    is( $up->{urls}[0], 'http://127.0.0.1:8025/api/v1/info', '... asked at /api/v1/info' );
+
+    my $r2 = examine( conf( extra => ['mailcatcher = http://127.0.0.1:8025'] ), catcher_http => CatcherHttp->new( down => 1 ) );
+    is( status( $r2, 'config.mailcatcher' ), 'warn', 'a catcher that does not answer warns' );
+    like( by_name($r2)->{'config.mailcatcher'}{detail}, qr/does not answer.*Could not connect/, '... saying why' );
+    is( $r2->{summary}{exit}, 1, '... exit 1' );
 }
 
 # --- each fault in turn -----------------------------------------------------

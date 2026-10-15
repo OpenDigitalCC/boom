@@ -104,7 +104,24 @@ oom-ops apply --conf $C --plan $P --json
   "journal": ".../journal.jsonl", "result": ".../result.json", ... }
 ```
 
-A read prints `{ "rows": [...], "count": N }` (some reads add `matching` and `shown`, or `queue_due`); its `fields` block, which says what each key means, is printed only with `--schema` or `--set fields=1`. A read is recorded too: its `report.json` is in a run folder.
+A read prints `{ "rows": [...], "count": N }` (some reads add `matching` and `shown`, or `queue_due`); its `fields` block, which says what each key means, is printed only with `--schema` or `--set fields=1`. A read is recorded too: its `report.json` is in a run folder (`--check` records nothing, and neither does a config with `record_reads = 0`; the default is 1).
+
+## Which stream carries what
+
+Parse stdout; read stderr for hints and errors. Every command:
+
+```text
+command                       stdout                                          stderr
+run, revert, resume (write)   the plan summary; --json: one object            nothing
+run (read)                    the rows; the fields block with --schema        the fields hint and the report: line, once each
+apply                         the result (counts, created); --json: object    'applied. Verify ...', INVARIANT lines
+approve                       'approved. Apply with: ...', then the record;   nothing
+                              --json: the record alone
+withdraw, runs, show, doctor, what they print; --json: the records            nothing
+list, describe, matrix, guide
+oom-mailshot, every command   what it prints; --json: one object              nothing
+any command that fails        nothing; --json: { "error": ... }               'oom-ops: kind/code: message', then 'fix:'
+```
 
 ## The run registry
 
@@ -123,6 +140,7 @@ ID                              OP              STATE      BUCKETS           PLA
 ```
 
 - `runs` filters: `--state` (`planned approved applied reverted partly-reverted withdrawn expired superseded`), `--op`, `--since`, `--actor`, `--record model:id`; `--json` gives full records. Newest first.
+- On a shared instance filter by `--actor` or `--record` from the start: `runs` lists everyone's runs, and other agents' ids have other shapes.
 - `show <run-id>` prints the record, the plan's notes, the effects (what Odoo does beside the values, once per model) and the held rows. `show` is the way to read a plan before approving it.
 - `withdraw --run <id> [--note T]` closes a planned or approved run you will not apply: state `withdrawn`, and `apply` refuses it by name. `run --check` and `revert --check` plan and print without recording a run at all.
 - `superseded` means a later plan of the same operation and parameters exists; `expired` means past its time. Both can still be applied if they are not stale, but a newer plan is the one to use.
@@ -140,7 +158,7 @@ fix: plan again with oom-ops run mailing.create ... if the change is still wante
 
 # 3. Finding out before acting
 
-Start with `doctor`. It checks the config, the key file, TLS, the server, the login, the profiles and the modules, one line each.
+Start with `doctor`. It checks the config (including the `mailcatcher` key and whether that catcher answers), the key file, TLS, the server, the login, the profiles and the modules, one line each.
 
 ```bash
 oom-ops doctor --conf $C
@@ -148,16 +166,17 @@ oom-ops doctor --conf $C
 
 ```text
 ok      config.writes              allow_writes = 1: apply is permitted on this instance
+info    config.mailcatcher         no mailcatcher key: oom-mailshot test shows mailing.preview's rendering instead; on a development cluster add `mailcatcher = http://127.0.0.1:8025`
 warn    tls.chain                  verifies; expires 2026-10-16T00:01:48Z (0 days)
 ok      reach.version              server_version 16.0, series 16
 ok      profile.mailing            series 16, 14 model(s), 93 field(s); every mapped field exists
 ok      write.mail_server          1 outgoing mail server(s)
-summary: 41 ok, 2 warn, 0 fail, 0 skipped, series 16, uid 2, exit 1
+summary: 41 ok, 2 warn, 0 fail, 0 skipped, 1 info, series 16, uid 2, exit 1
 ```
 
-`doctor` exits 0 when everything is ok, 1 when there is a warning, 2 when something failed. A warning (an expiring certificate, a `runs_dir` not yet made) exits 1 on a healthy instance: read the lines, do not treat 1 as a stop. 2 is a stop. Run it first, and again whenever something does not work.
+`doctor` exits 0 when everything is ok, 1 when there is a warning, 2 when something failed. An `info` line is a fact (a missing `mailcatcher` key on an instance that has none): it never changes the exit code. `config.mailcatcher` is `ok` with the URL when the catcher answers, `warn` when the key is set and nothing answers. A warning (an expiring certificate, a `runs_dir` not yet made) exits 1 on a healthy instance: read the lines, do not treat 1 as a stop. 2 is a stop. Run it first, and again whenever something does not work.
 
-The config is a `key = value` file; unknown keys are refused. Keys: `url`, `db`, `login`, `api_key_file` (a file of mode 0600; never the key itself), `ssl_ca_file`, `transport` (`jsonrpc`), `allow_writes = 1` (without it `apply` refuses), `runs_dir`, `actor` (who approves), `plan_ttl` (seconds), `approval` (`required` by default; `self` lets a tool approve the plan it has just made; `none` turns the gate off), `mailcatcher` (URL of a Mailpit, development only). Ask for a config you do not have; do not build one from another.
+The config is a `key = value` file; unknown keys are refused. Keys: `url`, `db`, `login`, `api_key_file` (a file of mode 0600; never the key itself), `ssl_ca_file`, `transport` (`jsonrpc`), `allow_writes = 1` (without it `apply` refuses), `runs_dir`, `actor` (who approves), `plan_ttl` (seconds), `approval` (`required` by default; `self` lets a tool approve the plan it has just made; `none` turns the gate off), `mailcatcher` (URL of a Mailpit, development only), `record_reads` (`1` by default; `0` leaves no run folder for a read). Ask for a config you do not have; do not build one from another. The one addition that is allowed is the `mailcatcher` key, on a development cluster, to the config you were given: copy that file, append `mailcatcher = http://127.0.0.1:8025`, use the copy, and run `oom-mailshot test` again after it.
 
 What is known on this instance:
 
@@ -221,14 +240,14 @@ Words that differ from Odoo's, in one line each (the `fields` block says the sam
 - `subscribed`: subscriptions not opted out. `opted_out`: the person unsubscribed; the subscription stays and `mailing.contacts` shows `since`.
 - `blacklisted`: on Odoo's blacklist, so Odoo never mails the address, whatever the list says.
 - `reachable`: valid address, subscribed, not blacklisted. This is who a send would mail, counted once per distinct address.
-- `recipients` on a mailing is Odoo's `total`: every contact of the lists, opted-out and blacklisted included. A draft shows `recipients: 5, expected: 0`, and that is right.
+- `recipients` on a mailing is Odoo's `total`: every contact of the lists, opted-out and blacklisted included. A draft shows `recipients: 5, expected: 0`, and that is right. `recipients_now` is the contacts of the lists today, after any deletes. After a cleanup a done mailing reads `recipients: 0` and `recipients_now: 0`, while `sent`, `expected` and the traces keep the record of who was mailed.
 - `expected` is traces made, so 0 until a send. `scheduled` is mail waiting to go; `sent`, `delivered`, `opened`, `clicked`, `bounced` and `failed` are Odoo's counters; `canceled` is recipients skipped because opted out, blacklisted or a repeat address.
 - A mailing's states: `draft`, `in_queue` (waiting for Odoo's cron), `sending`, `done`.
 - `matching` and `shown` on a read say how many rows matched and how many are shown, so a cut-off is never silent.
 
 # 5. Errors
 
-An error prints on stderr as `oom-ops: kind/code: message`, then `fix: what to do` on the next line. With `--json` it is `{ "error": { "kind", "code", "message", "fix" } }` on stdout. The exit code is 1 for a refusal or a failure, 2 for a usage mistake, 3 for an apply that stopped before the end. A config error (`oom-ops: config: ...`) exits 2 in both tools; a transport error (`oom-ops: transport: ...`) exits 1; both carry a fix line pointing at `doctor`.
+An error prints on stderr as `oom-ops: kind/code: message`, then `fix: what to do` on the next line. With `--json` it is `{ "error": { "kind", "code", "message", "fix" } }` on stdout, and `code` is never null: a refusal carries its own (`stale`), and an error with none repeats its kind (`usage`). The exit code is 1 for a refusal or a failure, 2 for a usage mistake, 3 for an apply that stopped before the end. A config error (`oom-ops: config: ...`) exits 2 in both tools; a transport error (`oom-ops: transport: ...`) exits 1; both carry a fix line pointing at `doctor`.
 
 ```bash
 oom-ops apply --conf $C --plan $P
@@ -271,6 +290,7 @@ fix: oom-ops list names the operations
 oom-ops: usage: mailing.lists: unknown parameter 'colour' (known: archived, name)
 fix: oom-ops describe mailing.lists lists the parameters
 oom-ops: usage: mailing.status: no mailing 999999
+fix: oom-ops run mailing.status --conf $C lists the mailings
 oom-ops: refused/unapproved: run 20261015123133-mailing.subscribe is not approved (oom-ops approve --plan ..., or Odoo::Ops::Runs->approve_plan)
 fix: oom-ops approve --conf $C --plan .../plan.json
 oom-ops: refused/expired: run 20261015123229-mailing.archive expired at 2026-10-15T12:32:32Z; plan it again
@@ -304,7 +324,7 @@ nothing to apply
 
 - `changed-since`: a create is undone only while the record is as it was made, a write only while the fields it set are as it left them. Otherwise the row is held with the fields named (`reply_to: "Administrator" <admin@example.com> -> a@g1015a.example.com`). The comparison leaves out `write_date`, `write_uid`, `__last_update`, `message_ids`, `activity_ids`; the plan note says so. Do not re-plan hoping it changes: the record moved on; decide what you want.
 - `referenced`: a record others point at with a `restrict` rule cannot be unlinked; the row is held.
-- Records others point at (not restrict) are still planned and carry `effects`: `5 mailing.trace rows point here (res_id), ondelete set null: they will keep the email and lose the contact`. The plan note totals them (`inbound references: 11 row(s) point at 3 record(s) about to be deleted`). Read it before you approve.
+- Records others point at (not restrict) are still planned and carry `effects`: `5 mailing.trace rows point here (res_id, with model = this model): Odoo does not clear this pointer: they keep this record's id after it is gone`; `mailing.delete` of a contact says it as `3 traces of mailing 103 keep its id and email; the contact is gone`. The plan note totals them (`inbound references: 11 row(s) point at 3 record(s) about to be deleted`). Read it before you approve.
 - A revert's apply reads absence back: an unlink counts `verified` when the record is gone; an undo-write names a field that did not take.
 - The state of the run you undid: `reverted` when at least one change applied and none was held; `partly-reverted` when some applied and some were held; unchanged when every change was held, and the revert run records `outcome: held` with the reasons.
 
@@ -382,7 +402,7 @@ list 21: G1015c List
   Ben G1 Example  ben@g1015c.example.com  subscribed
 ```
 
-The id (71) is what every later command takes. Run `prepare` again with the same subject and list and it finds the draft the `exists` hold names and updates it, saying so (`the draft already exists: mailing 71; updating it in place`; `mailing 71 already reads as asked` when nothing differs); a plan with nothing to write is not recorded. Without approval `prepare` stops after the contacts plan, because the mailing needs the list to exist: apply that plan with `oom-ops`, then run `prepare` again.
+The id (71) is what every later command takes. Run `prepare` again with the same subject and list while the mailing is a draft and it finds the draft the `exists` hold names and updates it, saying so (`the draft already exists: mailing 71; updating it in place`; `mailing 71 already reads as asked` when nothing differs); a plan with nothing to write is not recorded. After a send it makes a new draft under the same subject and says so in the plan and again under `ids:`: `sent before: mailing 71 (done, 2026-10-15 12:47) has this subject and these lists; this plan makes a new draft`. `audience` of a list a mailing already uses ends with `then: oom-mailshot status ... --mailing <id>` for the newest such mailing, and says a new `prepare` makes a new draft. Without approval `prepare` stops after the contacts plan, because the mailing needs the list to exist: apply that plan with `oom-ops`, then run `prepare` again.
 
 Test it, and read the mail. Give `--to` every time: without it the test goes to the connected user's address.
 
@@ -409,7 +429,7 @@ the mail, as the catcher at http://127.0.0.1:8025 holds it (a delivered test, re
 then: oom-mailshot send --conf $C --mailing 71 --now
 ```
 
-The test goes at once, under the mailing's own subject, and moves no counter. It shows the catcher's copy when the config has `mailcatcher`; without one it prints `mailing.preview`'s rendering and says so ("no mailcatcher in the config: mailing.preview's rendering instead ... not a delivered mail"): what Odoo would send, not proof of delivery. Read it: your words are there and the unsubscribe link is a real `/mailing/<id>/confirm_unsubscribe` (in a test `res_id=0`: for reading, not using). The text part keeps the raw `/unsubscribe_from_list` URL, as above: Odoo rewrites the anchor in the HTML part only, so a text-only reader has no working link.
+The test goes at once, under the mailing's own subject, and moves no counter. It shows the catcher's copy when the config has `mailcatcher`; without one it prints `mailing.preview`'s rendering and says so, in the words `doctor` uses ("no mailcatcher key: oom-mailshot test shows mailing.preview's rendering instead; on a development cluster add `mailcatcher = http://127.0.0.1:8025`"): what Odoo would send, not proof of delivery. Add the key to a copy of the config you were given and run `test` again to see the caught copy. Read it: your words are there and the unsubscribe link is a real `/mailing/<id>/confirm_unsubscribe` (in a test `res_id=0`: for reading, not using). The text part keeps the raw `/unsubscribe_from_list` URL, as above: Odoo rewrites the anchor in the HTML part only, so a text-only reader has no working link.
 
 Send it:
 
@@ -480,6 +500,7 @@ oom-mailshot cleanup --conf $C --stamp g1015c
 applied 20261015124724-mailing.archive: done 1, verified 1, not verified 0
 == revert 20261015124638-mailing.subscribe (mailing.subscribe)
   inbound references: 8 row(s) point at 3 record(s) about to be deleted (see effects on each change)
+applied 20261015124729-revert: ok, undone 5, verified 5, not verified 0 (undo-create 5)
 removed:
   archive mailing 71 (Guide try-out g1015c)
   revert 20261015124638-mailing.subscribe
@@ -558,7 +579,7 @@ Odoo renders the HTML for that recipient; three things differ from the mail that
 
 Trace ids: `oom-ops run mailing.status --conf $C --set mailing=$ID --set traces=1` puts a `traces` list in the mailing's row, each `{ id, mail_id, contact_id, email, status, failure_type?, sent, opened, clicked, replied }`, with `traces_total`. A recipient who was opted out, blacklisted or a repeat is `cancel` with `failure_type` `mail_optout`, `mail_bl` or `mail_dup`, and no mail. A trace's `status` is `sent`, `open` or `bounce`.
 
-The catcher. Where the config's `mailcatcher` names a Mailpit, `http://127.0.0.1:8025/api/v1/search?query=subject:...` lists caught mail as JSON and `/api/v1/message/<ID>` has one in full. It is a development aid, never a target: on a real instance there is no catcher and you use `mailing.preview`.
+The catcher. Where the config's `mailcatcher` names a Mailpit, `http://127.0.0.1:8025/api/v1/search?query=subject:...` lists caught mail as JSON, with `messages_count` the number of matches and `total` the whole box, and `/api/v1/message/<ID>` has one in full. Only a flow of primitives needs the API: `oom-mailshot test` already shows the caught copy. It is a development aid, never a target: on a real instance there is no catcher and you use `mailing.preview`.
 
 The ruling on sent mailings. A sent mailing is the record of what went out and is kept. `mailing.delete --set mailing=$ID` deletes a draft (a revert recreates it with a new id) and holds anything else as `sent-kept`, naming the traces and the contacts they point at, because Odoo deletes a mailing's traces with it:
 

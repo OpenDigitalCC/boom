@@ -85,7 +85,8 @@ sub plan ($self) {
     my $id = $self->param('mailing');
     if ( defined $id ) {
         $self->model('mailing')->read( [$id], [ $f->( mailing => 'state' ) ] )->[0]
-            or Odoo::Error->throw( kind => 'usage', message => "mailing.process: no mailing $id" );
+            or Odoo::Error->throw( kind => 'usage', message => "mailing.process: no mailing $id",
+            fix => q(oom-ops run mailing.status --conf <conf> lists the mailings) );
     }
     my $xml = $p->action('mass_queue_cron');
     my $cron = Odoo::Ops::Mailing::Common::xmlid_id( $self, $xml )

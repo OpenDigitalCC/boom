@@ -8,6 +8,7 @@ no warnings 'experimental::signatures';
 use File::Spec;
 use JSON::PP ();
 use Scalar::Util qw(blessed);
+use HTTP::Tiny;
 use Time::Local ();
 
 use parent 'Odoo::Ops::Operation';
@@ -41,7 +42,7 @@ modules, and (when C<allow_writes = 1>) what a write would meet, in
 one report. It writes nothing and fixes nothing.
 
 Each check has a C<name>, a C<status> and one C<detail> line a person
-acts on. Statuses: C<ok>, C<warn>, C<fail>, and C<skipped> (an earlier
+acts on. Statuses: C<ok>, C<warn>, C<fail>, C<info> (a fact, never a warning; the exit code ignores it), and C<skipped> (an earlier
 failure left nothing to run it against; the detail says which). The
 report is C<< { checks => [...], summary => {...}, series, uid } >>;
 C<summary> carries the counts, a C<text> line and the C<exit> code
@@ -50,7 +51,9 @@ C<summary> carries the counts, a C<text> line and the C<exit> code
 Checks, in order, and what a failure in each one skips:
 
     config.*       the file, its keys, url, login and db, transport,
-                   runs_dir, allow_writes. A file that does not load
+                   runs_dir, allow_writes, and mailcatcher (C<info> when
+                   absent, C<ok> when it answers, C<warn> when it does
+                   not). A file that does not load
                    skips everything.
     credential.*   the key file (exists, regular, mode 0600 or
                    stricter, not empty). A failure skips authentication
@@ -106,11 +109,13 @@ sub read_scope ($class) {
 
 # http and tls are injectable so the offline test needs no network:
 #   http: an object with get($url) and post($url, \%opts), HTTP::Tiny's shape
+#   catcher_http: the same, for the mail catcher's /api/v1/info only
 #   tls:  sub ($host, $port, $ca_file) returning { verified, error, subject, not_after (epoch) }
 sub new ($class, %args) {
     my $self = $class->SUPER::new(%args);
     $self->{http} = $args{http};
     $self->{tls}  = $args{tls};
+    $self->{catcher_http} = $args{catcher_http};
     return $self;
 }
 
@@ -120,7 +125,7 @@ my @MODULES = qw(crm sale_management account stock hr_expense portal product_exp
 
 Class method: the whole report for a config file, including a file
 that does not load and a credential that cannot be resolved. Options
-C<http>, C<tls>, C<transport> and C<now> are for tests.
+C<http>, C<catcher_http>, C<tls>, C<transport> and C<now> are for tests.
 
 =cut
 
@@ -138,7 +143,7 @@ sub examine ($class, $path, %opts) {
         push @c, map { _check( $_, 'skipped', 'the config cannot build a connection' ) } qw(reach.version auth.login);
         return _finish( \@c, undef, undef );
     }
-    my $op = $class->new( ctx => $ctx, params => {}, http => $opts{http}, tls => $opts{tls} );
+    my $op = $class->new( ctx => $ctx, params => {}, http => $opts{http}, tls => $opts{tls}, catcher_http => $opts{catcher_http} );
     return $op->run;
 }
 
@@ -183,6 +188,7 @@ sub report ($self) {
     my $ctx    = $self->ctx;
     my $config = $ctx->config;
     my @c      = $self->_static_checks($config);
+    push @c, $self->_catcher_check($config);
     push @c, $self->_tls_chain($config);
 
     my $cred_ok     = !( grep { $_->{name} =~ /^credential\./ && $_->{status} eq 'fail' } @c );
@@ -255,6 +261,23 @@ sub report ($self) {
 
     push @c, $self->_runs_check($config);
     return _finish( \@c, $series, $uid, $config );
+}
+
+# The one config key a mailshot trial depends on. Absent is information, not a
+# warning: a real instance has no catcher and the exit code must not change.
+# A short timeout of its own: the catcher is a local development aid, so a
+# dead one must not hold the report for the 15 s the Odoo checks allow.
+sub _catcher_check ($self, $config) {
+    my $url = $config->get('mailcatcher');
+    return _check( 'config.mailcatcher', 'info', Odoo::Ops::Config->no_catcher_sentence )
+        if !defined $url || $url eq '';
+    my $shown = _scrub($url);
+    my $http  = $self->{catcher_http} // HTTP::Tiny->new( timeout => 2, agent => 'odoo-oom-perl-doctor' );
+    my $res   = eval { $http->get( $url =~ s{/+\z}{}r . '/api/v1/info' ) };
+    return _check( 'config.mailcatcher', 'ok', "$shown answers /api/v1/info" )
+        if $res && $res->{success} && ( $res->{status} // 0 ) == 200;
+    my $why = !$res ? _strip( _msg($@) ) : ( $res->{status} // 0 ) == 599 ? _strip( $res->{content} // 'no answer' ) : 'HTTP ' . ( $res->{status} // '?' );
+    return _check( 'config.mailcatcher', 'warn', "$shown does not answer /api/v1/info ($why): oom-mailshot test will show mailing.preview's rendering instead" );
 }
 
 # --- config, credential, TLS: no connection ---------------------------------
@@ -720,10 +743,10 @@ sub _json_file ($path) {
 sub _check ($name, $status, $detail) { return { name => $name, status => $status, detail => $detail } }
 
 sub _finish ( $checks, $series, $uid, $config = undef ) {
-    my %n = ( ok => 0, warn => 0, fail => 0, skipped => 0 );
+    my %n = ( ok => 0, warn => 0, fail => 0, skipped => 0, info => 0 );
     $n{ $_->{status} }++ for @$checks;
     my $exit = $n{fail} ? 2 : $n{warn} ? 1 : 0;
-    my $text = "$n{ok} ok, $n{warn} warn, $n{fail} fail, $n{skipped} skipped";
+    my $text = "$n{ok} ok, $n{warn} warn, $n{fail} fail, $n{skipped} skipped" . ( $n{info} ? ", $n{info} info" : '' );
     return {
         checks  => $checks,
         summary => { %n, exit => $exit, text => $text },

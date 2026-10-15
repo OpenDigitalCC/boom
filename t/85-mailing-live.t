@@ -453,7 +453,7 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
     cmp_ok( $dtraces, '>', 0, "dan has $dtraces trace(s) pointing at his contact" );
     my $dp = run_op( 'mailing.delete', contact => $dan );
     is_deeply( $dp->buckets, { delete => 1 }, 'a contact with traces is planned for deletion' );
-    ok( ( grep { $_->{effect} =~ /trace\(s\) of mailing \d+ keep the email and lose the contact/ } @{ $dp->effects->{'mailing.contact'} } ), 'the effects say what the traces keep and lose' );
+    ok( ( grep { $_->{effect} =~ /traces? of mailing \d+ keeps? its id and email; the contact is gone/ } @{ $dp->effects->{'mailing.contact'} } ), 'the effects say what the traces keep and lose' );
     my $subs_before = $odoo->model('mailing.contact.subscription')->count( [ [ 'contact_id', '=', $dan ] ] );
     is( $subs_before, 1, 'dan has one subscription' );
     $res = apply($dp);

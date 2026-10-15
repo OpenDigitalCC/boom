@@ -208,7 +208,21 @@ reads the flag. `--json` prints the same as one object (`will_write`,
 `skip`, `hold`, `buckets` as ever, `by_group`, `notes`, `held`,
 `nothing_to_apply`, `support`, `plan`, `run_id`, `fingerprint`).
 `--check` plans and prints without recording a run: no folder, no
-`plan.json`, no commands to apply it.
+`plan.json`, no commands to apply it. On a read, `--check` prints the rows
+and keeps no `report.json`; the config key `record_reads = 0` does that for
+every read (default `1`: a read leaves its folder). A read's two stderr
+hints (the `fields` block is not shown; where `report.json` is) print once
+per invocation.
+
+Which stream carries what: `run` of a write, `revert` and `resume` print the
+plan summary (or, with `--json`, one object) on stdout; a read prints its
+rows there. `apply` prints the result on stdout and `applied. Verify ...` and
+any `INVARIANT` lines on stderr. `approve` prints `approved. Apply with: ...`
+on stdout and then the approval record; `approve --json` prints the record
+alone. An error is `oom-ops: kind/code: message` and a `fix:` line on stderr
+(with `--json`, `{ "error": { kind, code, message, fix } }` on stdout alone);
+`code` is never null: a usage error carries `usage`, and any error with no
+finer code repeats its kind. `docs/AGENT-GUIDE.md` has the table.
 
 The behaviour effects of a plan (what Odoo does beside the values) are
 stated once per model at the top of `plan.json` (`effects: { model => [
@@ -261,7 +275,9 @@ record the approval of the plan it has just made, as the actor, so that one
 call plans, approves and applies; `oom-ops` itself treats it as `required`.
 `mailcatcher` (optional) is the URL of a mail catcher's JSON API
 (`http://127.0.0.1:8025`, Mailpit) that `oom-mailshot` reads to show a test
-mail; a development aid, never a target. `plan_ttl` is how many seconds a
+mail; a development aid, never a target. `oom-ops doctor` reports it as
+`config.mailcatcher`. `record_reads` is `1` (default) or `0`: whether
+`oom-ops run` of a read leaves a run folder with its `report.json`. `plan_ttl` is how many seconds a
 plan stays applicable (default 86400).
 
 ## Credentials
@@ -315,8 +331,9 @@ wrote), `ids=1,2,3` — at least one, combined with AND.
 
 `oom-ops doctor --conf F [--json]` (the read operation `core.doctor`,
 which also runs as `oom-ops run core.doctor`) checks a config end to end
-and writes nothing. Each check reports `ok`, `warn`, `fail` or
-`skipped` with one line a person acts on; the report ends with a
+and writes nothing. Each check reports `ok`, `warn`, `fail`, `info` (a fact
+that is not a warning; the exit code ignores it) or `skipped` with one line a
+person acts on; the report ends with a
 summary line and the exit code: 0 all ok, 1 a warning, 2 a failure.
 `--json` prints `{ checks: [ { name, status, detail } ], summary, series, uid }`.
 
@@ -327,7 +344,13 @@ after it (a skipped check says which failure it waits on):
   `config.keys` failure, not a thrown error), `url` is `http(s)://host`,
   `db` and `login` are present, `transport` is known, `runs_dir` exists
   and is writable, `allow_writes` is stated (a warning when it is not:
-  the config reads only).
+  the config reads only). `config.mailcatcher` is `info` when the key is
+  absent (`no mailcatcher key: oom-mailshot test shows mailing.preview's
+  rendering instead; on a development cluster add ...`), `ok` with the URL
+  when the catcher answers `/api/v1/info` within two seconds, and `warn` when
+  the key is set and nothing answers. Adding that one key to a copy of the
+  config you were given is allowed, and `oom-mailshot test` may be run again
+  after it.
 - `credential.key_file`: the key file exists, is a regular file, is
   mode 0600 or stricter, and is not empty. The file is named, never
   its content. A failure here skips authentication and everything that
@@ -576,7 +599,13 @@ shows it.
   progress (`audience`, `prepare`, `test`, `send`, `watch`, `status`,
   `open-check`, `cleanup`), in the order and with the rules of
   `docs/use-cases/mailshot.md` ("With the tool"). `perldoc oom-mailshot` has
-  the options and exit codes.
+  the options and exit codes. After a send, `prepare` of the same subject and
+  list prints `mailing.create`'s `sent before` note, and `audience` of a list
+  a mailing already uses ends with `then: ... status --mailing <id>` instead
+  of `prepare`. `cleanup` prints a revert's counts as it does a delete's
+  (`applied <run>: ok, undone 5, verified 5, not verified 0 (undo-create 5)`).
+  `no mailing N` fixes with `oom-ops run mailing.status --conf C lists the
+  mailings`.
 
 A tool may approve its own plan when `approval = self` is in the ops config or
 `--yes` is passed; otherwise it stops after planning and prints the
@@ -1164,7 +1193,9 @@ profile and a probe.
   scheduled call and any pending one-off trigger. Three things read as
   bugs and are not: `expected` counts traces, so it is 0 on a draft;
   `recipients` (Odoo's `total`) counts every contact of the lists, opted-out
-  and blacklisted included; and a delivered mass mail deletes its own
+  and blacklisted included, and `recipients_now` counts the contacts of the
+  lists today, so after a cleanup a done mailing reads `recipients: 0,
+  recipients_now: 0` beside `sent: 5`, which stays the record; and a delivered mass mail deletes its own
   `mail.mail` row, so `queue` shows only what waits or failed.
 
 **Contacts**
@@ -1219,7 +1250,11 @@ profile and a probe.
   addresses would receive it now, and that the unsubscribe anchor is
   rewritten in the HTML part only: Odoo derives the plain-text part from the
   HTML at send time and its `/unsubscribe_from_list` URL stays in it (16.0;
-  a note and not a hold, because nothing in the body changes it).
+  a note and not a hold, because nothing in the body changes it). When a
+  mailing in any state but draft carries the same subject and lists, the plan
+  notes it: `sent before: mailing N (done, 2026-10-15 13:12) has this subject
+  and these lists; this plan makes a new draft` (archived mailings included;
+  `oom-mailshot prepare` prints the note under `ids:`).
 - `mailing.test` (`mailing`, `to`: addresses, default the connected user's):
   drives Odoo's test wizard. The mail is the mailing as a recipient gets it,
   under the mailing's own subject, sent at once, and no counter moves. Apply

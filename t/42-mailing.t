@@ -415,6 +415,20 @@ my ( $L1, $L2 );
     is( $st->{rows}[0]{sent}, 5, 'sent as Odoo counts it' );
     is( $st->{rows}[0]{expected}, 5, 'expected is the traces' );
     is( $st->{rows}[0]{recipients}, 5, 'recipients is Odoo\'s total' );
+    is( $st->{rows}[0]{recipients_now}, 5, 'recipients_now is the contacts of the lists today' );
+    ok( ( grep { $_->{name} eq 'recipients_now' } @{ $reg->class_for('mailing.status')->fields } ), 'and is in the declared fields' );
+    # a repeat of a sent mailing: the create plan names it (second try-out, item 3)
+    {
+        my $subj = $fake->record( 'mailing.mailing', $mid )->{subject};
+        my $again = run_op( $fake, 'mailing.create', subject => $subj, lists => 'News', body => $html );
+        my ($note) = grep { /^sent before:/ } @{ $again->notes };
+        like( $note, qr/^sent before: mailing $mid \(done, 2026-\d\d-\d\d \d\d:\d\d\) has this subject and these lists; this plan makes a new draft\z/, 'a repeat of a sent mailing says so in a plan note' );
+        is_deeply( buckets($again), { 'mailing-create' => 1 }, 'and still plans the new draft' );
+        $fake->insert( 'mailing.list', { name => 'Other' } );
+        ok( !( grep { /^sent before:/ } @{ run_op( $fake, 'mailing.create', subject => $subj, lists => 'Other', body => $html )->notes } ), 'other lists: not the same mailing, no note' );
+        ok( !( grep { /^sent before:/ } @{ run_op( $fake, 'mailing.create', subject => 'Never sent', lists => 'News', body => $html )->notes } ), 'another subject: no note' );
+        like( caught { run_op( $fake, 'mailing.status', mailing => 999 ) }->fix, qr/^oom-ops run mailing\.status --conf <conf> lists the mailings\z/, 'no mailing carries a fix that finds ids' );
+    }
     my $row = $st->{rows}[0];
     ok( !exists $st->{traces} && !exists $st->{queue}, 'one shape: no map beside the rows, traces and queue live in the mailing\'s row' );
     is( scalar @{ $row->{traces} }, 5, 'a row per recipient' );
@@ -768,7 +782,7 @@ my ( $PM, $PN, @PC );
     is( scalar @{ $dc->{before}{subscription_list_ids} }, 1, 'that includes the subscriptions' );
     like( $dc->{reason}, qr/its 1 subscription\(s\) go with it \(News\)/, 'the reason says what cascades' );
     my $eff = $dp->effects->{'mailing.contact'};
-    ok( ( grep { $_->{effect} =~ /^1 trace\(s\) of mailing $m keep the email and lose the contact/ } @$eff ), 'the effects say what the traces keep and lose' ) or diag explain $eff;
+    ok( ( grep { $_->{effect} =~ /^1 trace of mailing $m keeps its id and email; the contact is gone/ } @$eff ), 'the effects say what the traces keep and lose' ) or diag explain $eff;
     ok( ( grep { $_->{effect} =~ /subscriptions go with it/ } @$eff ), 'and what cascades (the behaviour file)' );
     is( scalar @{ rows( $fake, 'mailing.contact' ) }, 4, 'planning deleted nothing' );
 
@@ -780,9 +794,11 @@ my ( $PM, $PN, @PC );
     like( join( ' ', map { $_->{reason} } grep { $_->{action} eq 'hold' } @{ $ep->changes } ), qr/zed\@example\.com.*'nope' is not an email address/s, 'the holds name the address' );
 
     # apply, then the revert restores the memberships
+    my $now_before = run_op( $fake, 'mailing.status', mailing => $m )->{rows}[0]{recipients_now};
     my ( undef, $res, $dir ) = go( $fake, 'mailing.delete', email => 'ann@example.com' );
     ok( $res->ok && $res->verified == 2, 'deleted, and the absence read back' );
     ok( !$fake->record( 'mailing.contact', $c{ann} ), 'the contact is gone' );
+    cmp_ok( run_op( $fake, 'mailing.status', mailing => $m )->{rows}[0]{recipients_now}, '<', $now_before, 'recipients_now follows the lists: it falls when their contacts are deleted' );
     ok( !( grep { $_->{contact_id} == $c{ann} } @{ rows( $fake, 'mailing.contact.subscription' ) } ), 'its subscriptions went with it' );
     ok( $fake->record( 'mailing.list', $old ) && $fake->record( 'mailing.list', $news ), 'the lists stay' );
     my ( $rplan, $rres ) = revert_of( $fake, $dir );
