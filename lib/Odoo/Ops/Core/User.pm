@@ -357,7 +357,7 @@ sub _plan_create ($self, $plan, $row, $v, $login, $cur) {
         return _hold( $plan, 'invalid', $row, 'create needs a name' ) if !defined $name || $name eq '';
         my $email = _s( $v->{email} );
         my $gf    = $self->{gfield};
-        return $plan->add( bucket => 'create', action => 'create', model => 'res.users', key => $key, unique_by => 'login',
+        return $plan->add( bucket => 'create', action => 'create', model => 'res.users', key => $key, unique_by => { field => 'login', fold => 1 },
             vals => { login => $login, name => $name, %extra,
                 ( defined $email && $email ne '' ? ( email => $email ) : () ),
                 ( defined $company ? ( company_id => $company, company_ids => [ x2m_set( [$company] ) ] ) : () ),
@@ -404,7 +404,7 @@ sub _plan_portal ($self, $plan, $row, $v, $login, $name, $company, $extra) {
     if ( !$self->{portal_wizard} ) {
         my $gid = $self->_group_id('base.group_portal');
         return _hold( $plan, 'unknown-group', $row, 'base.group_portal not found' ) if !defined $gid;
-        return $plan->add( bucket => 'create', action => 'create', model => 'res.users', key => $key, unique_by => 'login',
+        return $plan->add( bucket => 'create', action => 'create', model => 'res.users', key => $key, unique_by => { field => 'login', fold => 1 },
             vals => { login => $login, name => $pname_use, partner_id => $partner, %$extra,
                 ( defined $company ? ( company_id => $company, company_ids => [ x2m_set( [$company] ) ] ) : () ),
                 $self->{gfield} => [ x2m_set( [$gid] ) ] },

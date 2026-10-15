@@ -110,7 +110,7 @@ my ( $fake, $fx ) = fresh();
     is( $plan->{input_count}, 4, 'input_count is the rows plus the list made' );
     is( scalar( grep { $_->{support} && $_->{bucket} eq 'tag-create' } @{ $plan->changes } ), 2, 'two tags are made as support changes' );
     my ($bob) = grep { ( $_->{key} // '' ) eq 'row:row2' } @{ $plan->changes };
-    is( $bob->{unique_by}, 'email', 'a contact create re-checks its address at apply (unique_by)' );
+    is_deeply( $bob->{unique_by}, { field => 'email', fold => 1 }, 'a contact create re-checks its address at apply (unique_by)' );
     is( scalar(@{ $fake->all_ids('mailing.list') }), 0, 'planning wrote nothing' );
 
     my ( undef, $res, $dir ) = go( $fake, 'mailing.subscribe', list => 'News', rows => "$tmp/people.csv" );

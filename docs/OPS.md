@@ -59,12 +59,44 @@ oom-ops resume --conf C --journal J         plans the rest of a run that failed 
   change declares `verify => { model, fields => { field => expected
   } }` and is read back by the ids its method returned (ints, or
   Odoo's `model(1,2,)` string); `crm.activity` does.
+- A create's `unique_by` is exact (`=`) when it is a field name, and
+  `{ field => 'email', fold => 1 }` for an email or a login where case is
+  not a difference: that look-up is `=ilike` with `_`, `%` and `\`
+  escaped, so `first_last@x.com` never matches `firstXlast@x.com`.
+  Names stay exact. (Odoo 16: t/84.)
 - Reads meant for display return `rows` beside `fields`, the
   descriptors of those rows keyed by logical field with a portable
   type (`Operation->fields_for`; `crm.export --set inline=1`).
 - `revert` undoes creates (unlink) and writes (write back the
   before-image); deletes and sends are held as irreversible. Unlinking
   a lead needs Sales Manager rights in Odoo.
+- A revert checks the live record first (Odoo 16, t/84). A create is
+  undone only while the record is as it was made, a write only while the
+  fields it set are as it left them; otherwise the row is held in bucket
+  `changed-since` with the fields named (`state: draft -> done`,
+  `contact_list_ids: [8] -> []`). The comparison covers the fields the
+  journal image holds, not `write_date`, `write_uid`, `__last_update`,
+  `message_ids` or `activity_ids`; the plan note says so. The stale
+  refusal at apply (the gap between plan and apply) names the same
+  fields in its message and gives a `fix` line.
+- An undo-create of a record that other records point at is still
+  planned, with `effects` naming them: `5 mailing.trace rows point here
+  (res_id), ...`, `2 res.partner rows link to it through category_id
+  (many2many)`. They are found through `ir.model.fields` (stored
+  many2one and many2many fields whose `relation` is the model, and the
+  `many2one_reference` pairs, matched on the model name beside `res_id`),
+  with the field's `ondelete`: set null (they lose the link), cascade
+  (they are deleted with it). Rows the same revert unlinks are not
+  "others", and message, follower, activity, attachment and xml-id rows
+  are left out (Odoo clears them itself). A `restrict` reference holds
+  the row in bucket `referenced`, because Odoo would refuse. The plan note
+  totals the rows and names the models this user cannot read, which are
+  counted unknown. Cost: one `search_read` per referencing field for all
+  the records of a model together.
+- A revert's unlink is read back as absence and counts `verified`; an
+  undo-write compares what it read back with the values it meant to
+  restore, and a field that did not take is named (`unrestored` in the
+  journal, `not_verified` in the result).
 - A `custom` change is undone by its operation: the class method
   `undo_custom($journal_entry)` returns a change (a `custom` change of
   the same handler, or a plain write or unlink) or `(undef, $reason)`,
@@ -95,7 +127,13 @@ full records. `Odoo::Ops::Runs` is the same thing as a library
 States, in order: `planned`, `approved`, `applied` (`result.ok` false
 with `stopped_by` is a run that failed part-way), `reverted` (a revert
 run names the run it undoes; it is marked when that revert applies
-ok). Two more are worked out when the record is read: `expired` (a
+and at least one of its changes was applied and none was held or failed),
+`partly-reverted` (a revert applied some changes and held or lost others;
+the revert run's `held` lists the reasons). A revert whose changes were
+all holds (a sent email, say) undoes nothing: the run it names keeps its
+state and the revert run records `outcome: held` with the reasons. Every
+revert run records its `outcome` (`reverted`, `partly-reverted`, `held`,
+`failed`). Two more are worked out when the record is read: `expired` (a
 planned or approved run past `expires`, 24 hours after planning unless
 `plan_ttl` in the config says other seconds) and `superseded` (a later
 plan of the same op, instance and params exists; `expired` wins when

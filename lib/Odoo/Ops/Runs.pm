@@ -41,7 +41,9 @@ A record:
     result{ok,counts,stopped_by,journal} expires reverts reverted
 
 States: C<planned>, C<approved>, C<applied> (C<result.ok> false with
-C<stopped_by> is a failed run), C<reverted>; and two that are worked
+C<stopped_by> is a failed run), C<reverted>, C<partly-reverted> (a
+revert of it applied some of its changes and held or lost others: the
+held ones are on the revert run); and two that are worked
 out when the record is read, never stored: C<expired> (planned or
 approved and past C<expires>, 24 hours after planning unless the
 config's C<plan_ttl> says otherwise) and C<superseded> (planned or
@@ -143,15 +145,16 @@ sub mark_applied ($self, $id, $result) {
 
 =head2 mark_reverted($id, $by_run)
 
-The run C<$id> is C<reverted>, by the run C<$by_run>.
+The run C<$id> is C<reverted> (or, with C<< state => 'partly-reverted' >>,
+that), by the run C<$by_run>.
 
 =cut
 
-sub mark_reverted ($self, $id, $by_run) {
+sub mark_reverted ($self, $id, $by_run, %o) {
     my $d   = File::Spec->catdir( $self->{dir}, $id );
     my $idx = $self->_load_dir($d)
         or Odoo::Error->throw( kind => 'usage', message => "no run '$id' in " . $self->{dir} );
-    $idx->{state}    = 'reverted';
+    $idx->{state}    = $o{state} // 'reverted';
     $idx->{reverted} = { by_run => $by_run, at => Odoo::Ops::iso_time( $self->_now ) };
     _write( $d, $idx );
     return $idx;
@@ -260,9 +263,25 @@ sub check_apply ($class, $dir, $plan, %o) {
 
 =head2 Odoo::Ops::Runs->record_applied($dir, $result, by => ..., now => ..., plan => ...)
 
-State C<applied>, with C<applied> and the result's summary. When the
-run is a revert (C<reverts>) that finished ok, the run it undoes
-becomes C<reverted>.
+State C<applied>, with C<applied> and the result's summary. A revert
+(C<reverts>) also records its C<outcome>, from what its changes did:
+
+=over
+
+=item C<reverted> - at least one change applied, none failed, none held;
+the run it undoes becomes C<reverted>.
+
+=item C<partly-reverted> - at least one applied and others were held or
+failed; the run it undoes becomes C<partly-reverted>, and the revert's
+C<held> lists the reasons.
+
+=item C<held> - nothing applied (every change was a hold, such as a sent
+email): the run it undoes keeps its state, and the revert's C<held> lists
+the reasons. Nothing was undone, so nothing is claimed.
+
+=item C<failed> - the first change failed and nothing applied.
+
+=back
 
 =cut
 
@@ -278,11 +297,33 @@ sub record_applied ($class, $dir, $result, %o) {
         ok => $ok ? JSON::PP::true() : JSON::PP::false(), counts => $h->{counts},
         stopped_by => $h->{stopped_by}, journal => $h->{journal},
     };
+    my $outcome;
+    if ( defined $idx->{reverts} ) {
+        my $c = $h->{counts} // {};
+        my ( $did, $held ) = ( $c->{done} // 0, $c->{held} // 0 );
+        my $lost = ( $c->{failed} // 0 ) + ( $c->{not_attempted} // 0 );
+        $outcome = $did ? ( $ok && !$held ? 'reverted' : 'partly-reverted' )
+            : $lost ? 'failed'
+            : $held ? 'held'
+            :         'nothing';
+        $idx->{outcome} = $outcome;
+        my @why = $held ? _held_reasons( $dir, $o{plan} ) : ();
+        $idx->{held} = \@why if @why;
+    }
     _write( $dir, $idx );
-    if ( $ok && defined $idx->{reverts} ) {
-        eval { $class->new( dir => dirname($dir) )->mark_reverted( $idx->{reverts}, $idx->{id} ) };
+    if ( $outcome && $outcome =~ /^(reverted|partly-reverted)\z/ ) {
+        eval { $class->new( dir => dirname($dir) )->mark_reverted( $idx->{reverts}, $idx->{id}, state => $outcome ) };
     }
     return $idx;
+}
+
+# what each held change of a plan says a person must do, from the plan in
+# memory or the plan.json beside the run
+sub _held_reasons ($dir, $plan) {
+    $plan //= eval { Odoo::Ops::Plan->load( File::Spec->catfile( $dir, 'plan.json' ) ) };
+    return () if !$plan;
+    return map { { key => $_->{key}, model => $_->{model}, id => $_->{id}, bucket => $_->{bucket}, reason => $_->{reason} } }
+        grep { $_->{action} eq 'hold' } @{ $plan->changes };
 }
 
 # --- reading ---------------------------------------------------------------------

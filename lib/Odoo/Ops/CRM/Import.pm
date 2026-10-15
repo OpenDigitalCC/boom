@@ -224,7 +224,7 @@ sub _decide ($self, $row, $match, $seen, $by_id) {
             bucket => $keyed ? 'create' : 'create-no-key',
             action => 'create', model => $p->model_name('lead'),
             key    => "src:$row->{key}", vals => \%phys,
-            ( defined $phys{$email_pf} && !ref $phys{$email_pf} ? ( unique_by => $email_pf ) : () ),
+            ( defined $phys{$email_pf} && !ref $phys{$email_pf} ? ( unique_by => { field => $email_pf, fold => 1 } ) : () ),
         };
     }
 
