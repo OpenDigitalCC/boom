@@ -1,11 +1,19 @@
 #!/bin/bash
 # Offline test suite from the repo root, whatever the caller's cwd.
 # Extra arguments go to prove (e.g. a single test file, or -v).
+# `--summary` as the first argument keeps the full output in tmp/test-log.txt
+# and prints only the closing lines (the whole log when a test fails).
 # A live config is ignored unless ODOO_OOM_TEST_CONF is set by the caller.
 set -euo pipefail
 
 repo=$(dirname -- "$(readlink -f -- "$0")")/..
 cd -- "$repo"
+
+summary=0
+if [[ ${1:-} == --summary ]]; then
+    summary=1
+    shift
+fi
 
 if [[ $# -eq 0 ]]; then
     set -- t/
@@ -15,4 +23,16 @@ if [[ $# -eq 0 ]]; then
     rm -f -- "$OOM_PLAN_OBSERVE"
 fi
 export ODOO_OOM_TEST_CONF=${ODOO_OOM_TEST_CONF:-/nonexistent}
-exec prove -l "$@"
+
+if [[ $summary -eq 0 ]]; then
+    exec prove -l "$@"
+fi
+
+log=$repo/tmp/test-log.txt
+if prove -l "$@" > "$log" 2>&1; then
+    tail -4 -- "$log"
+else
+    status=$?
+    cat -- "$log"
+    exit "$status"
+fi

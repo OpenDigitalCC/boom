@@ -1,0 +1,38 @@
+#!/bin/bash
+# Live proof of the mailing pack and the mailshot tool against one local
+# series (the demo instance that tmp/ops-local<S>.conf points at, with the
+# cluster's mail catcher). Usage: live-proof.sh [series] [test files...]
+# Default series 16, default tests t/83 and t/85. Every live gate the
+# mailing and runner tests look for is set here, so the caller sets none.
+set -euo pipefail
+
+repo=$(dirname -- "$(readlink -f -- "$0")")/..
+cd -- "$repo"
+
+series=16
+if [[ ${1:-} =~ ^[0-9]+$ ]]; then
+    series=$1
+    shift
+fi
+conf=$repo/tmp/ops-local$series.conf
+if [[ ! -f $conf ]]; then
+    echo "live-proof: no config $conf" >&2
+    exit 2
+fi
+if [[ $# -eq 0 ]]; then
+    set -- t/83-mailshot-tool-live.t t/85-mailing-live.t
+fi
+
+export ODOO_OOM_OPS_CONF=$conf
+export ODOO_OOM_LIVE_MAILING=1
+export ODOO_OOM_LIVE_RUNNER=1
+
+log=$repo/tmp/live-proof-$series.log
+echo "== live proof on $series: $*"
+if prove -Ilib -It/lib "$@" > "$log" 2>&1; then
+    tail -4 -- "$log"
+else
+    status=$?
+    cat -- "$log"
+    exit "$status"
+fi

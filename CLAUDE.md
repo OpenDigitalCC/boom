@@ -11,6 +11,15 @@ inherited OpusVL source (archived under `inbox/archive/`).
 - Transports die with `Odoo::Error`; only kind `transport` retries.
 - Never log or echo API keys; live test config lives in `tmp/`
   (gitignored).
+- Wrappers under `scripts/`, run as `./scripts/<name>` (one allow rule
+  covers them; no env prefixes, pipes or `cd` around them):
+  `run-tests.sh [--summary]` (offline suite), `live-proof.sh [16]`
+  (t/83 + t/85 live), `live-series.sh <S>` (the whole live suite),
+  `worktree-add.sh <name>` / `worktree-merge.sh <name>` /
+  `worktree-rm.sh <name>` (spec-driven agent builds; merge resolves
+  append-only conflicts with `keep-both.pl`), `build-deb.sh`,
+  `check-deb.sh` (clean-container install), `release.sh` (close the
+  changelog, bump every `$VERSION`, build, check; then commit by hand).
 - Offline suite: `./scripts/run-tests.sh` (any cwd). Ops and CRM tests
   run against the in-memory `t/lib/Odoo/Test/FakeOdoo.pm`; keep it
   faithful to Odoo (booleans, domains) — it has caught real bugs.
