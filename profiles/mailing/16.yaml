@@ -65,6 +65,7 @@ models:
       blacklisted: contact_count_blacklisted
       reachable: contact_count_email      # valid address, not opted out, not blacklisted
       mailings: mailing_count
+      subscriptions: subscription_ids      # the subscription rows of the list; a revert of a list delete recreates them
   contact:
     model: mailing.contact
     fields:
@@ -102,6 +103,7 @@ models:
     fields:
       email: email
       active: active
+      created: create_date
   mail:
     model: mail.mail
     fields:

@@ -452,6 +452,9 @@ fresh();
     Odoo::Ops::Runner->apply( $bctx, $bplan, dir => $bdir );
     $fake->insert( 'mailing.contact', { name => 'Stamped', email => "x.\L$stamp\E\@example.com" } );
     Odoo::Test::MailingFixture::recompute($fake);
+    # a blacklist row with no contact at all (cleanup used to find a row only through a contact), and a list nobody made through subscribe
+    $fake->insert( 'mail.blacklist', { email => "nobody.\L$stamp\E\@example.com", active => 1 } );
+    my $orphan = $fake->insert( 'mailing.list', { name => "$stamp Orphans" } );
     # another record that must not be touched
     my $other = $fake->insert( 'mailing.list', { name => 'Keep me' } );
 
@@ -471,7 +474,13 @@ fresh();
     ok( $bld && !$bld->{active}, 'the blacklist row is archived (the unblacklist)' );
     like( $$outc, qr/removed:.*delete mailing $draft_id/s, 'removed lists the draft' );
     like( $$outc, qr/stayed:.*mailing $sent_id .*the record of what went out/s, 'stayed says why the sent mailing stays' );
-    like( $$outc, qr/stayed:.*contact \d+ \(x\.oomx1234\@example\.com\)/si, 'and the contact no run of this registry made' );
+    ok( !by( 'mailing.contact', name => 'Stamped' ), 'the contact no run of this registry made is deleted outright' );
+    like( $$outc, qr/removed:.*delete contact x\.oomx1234\@example\.com outright/si, 'and the report names it as deleted outright' );
+    my $nb = by( 'mail.blacklist', email => "nobody.\L$stamp\E\@example.com" );
+    ok( $nb && !$nb->{active}, 'a stamped blacklist row with no contact is taken off too' );
+    like( $$outc, qr/unblacklist nobody\.oomx1234\@example\.com/i, 'and the report says so' );
+    ok( !$fake->record( 'mailing.list', $orphan ), 'a stamped list no subscribe run made is deleted outright' );
+    like( $$outc, qr/delete list $orphan \(OOMX1234 Orphans\) outright/, 'named in the report' );
     is( scalar( grep { $_->{what} =~ /^mailing $sent_id/ } @{ $d->{stayed} } ), 1, 'the result lists it too' );
 
     # again: nothing left to do

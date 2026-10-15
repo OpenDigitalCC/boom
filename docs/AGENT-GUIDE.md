@@ -500,12 +500,13 @@ mailing.status      read   mailings with counters; traces=1 and queue=1 put thos
 mailing.preview     read   the mail one recipient would get, sending nothing
 mailing.subscribe   write  subscribe / unsubscribe / remove, from rows=file.csv or email=a@x,b@x
 mailing.blacklist   write  add or remove addresses on Odoo's blacklist (mode=add|remove, reason=)
+mailing.blacklisted read   the blacklist rows (email=, contains=, archived=1) with each row's reason and contacts
 mailing.create      write  a draft, or changes a draft (mailing=ID)
 mailing.test        write  a test send of a draft to to=addresses
 mailing.send        write  send a draft now (now=1) or queue it; max=500
 mailing.cancel      write  a queued mailing back to draft
 mailing.process     write  push Odoo's two queues now (for an instance with no cron worker)
-mailing.delete      write  delete a draft
+mailing.delete      write  delete a draft (mailing=), contacts (contact= or email=) or lists (list=; force=1 when a mailing names one)
 mailing.archive     write  archive a mailing (active=0) or restore it (active=1)
 ```
 

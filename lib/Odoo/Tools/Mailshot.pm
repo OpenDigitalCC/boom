@@ -201,7 +201,7 @@ sub _step ($self, $label, $op, $params, %o) {
         $step{pending} = 1;
         $step{approve} = "oom-ops approve --conf $self->{conf} --plan $path";
         $step{apply}   = "oom-ops apply   --conf $self->{conf} --plan $path";
-        $self->_p( 'then: ' . $step{approve}, '      ' . $step{apply} );
+        # the command's _finish prints the then: lines once; printing them here too showed them twice
         return \%step;
     }
     Odoo::Ops::Runs->approve_plan( $dir, $plan, by => $ctx->actor, note => $o{note} // "oom-mailshot $label", ttl => $ctx->plan_ttl, now => $ctx->now )
@@ -550,14 +550,9 @@ sub send ($self, %a) {
 
 # the newest applied, ok test run of this mailing since the mailing was last written
 sub _test_run ($self, $id) {
-    my $ctx = $self->_ctx;
-    my $p   = $ctx->profile('mailing');
-    my ( $model, $field ) = ( $p->model_name('mailing'), $p->field( mailing => 'updated' ) );
-    my $written = $ctx->guard->with_scope( { $model => ['read'] }, 'oom-mailshot', sub {
-        my $r = $ctx->client->model($model)->read( [$id], [$field] )->[0];
-        $r ? $r->{$field} : undef;
-    } );
-    Odoo::Error->throw( kind => 'usage', message => "no mailing $id", fix => "oom-mailshot status --conf $self->{conf} lists the mailings" ) if !defined $written;
+    # write_date is a column of the status read, so the tool needs no scope of its own on the model
+    my $written = $self->_mailing_row($id)->{write_date};
+    Odoo::Error->throw( kind => 'usage', message => "mailing $id has no write date to compare a test with", fix => "oom-mailshot status --conf $self->{conf} --mailing $id" ) if !defined $written;
     $self->{_written} = $written;
     return $self->{runs}->find( op => 'mailing.test', param => { mailing => $id }, since => $written, state => 'applied', ok => 1 );
 }
@@ -599,8 +594,16 @@ sub watch ($self, %a) {
         $res{then} = ["oom-mailshot status --conf $self->{conf} --mailing $id --traces"];
         return $self->_finish( 'watch', \%res, 0 );
     }
-    $self->_p( "timed out after ${timeout}s, still $row->{state}" . ( $row->{state} eq 'in_queue' ? ': Odoo\'s queue has not taken it; oom-ops run mailing.process pushes it from here' : '' ) );
-    $res{then} = $row->{state} eq 'in_queue' ? ["oom-ops run mailing.process --conf $self->{conf} --set mailing=$id"] : [];
+    # a schedule that lies ahead is not a stuck queue: say so instead of pointing at mailing.process
+    my $now_odoo = Odoo::Ops::iso_time( $self->{clock}->() );
+    $now_odoo =~ s/T/ /;
+    $now_odoo =~ s/Z\z//;
+    my $ahead = $row->{state} eq q(in_queue) && $row->{schedule_date} && $row->{schedule_date} gt $now_odoo;
+    $self->_p( "timed out after ${timeout}s, still $row->{state}"
+        . ( $ahead ? ": scheduled for $row->{schedule_date} (UTC); wait, or oom-ops run mailing.cancel puts it back to draft"
+          : $row->{state} eq 'in_queue' ? ': Odoo\'s queue has not taken it; oom-ops run mailing.process pushes it from here' : '' ) );
+    $res{then} = $ahead ? ["oom-ops run mailing.cancel --conf $self->{conf} --set mailing=$id"]
+        : $row->{state} eq 'in_queue' ? ["oom-ops run mailing.process --conf $self->{conf} --set mailing=$id"] : [];
     return $self->_finish( 'watch', \%res, 1 );
 }
 
@@ -681,10 +684,14 @@ sub open_check ($self, %a) {
 
 =head2 cleanup(stamp, keep_sent)
 
-Removes what a stamp made, as far as the primitives allow: drafts
-(C<mailing.delete>), blacklist rows (C<mailing.blacklist> remove), and the
-lists and contacts a C<mailing.subscribe> run of this registry made
-(C<revert> of the run). A sent mailing is archived (C<mailing.archive>), or
+Removes what a stamp made: drafts (C<mailing.delete>), blacklist rows
+(C<mailing.blacklisted> finds them, with or without a contact, and
+C<mailing.blacklist> remove takes them off), the lists and contacts a
+C<mailing.subscribe> run of this registry made (C<revert> of the run),
+and then whatever still carries the stamp that no run of this registry
+made, deleted outright by C<mailing.delete> (contacts by address, lists by
+id; a list a mailing still names is held and stays, and the report says
+so). The report names what was deleted outright. A sent mailing is archived (C<mailing.archive>), or
 left live with C<keep_sent>; it is the record of what went out, and the
 report says what stayed and why. Needs a tool that may approve (C<--yes> or
 C<approval = self>), since it applies several plans.
@@ -723,9 +730,10 @@ sub cleanup ($self, %a) {
         else { push @kept, { what => $what, why => "$m->{state}: Odoo is still sending it; cleanup again when it is done" } }
     }
 
-    my $bl = $self->_read( 'mailing.contacts', email => $stamp, blacklisted => 1 );
-    for my $c ( @{ $bl->{rows} } ) {
-        $do->( "unblacklist $c->{email}", 'mailing.blacklist', { email => $c->{email}, mode => 'remove' } );
+    # the blacklist is read as itself, so a stamped row with no contact is found too
+    my $bl = $self->_read( 'mailing.blacklisted', contains => $stamp, limit => 5000 );
+    for my $b ( @{ $bl->{rows} } ) {
+        $do->( "unblacklist $b->{email}", 'mailing.blacklist', { email => $b->{email}, mode => 'remove' } );
     }
 
     # the lists and contacts a subscribe run of this registry made, newest first
@@ -760,11 +768,24 @@ sub cleanup ($self, %a) {
         push @kept, { what => $what, why => join '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } } if @{ $s->{held} };
     }
 
-    # whatever still carries the stamp and no run of this registry made it
-    my $left_l = $self->_read( 'mailing.lists', name => $stamp );
-    push @kept, { what => "list $_->{id} ($_->{name})", why => 'no mailing.subscribe run of this registry made it, or its revert was held' } for @{ $left_l->{rows} };
+    # whatever still carries the stamp and no run of this registry made it is deleted outright, by what it
+    # is called: its address or its name. A list a mailing still names is held by mailing.delete (in-use)
+    # and stays, with the hold as the reason.
+    my $own_c = $self->_read( 'mailing.contacts', email => $stamp, limit => 5000 );
+    if ( @{ $own_c->{rows} } ) {
+        my @addr = map { $_->{email} } grep { length $_->{email} } @{ $own_c->{rows} };
+        my @ids = map { $_->{id} } grep { !length $_->{email} } @{ $own_c->{rows} };
+        $do->( 'delete ' . join( ', ', map { "contact $_" } @addr ) . ' outright (no mailing.subscribe run of this registry made them)', 'mailing.delete', { email => join( ',', @addr ) } ) if @addr;
+        $do->( 'delete contact ' . join( ', ', @ids ) . ' outright', 'mailing.delete', { contact => join( ',', @ids ) } ) if @ids;
+    }
+    my $own_l = $self->_read( 'mailing.lists', name => $stamp, archived => 1 );
+    for my $l ( @{ $own_l->{rows} } ) {
+        $do->( "delete list $l->{id} ($l->{name}) outright (no mailing.subscribe run of this registry made it)", 'mailing.delete', { list => $l->{id} } );
+    }
+    my $left_l = $self->_read( 'mailing.lists', name => $stamp, archived => 1 );
+    push @kept, { what => "list $_->{id} ($_->{name})", why => 'still there: deleting it was held (mailing.delete says why above)' } for @{ $left_l->{rows} };
     my $left_c = $self->_read( 'mailing.contacts', email => $stamp );
-    push @kept, { what => "contact $_->{id} ($_->{email})", why => 'no mailing.subscribe run of this registry made it, or its revert was held' } for @{ $left_c->{rows} };
+    push @kept, { what => "contact $_->{id} ($_->{email})", why => 'still there: deleting it was held (mailing.delete says why above)' } for @{ $left_c->{rows} };
 
     $self->_p( 'removed:', ( @removed ? map { "  $_" } @removed : '  nothing' ) );
     $self->_p( 'stayed:',  ( @kept ? map { "  $_->{what}: $_->{why}" } @kept : '  nothing' ) );

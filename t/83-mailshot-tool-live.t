@@ -231,6 +231,11 @@ is( mailing($mid3)->{sent}, 5, 'five sent' );
     Odoo::Ops::Runs->index_plan( $dir, $plan, now => time, by => 'live-test' );
     Odoo::Ops::Runs->approve_plan( $dir, $plan, by => 'live-test' );
     ok( Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir )->ok, 'a stamped address is blacklisted' );
+    # a blacklist row with no contact (only mailing.blacklisted can find it), a contact and a list no subscribe run of this registry made
+    my $solo = lc("solo.$stamp") . '@example.com';
+    $odoo->model('mail.blacklist')->create( { email => $solo } );
+    my $orphan_c = $odoo->model('mailing.contact')->create( { name => "Orphan $stamp", email => lc("orphan.$stamp") . '@example.com' } );
+    my $orphan_l = $odoo->model('mailing.list')->create( { name => "$stamp Orphans" } );
 
     $t = tool();
     is( $t->cleanup( stamp => $stamp ), 0, 'cleanup exits 0' ) or diag $buf;
@@ -244,6 +249,11 @@ is( mailing($mid3)->{sent}, 5, 'five sent' );
     my $b = $odoo->model('mail.blacklist')->search_read( [ [ 'email', 'like', $stamp ] ], ['active'], context => { active_test => JSON::PP::false } );
     ok( !( grep { $_->{active} } @$b ), 'no stamped address stays on the blacklist' );
     like( $buf, qr/stayed:.*the record of what went out/s, 'the report says why the sent mailings stay' );
+    ok( !( grep { $_->{email} eq $solo && $_->{active} } @{ $odoo->model('mail.blacklist')->search_read( [ [ 'email', '=', $solo ] ], [qw(email active)], context => { active_test => JSON::PP::false } ) } ), 'a stamped blacklist row with no contact is taken off too' );
+    like( $buf, qr/unblacklist \Q$solo\E/, 'and the report says so' );
+    is( $odoo->model('mailing.list')->count( [ [ 'name', '=', "$stamp Orphans" ] ] ), 0, 'a stamped list no subscribe run made is deleted outright' );
+    is( $odoo->model('mailing.contact')->count( [ [ 'email', 'like', "orphan.$stamp" ] ] ), 0, 'and a stamped contact' );
+    like( $buf, qr/removed:.*delete contact \Qorphan.\E\L$stamp\E\@example\.com outright.*delete list \d+ \($stamp Orphans\) outright/si, 'the report names what it deleted outright' );
     $t = tool();
     is( $t->cleanup( stamp => $stamp ), 0, 'a second cleanup is quiet' );
 }

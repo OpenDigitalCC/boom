@@ -236,7 +236,7 @@ rows:
     20: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/20.yaml)" }
   - name: mailing.status
     kind: operation
-    16: { grade: live, evidence: "t/85-mailing-live.t 2026-10-15: 142/142 on 16 (demo16, mail catcher), second pass" }
+    16: { grade: live, evidence: "t/85-mailing-live.t and t/83 2026-10-15: 282/282 on 16 (demo16, mail catcher), third pass" }
     17: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/17.yaml)" }
     18: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/18.yaml)" }
     19: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/19.yaml)" }
@@ -251,6 +251,13 @@ rows:
   - name: mailing.blacklist
     kind: operation
     16: { grade: live, evidence: "t/85-mailing-live.t 2026-10-15: 142/142 on 16 (demo16, mail catcher), second pass" }
+    17: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/17.yaml)" }
+    18: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/18.yaml)" }
+    19: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/19.yaml)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/20.yaml)" }
+  - name: mailing.blacklisted
+    kind: operation
+    16: { grade: live, evidence: "t/85-mailing-live.t and t/83 2026-10-15: 282/282 on 16 (demo16), third pass" }
     17: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/17.yaml)" }
     18: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/18.yaml)" }
     19: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/19.yaml)" }
@@ -299,7 +306,7 @@ rows:
     20: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/20.yaml)" }
   - name: mailing.delete
     kind: operation
-    16: { grade: live, evidence: "t/85-mailing-live.t 2026-10-15: 142/142 on 16 (demo16, mail catcher), second pass" }
+    16: { grade: live, evidence: "t/85-mailing-live.t and t/83 2026-10-15: 282/282 on 16 (demo16, mail catcher), third pass" }
     17: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/17.yaml)" }
     18: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/18.yaml)" }
     19: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/19.yaml)" }

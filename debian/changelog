@@ -87,6 +87,22 @@ libodoo-oom-perl (0.13) UNRELEASED; urgency=medium
     mailing.test summary no longer says mailing.send checks the test, and
     OPS.md counts the mailing operations right.
 
+  * Mailing, third pass (docs/specs/mailing-3.md): the three primitives
+    the mailshot tool worked around. mailing.status rows carry Odoo's
+    write_date and create_date, so the tool's tested-since rule drops its
+    private scope on mailing.mailing. mailing.blacklisted reads
+    mail.blacklist (email, contains, archived, limit): active, created,
+    the reason (the last note on the row's thread, where Odoo 16 keeps it)
+    and the contacts with that address, so a stamped row with no contact is
+    found. mailing.delete takes exactly one of mailing, contact, email, list:
+    contacts (subscriptions cascade; traces keep the email and lose the
+    contact, said in the effects) and lists (subscriptions cascade, the
+    contacts stay; held in-use while a mailing names one unless force=1),
+    each a custom change whose revert recreates the record with its
+    memberships (the runner holds a plain unlink as irreversible).
+    oom-mailshot cleanup uses all three and reports what it deleted
+    outright. t/42 offline, t/85 and t/83 live (16).
+
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 16:00:00 +0100
 
 libodoo-oom-perl (0.12) trixie; urgency=medium
