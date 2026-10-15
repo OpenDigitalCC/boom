@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.16) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.16) trixie; urgency=medium
 
   * Documents (docs/specs/report-fetch.md): core.reports lists an
     instance's reports; core.report brings a rendered report (through the
