@@ -3,3 +3,4 @@ bin/oom-ops usr/bin/
 profiles usr/share/odoo-oom/
 behaviours usr/share/odoo-oom/
 matrix.yaml usr/share/odoo-oom/
+docs/use-cases/documents.md usr/share/doc/libodoo-oom-perl/use-cases/

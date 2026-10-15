@@ -914,7 +914,8 @@ id; a list a mailing still names is held and stays, and the report says
 so). The report names what was deleted outright. A sent mailing is archived (C<mailing.archive>), or
 left live with C<keep_sent>; it is the record of what went out, and the
 report says what stayed and why. Needs a tool that may approve (C<--yes> or
-C<approval = self>), since it applies several plans.
+C<approval = self>), since it applies several plans, unless there is nothing to
+do: then it prints C<would do nothing>, offers no C<then:> line and exits 0.
 
 C<check> (C<--check>) lists what a cleanup would do and records and changes
 nothing: each draft deleted, each sent mailing archived, each blacklist row
@@ -1097,10 +1098,13 @@ sub cleanup ($self, %a) {
     if ( $a{check} || !$self->_auto ) {
         my $l = $self->_cleanup_listing( $stamp, %a );
         $self->_print_listing( $stamp, $l, $a{check} );
-        if ( $a{check} ) {
+        # nothing to remove (and no catcher mail to purge): the listing says so, no `then:` offers a --yes that would do
+        # nothing, and the plain form is not a refusal because there is nothing for the approval to cover
+        my $nothing = !@{ $l->{would} } && !( $l->{catcher} && !$l->{catcher}{error} && @{ $l->{catcher}{mails} } );
+        if ( $a{check} || $nothing ) {
             my %res = (
-                stamp => $stamp, check => 1, would => [ map { +{ text => $_->{text}, ( $_->{records} ? ( records => $_->{records} ) : () ) } } @{ $l->{would} } ],
-                stayed => $l->{kept}, then => [ "oom-mailshot cleanup --conf $self->{conf} --stamp " . _q($stamp) . ' --yes' ],
+                stamp => $stamp, check => ( $a{check} ? 1 : 0 ), would => [ map { +{ text => $_->{text}, ( $_->{records} ? ( records => $_->{records} ) : () ) } } @{ $l->{would} } ],
+                stayed => $l->{kept}, then => ( $nothing ? [] : [ "oom-mailshot cleanup --conf $self->{conf} --stamp " . _q($stamp) . ' --yes' ] ),
             );
             $res{catcher} = $l->{catcher}{error} ? { error => $l->{catcher}{error} } : { would_remove => scalar @{ $l->{catcher}{mails} }, subjects => _catcher_subjects( $l->{catcher}{mails} ) } if $l->{catcher};
             return $self->_finish( 'cleanup', \%res, 0 );

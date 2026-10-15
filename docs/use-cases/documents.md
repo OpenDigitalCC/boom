@@ -15,9 +15,15 @@ A service is asked to "print this invoice and give me the file". Odoo renders th
 
 Where Odoo runs several hosts without a shared session directory or a sticky session cookie, a request can land on a host that does not know the session; the tool reopens it once and then refuses `transport/session-lost`, and the fix is on the server.
 
-# The three commands
+# From nothing to three files
 
-`C` is the ops config. Confirm the order, post the invoice and confirm the purchase order first: a draft prints as a quotation, a draft invoice or a request for quotation.
+`C` is the ops config. A draft prints as a quotation, a draft invoice or a request for quotation, so the order is: make the data, bring each document to the state its print needs, print.
+
+Make the data with `core.import`, one model at a time and each a plan that is approved and applied: a partner (`key=ref`), a product (`key=default_code`), the three headers (`sale.order` by `client_order_ref`, `purchase.order` by `partner_ref`, `account.move` by `ref`, the partner named by `lookup`) and then the lines, each of its own model (`sale.order.line`, `purchase.order.line`, `account.move.line`) with a composite key, `key=order_id,product_id` (`key=move_id,product_id` for the invoice). A many2one key alone suits one line per order. A header that carries its lines in an `order_line` column is refused `usage`: the lines are loaded with their own import. `oom-ops guide` prints the guide; its section 4 has the commands with their files.
+
+Bring the documents to their states with the state operations, each planned, approved and applied: `sale.confirm`, `purchase.confirm` and `account.post`, each naming the record by id or `name=`, for example `oom-ops run sale.confirm --conf C --set name=S00042`. They hold on `already` (nothing to do), `state` (Odoo does not allow it from here: the hold names the operation that gets there) and `unknown-sale`, `unknown-purchase` or `unknown-move`. `sale.cancel`, `purchase.cancel`, `account.cancel` and `account.draft` go back. A state is changed through its operation and never written: `core.import` holds a row that sets `state`.
+
+Print them:
 
 ```bash
 oom-ops run core.reports --conf C --set model=account.move
@@ -26,7 +32,11 @@ oom-ops run core.report  --conf C --set report=sale.report_saleorder --set model
 oom-ops run core.report  --conf C --set report=purchase.report_purchaseorder --set model=purchase.order --set record=name=P00007 --set dir=out/
 ```
 
-`core.reports` says which report the Print menu binds. On 16 and 19 that includes `account.report_invoice_with_payments`; on 18 it is `account.report_invoice`, so print that one there.
+`core.reports` says which report the Print menu binds. On 16 and 19 that includes `account.report_invoice_with_payments`; on 18 it is `account.report_invoice`, so print that one there. Print an invoice after `account.post`: Odoo stores the invoice's copy at the first print and does not refresh it after posting, so a copy stored while the invoice was a draft stays the draft's (the row says so for a draft, and its `stored_at` is the copy's creation date).
+
+# Taking the trial data away
+
+`revert` of each import run, in the reverse of the order they were made: the lines, then the headers, then the product, then the partner (a record others still point at is held `referenced`). An order is deleted by Odoo only from `cancel`: the revert holds `state`, naming `sale.cancel` or `purchase.cancel`; run that, apply it, plan the revert again. `oom-ops runs --since T` lists the runs. There is no stamp cleanup for imported data yet (`oom-mailshot cleanup` finds mailing data only).
 
 # What to expect on disk
 

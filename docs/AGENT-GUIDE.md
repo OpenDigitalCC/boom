@@ -14,6 +14,7 @@ How to read this guide. Every command below was run on Odoo 16 (the disposable i
 - A plan is a proposal and a result is a fact. Never report a write from a plan (it says `applied: 0`); report it from the apply result, and check it with a read when it matters.
 - Never work around a refusal. A refusal names the thing and a `fix:` line; do what the fix says or stop and report. Do not edit `plan.json` (its fingerprint refuses an edited plan), do not look for another route to the same write, do not ask Odoo directly for what an operation refused.
 - A hold is information, not a failure: it names a row that waits for a person and says why (`exists`, `sent-kept`, `blacklisted`). Read the reason and act on it or report it.
+- A state is changed through its operation, never written. An order is confirmed with `sale.confirm`, cancelled with `sale.cancel`, an invoice posted with `account.post` (section 4 names all seven); `core.import` holds a row that sets `state` on such a model (`state-field`, naming the operation), and you do not get round the hold with another route to the same write.
 - Secrets stay in files. The config names the API key's file (`api_key_file`) and never holds the key; nothing OOM prints is a secret, and you do not print the key file or paste a config into a message.
 - Touch only what the task names. For a trial, put a stamp (a token such as `g1015a`) in every name, subject and address you make, so that `oom-mailshot cleanup --stamp` can find it.
 
@@ -140,7 +141,7 @@ ID                              OP              STATE      BUCKETS           PLA
 ```
 
 - `runs` filters: `--state` (`planned approved applied reverted partly-reverted withdrawn expired superseded`), `--op`, `--since`, `--actor`, `--planned-by`, `--approved-by`, `--applied-by`, `--record model:id`; `--json` gives full records. Newest first.
-- `--actor X` matches the runs X planned or approved. The applier is the OS user the tool ran as, the same name for everyone on a host, so it does not count under `--actor` (`--applied-by` finds it); `--planned-by` and `--approved-by` match one role each. On a shared instance start from `--record model:id`, which finds the runs that touched that record whoever made them, and add `--actor` with the `actor` of your config: `runs` lists everyone's runs, and other agents' ids have other shapes.
+- `--actor X` matches the runs X planned or approved. The applier is the OS user the tool ran as, the same name for everyone on a host, so it does not count under `--actor` (`--applied-by` finds it); `--planned-by` and `--approved-by` match one role each. `--actor` separates nobody when every config on the host says `actor = claude`: `runs` lists everyone's runs, and other agents' ids have other shapes. Three ways to narrow it. `--record model:id` is the surest filter: it finds the runs that touched that record whoever made them. `--since` (a timestamp) narrows a shared registry to your own session. And `actor` in a copy of your config may carry the stamp (`actor = t4-2017`), the same kind of one-line addition as `mailcatcher`: copy the file, append the line on its own line, use the copy; then `--actor t4-2017` finds your runs and no one else's, and the approvals record the stamp.
 - `show <run-id>` prints the record, the plan's notes, the effects (what Odoo does beside the values, once per model) and the held rows. `show` is the way to read a plan before approving it.
 - `withdraw --run <id> [--note T]` closes a planned or approved run you will not apply: state `withdrawn`, and `apply` refuses it by name. `run --check` and `revert --check` plan and print without recording a run at all.
 - `superseded` means a later plan of the same operation and parameters exists; `expired` means past its time. Both can still be applied if they are not stale, but a newer plan is the one to use.
@@ -174,7 +175,7 @@ ok      write.mail_server          1 outgoing mail server(s)
 summary: 41 ok, 2 warn, 0 fail, 0 skipped, 1 info, series 16, uid 2, exit 1
 ```
 
-`doctor` exits 0 when everything is ok, 1 when there is a warning, 2 when something failed. An `info` line is a fact (a missing `mailcatcher` key on an instance that has none): it never changes the exit code. `config.mailcatcher` is `ok` with the URL when the catcher answers, `warn` when the key is set and nothing answers. A warning (an expiring certificate, a `runs_dir` not yet made) exits 1 on a healthy instance: read the lines, do not treat 1 as a stop. 2 is a stop. Run it first, and again whenever something does not work.
+`doctor` exits 0 when everything is ok, 1 when there is a warning, 2 when something failed. An `info` line is a fact (a missing `mailcatcher` key on an instance that has none): it never changes the exit code. `config.mailcatcher` is `ok` with the URL when the catcher answers, `warn` when the key is set and nothing answers. A warning (an expiring certificate, a `runs_dir` not yet made) exits 1 on a healthy instance: read the lines, do not treat 1 as a stop. 2 is a stop. Run it first, and again whenever something does not work. It names the credential files (the key file, the password file) by path and mode: a path and a mode are not secrets, and the content of the file is never printed, so you can quote a `doctor` line in a report.
 
 The config is a `key = value` file; unknown keys are refused. Keys: `url`, `db`, `login`, `api_key_file` (a file of mode 0600; never the key itself), `ssl_ca_file`, `transport` (`jsonrpc`), `allow_writes = 1` (without it `apply` refuses), `runs_dir`, `actor` (who approves), `plan_ttl` (seconds), `approval` (`required` by default; `self` lets a tool approve the plan it has just made; `none` turns the gate off), `mailcatcher` (URL of a Mailpit, development only), `record_reads` (`1` by default; `0` leaves no run folder for a read). Ask for a config you do not have; do not build one from another. The one addition that is allowed is the `mailcatcher` key, on a development cluster, to the config you were given: copy that file, append `mailcatcher = http://127.0.0.1:8025` on its own line (a file that ends without a newline would merge the key into its last line: add the newline first), use the copy, and run `oom-mailshot test` again after it.
 
@@ -247,7 +248,37 @@ Words that differ from Odoo's, in one line each (the `fields` block says the sam
 
 To bring a document to the caller, `oom-ops run core.reports --conf $C --set model=sale.order` lists the reports an instance has for a model (its `report_name` is what you pass on), and `core.report` writes one file per record under `dir` (mode 0600, never printed, never overwritten unless `overwrite=1`), with its size, SHA-1 and, for a pdf, a page count. `source=render` (the default) asks Odoo to render the document, and Odoo answers that to a web session only, so the config needs `credential = password` with `login` and a `password_file`: an API key cannot open a web session, and over `jsonrpc` the call is `refused/needs-session`. `source=attachment` reads the copy a report with `attachment` set stored on the record, whatever the credential, and `auto` takes that copy when there is one and renders otherwise. Where Odoo runs several workers or hosts, a session one of them opened is unknown to the next unless the server gives a sticky session cookie or a shared session directory: the tool sends back every cookie it was given, reopens the session once when it is lost, and then refuses `transport/session-lost` naming that server-side fix. What happens to the file afterwards (printing, a command) is for a later tool.
 
-The three documents asked for most, as a reader would run them: `oom-ops run core.reports --conf $C --set model=account.move` shows the invoice reports, their `binding` and whether they store a copy; then `oom-ops run core.report --conf $C --set report=account.report_invoice_with_payments --set model=account.move --set record=name=INV/2026/00005 --set dir=out/` prints a posted invoice (on 18 the bound report is `account.report_invoice`), `--set report=sale.report_saleorder --set model=sale.order --set record=name=S00042` a sale order (confirm it first, or the title is a quotation's) and `--set report=purchase.report_purchaseorder --set model=purchase.order --set record=name=P00007` a purchase order (`purchase.report_purchasequotation` for the draft). Use `source=render` for all three. Only a report whose `attachment` is set stores a copy (the invoice on 16); the row's `stored` names it on the first print, and Odoo keeps it and makes no second, so `source=attachment` returns the first print. Elsewhere `source=attachment` is `refused/no-stored-copy`. `docs/use-cases/documents.md` has the whole story.
+The three documents asked for most are an invoice, a sale order and a purchase order. A print of a draft is a quotation, a draft invoice or a request for quotation, so the walk below goes from nothing to three PDFs: make the data, bring each document to the state its print needs, print. Stamp every name (section 1); the files (`partner.csv`, `order.csv` and so on) are yours, with the model's own field names as the header: `oom-ops run core.skeleton --conf $C --set model=sale.order` writes a commented mapping that lists them. Each `core.import` and each state operation is a plan that you read, approve and apply (section 2). The imports and the prints were run on 16 on 2026-10-15 (the fourth try-out, stamp `t4-2017`); the state operations are written to their specification and the use case (below) records the run that proved them.
+
+A partner and a product, keyed by a char field you control:
+
+```bash
+oom-ops run core.import --conf $C --set model=res.partner --set key=ref --set rows=partner.csv
+oom-ops run core.import --conf $C --set model=product.product --set key=default_code --set rows=product.csv
+```
+
+The sale order, the purchase order and the draft invoice, each keyed by a char field of its own (a many2one such as `partner_id` is named by the field `lookup` says, here the partner's `ref`):
+
+```bash
+oom-ops run core.import --conf $C --set model=sale.order --set key=client_order_ref --set rows=order.csv --set 'lookup={"partner_id":"ref"}'
+oom-ops run core.import --conf $C --set model=purchase.order --set key=partner_ref --set rows=purchase.csv --set 'lookup={"partner_id":"ref"}'
+oom-ops run core.import --conf $C --set model=account.move --set key=ref --set rows=invoice.csv --set 'lookup={"partner_id":"ref"}'
+```
+
+An invoice file carries `move_type` (`out_invoice`) beside `ref` and `partner_id`. The lines are records of their own models (`sale.order.line`, `purchase.order.line`, `account.move.line`), and a header that carries an `order_line` column is refused `usage` with that very fix: `core.import` loads each model with its own import. A line is identified by its order and its product together, so the second import takes both as the key: `oom-ops run core.import --conf $C --set model=sale.order.line --set key=order_id,product_id --set rows=lines.csv --set 'lookup={"order_id":"client_order_ref","product_id":"default_code"}'`, and the same with `purchase.order.line` (`partner_ref`) and, for the invoice, `account.move.line` with `key=move_id,product_id` and `"move_id":"ref"`. A re-run recognises each line and skips it, and the plan's `existing records considered` counts only the lines of the orders in your file. A many2one key alone (`key=order_id`) suits one line per order: a second line of the same order would match the first. Check the plan's `skip`, `hold` and `existing records considered` before you approve; a line whose order or product is not found is a hold that names it.
+
+Then the states. Three packs, seven operations (`oom-ops list` names them, `oom-ops describe <op>` the parameters): `sale.confirm` and `sale.cancel`, `purchase.confirm` and `purchase.cancel`, `account.post`, `account.cancel` and `account.draft`. Each names its record by id or by `name=` and is one change in the bucket `state`, with the state before and after; apply reads the state back and verifies it. They hold on `already` (the record is in the target state), `state` (Odoo does not allow that transition from the record's state: the hold names the states and the operation that gets there; `account.cancel` of a posted move names `account.draft`) and `unknown-sale`, `unknown-purchase`, `unknown-move` (no such record). The plan's notes and `oom-ops show` carry the effects: confirming a sale order creates its deliveries where `stock` is installed, confirming a purchase order creates its receipts, posting consumes a sequence number, and `account.post` reads back the number Odoo gave. Those effects are not all undone by the undo: a consumed number stays consumed and a cancelled delivery stays cancelled, and the plan says so. Series other than 16, 18 and 19 are refused by name. The three you need, as commands: `oom-ops run sale.confirm --conf $C --set name=S00042`, `oom-ops run purchase.confirm --conf $C --set name=P00007` and `oom-ops run account.post --conf $C --set name=INV/2026/00005`, each approved and applied as in section 2. Never write `state` through `core.import`: that row is held `state-field` and names the operation.
+
+Print them. `core.reports` shows which report the Print menu binds for a model, and `core.report` writes the file; `source=render` (the default) needs the web session of the password credential, `source=attachment` reads a stored copy with any credential, `auto` takes the stored copy when there is one and renders otherwise:
+
+```bash
+oom-ops run core.reports --conf $C --set model=account.move
+oom-ops run core.report --conf $C --set report=account.report_invoice_with_payments --set model=account.move --set record=name=INV/2026/00005 --set dir=out/
+oom-ops run core.report --conf $C --set report=sale.report_saleorder --set model=sale.order --set record=name=S00042 --set dir=out/
+oom-ops run core.report --conf $C --set report=purchase.report_purchaseorder --set model=purchase.order --set record=name=P00007 --set dir=out/
+```
+
+On 18 the bound invoice report is `account.report_invoice`; the draft purchase order's is `purchase.report_purchasequotation`. Each row has `id`, `display_name` (the invoice's number), `size`, `sha1`, `pages` and the file under `dir`. Only a report whose `attachment` is set stores a copy (the invoice on 16): its row's `stored` names the copy, Odoo keeps it and makes no second one, and `source=attachment` returns the first print, with `checksum_ok`. Elsewhere `source=attachment` is `refused/no-stored-copy`. The stored copy of a draft is the draft's: Odoo keeps the first stored copy and does not refresh it after posting, so print an invoice after `account.post`, never before; for a draft record the row carries a note saying so, and the row's `stored_at` is the copy's creation date, to compare with the record's `write_date`. The shipped copy of the use case, `/usr/share/doc/libodoo-oom-perl/use-cases/documents.md`, has the whole story.
 
 # 5. Errors
 
@@ -273,9 +304,13 @@ refused/withdrawn   closed with withdraw                            plan again i
 refused/fingerprint the plan file was edited after planning         plan again; never edit a plan
 refused/read-only   the config lacks allow_writes = 1               ask for a config that permits writes
 refused/series      the profile is for another series              none: not probed there (mailing is 16 only)
-usage               unknown operation or parameter (the message     oom-ops list; oom-ops describe <op>
-                    names the known set), no such record
-config              an unknown key, an unreadable file              correct the config file
+usage               the call or the data is wrong: an unknown operation  oom-ops list; oom-ops describe <op>; the fix line
+                    or parameter (the message names the known set), no    names the one change (overwrite=1, another key,
+                    such record, a one2many field in a row, a text key,   the model's own import)
+                    an output file that exists, a count that differs
+config              the config file, the credential files or the         correct the config file; oom-ops doctor
+                    transport setup is wrong: an unknown key, an
+                    unreadable file, a key file of the wrong mode
 transport           the server did not answer                       oom-ops doctor; try again when it answers
 fault               Odoo refused the call                           read the message; do not retry blindly
 error               a failure that is none of the others            read the message; report it
@@ -312,6 +347,12 @@ refused/needs-session  core.report render needs a web session, and the connectio
 refused/unknown-report  core.report: no report has that report_name or xml id  oom-ops run core.reports lists them
 refused/no-stored-copy  core.report: the record holds no stored copy of the report (or the report stores none)  render once with source=render, or source=auto
 transport/session-lost  core.report: the web session was lost, and opening it again did not help  the server needs a sticky session cookie or a shared session directory
+hold/already        sale.confirm and the other state operations: the record is in the target state already  none: nothing to do
+hold/state          a state operation or a revert: the state does not allow it (Odoo deletes an order only from cancel)  the reason names the operation: sale.cancel, purchase.cancel, account.draft
+hold/state-field    core.import: a row sets state on a model whose state changes through an operation  the reason names the operation; do not write state
+hold/unknown-sale   sale.confirm or sale.cancel: no such sale order  name one that exists
+hold/unknown-purchase  purchase.confirm or purchase.cancel: no such purchase order  name one that exists
+hold/unknown-move   account.post, account.cancel or account.draft: no such move  name one that exists
 refused/archived    the mailing is archived                         oom-mailshot status ... --archived
 refused/not-recipient  the address has no trace of the mailing     oom-mailshot status ... --traces
 refused/no-mail     the address's trace is cancel, or the catcher holds no mail for it  oom-mailshot status ... --traces
@@ -320,7 +361,7 @@ refused/no-tracked-link  the mailing has no tracked link           links are tra
 transport/click-failed  the click GET failed (the status is named)  oom-ops doctor: the url and the CA in ssl_ca_file
 ```
 
-Never retry the same call after `stale`, `expired`, `withdrawn`, `fingerprint`, `series` or `sent-before`: the answer does not change. `read-only` and `usage` need a change first; `unapproved` and `needs-approval` need the approval; `transport` may be retried once `doctor` is clean. A failed change inside an apply is journalled and the run stops: read `result.json` or `oom-ops show`, then plan the rest with `resume`. Do not start a whole load again hoping for a different answer: creates keep a `unique_by`, so a repeated create is found and skipped, but read the new plan. The table has a row for every code the tools print: `t/47` collects each `code => '...'` of `lib/Odoo/Ops/`, `lib/Odoo/Tools/` and `bin/` and fails when a row is missing. Provoked on 16 (2026-10-15, the third try-out and `t/83`): `stale`, `unapproved`, `expired`, `withdrawn`, `fingerprint`, `read-only`, `usage`, `transport`, `state`, `needs-approval`, `untested`, `no-mail`, `sent-before`, `unknown-mailing`, `archived`, `not-recipient`; every other row is from the code, not from a live run. The oom-ops ones below were run before `oom-ops` changed its words for a missing or archived mailing: where the output says `usage: mailing.status: no mailing 999999`, the build that carries this guide says `refused/unknown-mailing`, as `oom-mailshot` does (7.1).
+Never retry the same call after `stale`, `expired`, `withdrawn`, `fingerprint`, `series` or `sent-before`: the answer does not change. `read-only` and `usage` need a change first; `unapproved` and `needs-approval` need the approval; `transport` may be retried once `doctor` is clean. A failed change inside an apply is journalled and the run stops. `apply` and `resume` print one line per failed change under the summary, `failed: <model> <id or key>: <Odoo's message>`, then a `fix:` line naming `oom-ops resume --run <id> --conf $C` once the cause is removed (`--json` carries `failed_changes`). Remove the cause and `resume`. A `hold/...` row in the table is a hold in a plan (the reason is printed under `held:`), not an error on stderr. Do not start a whole load again hoping for a different answer: creates keep a `unique_by`, so a repeated create is found and skipped, but read the new plan. The table has a row for every code the tools print: `t/47` collects each `code => '...'` of `lib/Odoo/Ops/`, `lib/Odoo/Tools/` and `bin/` and fails when a row is missing. Provoked on 16 (2026-10-15, the third try-out and `t/83`): `stale`, `unapproved`, `expired`, `withdrawn`, `fingerprint`, `read-only`, `usage`, `transport`, `state`, `needs-approval`, `untested`, `no-mail`, `sent-before`, `unknown-mailing`, `archived`, `not-recipient`; every other row is from the code, not from a live run. The oom-ops ones below were run before `oom-ops` changed its words for a missing or archived mailing: where the output says `usage: mailing.status: no mailing 999999`, the build that carries this guide says `refused/unknown-mailing`, as `oom-mailshot` does (7.1).
 
 ```console
 oom-ops run mailing.nope --conf $C
@@ -368,6 +409,7 @@ nothing to apply
 
 - `changed-since`: a create is undone only while the record is as it was made, a write only while the fields it set are as it left them. Otherwise the row is held with the fields named (`reply_to: "Administrator" <admin@example.com> -> a@g1015a.example.com`). The comparison leaves out `write_date`, `write_uid`, `__last_update`, `message_ids`, `activity_ids`; the plan note says so. Do not re-plan hoping it changes: the record moved on; decide what you want.
 - `referenced`: a record others point at with a `restrict` rule cannot be unlinked; the row is held.
+- `state`: Odoo deletes some records only from a state (an order only from `cancel`, a move from `draft` or `cancel`). The revert reads the state at plan time and holds the row, the reason naming the state and the operation that gets there (`purchase.order 3 is in state purchase; Odoo deletes an order only from cancel: oom-ops run purchase.cancel --set order=3`). Run that operation, approve and apply it, then plan the revert again. Without the hold the apply would fail on Odoo's rule (`In order to delete a purchase order, you must cancel it first`) and the failed change would be printed; a state is never set by writing it.
 - Records others point at (not restrict) are still planned and carry `effects`: `5 mailing.trace rows point here (res_id, with model = this model): Odoo does not clear this pointer: they keep this record's id after it is gone`; `mailing.delete` of a contact says it as `3 traces of mailing 103 keep its id and email; the contact is gone`. The plan note totals them (`inbound references: 11 row(s) point at 3 record(s) about to be deleted`). Read it before you approve.
 - A revert's apply reads absence back: an unlink counts `verified` when the record is gone; an undo-write names a field that did not take.
 - The state of the run you undid: `reverted` when at least one change applied and none was held; `partly-reverted` when some applied and some were held; unchanged when every change was held, and the revert run records `outcome: held` with the reasons.
@@ -384,6 +426,8 @@ written:
 ```
 
 The earlier run then shows `reverted` in `oom-ops runs`. A created record whose data moved on is never unlinked by force: archive it or leave it.
+
+Imported data goes in the reverse of the order it was made: the lines, then the headers (cancel an order first if the `state` hold says so), then the product, then the partner. A partner or product that a header or line still points at is held `referenced`, so the order is also what the holds enforce. `oom-ops runs --conf $C --since T` lists your runs (section 2 has the other filters) and each `core.import` run's `journal.jsonl` is what `revert` takes. No stamp cleanup for imported data exists yet: `oom-mailshot cleanup` finds mailing data only, so removing a trial's orders, invoices and partners is these reverts, one run at a time, in that order.
 
 # 7. The mailshot
 
@@ -409,6 +453,8 @@ name,email,company,tags
 Ann G1 Example,ann@g1015c.example.com,Example Garden Centre,g1015c;trade
 Ben G1 Example,ben@g1015c.example.com,,g1015c
 ```
+
+The tag `trade` in `contacts.csv` is an example name and is not stamped. A tag that exists already is shared: the plan reuses it and a cleanup leaves it, while a tag the run makes carries no stamp and is listed as `(made by this run)`. In a trial stamp the tags too (`g1015c;g1015c-trade`), so a cleanup and a later reader can tell yours from anyone's.
 
 `prepare` is `mailing.subscribe` then `mailing.create`, each planned, approved and applied in the call; it makes the list when it is absent. (`audience` reads a list that exists: for a list that does not, it fails with `oom-mailshot: usage: no list 'G1015c List'`, fix `oom-ops run mailing.lists ...`.)
 
@@ -560,7 +606,7 @@ fix: oom-mailshot status --conf $C --mailing 198 --traces shows who was mailed
 
 What moves counters: an open is a GET of the tracking image (what `open-check` does); a click is a GET of `<short_url>/m/<trace id>` (the `short_url` is in `mailing.preview`'s `tracked_links` after a send, the trace id in `status --traces`; `click-check` does it, below), and it moves `clicked` and also marks the trace opened; a bounce is a reply to Odoo's bounce address; an unsubscribe is the footer link, and the contact's subscription is flagged opted out (`mailing.contacts --set opted_out=1` shows it with `since`), so a later send skips the address.
 
-Clean up what a trial made. Look first: `--check` lists what the stamp matches and what would be done, and changes and records nothing; without `--yes` the command prints the same listing and then refuses `needs-approval`, so what is at stake is always seen first.
+Clean up what a trial made. Look first: `--check` lists what the stamp matches and what would be done, and changes and records nothing; without `--yes` the command prints the same listing and then refuses `needs-approval`, so what is at stake is always seen first. When there is nothing to do, `--check` and the plain form alike print `would do nothing`, no `then:` line, and exit 0 (the plain form is not refused `needs-approval`: there is nothing for an approval to cover).
 
 ```bash
 oom-mailshot cleanup --conf $C --stamp m4guide --check
@@ -651,9 +697,9 @@ mailing.delete      write  delete a draft (mailing=), contacts (contact= or emai
 mailing.archive     write  archive a mailing (active=0) or restore it (active=1)
 ```
 
-The rule `mailing.send` does not carry: it sends what it is given and refuses only `not-draft`, `not-a-list-mailing`, `no-recipients` and `over-max`. Testing first is a workflow rule that `oom-mailshot send` enforces; if you compose your own flow, you enforce it: test, read the mail, then send.
+The rule `mailing.send` does not carry: it sends what it is given and refuses only `not-draft`, `not-a-list-mailing`, `no-recipients` and `over-max`. Testing first is a workflow rule that `oom-mailshot send` enforces; if you compose your own flow, you enforce it: test, read the mail, then send. The primitives print two notes to help. `mailing.test` without `to` plans a send to the connected user's own mailbox and says so (`to <address>: the connected user's own mailbox, a real one on a real instance; pass to= for a test address`): pass `to=` a test address. `mailing.send` looks at this registry and, when no applied `mailing.test` of that mailing is newer than the mailing's last write, adds `no applied mailing.test of mailing N since it was last written is in this registry`. It is a note, not a hold: the rule stays in the tool, and the plan is yours to withdraw.
 
-The examples below are from an earlier trial (stamp `g1015a`, mailing 68, list 19); `$ID` is your mailing's id. Subscribe a few people without a file; a contact made from an address alone is named from its local part and the plan says so:
+The examples below are from an earlier trial (stamp `g1015a`, mailing 68, list 19); `$ID` is your mailing's id. Subscribe a few people without a file; a contact made from an address alone is named from its local part and the plan says so; `names=` beside `email=` (a comma-separated list in the same order, one name per address, refused as usage when the counts differ) names them instead: `--set email=a@x,b@x --set names="Ann Example,Ben Example"`.
 
 ```bash
 oom-ops run mailing.subscribe --conf $C --set list="G1015d List" --set email=new.person@g1015d.example.com,second@g1015d.example.com --check

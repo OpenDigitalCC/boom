@@ -2,6 +2,19 @@ libodoo-oom-perl (0.17) UNRELEASED; urgency=medium
 
   * After the fourth try-out (docs/use-cases/mailshot.md): three pieces,
     docs/specs/primitives-4.md, documents-pack.md and guide-5.md.
+  * The guide, the tool and the package (docs/specs/guide-5.md): section 4
+    walks documents from nothing to three PDFs (core.import with a
+    composite key for lines, the state operations, core.reports and
+    core.report, the draft's stored copy), section 5 says what config and
+    usage mean now and tables the hold rows (already, state, state-field,
+    unknown-sale, unknown-purchase, unknown-move), section 6 gives the
+    revert order for imported data and the state hold, section 2 the actor
+    carrying the stamp, 7.1 the unstamped example tag, 7.2 the notes on
+    mailing.test and mailing.send and names=, section 3 doctor's paths.
+    oom-mailshot cleanup that finds nothing prints `would do nothing` with
+    no then: line and is not refused needs-approval. The documents use case
+    is installed at /usr/share/doc/libodoo-oom-perl/use-cases/documents.md
+    (uncompressed) and gains the state operations and the revert order.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 22:00:00 +0100
 
