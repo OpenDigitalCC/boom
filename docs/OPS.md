@@ -229,13 +229,19 @@ finer code repeats its kind. `docs/AGENT-GUIDE.md` has the table.
 What each kind means: `usage` is the caller's mistake in the command line or
 the parameters themselves (a missing parameter, two that exclude each other,
 a value of the wrong shape), and every parameter usage error carries the fix
-`oom-ops describe <op> lists the parameters`. `refused` is a thing that was
+`oom-ops describe <op> lists the parameters`. A refusal that is about the data or the parameters,
+and not the config file, is `usage` too, each with a fix that matches its
+message: a one2many field in a row of `core.import` (`load <model> with its own
+import: oom-ops describe core.import`), a text field as key (`use a char,
+integer or many2one field as key`), an output file that exists (`pass
+overwrite=1`), a rows file or mapping that cannot be read or parsed. `refused` is a thing that was
 named correctly and cannot be had or done: a record that does not exist
 (`unknown-mailing`, `unknown-list`, `unknown-contact`, `unknown-tag`,
 `unknown-product`, `unknown-lot`, `unknown-record`, each with the command that
 lists what does exist), an archived mailing read without `archived=1`
 (`archived`), a gate (`unapproved`, `expired`, `state`). `config` is a file
-or mapping that is wrong; `fault` is Odoo saying no; `transport` is no usable
+(the connection config, a credential file, a behaviour or profile, the
+transport) that is wrong; `fault` is Odoo saying no; `transport` is no usable
 answer. An id with no row behind it is a refusal, exit 1, never a usage
 error.
 
@@ -249,6 +255,15 @@ fingerprint) covers the changes, not this commentary.
 same: `created`, `written` and `unlinked` as `{ model => [ids] }` in
 journal order, and `custom: [ { key, kind, returned } ]` for each custom
 change done. `--json` prints the result object.
+
+A change that fails says why on the screen, under the counts: one line
+`failed: <model> <id or key>: <Odoo's message, its first line>` per failed
+change, then `fix: remove the cause, then plan the rest: oom-ops resume
+--journal <run>/journal.jsonl --conf <conf>`; where the message is Odoo's state
+rule on a delete (a purchase order must be cancelled before it can be deleted)
+a second line says the record must be cancelled first. The journal still
+carries the message, and `--json` carries `failed_changes: [ { seq, key,
+action, model, id, message } ]` beside the counts.
 
 A read prints `rows` first. Its `fields` block (what each key means) is
 printed only with `--schema` or `--set fields=1`; `report.json` keeps it.
@@ -536,7 +551,22 @@ never written and never clears. Buckets: `create`, `update`,
 `invalid` (a value that does not fit its type, named), `held-*`.
 Unknown, one2many and read-only computed fields refuse the plan by
 name before anything is read. A re-run after apply is all
-`unchanged`: that is the test that the load is keyed. Writes carry
+`unchanged`: that is the test that the load is keyed.
+
+`key` is a list, and a composite key works end to end: the lines of an order
+are keyed by `order_id,product_id` (`--set key=order_id,product_id`, the order
+by its name or the field `lookup` names, the product likewise). The rows'
+many2one parts are resolved to the ids Odoo's own records carry, so a second
+line of the same order does not match the first; the plan's `existing records
+considered` counts only the records whose first key field (when it is a
+many2one) holds a value the rows name, so a line import of one order considers
+that order's lines and not every line on the instance; each create carries the
+composite as its `unique_by` (`{ fields => [...] }`), so at apply a line made
+since planning is reused, not made twice; a re-run is all `unchanged`; and a
+row with a part empty is held `no-key` naming the field (`key field product_id
+is empty`). Live on 16 and 19 (t/96, sale order lines). The lines of an order
+are not written through the order: a one2many in a row is refused (`usage`),
+and the order's lines are loaded by their own import. Writes carry
 `tracking_disable` and the mail-silencing context (`quiet`), so a
 load leaves no chatter.
 
@@ -950,6 +980,15 @@ render is audited as a `web` call (`report.render`) with its outcome.
   is needed.
 - `auto`: the stored copy when the report stores one and the record holds one,
   else render.
+
+A record that is a draft (the model has a `state` field and it reads `draft`)
+printed through a report that stores a copy makes the result carry `notes: [
+"the stored copy is this draft's; Odoo keeps the first stored copy and does not
+refresh it after posting (MAPPER-SPEC section 9)" ]`, and `fields` says so for
+`stored`. Odoo cannot say, once the record is posted, that its stored copy was
+made while it was a draft, so a row that has a stored copy (a render that
+stored one, `source=attachment` or `auto`) carries `stored_at`, the copy's
+`create_date`, for a caller to compare with the record's `write_date`.
 
 A render of a report that has `attachment` set makes Odoo store the PDF on the
 record (or reload it when `attachment_use` is on); the row's `stored` is the
@@ -1382,7 +1421,11 @@ profile and a probe.
   contact made from an address alone is named from its local part
   (`ann.smith@example.com` becomes `ann.smith`; the plan note says so); an
   existing contact keeps its name; `unsubscribe` and `remove` only need the
-  address to match. Giving two of `rows`, `records`, `mapping`, `email` is
+  address to match. `names` beside `email` is a comma-separated list in the
+  same order, one name per address, so a contact is named as a person and not
+  by its local part (a count that differs from `email`'s, or `names` without
+  `email`, is `usage`; an empty entry leaves that address named from its local
+  part). Giving two of `rows`, `records`, `mapping`, `email` is
   refused, naming them. A contact is
   found by its normalised address (trimmed, lower-cased) against Odoo's
   `email_normalized`. Buckets: `list-create`, `contact-create`
@@ -1429,7 +1472,9 @@ profile and a probe.
   notes it: `sent before: mailing N (done, 2026-10-15 13:12) has this subject
   and these lists; this plan makes a new draft` (archived mailings included;
   `oom-mailshot prepare` prints the note under `ids:`).
-- `mailing.test` (`mailing`, `to`: addresses, default the connected user's):
+- `mailing.test` (`mailing`, `to`: addresses, default the connected user's;
+  without `to` the plan notes that the address is the connected user's own
+  mailbox, a real one on a real instance, and that `to=` names a test address):
   drives Odoo's test wizard. The mail is the mailing as a recipient gets it,
   under the mailing's own subject, sent at once, and no counter moves. Apply
   reads the outcome Odoo logs on the mailing and fails the change if any
@@ -1442,7 +1487,11 @@ profile and a probe.
   tested first is a workflow rule, and `oom-mailshot` (the tools package)
   enforces it from the run registry with `Odoo::Ops::Runs->find( op =>
   'mailing.test', param => { mailing => $id }, since => $write_date, state
-  => 'applied', ok => 1 )`; the pack no longer looks. Who would be mailed is worked out as Odoo's send does it: distinct addresses,
+  => 'applied', ok => 1 )`; the pack no longer looks, but it notes: when no applied `mailing.test` of the
+  mailing is newer than the mailing's `write_date` in this registry, the plan
+  carries `no applied mailing.test of mailing N since it was last written is in
+  this registry (oom-mailshot send refuses to send untested; this primitive
+  does not)`. A note and not a hold: the rule stays in the tool. Who would be mailed is worked out as Odoo's send does it: distinct addresses,
   subscribed to some list, not blacklisted (Odoo's `total` and `expected`
   cannot say). One `custom` change with the state and `total` as its
   before-image, so a mailing edited, or whose lists grew, between plan and

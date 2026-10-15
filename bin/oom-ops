@@ -516,9 +516,24 @@ sub cmd_doctor () {
 
 # ---- end doctor ---------------------------------------------------------------
 
+# one line per failed change, then what to do about it
+sub print_failed_changes ($h, $conf) {
+    my @f = @{ $h->{failed_changes} // [] };
+    return if !@f;
+    for my $x (@f) {
+        my ($first) = split /\n/, $x->{message} // '', 2;
+        my $what = join ' ', grep { defined && length } $x->{model} // $x->{action}, $x->{id} // $x->{key};
+        say "failed: $what: ", $first // 'no message';
+    }
+    say 'fix: remove the cause, then plan the rest: oom-ops resume --journal ', $h->{journal}, ' --conf ', $conf;
+    say '     (Odoo will not delete a record until its state allows it: the record must be cancelled first)'
+        if grep { ( $_->{message} // '' ) =~ /\b(?:delete|unlink)\b.*\bcancel/is } @f;
+    return;
+}
+
 # ---- apply: what was made, not only how many ----------------------------------------
 
-sub print_apply_result ($result, $path, $dir) {
+sub print_apply_result ($result, $path, $dir, $conf = '<conf>') {
     my $h = $result->to_hash;
     my $c = $h->{counts};
     say 'apply ', basename($dir), '  (', $h->{op}, ')';
@@ -542,6 +557,7 @@ sub print_apply_result ($result, $path, $dir) {
                 ': returned ', defined $x->{returned} ? $j->encode( $x->{returned} ) : 'nothing';
         }
     }
+    print_failed_changes( $h, $conf );
     say "stopped at change #$h->{stopped_by}" if $h->{stopped_by};
     say "result: $path";
     say "journal: $h->{journal}";
@@ -569,7 +585,7 @@ sub cmd_apply () {
         ( defined $opt->only ? ( only => [ grep { length } split /,/, $opt->only ] ) : () ) );
     my $path = $result->save( File::Spec->catfile( $dir, 'result.json' ) );
     if ( $opt->json ) { print $PRETTY->encode( { %{ $result->to_hash }, result => $path } ) }
-    else              { print_apply_result( $result, $path, $dir ) }
+    else              { print_apply_result( $result, $path, $dir, $opt->conf ) }
     for my $i ( @{ $result->invariants } ) {
         next if $i->{ok} && !$i->{skipped};
         my $b = ref $i->{before} ? "$i->{before}{total}" : $i->{before} // '-';

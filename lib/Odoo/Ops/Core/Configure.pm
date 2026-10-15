@@ -197,11 +197,11 @@ sub plan ($self) {
 
 sub _load ($self, $path) {
     my $data = eval { YAML::PP->new( schema => ['Core'] )->load_file($path) }
-        // Odoo::Error->throw( kind => 'config', message => "cannot load $path: $@" );
-    Odoo::Error->throw( kind => 'config', message => "$path: expected a map of sections" ) if ref $data ne 'HASH';
+        // Odoo::Error->throw( kind => 'usage', message => "cannot load $path: $@", fix => 'check the path exists and this user can read it' );
+    Odoo::Error->throw( kind => 'usage', message => "$path: expected a map of sections", fix => 'correct the parameter or the file the message names, then plan again' ) if ref $data ne 'HASH';
     my %known = map { $_ => 1 } qw(modules params settings company users languages ldap);
     for my $k ( sort keys %$data ) {
-        Odoo::Error->throw( kind => 'config', message => "$path: unknown section '$k'" ) if !$known{$k};
+        Odoo::Error->throw( kind => 'usage', message => "$path: unknown section '$k'", fix => 'correct the parameter or the file the message names, then plan again' ) if !$known{$k};
     }
     return $data;
 }
@@ -247,7 +247,7 @@ my %LDAP_KNOWN = map { $_ => 1 } qw(name server port base filter bind_user bind_
 # company and host. The password is never put in the plan (a plan is a file
 # on disk): the change carries the path of the file, read at apply.
 sub _plan_ldap ($self, $plan, $spec, $installing) {
-    Odoo::Error->throw( kind => 'config', message => 'ldap must be a list of servers' ) if ref $spec ne 'ARRAY';
+    Odoo::Error->throw( kind => 'usage', message => 'ldap must be a list of servers', fix => 'correct the parameter or the file the message names, then plan again' ) if ref $spec ne 'ARRAY';
     return 0 if !@$spec;
     my $mods  = $self->model('ir.module.module');
     my ($mod) = @{ $mods->search_read( [ [ 'name', '=', 'auth_ldap' ] ], [qw(name state)] ) };
@@ -255,13 +255,13 @@ sub _plan_ldap ($self, $plan, $spec, $installing) {
     my $ldap  = $have ? $self->model('res.company.ldap') : undef;
     my @ids;
     for my $w (@$spec) {
-        Odoo::Error->throw( kind => 'config', message => 'ldap: each entry is a map' ) if ref $w ne 'HASH';
-        Odoo::Error->throw( kind => 'config', message => "ldap: '" . ( $w->{server} // '?' ) . "': a bind password is never a value here; name bind_password_file" )
+        Odoo::Error->throw( kind => 'usage', message => 'ldap: each entry is a map', fix => 'correct the parameter or the file the message names, then plan again' ) if ref $w ne 'HASH';
+        Odoo::Error->throw( kind => 'usage', message => "ldap: '" . ( $w->{server} // '?' ) . "': a bind password is never a value here; name bind_password_file", fix => 'correct the parameter or the file the message names, then plan again' )
             if exists $w->{bind_password} || exists $w->{password};
         my @bad = grep { !$LDAP_KNOWN{$_} } sort keys %$w;
-        Odoo::Error->throw( kind => 'config', message => "ldap: unknown field(s) " . join( ', ', @bad ) . ' (known: ' . join( ', ', sort keys %LDAP_KNOWN ) . ')' ) if @bad;
+        Odoo::Error->throw( kind => 'usage', message => "ldap: unknown field(s) " . join( ', ', @bad ) . ' (known: ' . join( ', ', sort keys %LDAP_KNOWN ) . ')', fix => 'correct the parameter or the file the message names, then plan again' ) if @bad;
         for my $req (qw(server base)) {
-            Odoo::Error->throw( kind => 'config', message => "ldap: each server needs '$req'" ) if !defined $w->{$req} || $w->{$req} eq '';
+            Odoo::Error->throw( kind => 'usage', message => "ldap: each server needs '$req'", fix => 'correct the parameter or the file the message names, then plan again' ) if !defined $w->{$req} || $w->{$req} eq '';
         }
     }
     my $companies = $self->model('res.company');
@@ -348,7 +348,7 @@ sub _plan_ldap ($self, $plan, $spec, $installing) {
 # --- system parameters ----------------------------------------------------
 
 sub _plan_params ($self, $plan, $spec) {
-    Odoo::Error->throw( kind => 'config', message => 'params must be a map of key: value' ) if ref $spec ne 'HASH';
+    Odoo::Error->throw( kind => 'usage', message => 'params must be a map of key: value', fix => 'correct the parameter or the file the message names, then plan again' ) if ref $spec ne 'HASH';
     my @keys = sort keys %$spec;
     return 0 if !@keys;
     my $rows = $self->model('ir.config_parameter')->search_read( [ [ 'key', 'in', \@keys ] ], [qw(key value)] );
@@ -384,7 +384,7 @@ sub _plan_params ($self, $plan, $spec) {
 # --- settings (res.config.settings) ----------------------------------------
 
 sub _plan_settings ($self, $plan, $spec) {
-    Odoo::Error->throw( kind => 'config', message => 'settings must be a map of field: value' ) if ref $spec ne 'HASH';
+    Odoo::Error->throw( kind => 'usage', message => 'settings must be a map of field: value', fix => 'correct the parameter or the file the message names, then plan again' ) if ref $spec ne 'HASH';
     my @fields = sort keys %$spec;
     return 0 if !@fields;
     my $s       = $self->model('res.config.settings');
@@ -417,7 +417,7 @@ sub _settings_value ($type, $v) {
 my %COMPANY_PLAIN = map { $_ => 1 } qw(name email phone website vat street street2 city zip);
 
 sub _plan_company ($self, $plan, $spec) {
-    Odoo::Error->throw( kind => 'config', message => 'company must be a map' ) if ref $spec ne 'HASH';
+    Odoo::Error->throw( kind => 'usage', message => 'company must be a map', fix => 'correct the parameter or the file the message names, then plan again' ) if ref $spec ne 'HASH';
     my $client  = $self->client;
     my $cmp     = $client->model('res.users')->read_one( $client->uid, ['company_id'] )->{company_id};
     my $cid     = ref $cmp eq 'ARRAY' ? $cmp->[0] : $client->model('res.company')->search_read( [], ['id'], limit => 1 )->[0]{id};
@@ -499,12 +499,12 @@ sub _lookup ($self, $model, $field, $value, $what, %opts) {
 # --- users ----------------------------------------------------------------
 
 sub _plan_users ($self, $plan, $spec) {
-    Odoo::Error->throw( kind => 'config', message => 'users must be a list' ) if ref $spec ne 'ARRAY';
+    Odoo::Error->throw( kind => 'usage', message => 'users must be a list', fix => 'correct the parameter or the file the message names, then plan again' ) if ref $spec ne 'ARRAY';
     return 0 if !@$spec;
     my $users  = $self->model('res.users');
     my $uf     = $users->fields;
     my $gfield = $uf->{group_ids} ? 'group_ids' : 'groups_id';
-    my @logins = map { $_->{login} // Odoo::Error->throw( kind => 'config', message => 'users: each entry needs a login' ) } @$spec;
+    my @logins = map { $_->{login} // Odoo::Error->throw( kind => 'usage', message => 'users: each entry needs a login', fix => 'add a login to each entry of users in the spec file' ) } @$spec;
     my $rows   = $users->search_read( [ [ 'login', 'in', \@logins ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ],
         [ 'login', 'name', 'active', $gfield ] );
     my %u = map { $_->{login} => $_ } @$rows;
@@ -517,7 +517,7 @@ sub _plan_users ($self, $plan, $spec) {
                 $plan->add( bucket => 'unchanged', action => 'skip', key => $key, reason => 'absent and wanted inactive' );
                 next;
             }
-            Odoo::Error->throw( kind => 'config', message => "users: $w->{login} needs a name to be created" ) if !$w->{name};
+            Odoo::Error->throw( kind => 'usage', message => "users: $w->{login} needs a name to be created", fix => 'correct the parameter or the file the message names, then plan again' ) if !$w->{name};
             $plan->add( bucket => 'user-create', action => 'create', model => 'res.users', key => $key, unique_by => { field => 'login', fold => 1 },
                 vals => { login => $w->{login}, name => $w->{name}, ( @gids ? ( $gfield => [ x2m_set( \@gids ) ] ) : () ) },
                 context => { no_reset_password => JSON::PP::true },
@@ -557,7 +557,7 @@ sub _group_id ($self, $xmlid) {
 # --- languages ------------------------------------------------------------
 
 sub _plan_languages ($self, $plan, $spec) {
-    Odoo::Error->throw( kind => 'config', message => 'languages must be a list of codes' ) if ref $spec ne 'ARRAY';
+    Odoo::Error->throw( kind => 'usage', message => 'languages must be a list of codes', fix => 'correct the parameter or the file the message names, then plan again' ) if ref $spec ne 'ARRAY';
     return 0 if !@$spec;
     my $rows = $self->model('res.lang')->search_read( [ [ 'code', 'in', $spec ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ], [qw(code active)] );
     my %l = map { $_->{code} => $_ } @$rows;

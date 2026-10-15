@@ -128,11 +128,11 @@ sub plan ($self) {
 sub _orders ($self) {
     return map { +{ key => $_, order => $_ } } @{ $self->param('orders') } if defined $self->param('orders');
     my $path = $self->param('rows');
-    open my $fh, '<:raw', $path or Odoo::Error->throw( kind => 'config', message => "stock.link-stranded: cannot read $path: $!" );
+    open my $fh, '<:raw', $path or Odoo::Error->throw( kind => 'usage', message => "stock.link-stranded: cannot read $path: $!", fix => 'check the path exists and this user can read it' );
     my @out;
     while ( my $line = <$fh> ) {
         next if $line !~ /\S/;
-        my $d = eval { Odoo::Ops::json()->decode($line) } // Odoo::Error->throw( kind => 'config', message => "$path line $.: not JSON" );
+        my $d = eval { Odoo::Ops::json()->decode($line) } // Odoo::Error->throw( kind => 'usage', message => "$path line $.: not JSON", fix => 'correct the file; oom-ops describe <op> shows what it holds' );
         my $val = ref $d->{values} eq 'HASH' ? $d->{values} : $d;
         push @out, { key => $d->{key} // $val->{order}, order => $val->{order}, date => $val->{date}, held => $d->{held} };
     }

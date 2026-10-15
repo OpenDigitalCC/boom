@@ -58,7 +58,7 @@ ok( $odoo->uid, "seeding as the API-key user on Odoo $series" );
 my $stamp = 'oomR' . substr( time, -7 );
 my $runs  = $cfg->get('runs_dir');
 my $dir   = tempdir( 'report-XXXX', DIR => $runs, CLEANUP => 1 );
-my ( @cleanup, $partner, $so, $rA, $rB, @views, $prod, $cso, $inv, $po, @left );
+my ( @cleanup, $partner, $so, $rA, $rB, @views, $prod, $cso, $inv, $dinv, $po, @left );
 sub gone ( $model, $id ) { return !@{ $odoo->model($model)->search( [ [ 'id', '=', $id ] ] ) } }
 my $cleanup = sub {
     my $atts = eval { $odoo->model('ir.attachment')->search( [ [ 'res_model', '=', 'res.partner' ], [ 'res_id', '=', $partner ] ] ) } // [];
@@ -82,18 +82,20 @@ my $cleanup = sub {
         push @left, "sale.order $cso" if !eval { gone( 'sale.order', $cso ) };
         undef $cso;
     }
-    if ($inv) {
-        my $atts = eval { $odoo->model('ir.attachment')->search( [ [ 'res_model', '=', 'account.move' ], [ 'res_id', '=', $inv ] ] ) } // [];
-        eval { $odoo->execute_kw( 'account.move', 'button_draft', [ [$inv] ] ) };
-        eval { $odoo->execute_kw( 'account.move', 'button_cancel', [ [$inv] ] ) };
+    for my $iv ( grep { $_ } $inv, $dinv ) {
+        my $atts = eval { $odoo->model('ir.attachment')->search( [ [ 'res_model', '=', 'account.move' ], [ 'res_id', '=', $iv ] ] ) } // [];
+        eval { $odoo->execute_kw( 'account.move', 'button_draft', [ [$iv] ] ) };
+        eval { $odoo->execute_kw( 'account.move', 'button_cancel', [ [$iv] ] ) };
         eval { $odoo->model('ir.attachment')->unlink($atts) } if @$atts;
-        eval { $odoo->model('account.move')->unlink( [$inv] ) };
-        if ( !eval { gone( 'account.move', $inv ) } ) {
-            my $m = eval { $odoo->model('account.move')->read_one( $inv, [ 'name', 'state' ] ) } // {};
-            push @left, "account.move $inv ($m->{name}, $m->{state})";
+        eval { $odoo->model('account.move')->unlink( [$iv] ) };
+        if ( !eval { gone( 'account.move', $iv ) } ) {
+            my $m = eval { $odoo->model('account.move')->read_one( $iv, [ 'name', 'state' ] ) } // {};
+            push @left, "account.move $iv ($m->{name}, $m->{state})";
         }
-        undef $inv;
+        
     }
+    undef $inv;
+    undef $dinv;
     eval { $odoo->model('product.product')->unlink( [$prod] ) } if $prod;
     if ($partner) {
         eval { $odoo->model('res.partner')->unlink( [$partner] ) };
@@ -357,6 +359,34 @@ SKIP: {
     # and the stored copy a stored report leaves is on the record, named in the row
     my $atts = $odoo->model('ir.attachment')->search_read( [ [ 'res_model', '=', 'account.move' ], [ 'res_id', '=', $inv ] ], ['name'] );
     diag "STORED $series account.move $inv: " . ( join( ', ', map { $_->{name} } @$atts ) || 'no attachment' );
+}
+
+# a draft invoice: the stored copy is the draft's (the fourth try-out, item 17)
+SKIP: {
+    my $j = $odoo->model('account.journal')->search( [ [ 'type', '=', 'sale' ] ], limit => 1 );
+    skip "no sales journal on $series", 1 if !@$j;
+    my $inv_rep = report_row('account.report_invoice_with_payments');
+    skip "the invoice report stores no copy on $series, so a draft's has none to be the draft's", 1 if !$inv_rep || !$inv_rep->{attachment};
+    $dinv = $odoo->model('account.move')->create( { move_type => 'out_invoice', partner_id => $partner, journal_id => $j->[0],
+        invoice_line_ids => [ [ 0, 0, { name => "OOM $stamp draft line", quantity => 1, price_unit => 40.0 } ] ] } );
+    my %a = ( report => 'account.report_invoice_with_payments', model => 'account.move', record => $dinv, dir => "$dir/draft-invoice" );
+    my $r = report( $ctx, %a, source => 'render' );
+    my $row = $r->{rows}[0];
+    is( $odoo->model('account.move')->read_one( $dinv, ['state'] )->{state}, 'draft', 'draft invoice: the record is a draft' );
+    ok( $row->{stored}, "draft invoice: the render stored a copy (attachment " . ( $row->{stored} // 'none' ) . ')' );
+    is_deeply( $r->{notes}, ["the stored copy is this draft's; Odoo keeps the first stored copy and does not refresh it after posting (MAPPER-SPEC section 9)"], 'draft invoice: the result says the copy is the draft\'s' ) or diag explain $r->{notes};
+    like( $row->{stored_at} // '', qr/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\z/, "draft invoice: stored_at is the copy's create_date ($row->{stored_at})" );
+    my $att = $odoo->model('ir.attachment')->read_one( $row->{stored}, ['create_date'] );
+    is( $row->{stored_at}, $att->{create_date}, 'draft invoice: stored_at is what Odoo holds' );
+    my $s = report( $ctx, %a, source => 'attachment', overwrite => 1 );
+    ok( $s->{notes} && @{ $s->{notes} } == 1, 'draft invoice: source=attachment carries the note too' );
+    $odoo->execute_kw( 'account.move', 'action_post', [ [$dinv] ] );
+    my $p = report( $ctx, %a, source => 'auto', overwrite => 1 );
+    ok( !exists $p->{notes}, 'posted: the record is no draft, so no note (Odoo cannot say the copy was the draft\'s)' );
+    is( $p->{rows}[0]{stored_at}, $row->{stored_at}, 'posted: stored_at on the row is still the draft-time copy\'s, to compare with write_date' );
+    my $mv = $odoo->model('account.move')->read_one( $dinv, ['write_date'] );
+    cmp_ok( $mv->{write_date}, 'ge', $row->{stored_at}, 'and the record was written after it' );
+    diag "DRAFTCOPY $series account.move $dinv: stored $row->{stored_at}, record written $mv->{write_date}; auto after posting returned $p->{rows}[0]{source}";
 }
 
 # purchase order: the RFQ in draft, the order when confirmed

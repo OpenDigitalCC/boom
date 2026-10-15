@@ -78,8 +78,10 @@ C<write_uid>, C<__last_update>, C<message_ids>, C<activity_ids>). An
 undo-create of a record that others point at carries C<effects> naming
 them (found through C<ir.model.fields>), and one with a C<restrict>
 reference is held C<referenced>. An unlink is read back as absence and
-is C<verified>; a C<unique_by> is C<'field'> (exact) or C<< { field =>
-'email', fold => 1 } >> (case-insensitive, wildcards escaped). A C<custom> change is undone by what its handler's class method
+is C<verified>; a C<unique_by> is C<'field'> (exact), C<< { field =>
+'email', fold => 1 } >> (case-insensitive, wildcards escaped) or, for a
+composite key, C<< { fields => [ 'order_id', { field => 'name', fold => 1 } ] } >>
+(every part must match). A C<custom> change is undone by what its handler's class method
 C<undo_custom($journal_entry)> returns: a change (the opposite
 transfer, say) or C<(undef, $reason)>, which becomes a hold. Deletes
 and method calls are held as irreversible. Each undo carries the
@@ -159,7 +161,7 @@ sub apply ($class, $ctx, $plan, %opts) {
         my $inv_before = Odoo::Ops::Invariant->measure_all( $client, \@invariants );
 
         my ( %counts, %by_bucket, %refs, $verified, $not_verified, $stopped );
-        my ( %created, %written, %unlinked, @custom );    # what the result reports back
+        my ( %created, %written, %unlinked, @custom, @failed );    # what the result reports back
         my $record = sub ( $c, $entry, $outcome ) {
             $refs{ $c->{ref} } = $entry->{id} if $outcome eq 'done' && defined $c->{ref};
             if ( $outcome eq 'done' ) {
@@ -182,6 +184,9 @@ sub apply ($class, $ctx, $plan, %opts) {
             $entry->{error} = $is_err
                 ? { kind => $err->kind, category => $err->fault_category, message => $err->message }
                 : { kind => 'perl', message => "$err" };
+            # the screen says why too, not only the journal
+            push @failed, { seq => $c->{seq}, key => $c->{key}, action => $c->{action}, model => $c->{model},
+                id => $entry->{id} // $c->{id}, message => $entry->{error}{message} };
             my $transport = $is_err && $err->kind eq 'transport';
             $stopped = $c->{seq} if $transport || !$keep_going;
             $stopped = $c->{seq} if $opts{stop_after} && ( $counts{failed} // 0 ) + 1 >= $opts{stop_after};
@@ -267,6 +272,7 @@ sub apply ($class, $ctx, $plan, %opts) {
             written          => \%written,
             unlinked         => \%unlinked,
             custom           => \@custom,
+            failed_changes   => \@failed,
             invariants       => \@inv_rows,
             invariants_failed => $inv_failed,
         );
@@ -289,7 +295,8 @@ sub _entry ($c) {
 
 # a plain create: no reference to an earlier change's id, nothing narrowing the read-back
 sub _batchable ($c) {
-    return $c->{action} eq 'create' && !$c->{readback} && !Odoo::Ops::Plan::_refs_in( $c->{vals} );
+    return $c->{action} eq 'create' && !$c->{readback} && !Odoo::Ops::Plan::_refs_in( $c->{vals} )
+        && !_composite($c);
 }
 
 sub _same_batch ($a, $b) {
@@ -370,10 +377,23 @@ sub _same ($got, $want) {
     return "$got" eq "$want";
 }
 
+# A composite unique_by is { fields => [ 'order_id', { field => 'name', fold => 1 } ] }:
+# every part must match at once. It is looked up one create at a time.
+sub _composite ($c) {
+    my $u = $c->{unique_by};
+    return ref $u eq 'HASH' && ref $u->{fields} eq 'ARRAY';
+}
+
+# The parts of a composite unique_by as (field, fold) pairs.
+sub _parts ($c) {
+    return map { ref $_ ? [ $_->{field}, $_->{fold} ? 1 : 0 ] : [ $_, 0 ] } @{ $c->{unique_by}{fields} };
+}
+
 # A create's unique_by as (field, fold): the plain string means an exact
 # match; { field => 'email', fold => 1 } means case-insensitive.
 sub _unique ($c) {
     my $u = $c->{unique_by};
+    return ( join( '+', map { $_->[0] } _parts($c) ), 0 ) if _composite($c);
     return ref $u eq 'HASH' ? ( $u->{field}, $u->{fold} ? 1 : 0 ) : ( $u, 0 );
 }
 
@@ -392,7 +412,10 @@ sub _unique_term ($f, $fold, $value) {
 # The id of a record matching a create's unique_by field, if any.
 sub _existing ($class, $client, $c) {
     my ( $f, $fold ) = _unique($c);
-    my $rows = $client->model( $c->{model} )->search_read( [ _unique_term( $f, $fold, $c->{vals}{$f} ) ], ['id'], limit => 1 );
+    my @domain = _composite($c)
+        ? map { _unique_term( $_->[0], $_->[1], $c->{vals}{ $_->[0] } ) } _parts($c)
+        : ( _unique_term( $f, $fold, $c->{vals}{$f} ) );
+    my $rows = $client->model( $c->{model} )->search_read( \@domain, ['id'], limit => 1 );
     return @$rows ? $rows->[0]{id} : undef;
 }
 

@@ -565,7 +565,7 @@ sub _apply_api_key ($class, $client, $c) {
 
     # the key file first: a key minted with nowhere to put it would be lost
     sysopen( my $fh, $c->{key_file}, O_WRONLY | O_CREAT | O_EXCL, 0600 )
-        or Odoo::Error->throw( kind => 'config', message => "cannot create key_file $c->{key_file}: $!" );
+        or Odoo::Error->throw( kind => 'usage', message => "cannot create key_file $c->{key_file}: $!", fix => 'give a path this user can write (dir, out or name), then plan again' );
     my $key = eval { $class->_mint( $client, $login, $pw, $series, $c ) };
     my $err = $@;
     if ( !defined $key ) {
@@ -575,7 +575,7 @@ sub _apply_api_key ($class, $client, $c) {
         Odoo::Error->throw( kind => 'fault', message => "Odoo made no key for '$login'" );
     }
     print {$fh} "$key\n";
-    close $fh or Odoo::Error->throw( kind => 'config', message => "cannot write key_file $c->{key_file}: $!" );
+    close $fh or Odoo::Error->throw( kind => 'usage', message => "cannot write key_file $c->{key_file}: $!", fix => 'give a path this user can write (dir, out or name), then plan again' );
     my $ok = _authenticates( $client, $login, $key, $c->{id} );
     return { id => $c->{id}, returned => { key_file => $c->{key_file}, verified => $ok ? 1 : 0 },
         after => ( $ok ? { verified => 1 } : undef ) };

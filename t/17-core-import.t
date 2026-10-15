@@ -112,7 +112,7 @@ is( $u1->{before}{email}, 0, 'before-image carried' );
 
 is( $by_key{'src:s1'}{bucket}, 'unchanged', 'identical row is unchanged' );
 like( $by_key{'src:h1'}{reason}, qr/no trading address/, "the caller's hold is carried with its reason" );
-like( $by_key{'src:k1'}{reason}, qr/key ref is empty/, 'empty key held' );
+like( $by_key{'src:k1'}{reason}, qr/key field ref is empty/, 'empty key held' );
 like( $by_key{'src:d1'}{reason}, qr/same ref as source row #1/, 'duplicate in source names the earlier row' );
 like( $by_key{'src:r1'}{reason}, qr/unknown country_id 'ZZ'/, 'unresolved relation named' );
 like( $by_key{'src:i1'}{reason}, qr/customer_rank: 'lots' is not an integer; type: 'nonesuch' is not one of contact, invoice/, 'invalid values named' );
@@ -251,5 +251,69 @@ like( caught { run_op( $fake, model => 'res.partner', key => ['ref'], records =>
 like( caught { run_op( $fake, model => 'res.partner', key => ['ref'], records => [ { ref => 'x', display_name => 1 } ] ) }, qr/read-only and not stored/, 'read-only computed field refused' );
 like( caught { run_op( $fake, model => 'res.partner', key => ['ref'], records => [], policy => { name => 'maybe' } ) }, qr/unknown policy 'maybe'/, 'policy checked' );
 like( caught { run_op( $fake, model => 'res.partner', key => ['ref'], records => [], lookup => { name => 'code' } ) }, qr/lookup names 'name', which is not a relational/, 'lookup checked' );
+
+# --- the kinds: a caller's mistake is usage, with a fix that matches the message ----------------
+{
+    my $e = caught { run_op( $fake, model => 'res.partner', key => ['ref'], records => [ { ref => 'x', child_ids => ['a'] } ] ) };
+    ok( ref $e && $e->kind eq 'usage', 'a one2many field in a row is usage' );
+    like( $e->fix, qr/load res\.partner with its own import: oom-ops describe core\.import/, 'and the fix says what to load, and where to look' );
+    $e = caught { run_op( $fake, model => 'res.partner', key => ['comment'], records => [] ) };
+    ok( ref $e && $e->kind eq 'usage', 'a text key is usage' );
+    is( $e->fix, 'use a char, integer or many2one field as key', 'with the fix that matches' );
+    $e = caught { run_op( $fake, model => 'res.partner', key => ['nope'], records => [] ) };
+    ok( ref $e && $e->kind eq 'usage' && $e->fix, 'an unknown key field is usage with a fix' );
+    $e = caught { run_op( $fake, model => 'res.partner', key => ['ref'], records => [ { ref => 'x', nosuch => 1 } ] ) };
+    ok( ref $e && $e->kind eq 'usage' && $e->fix, 'an unknown field in a row is usage with a fix' );
+}
+
+# --- a composite key: the lines of an order --------------------------------------------------------
+{
+    my %lf = (
+        'sale.order.line' => {
+            order_id => { type => 'many2one', relation => 'sale.order', store => 1 },
+            product_id => { type => 'many2one', relation => 'product.product', store => 1 },
+            name => { type => 'char', store => 1 }, product_uom_qty => { type => 'float', store => 1 },
+        },
+        'sale.order' => { name => $c->() }, 'product.product' => { name => $c->() },
+    );
+    my $mk = sub () {
+        Odoo::Test::FakeOdoo->new( fields => \%lf, records => {
+            'sale.order' => [ { id => 1, name => 'S1' }, { id => 2, name => 'S2' } ],
+            'product.product' => [ { id => 10, name => 'Desk' }, { id => 11, name => 'Chair' } ],
+            'sale.order.line' => [
+                { id => 100, order_id => 2, product_id => 10, name => 'Desk', product_uom_qty => 1 },
+                { id => 101, order_id => 2, product_id => 11, name => 'Chair', product_uom_qty => 1 },
+            ],
+        } );
+    };
+    my @rows = (
+        { key => 'a', values => { order_id => 'S1', product_id => 'Desk',  name => 'Desk',  product_uom_qty => 2 } },
+        { key => 'b', values => { order_id => 'S1', product_id => 'Chair', name => 'Chair', product_uom_qty => 4 } },
+    );
+    my %lp = ( model => 'sale.order.line', key => [ 'order_id', 'product_id' ], records => \@rows );
+    my $f1 = $mk->();
+    my $lplan = run_op( $f1, %lp );
+    is_deeply( $lplan->buckets, { create => 2 }, 'two lines of one order are two creates, not one line and a match' ) or diag explain $lplan->buckets;
+    ok( ( grep { /existing records considered: 0 .*those of the order_id values the rows name/ } @{ $lplan->to_hash->{notes} } ),
+        'only the lines of the order the rows name are considered (S2\'s two lines are not)' ) or diag explain $lplan->to_hash->{notes};
+    is_deeply( $lplan->changes->[0]{unique_by}, { fields => [ 'order_id', 'product_id' ] }, 'the create carries the composite for the apply-time re-check' );
+    apply( $f1, $lplan );
+    is( scalar @{ $f1->all_ids('sale.order.line') }, 4, 'both lines made' );
+    my $again = run_op( $f1, %lp );
+    is_deeply( $again->buckets, { unchanged => 2 }, 'a re-run recognises both lines' ) or diag explain $again->buckets;
+
+    # the apply-time check: a line made since planning is reused, the other is made
+    my $f2 = $mk->();
+    my $stale = run_op( $f2, %lp );
+    $f2->insert( 'sale.order.line', { order_id => 1, product_id => 10, name => 'Desk', product_uom_qty => 9 } );
+    my $res = apply( $f2, $stale );
+    is( $res->counts->{skipped}, 1, 'the line made since planning is reused' );
+    is( scalar( grep { $f2->record( 'sale.order.line', $_ )->{order_id} == 1 } @{ $f2->all_ids('sale.order.line') } ), 2, 'and no duplicate of it is made' );
+
+    my $held = run_op( $mk->(), %lp, records => [ { key => 'x', values => { order_id => 'S1', product_id => '', name => 'No product' } } ] );
+    my ($h) = grep { $_->{action} eq 'hold' } @{ $held->changes };
+    is( $h->{bucket}, 'no-key', 'a line without its product is held no-key' );
+    like( $h->{reason}, qr/key field product_id is empty/, 'naming the empty field' );
+}
 
 done_testing;

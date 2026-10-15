@@ -1280,3 +1280,45 @@ What stays: nothing. Each final run printed `LEFT <series>: nothing`: the posted
 Offline: `t/48-core-report.t` 162 (a posted invoice on the fake, its report storing under a
 name from the record, found by name, the second render naming none), whole suite recorded below.
 Whole offline suite after this piece: 69 files, 3728 tests, green (the live files skipping).
+
+## 2026-10-15 — primitives-4 (0.17): kinds and fixes, failed-apply lines, notes, names=, draft copy, composite key
+
+Target: the local odoo-cluster instances demo16 (Odoo 16) and demo (Odoo 19), through their TLS proxy, with the
+`tmp/ops-local<S>.conf` configs of the main checkout (writes allowed). 17 is not reachable (it shares the host's one
+spare name with 18); 18 was not run for this piece. Stamps: fresh per run (`OOMI...` for t/96, `OOMM...` for t/85,
+`oomR...` for t/48); every run removed what it made (t/48 printed `LEFT 16: nothing`; t/96 leaves its partners and
+products by design, which were removed by hand afterwards on 16 and 19 and verified gone).
+
+Offline: whole suite 69 files, 3771 tests, green. New or extended: `t/17-core-import.t` 80 (the usage kinds and fixes,
+a composite key on the fake: two lines of one order, the scoped `existing records considered`, `unique_by` re-check at
+apply, `no-key` naming the empty field), `t/44-cli-ergonomics.t` 255 (a failed change: the `failed:` line, one line of the
+message, the `fix:` naming `resume`, the cancel-first sentence, `failed_changes` in `--json`; a test operation
+`test.fail` in `t/lib/Odoo/Test/Ops/Fail.pm`), `t/42-mailing.t` 427 (the two plan notes, `names=` and its refusals),
+`t/48-core-report.t` 172 (the draft note, `stored_at`).
+
+Live:
+
+```datatable
+columns: Series | file | tests | result
+widths: 1.5cm | X | 2cm | 2cm
+bold: 1
+---
+16 | `t/85-mailing-live.t` (the untested-send note, the own-mailbox note, `names=` on real contacts) | 226 | pass
+16 | `t/48-core-report-live.t` (a draft invoice's stored copy, `stored_at`, the note, posting) | 139 | pass
+19 | `t/48-core-report-live.t` (the draft block skips: the invoice report stores no copy on 19) | 126 | pass
+16 | `t/96-core-import-live.t` (sale order lines by `order_id,product_id`) | 40 | pass
+19 | `t/96-core-import-live.t` | 40 | pass
+```
+
+Findings:
+
+- A draft invoice rendered on 16 stored a copy (`stored_at` on the row); after `action_post`, `source=auto` returned
+  that same attachment, created three seconds before the record's last write: Odoo does not refresh the copy after
+  posting (MAPPER-SPEC section 9). On 18 and 19 the invoice report stores nothing, so there is no copy to be the
+  draft's.
+- The composite key was half there: the plan already joined a composite key for the existence index, but a row's many2one
+  part was compared as a name against Odoo's id (a many2one key never matched), the existence search read every record of
+  the model, and `unique_by` carried only a single char key. All three are made in this piece.
+- `t/96` had one failing check before this piece (`oom-ops approve` prints a hint line before the record unless
+  `--json`; the test decoded the whole output): the test now passes `--json`.
+- t/96 does not clean up its partners, products and tag; the stamp is `OOMI<digits>`.

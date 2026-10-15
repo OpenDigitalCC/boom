@@ -10,6 +10,7 @@ use JSON::PP ();
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Mailing::Common;
+use Odoo::Ops::Runs;
 
 use parent 'Odoo::Ops::Operation';
 
@@ -135,6 +136,15 @@ sub plan ($self) {
 
     my $plan = $self->new_plan( input_count => 1 );
     $plan->note("mailing $id ('$m->{ $f->('subject') }') to $aud->{reachable} address(es): $aud->{subscriptions} subscription(s), $aud->{opted_out} opted out, $aud->{blacklisted} blacklisted, $aud->{no_email} without an address");
+    # information, not a hold: the rule that a test comes first lives in oom-mailshot
+    if ( my $dir = $self->ctx->config->get('runs_dir') ) {
+        my $written = $m->{ $f->('updated') };
+        my $runs = Odoo::Ops::Runs->new( dir => $dir, ttl => $self->ctx->plan_ttl );
+        my $tested = $runs->find( op => 'mailing.test', param => { mailing => $id }, state => 'applied', ok => 1,
+            ( defined $written && length $written ? ( since => $written ) : () ) );
+        $plan->note("no applied mailing.test of mailing $id since it was last written is in this registry (oom-mailshot send refuses to send untested; this primitive does not)")
+            if !$tested;
+    }
     if ( $self->param('now') ) {
         $plan->note('now: the mailing is sent and its mails handed to the mail server in this apply; a send cannot be taken back');
     }

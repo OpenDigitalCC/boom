@@ -44,7 +44,10 @@ becomes a row with C<email> and no name. In C<subscribe> mode a contact
 made from an address alone is named from the local part of the address
 (C<ann.smith@example.com> is named C<ann.smith>; the plan says so), and
 an existing contact keeps its name; C<unsubscribe> and C<remove> only
-need the address to match. C<email> together with C<rows>, C<records> or
+need the address to match. C<names> beside C<email> is a comma-separated
+list in the same order, one name per address (the counts must match, else
+usage; an empty entry leaves that address named from its local part).
+C<email> together with C<rows>, C<records> or
 C<mapping> is refused by name.
 
 A contact is found by its normalised address (trimmed, lower-cased)
@@ -124,6 +127,7 @@ sub holds ($class) {
 sub params ($class) {
     {   list        => { type => 'str',  required => 1, help => 'the list, by name or id' },
         email       => { type => 'list', help => 'one address or a comma-separated list, instead of rows, records or mapping' },
+        names       => { type => 'list', help => 'with email: one name per address, same order, comma-separated; without it a contact made from an address is named from its local part (ann.smith@x.com is ann.smith)' },
         Odoo::Ops::Mailing::Common::rows_params(),
         mode        => { type => 'str',  default => 'subscribe', help => 'subscribe (default), unsubscribe or remove' },
         create_list => { type => 'bool', default => 1, help => 'make the list when no list has the name (subscribe mode)' },
@@ -155,7 +159,7 @@ sub plan ($self) {
     my $mode = $self->param('mode');
     Odoo::Error->throw( kind => 'usage', message => "mailing.subscribe: mode must be subscribe, unsubscribe or remove, not '$mode'" ) if !$MODE{$mode};
     my $f = sub ( $lm, $lf ) { $p->field( $lm => $lf ) };
-    my $rows = Odoo::Ops::Mailing::Common::rows( $self, email => 1 );
+    my $rows = Odoo::Ops::Mailing::Common::rows( $self, email => 1, names => 1 );
 
     # the list: found, or made in this plan
     my $ref   = $self->param('list');

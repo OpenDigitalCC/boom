@@ -226,14 +226,14 @@ sub plan ($self) {
 }
 
 sub _read_index ($self, $path) {
-    open my $fh, '<:raw', $path or Odoo::Error->throw( kind => 'config', message => "cannot read $path: $!" );
+    open my $fh, '<:raw', $path or Odoo::Error->throw( kind => 'usage', message => "cannot read $path: $!", fix => 'check the path exists and this user can read it' );
     my @m = map { Odoo::Ops::json()->decode($_) } grep {/\S/} <$fh>;
     close $fh;
     return @m;
 }
 
 sub _body ($self, $m) {
-    open my $fh, '<:raw', $m->{file} or Odoo::Error->throw( kind => 'config', message => "cannot read $m->{file}: $!" );
+    open my $fh, '<:raw', $m->{file} or Odoo::Error->throw( kind => 'usage', message => "cannot read $m->{file}: $!", fix => 'check the path exists and this user can read it' );
     my $raw = do { local $/; <$fh> };
     close $fh;
     return Encode::decode_utf8($raw);

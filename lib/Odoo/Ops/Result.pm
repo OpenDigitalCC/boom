@@ -29,7 +29,9 @@ C<created>, C<written> and C<unlinked> are C<< { model => [ids] } >> in
 the order the journal has them, and C<custom> is C<< [ { key, kind,
 returned } ] >> for every custom change that was done (what its handler
 returned: a mailing's send state, a user's new id). The journal holds the
-same facts line by line; the result gathers them.
+same facts line by line; the result gathers them. C<failed_changes> is
+C<< [ { seq, key, action, model, id, message } ] >> for every change that
+failed, with Odoo's message, so a screen can say why without the journal.
 
 =cut
 
@@ -60,6 +62,7 @@ sub new ($class, %args) {
         written          => $args{written} // {},
         unlinked         => $args{unlinked} // {},
         custom           => $args{custom} // [],
+        failed_changes   => $args{failed_changes} // [],
         invariants       => $args{invariants} // [],
         invariants_failed => $args{invariants_failed} // 0,
     }, $class;
