@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.12) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.12) trixie; urgency=medium
 
   * Series matrix: matrix.yaml (installed to /usr/share/odoo-oom) records,
     for every operation, transport, oom-accounts command and cross-cutting
@@ -46,7 +46,7 @@ libodoo-oom-perl (0.12) UNRELEASED; urgency=medium
     t/85-mailing-live.t on 16 (95 checks, a mail catcher). Run-book:
     docs/use-cases/mailshot.md, with docs/examples/mailing/.
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 10:30:00 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 12:30:00 +0100
 
 libodoo-oom-perl (0.11) trixie; urgency=medium
 
