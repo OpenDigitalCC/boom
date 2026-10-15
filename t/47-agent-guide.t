@@ -18,7 +18,9 @@ my @lines = split /\n/, $text, -1;
 # 660 since section 10 (the repository's scripts) was added for agents working on the source
 # 780 since the third try-out (docs/specs/mailshot-4.md): the error table names every code (about 35 rows), and
 # click-check, cleanup --check and the archived read each have the output a live run printed
-cmp_ok( scalar(@lines), '<', 780, 'under 780 lines' );
+# 860 since the fourth try-out (docs/specs/guide-5.md): the documents walk from nothing to three PDFs, the state operations,
+# the usage/config kinds, the hold rows and the revert order
+cmp_ok( scalar(@lines), '<', 860, 'under 860 lines' );
 like( $text, qr/\A---\ntitle: ".+"\nsubtitle: ".+"\nbrand: plain\n---\n/, 'the house front matter' );
 unlike( $text, qr/\x{2014}/, 'no em-dashes' );
 
@@ -141,6 +143,10 @@ for my $c (@cmds) {
     is_deeply( \@missing, [], 'every code of the Ops, the Tools and the bins has a row in the error table' )
         or diag( 'not in the table of section 5: ' . join( ', ', map { "$_ (" . join( ', ', sort keys %{ $code{$_} } ) . ')' } @missing ) );
     # the rows this piece added are in, by name
+    # the hold rows of the documents pack (docs/specs/documents-pack.md), tabled on the spec's names
+    for my $c (qw(already state state-field unknown-sale unknown-purchase unknown-move)) {
+        like( $table, qr/^hold\/\Q$c\E[ \t]/m, "hold/$c is a row" );
+    }
     for my $c (qw(state needs-approval untested no-mail not-recipient sent-before unknown-mailing archived no-tracking-image no-tracked-link)) {
         like( $table, qr/^refused\/\Q$c\E[ \t]/m, "refused/$c is a row" );
     }
@@ -169,6 +175,21 @@ is( $rc, 0, 'oom-ops guide --help exits 0' );
 # packaging
 my $docs = do { open my $fh, '<', 'debian/libodoo-oom-perl.docs' or die $!; local $/; <$fh> };
 like( $docs, qr{^docs/AGENT-GUIDE\.md$}m, 'debian/libodoo-oom-perl.docs installs it' );
+# .docs files install flat, so the use case goes in by the .install file, into the use-cases/ directory the guide names
+my $inst = do { open my $fh, '<', 'debian/libodoo-oom-perl.install' or die $!; local $/; <$fh> };
+like( $inst, qr{^docs/use-cases/documents\.md\s+usr/share/doc/libodoo-oom-perl/use-cases/?$}m, 'debian/libodoo-oom-perl.install ships the documents use case under use-cases/' );
+my $rules = do { open my $fh, '<', 'debian/rules' or die $!; local $/; <$fh> };
+like( $rules, qr/dh_compress -X AGENT-GUIDE\.md -X use-cases\/documents\.md/, 'debian/rules leaves both uncompressed' );
+like( $text, qr{/usr/share/doc/libodoo-oom-perl/use-cases/documents\.md}, 'the guide points at the shipped path of the use case' );
+unlike( $text, qr{`docs/use-cases/documents\.md`}, 'and not at the repository path' );
+# the sections of the documents story
+like( $text, qr/\bkey=order_id,product_id\b/, 'lines are loaded by a composite key' );
+like( $text, qr/`sale\.confirm`.*`account\.post`/s, 'the state operations are named' );
+like( $text, qr/stored copy of a draft is the draft's/, 'the draft stored copy is said' );
+like( $text, qr/actor = t4-2017/, 'the actor may carry the stamp' );
+like( $text, qr/the lines, then the headers.*then the product, then the partner/s, 'the revert order for imported data' );
+like( $text, qr/No stamp cleanup for imported data exists yet/, 'and the absence of a cleanup is said' );
+like( $text, qr/names the credential files|credential files \(the key file/, 'doctor names the credential files by path' );
 my $usage = join "\n", ( split /\n/, do { open my $fh, '<', 'docs/USAGE.md' or die $!; local $/; <$fh> } )[ 0 .. 9 ];
 like( $usage, qr/AGENT-GUIDE\.md/, 'docs/USAGE.md points at it in its first ten lines' );
 my $readme = do { open my $fh, '<', 'README.md' or die $!; local $/; <$fh> };

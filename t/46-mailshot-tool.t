@@ -376,6 +376,8 @@ fresh();
     ok( $e && $e->kind eq 'refused' && $e->fix =~ /allow_writes = 1/, 'allow_writes off is a refusal with a fix' );
 
     # cleanup needs a tool that may approve
+    fresh();
+    tl()->prepare(@args);    # something for a cleanup to do
     my ( $tc ) = tool( conf => { approval => 'required' } );
     $e = caught { $tc->cleanup( stamp => 'Autumn' ) };
     ok( $e && $e->code eq 'needs-approval' && $e->fix =~ /--yes/, 'cleanup without approval is refused' );
@@ -584,6 +586,16 @@ fresh();
     unlike( $$outc2, qr/removed:\n\s+(?:delete|archive|revert)/, 'and removes nothing' );
 
     like( caught { tl()->cleanup( stamp => 'ab' ) }->message, qr/fewer than 4/, 'a short stamp is refused' );
+
+    # item 13 of the fourth try-out: nothing to do offers no --yes and refuses nothing
+    for my $mode ( [ 'check', check => 1 ], [ 'plain, without approval', ] ) {
+        my ( $label, @o ) = @$mode;
+        my ( $tn, $outn ) = tool( conf => { approval => 'required' } );
+        is( $tn->cleanup( stamp => 'NONE5678', @o ), 0, "cleanup of a stamp that matches nothing ($label) exits 0, no needs-approval" );
+        like( $$outn, qr/^  would do nothing$/m, "$label: it says would do nothing" );
+        unlike( $$outn, qr/^then:/m, "$label: and offers no then: line" );
+        is_deeply( $tn->result->{then}, [], "$label: the result carries no then" );
+    }
 }
 
 # --- the second try-out: a repeat after a send, a list in use, the fix lines ---------------------------------------

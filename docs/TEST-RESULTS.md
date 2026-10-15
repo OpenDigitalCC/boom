@@ -1280,3 +1280,20 @@ What stays: nothing. Each final run printed `LEFT <series>: nothing`: the posted
 Offline: `t/48-core-report.t` 162 (a posted invoice on the fake, its report storing under a
 name from the record, found by name, the second render naming none), whole suite recorded below.
 Whole offline suite after this piece: 69 files, 3728 tests, green (the live files skipping).
+
+## 2026-10-15 - after the fourth try-out: the guide, the tool and the package (0.17), offline
+
+`docs/specs/guide-5.md`. No live run: the piece is the guide, one tool change and the package; the operations the guide
+names for the documents (`sale.confirm` and the rest) are the other piece's and are proved by its own file.
+
+- `oom-mailshot cleanup` with nothing to do (a stamp that matches nothing, no catcher mail): `--check` and the plain form
+  alike print `would do nothing`, no `then:`, `result.then` empty, exit 0, and the plain form is not refused
+  `needs-approval`. With something to do both are unchanged (`t/46`: the plain form still refuses, now on seeded data).
+- `t/47` follows the guide: the cap rose to 860 lines (the guide is about 800), the six hold rows are tabled by the other
+  specs' names (`hold/already`, `hold/state`, `hold/state-field`, `hold/unknown-sale`, `hold/unknown-purchase`,
+  `hold/unknown-move`; taken on trust until the merge), the packaging lines name the use case's install line and the
+  compress exclusion, and the guide's sentences on the shipped path, the composite key, the state operations, the draft's
+  stored copy, the actor, the revert order and doctor's paths are asserted.
+- Packaging: `./scripts/build-deb.sh` then `./scripts/check-deb.sh` (see the report of the piece for the result).
+
+Offline: `t/46` 337, `t/47` 334; whole suite 69 files, 3839 tests, green (the live files skipping).

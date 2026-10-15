@@ -391,13 +391,19 @@ The documents, with the password config: `core.import` with `key=` made partner 
 
 2. Lines need their own import with `key=order_id` (or `move_id`), found by trial; the plan said `existing records considered: 91` (every line of every order), and a many2one key means a second line for the same order matches the first. Ask: a worked order-with-lines example in the guide, and a key that suits more than one line per order.
 
+   Done in 0.17 (the guide half): section 4 of the guide has the worked order with lines, from nothing to three PDFs, with `key=order_id,product_id` for a line and a note that a many2one key alone suits one line per order; the key itself is the other piece's (docs/specs/primitives-4.md).
+
 3. No primitive confirms an order or posts an invoice; section 4 says "confirm it first, or the title is a quotation's" and names nothing. Ask: say none exists, or add one.
+
+   Done in 0.17 (the sentence): section 4 no longer says "confirm it first" and stops; it names `sale.confirm`, `purchase.confirm` and `account.post` (the operations are docs/specs/documents-pack.md).
 
 4. BUG: `oom-ops apply` of a revert whose single change failed printed `done 0 verified: 0 not verified: 0`, `failed 1` and no reason; Odoo's message was only in `journal.jsonl`. Ask: print the failed change (model, id, message) under the summary and a `fix:` naming `resume`.
 
 5. A revert of a purchase order cannot succeed unless the order is cancelled first, and the plan did not warn (the partner's did, `referenced`). Ask: hold with a state reason naming the cancel.
 
 6. Cleaning up task 2's data has no tool; `cleanup --stamp` finds mailing data only; section 6 says `revert` undoes creates but not that order matters (lines, headers, product, partner). Ask: a cleanup for imported data, or a note on revert order.
+
+   Done in 0.17: section 6 of the guide gives the order of reverts for imported data (lines, headers, product, partner), the `state` hold on an order and the operation that clears it, and says plainly that no stamp cleanup for imported data exists yet.
 
 7. `mailing.test` without `to` planned `test of mailing 244 ... to admin@example.com`; `describe` says `default your own`. Ask: a plan note that the address is a real mailbox, as the tool says for `--to me`.
 
@@ -409,15 +415,23 @@ The documents, with the password config: `core.import` with `key=` made partner 
 
 11. The guide's example tag `trade` was created unstamped and cleanup removed it as made by the run; had it existed, it would have been shared. Ask: a note in 7.1.
 
+   Done in 0.17: section 7.1 says the example tag `trade` is not stamped, that a tag that exists already is shared, and to stamp the tags in a trial.
+
 12. `runs --actor claude` returned earlier try-outs' runs too: every config here has the same actor. Ask: suggest `--since`, or an actor that carries the stamp.
 
+   Done in 0.17: section 2 says `actor` in a config copy may carry the stamp (`actor = t4-2017`), that `--since` narrows a shared registry, and that `--record` is the surest filter.
+
 13. `cleanup --check` on a clean instance printed `would do nothing` and then a `then:` line for `--yes`. Ask: no `then:` when nothing would be done.
+
+   Done in 0.17: `oom-mailshot cleanup --check` that finds nothing prints `would do nothing` with no `then:` line, and plain `cleanup` with nothing to do says the same and exits 0 without the `needs-approval` refusal; `t/46` covers both.
 
 14. Retracted by the agent: `mailing.status subject=` is a known key; an unknown key is refused as usage.
 
 15. `pages` (approximate) matched `pdfinfo` on all three; `file` reports 0 pages for these PDFs. Nothing to ask.
 
 16. `doctor` prints the key file's and the password file's paths with their modes. Not secret. Ask: nothing, or the base name only.
+
+   Done in 0.17: section 3 of the guide says `doctor` names the credential files by path and mode and that a path and a mode are not secrets; the output is unchanged.
 
 17. `core.report` of a DRAFT invoice stored a copy (`stored: 248`), and `source=auto` returned that draft print; once posted, the stored copy would still be the draft's. Ask: say whether Odoo regenerates it (MAPPER-SPEC: it does not), or warn on a draft.
 

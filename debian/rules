@@ -26,7 +26,8 @@ override_dh_install:
 override_dh_auto_clean:
 	rm -f debian/oom-ops.1 debian/oom-accounts.1 debian/oom-mailshot.1
 
-# The agent guide stays readable as installed (cat, grep, oom-ops guide print
-# its path); the other documents are compressed as usual.
+# The agent guide and the documents use case stay readable as installed (cat,
+# grep, oom-ops guide prints the guide's path; the guide points at the use
+# case's); the other documents are compressed as usual.
 override_dh_compress:
-	dh_compress -X AGENT-GUIDE.md
+	dh_compress -X AGENT-GUIDE.md -X use-cases/documents.md
