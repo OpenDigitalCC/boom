@@ -1,0 +1,4 @@
+bin/oom-accounts usr/bin/
+bin/oom-mailshot usr/bin/
+lib/Odoo/Tools usr/share/perl5/Odoo/
+lib/Odoo/Accounts.pm usr/share/perl5/Odoo/

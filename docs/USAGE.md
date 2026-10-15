@@ -11,8 +11,14 @@ the operational picture.
 Preferred: the Debian package.
 
 ```bash
-apt install ./libodoo-oom-perl_*.deb
+apt install ./libodoo-oom-perl_*.deb                       # the mapper, the operations layer, oom-ops
+apt install ./libodoo-oom-perl_*.deb ./odoo-oom-tools_*.deb  # and the workflow tools: oom-accounts, oom-mailshot
 ```
+
+The tools are a second package from the same source, `odoo-oom-tools`; it
+needs the library package of the same version and nothing else. Upgrading from
+a library package older than 0.13 moves `oom-accounts` into it (the package
+declares Breaks and Replaces), so install both together.
 
 Everything else it needs is core Perl (HTTP::Tiny, JSON::PP,
 Time::Piece) or a stock Debian package (libxml-libxml-perl,

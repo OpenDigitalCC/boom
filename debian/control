@@ -41,3 +41,18 @@ Description: introspection-first Odoo object mapper and operations layer for Per
  writes back and report honestly; a transport guard that refuses calls
  outside an operation's declared scope; per-series logical profiles
  with portable field descriptors; and the CRM and messages packs.
+
+Package: odoo-oom-tools
+Architecture: all
+Depends:
+ ${misc:Depends},
+ ${perl:Depends},
+ libodoo-oom-perl (= ${binary:Version}),
+Breaks: libodoo-oom-perl (<< 0.13)
+Replaces: libodoo-oom-perl (<< 0.13)
+Description: workflow tools over the Odoo object mapper (OOM)
+ Command-line tools that compose OOM's operations into workflows and
+ carry the rules a business wants around them: oom-accounts
+ (accounts and roles for an external application) and oom-mailshot
+ (a mailing from contacts to progress). OOM itself stays the mapper
+ and the primitives; what a tool decides, a tool says.

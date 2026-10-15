@@ -1,0 +1,308 @@
+#!/usr/bin/perl
+use strict;
+use warnings;
+use feature qw(signatures say);
+no warnings 'experimental::signatures';
+
+use FindBin ();
+use lib "$FindBin::RealBin/../lib";
+
+use Getopt::Long::Descriptive;
+use JSON::PP ();
+use Scalar::Util qw(blessed);
+
+use Odoo::Tools::Mailshot;
+
+# Thin front door: parse, dispatch, print. The logic is Odoo::Tools::Mailshot.
+# A command's --help needs no config: the config is read when the command runs.
+#
+# Exit: 0 ok, 1 refused, held, failed or timed out, 2 usage or configuration,
+# 3 a change failed part-way.
+
+my %COMMAND = (
+    audience     => \&cmd_audience,
+    prepare      => \&cmd_prepare,
+    test         => \&cmd_test,
+    send         => \&cmd_send,
+    watch        => \&cmd_watch,
+    status       => \&cmd_status,
+    'open-check' => \&cmd_open_check,
+    cleanup      => \&cmd_cleanup,
+);
+
+my @SUMMARY = (
+    [ 'audience',   'a list and who is on it: subscriptions, reachable, opted out, blacklisted' ],
+    [ 'prepare',    'put contacts on a list and make (or update) the draft mailing' ],
+    [ 'test',       'send the mailing to a test address and show the mail' ],
+    [ 'send',       'send the mailing, once it has been tested' ],
+    [ 'watch',      'wait for the mailing to reach a state, printing each change' ],
+    [ 'status',     'the mailing\'s counters, and with --traces who was mailed' ],
+    [ 'open-check', 'fetch a caught mail\'s tracking image and see opened move' ],
+    [ 'cleanup',    'remove what a stamp made, keeping a sent mailing as the record' ],
+);
+
+sub top_help () {
+    my $t = "usage: oom-mailshot <command> --conf <ops config> [options]       (oom-mailshot <command> --help needs no config)\n\ncommands:\n";
+    $t .= sprintf "  %-11s %s\n", @$_ for @SUMMARY;
+    $t .= <<'EOT';
+
+the order of a mailshot: audience, prepare, test, send, watch, status. Every
+command ends with 'then:' lines naming the next one. Every write is a plan of
+an oom-ops operation, behind the same approval gate: with --yes, or
+approval = self in the ops config, a step is planned, approved and applied in
+one call; without either, the tool prints the oom-ops approve and apply lines.
+--json prints one object. mailcatcher = <url> in the ops config names a mail
+catcher (Mailpit) whose copy of the test mail is shown.
+
+exit status:
+  0  ok
+  1  refused, held, failed or timed out
+  2  usage or configuration
+  3  a change failed part-way
+
+errors print as 'oom-mailshot: kind/code: message' and, when there is one,
+'fix: what to do'; with --json as { "error": { kind, code, message, fix } }.
+EOT
+    return $t;
+}
+
+my $WANT_JSON = grep { $_ eq '--json' } @ARGV;
+my $CONF_SEEN;
+for my $i ( 0 .. $#ARGV ) {
+    last if $ARGV[$i] eq '--';
+    $CONF_SEEN = $ARGV[ $i + 1 ] if $ARGV[$i] =~ /^(?:--conf|-c)\z/ && $i < $#ARGV;
+    $CONF_SEEN = $1 if $ARGV[$i] =~ /^--conf=(.+)\z/;
+}
+
+my $cmd = shift @ARGV // '';
+if ( $cmd eq '--version' ) { say "oom-mailshot $Odoo::Tools::Mailshot::VERSION"; exit 0 }
+if ( $cmd eq '--help' || $cmd eq 'help' || $cmd eq '-h' ) { print top_help(); exit 0 }
+my $impl = $COMMAND{$cmd};
+if ( !$impl ) {
+    print STDERR $cmd eq '' ? '' : "oom-mailshot: unknown command '$cmd'\n", top_help();
+    exit 2;
+}
+
+my $rc = eval { $impl->() } // do {
+    my $err = $@;
+    my $e   = blessed($err) && $err->isa('Odoo::Error') ? $err : undef;
+    my $fix = $e ? $e->fix : undef;
+    $fix =~ s/<conf>/$CONF_SEEN/g if defined $fix && defined $CONF_SEEN;
+    my $code = !$e ? 1 : $e->kind =~ /^(?:usage|config)\z/ ? 2 : 1;
+    if ($WANT_JSON) {
+        my %o = $e ? ( kind => $e->kind, code => $e->code, message => $e->message, fix => $fix )
+                   : ( kind => 'error', code => undef, message => "$err" =~ s/\n+\z//r, fix => undef );
+        print JSON::PP->new->utf8->canonical->pretty->encode( { error => \%o } );
+    }
+    elsif ($e) {
+        print STDERR 'oom-mailshot: ', $e->kind, ( $e->code ? '/' . $e->code : '' ), ': ', $e->message, "\n";
+        print STDERR "fix: $fix\n" if defined $fix && length $fix;
+    }
+    else { print STDERR "oom-mailshot: $err" }
+    exit $code;
+};
+exit $rc;
+
+# Getopt::Long::Descriptive, with the required options checked after --help
+# is handled (so help works with no config) and a bad command line a usage error.
+sub options ($usage_line, @spec) {
+    my ($sub) = $usage_line =~ /^(\S+)/;
+    my @required;
+    @spec = map {
+        my @s = @$_;
+        if ( @s == 3 && ref $s[2] eq 'HASH' && $s[2]{required} ) {
+            my ($name) = $s[0] =~ /^(\w[\w-]*)/;
+            push @required, $name;
+            $s[2] = { %{ $s[2] } };
+            delete $s[2]{required};
+        }
+        \@s
+    } @spec;
+    my ( $opt, $usage ) = eval {
+        describe_options( "oom-mailshot $usage_line", @spec,
+            [ 'conf|c=s', 'ops config of the instance (names runs_dir; allow_writes = 1 for the writing commands)' ],
+            [ 'yes|y',    'plan, approve and apply each step in this call (the plan is printed and recorded as approved by the actor)' ],
+            [ 'json',     'print one JSON object' ],
+            [], [ 'help|h', 'this help' ] );
+    };
+    if ( !$opt ) {
+        my $msg = ( split /\n/, $@ )[0] // 'bad command line';
+        die Odoo::Error->new( kind => 'usage', message => "$sub: $msg", fix => "oom-mailshot $sub --help" );
+    }
+    if ( $opt->help ) { print $usage->text; exit 0 }
+    for my $name ( 'conf', @required ) {
+        my $m = $name =~ s/-/_/gr;
+        die Odoo::Error->new( kind => 'usage', message => "$sub: --$name is required", fix => "oom-mailshot $sub --help" ) if !defined $opt->$m;
+    }
+    return $opt;
+}
+
+sub tool ($opt) {
+    return Odoo::Tools::Mailshot->new( conf => $opt->conf, yes => $opt->yes, json => $opt->json );
+}
+
+sub cmd_audience () {
+    my $opt = options( 'audience %o', [ 'list|l=s', 'the list, by name or id', { required => 1 } ], [ 'limit=i', 'contacts to show (default 200)' ] );
+    return tool($opt)->audience( list => $opt->list, limit => $opt->limit );
+}
+
+sub cmd_prepare () {
+    my $opt = options(
+        'prepare %o',
+        [ 'list|l=s',     'the list, by name (made when absent)',            { required => 1 } ],
+        [ 'subject|s=s',  'the mailing\'s subject',                          { required => 1 } ],
+        [ 'body|b=s',     'a file of HTML with an /unsubscribe_from_list anchor', { required => 1 } ],
+        [ 'contacts=s',   'a CSV of contacts to subscribe first (name,email,company,tags)' ],
+        [ 'from=s',       'the sender (absent: Odoo\'s default)' ],
+        [ 'reply-to=s',   'the reply-to address' ],
+        [ 'schedule=s',   'UTC datetime to send, YYYY-MM-DD HH:MM:SS' ],
+    );
+    return tool($opt)->prepare( map { $_ => $opt->$_ } grep { defined $opt->$_ } qw(list subject body contacts from reply_to schedule) );
+}
+
+sub cmd_test () {
+    my $opt = options( 'test %o', [ 'mailing|m=i', 'the mailing id', { required => 1 } ], [ 'to=s', 'address(es) to test to, comma-separated (default: the connected user\'s)' ] );
+    return tool($opt)->test( mailing => $opt->mailing, ( defined $opt->to ? ( to => $opt->to ) : () ) );
+}
+
+sub cmd_send () {
+    my $opt = options(
+        'send %o',
+        [ 'mailing|m=i',      'the mailing id', { required => 1 } ],
+        [ 'now',              'send in this call; without it the mailing is put in Odoo\'s queue' ],
+        [ 'max=i',            'refuse to mail more than N addresses (default 500)' ],
+        [ 'force-untested',   'send although no applied mailing.test run exists since the mailing was last written (the approval note records it)' ],
+    );
+    return tool($opt)->send( mailing => $opt->mailing, now => $opt->now, max => $opt->max, force_untested => $opt->force_untested );
+}
+
+sub cmd_watch () {
+    my $opt = options(
+        'watch %o',
+        [ 'mailing|m=i', 'the mailing id', { required => 1 } ],
+        [ 'until=s',     'done (default) or sent', { default => 'done' } ],
+        [ 'timeout=i',   'seconds to wait (default 300)', { default => 300 } ],
+        [ 'interval=i',  'seconds between reads (default 3)', { default => 3 } ],
+    );
+    return tool($opt)->watch( mailing => $opt->mailing, until => $opt->until, timeout => $opt->timeout, interval => $opt->interval );
+}
+
+sub cmd_status () {
+    my $opt = options( 'status %o', [ 'mailing|m=i', 'the mailing id', { required => 1 } ], [ 'traces', 'one line per recipient' ], [ 'queue', 'the mail still in Odoo\'s queue' ] );
+    return tool($opt)->status( mailing => $opt->mailing, traces => $opt->traces, queue => $opt->queue );
+}
+
+sub cmd_open_check () {
+    my $opt = options( 'open-check %o', [ 'mailing|m=i', 'the mailing id', { required => 1 } ], [ 'email|e=s', 'the recipient whose caught mail is opened', { required => 1 } ] );
+    return tool($opt)->open_check( mailing => $opt->mailing, email => $opt->email );
+}
+
+sub cmd_cleanup () {
+    my $opt = options( 'cleanup %o', [ 'stamp=s', 'the token the records carry in their names, emails or subjects', { required => 1 } ],
+        [ 'keep-sent', 'leave a sent mailing live instead of archiving it' ] );
+    return tool($opt)->cleanup( stamp => $opt->stamp, keep_sent => $opt->keep_sent );
+}
+
+__END__
+
+=head1 NAME
+
+oom-mailshot - a mailing from contacts to progress, over the oom-ops mailing operations
+
+=head1 SYNOPSIS
+
+  oom-mailshot audience   --conf C --list NAME|ID [--limit N] [--json]
+  oom-mailshot prepare    --conf C --list NAME --subject S --body FILE.html [--contacts FILE.csv]
+                          [--from A] [--reply-to A] [--schedule T] [--yes] [--json]
+  oom-mailshot test       --conf C --mailing ID [--to A,B] [--yes] [--json]
+  oom-mailshot send       --conf C --mailing ID [--now] [--max N] [--force-untested] [--yes] [--json]
+  oom-mailshot watch      --conf C --mailing ID [--until done|sent] [--timeout S] [--interval S] [--json]
+  oom-mailshot status     --conf C --mailing ID [--traces] [--queue] [--json]
+  oom-mailshot open-check --conf C --mailing ID --email A [--json]
+  oom-mailshot cleanup    --conf C --stamp TOKEN [--keep-sent] [--yes] [--json]
+
+=head1 DESCRIPTION
+
+A tool over L<Odoo::Tools::Mailshot>: it composes the C<mailing.*>
+operations of L<oom-ops> into the order a mailshot is done in and carries the
+rules around them. Every write is a plan of an operation, recorded in the
+config's C<runs_dir>, approved by the actor and applied through the same
+runner and journal as C<oom-ops>; the tool adds the order of the steps, the
+test-before-send rule and the one-call convenience.
+
+C<--conf> is an ops config (see L<oom-ops>) with C<allow_writes = 1> for the
+writing commands. Two optional keys serve this tool: C<approval = self> lets
+it approve the plan it has just made (otherwise each writing command takes
+C<--yes>, or stops after planning and prints the C<oom-ops approve> and
+C<oom-ops apply> lines for a person), and C<mailcatcher = http://127.0.0.1:8025>
+names a Mailpit catcher behind a development instance's outgoing mail, whose
+copy of a test mail C<test> shows and C<open-check> reads. Without a catcher
+C<test> prints C<mailing.preview>'s rendering instead and says so.
+
+=head2 audience
+
+The list's counts (subscriptions, subscribed, opted out, blacklisted,
+reachable: the addresses a send would mail) and a table of name, email and
+state.
+
+=head2 prepare
+
+C<mailing.subscribe> from C<--contacts> (when given), then C<mailing.create>.
+Prints the ids made (list, contacts, mailing) and the reachable audience. A
+second call with the same subject and list finds the draft the C<exists> hold
+names and updates it, saying so. Without approval the tool stops after the
+contacts plan: the mailing needs the list to exist.
+
+=head2 test
+
+C<mailing.test> to C<--to>, then the mail: from the catcher when the config
+names one, else C<mailing.preview>'s rendering. Prints the subject, the sender,
+the first lines of the text part and the unsubscribe link found, and says which
+source it used.
+
+=head2 send
+
+Refuses C<untested> unless the run registry holds an applied C<mailing.test>
+run for this mailing since the mailing was last written; C<--force-untested>
+overrides it and the approval note records that. Refuses C<over-max> (default
+500). Prints the audience from the plan's notes, then sends: with C<--now> the
+mails reach the mail server in the call, else the mailing is put in Odoo's
+queue and C<watch> follows it.
+
+=head2 watch
+
+Polls C<mailing.status> every C<--interval> seconds until the state is C<done>
+(or, with C<--until sent>, some mail has gone and none still waits), printing
+each change of counters. Exit 0 when reached, 1 on timeout.
+
+=head2 status
+
+The counters of one mailing; C<--traces> lists each recipient with the trace
+id, status and times, C<--queue> the mail still waiting in Odoo's queue.
+
+=head2 open-check
+
+Finds the recipient's caught mail, fetches its tracking image through the
+instance (the config's C<url> and C<ssl_ca_file>) and reads the status back.
+Needs C<mailcatcher>.
+
+=head2 cleanup
+
+Removes what C<--stamp> made, as far as the operations allow: drafts deleted,
+blacklist rows removed, the lists and contacts of C<mailing.subscribe> runs
+reverted, a sent mailing archived (or left live with C<--keep-sent>). It
+reports what stayed and why; a sent mailing is kept as the record of what went
+out. Needs C<--yes> or C<approval = self>.
+
+=head1 EXIT STATUS
+
+0 ok; 1 refused, held, failed or timed out; 2 usage or configuration; 3 a
+change failed part-way. Errors print as C<oom-mailshot: kind/code: message>
+and a C<fix:> line, or with C<--json> as C<< { "error": { kind, code, message,
+fix } } >>.
+
+=head1 SEE ALSO
+
+L<oom-ops>, L<Odoo::Tools::Mailshot>, F</usr/share/doc/odoo-oom-tools/mailshot.md>.
+
+=cut

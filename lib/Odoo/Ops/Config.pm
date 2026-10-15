@@ -36,7 +36,14 @@ line, C<#> comments, blank lines ignored. Recognised keys:
     allow_writes          1 to permit apply on this instance; anything
                           else, or absent, means read-only
     approval              required (default): apply needs an approved run;
+                          self: the same gate, and a workflow tool (oom-mailshot)
+                          may record the approval of the plan it has just
+                          planned, as the actor, so one call plans, approves
+                          and applies; oom-ops itself treats it as required;
                           none: apply needs no approval (tests, trusted batch)
+    mailcatcher           optional URL of a mail catcher's JSON API (Mailpit,
+                          http://127.0.0.1:8025) that oom-mailshot reads to
+                          show a test mail; a development aid, never a target
     plan_ttl              seconds a plan stays applicable, default 86400
 
 An unknown key is refused, so a typo in C<allow_writes> can never
@@ -51,7 +58,7 @@ my %KNOWN = map { $_ => 1 } qw(
     url db login credential api_key_file transport timeout
     max_response_bytes lang tz actor runs_dir profile_dir
     profile_series allow_writes name ssl_ca_file ssl_verify session
-    approval plan_ttl
+    approval plan_ttl mailcatcher
 );
 
 sub load ($class, $path) {
@@ -89,8 +96,10 @@ sub new ($class, %conf) {
         Odoo::Error->throw( kind => 'config', message => "config missing $req" )
             if !defined $conf{$req} || $conf{$req} eq '';
     }
-    Odoo::Error->throw( kind => q(config), message => "approval must be required or none, not '$conf{approval}'" )
-        if defined $conf{approval} && $conf{approval} !~ /^(?:required|none)\z/;
+    Odoo::Error->throw( kind => q(config), message => "approval must be required, self or none, not '$conf{approval}'" )
+        if defined $conf{approval} && $conf{approval} !~ /^(?:required|self|none)\z/;
+    Odoo::Error->throw( kind => q(config), message => "mailcatcher must be an http:// or https:// URL, not '$conf{mailcatcher}'" )
+        if defined $conf{mailcatcher} && $conf{mailcatcher} !~ m{^https?://[^\s/]+(?::\d+)?(?:/\S*)?\z};
     Odoo::Error->throw( kind => q(config), message => "plan_ttl must be a whole number of seconds, not '$conf{plan_ttl}'" )
         if defined $conf{plan_ttl} && $conf{plan_ttl} !~ /^[1-9]\d*\z/;
     return bless {%conf}, $class;

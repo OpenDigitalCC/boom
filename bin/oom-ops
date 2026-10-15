@@ -283,7 +283,7 @@ sub print_plan_summary ($plan, %o) {
     }
     else {
         my $lead = 'then: ';
-        if ( $o{approval} eq 'required' ) {
+        if ( $o{approval} ne 'none' ) {
             say $lead, 'oom-ops approve --conf ', $o{conf}, ' --plan ', $o{path};
             $lead = '      ';
         }
@@ -696,7 +696,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
 
 The command-line front door to the Odoo::Ops operations layer of
 libodoo-oom-perl. A read operation produces a report; a write
-operation produces a plan and writes nothing. C<approve> records who approved a plan (C<apply> refuses an unapproved one unless the config says C<approval = none>); C<runs> and C<show> list and
+operation produces a plan and writes nothing. C<approve> records who approved a plan (C<apply> refuses an unapproved one unless the config says C<approval = none>; C<approval = self> is for the workflow tools and means C<required> here); C<runs> and C<show> list and
 describe the run folders. C<apply> carries a plan
 out once, through a journal, reads its writes back and reports
 C<verified> and C<not_verified> counts; C<revert> plans the undo from

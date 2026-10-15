@@ -255,8 +255,14 @@ beyond the ids is refused by name: pass them as keywords. The API key lives
 in its own file, mode 600, referenced by `api_key_file`. `runs_dir`
 is where each run gets its folder (`<UTC stamp>-<op>/`), holding the
 plan, `run.json`, journal, result and `audit.jsonl` — one line per RPC call,
-never payload, never key. `approval` is `required` (default) or `none`;
-`plan_ttl` is how many seconds a plan stays applicable (default 86400).
+never payload, never key. `approval` is `required` (default), `self` or
+`none`: `self` is the same gate and lets a workflow tool (`oom-mailshot`)
+record the approval of the plan it has just made, as the actor, so that one
+call plans, approves and applies; `oom-ops` itself treats it as `required`.
+`mailcatcher` (optional) is the URL of a mail catcher's JSON API
+(`http://127.0.0.1:8025`, Mailpit) that `oom-mailshot` reads to show a test
+mail; a development aid, never a target. `plan_ttl` is how many seconds a
+plan stays applicable (default 86400).
 
 ## Credentials
 
@@ -547,6 +553,32 @@ created by this file is not yet there for another row of the same file,
 so set its password in the next run. Writes carry before-images
 (`active`, the groups); a created user is read back (`login`, `name`,
 `share`, groups). Live on 16, 18 and 19 (`t/35-core-user-live.t`).
+
+## Tools (`odoo-oom-tools`)
+
+OOM is the mapper, the operations layer (primitives that plan, apply, journal
+and read back) and its command line, `oom-ops`. A tool composes those
+primitives into a workflow and carries the rules a business wants around it:
+which step comes first, what must be true before a send, what a person is
+shown, when the three-command loop may collapse into one call. Tools are a
+second binary package, `odoo-oom-tools`, built from the same source (it
+depends on `libodoo-oom-perl` of the same version); their modules are
+`Odoo::Tools::*`. Every write a tool makes is still a plan of an operation,
+in the run registry, behind the approval gate, with a journal: `oom-ops runs`
+shows it.
+
+- `oom-accounts` (`Odoo::Tools::Accounts`): see "Accounts" below. The old
+  module name `Odoo::Accounts` loads the new one and warns once; it is kept for
+  one release.
+- `oom-mailshot` (`Odoo::Tools::Mailshot`): a mailing from contacts to
+  progress (`audience`, `prepare`, `test`, `send`, `watch`, `status`,
+  `open-check`, `cleanup`), in the order and with the rules of
+  `docs/use-cases/mailshot.md` ("With the tool"). `perldoc oom-mailshot` has
+  the options and exit codes.
+
+A tool may approve its own plan when `approval = self` is in the ops config or
+`--yes` is passed; otherwise it stops after planning and prints the
+`oom-ops approve` and `oom-ops apply` lines. It never prints a secret.
 
 ## Accounts (`oom-accounts`)
 
@@ -1268,7 +1300,9 @@ record of what went out and is kept.
 Offline: `t/42-mailing.t` on `t/lib/Odoo/Test/MailingFixture.pm` (a fake
 mass_mailing that keeps the facts above). Live: `t/85-mailing-live.t`,
 gated by `ODOO_OOM_OPS_CONF` and `ODOO_OOM_LIVE_MAILING=1`, with the mail
-catcher at `ODOO_OOM_MAILCATCHER` (default `http://127.0.0.1:8025`).
+catcher at `ODOO_OOM_MAILCATCHER` (default `http://127.0.0.1:8025`). The
+workflow on top of these operations is `oom-mailshot` (see "Tools"): offline
+`t/46-mailshot-tool.t`, live `t/83-mailshot-tool-live.t` (same gates).
 
 ## Series
 

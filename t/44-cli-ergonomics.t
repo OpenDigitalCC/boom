@@ -367,4 +367,15 @@ is( json($out)->{error}{code}, undef, 'a missing code is null' );
 is( $rc, 2, 'run without --conf is a usage error' );
 like( $err, qr/--conf is required/, 'naming the option' );
 
+# approval = self is the workflow tools' setting: for oom-ops it is the required gate, so the approve line stays
+{
+    my $self_conf = "$tmp/ops-self.conf";
+    my $fresh = "$tmp/rows-self.jsonl";
+    spew( $fresh, JSON::PP->new->canonical->encode( { ref => 'S001', name => 'Self Gate' } ) . "\n" );
+    spew( $self_conf, do { local ( @ARGV, $/ ) = $conf; <> } . "approval = self\n" );
+    my ( $so, $src ) = oom( 'run', 'core.import', '--conf', $self_conf, '--set', 'model=res.partner', '--set', 'key=ref', '--set', "rows=$fresh" );
+    is( $src, 0, 'run under approval = self exits 0' );
+    like( $so, qr/^then: oom-ops approve --conf \Q$self_conf\E --plan \S+\n      oom-ops apply /m, 'and still prints the approve line' );
+}
+
 done_testing;

@@ -40,8 +40,9 @@ libodoo-oom-perl (0.13) UNRELEASED; urgency=medium
     what the try-out of 2026-10-15 could not do. mailing.send drops
     require_test and its `untested` refusal: whether a mailing was tested
     first is a workflow rule for oom-mailshot, which finds the test run with
-    the new Odoo::Ops::Runs->find (op, param, since, state, ok). mailing.subscribe
-    takes email= (one address or a comma-separated list) in every mode;
+    the new Odoo::Ops::Runs->find (op, param, since, state, ok).
+    mailing.subscribe takes email= (one address or a comma-separated list)
+    in every mode;
     a contact made from an address alone is named from its local part and
     the plan says so. mailing.status is one shape: rows hold their own
     traces (each with id, mail_id, contact_id) and queue ({ state, count,
@@ -56,6 +57,24 @@ libodoo-oom-perl (0.13) UNRELEASED; urgency=medium
     restore). mailing.create notes that the unsubscribe rewrite reaches the
     HTML part only. Offline t/42-mailing.t extended; live t/85-mailing-live.t
     on 16.
+
+  * The tools package (docs/specs/tools-package.md): a second binary
+    package, odoo-oom-tools, from the same source (Breaks and Replaces
+    libodoo-oom-perl << 0.13). oom-accounts moves into it and Odoo::Accounts
+    becomes Odoo::Tools::Accounts, the old name kept for one release as a stub
+    that warns once. New oom-mailshot over Odoo::Tools::Mailshot: audience,
+    prepare, test, send, watch, status, open-check and cleanup compose the
+    mailing operations into the order of a mailshot and carry the rules
+    around them: send refuses `untested` unless the run registry holds an
+    applied mailing.test for the mailing since it was last written
+    (--force-untested overrides and the approval note records it); prepare
+    finds its own draft by the `exists` hold and updates it; test shows the
+    mail from the mail catcher, or mailing.preview's rendering when the config
+    names none; every command ends with `then:` lines, takes --json and fails
+    with kind/code, message and fix. Config: `approval = self` lets a tool
+    approve the plan it has just made (oom-ops still treats it as required;
+    --yes does the same per call) and `mailcatcher = <url>` names a Mailpit
+    catcher. Offline t/46-mailshot-tool.t; live t/83-mailshot-tool-live.t on 16.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 15 Oct 2026 16:00:00 +0100
 

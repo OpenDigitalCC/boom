@@ -50,6 +50,16 @@ mailing over Odoo's mass mailing (`mailing.*`: lists, contacts, a mailshot,
 its test, send and progress).
 Guide: `docs/OPS.md`.
 
+## Two packages
+
+The Debian build makes two binary packages from this tree. `libodoo-oom-perl`
+is OOM itself: the mapper, the operations layer and `oom-ops`. `odoo-oom-tools`
+is the workflow built on it: `oom-accounts` (accounts and roles for an external
+application) and `oom-mailshot` (a mailing from contacts to progress), modules
+`Odoo::Tools::*`. A tool composes operations and carries the rules around them;
+OOM stays the primitives. The tools package depends on the library of the same
+version.
+
 ## Documentation
 
 - `docs/use-cases/` — what OOM has been used for, each with its
@@ -58,7 +68,7 @@ Guide: `docs/OPS.md`.
   web platform (lazysite) on Odoo
 - `docs/MIGRATION-TOOLS.md` — the earlier migration tools read and
   mapped onto OOM
-- `docs/OPS.md` — the operations layer, `oom-ops` and `oom-accounts`
+- `docs/OPS.md` — the operations layer, `oom-ops`, and the tools (`oom-accounts`, `oom-mailshot`)
 - `docs/MAPPER-SPEC.md` — draft specification for the lazysite Odoo
   extension (SM747's mapper seam)
 - `docs/USAGE.md` — configuration and usage guide (install, Odoo-side

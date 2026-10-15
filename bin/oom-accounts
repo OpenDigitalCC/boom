@@ -10,9 +10,9 @@ use lib "$FindBin::RealBin/../lib";
 use Getopt::Long::Descriptive;
 use Scalar::Util qw(blessed);
 
-use Odoo::Accounts;
+use Odoo::Tools::Accounts;
 
-# Thin front door: parse, dispatch, print. The logic is Odoo::Accounts.
+# Thin front door: parse, dispatch, print. The logic is Odoo::Tools::Accounts.
 #
 # Exit: 0 ok, 1 an account is not as the file says (or a stage was held,
 # failed or declined), 2 usage or configuration.
@@ -27,7 +27,7 @@ my %COMMAND = (
 );
 
 my $cmd = shift @ARGV // '';
-if ( $cmd eq '--version' ) { say "oom-accounts $Odoo::Accounts::VERSION"; exit 0 }
+if ( $cmd eq '--version' ) { say "oom-accounts $Odoo::Tools::Accounts::VERSION"; exit 0 }
 my $impl = $COMMAND{$cmd};
 if ( !$impl ) {
     print STDERR "usage: oom-accounts {provision|upgrade|probe|rotate|handover|list} --conf C --accounts F ...  (oom-accounts <command> --help)\n";
@@ -56,7 +56,7 @@ sub options ($usage_line, @spec) {
 }
 
 sub accounts ($opt, %extra) {
-    return Odoo::Accounts->new( conf => $opt->conf, file => $opt->accounts, %extra );
+    return Odoo::Tools::Accounts->new( conf => $opt->conf, file => $opt->accounts, %extra );
 }
 
 sub cmd_provision () {
@@ -249,6 +249,6 @@ declined; 2 usage or configuration.
 
 =head1 SEE ALSO
 
-L<oom-ops>, L<Odoo::Accounts>, L<Odoo::Ops::Core::User>, L<Odoo::Ops::Core::Access>.
+L<oom-ops>, L<Odoo::Tools::Accounts>, L<Odoo::Ops::Core::User>, L<Odoo::Ops::Core::Access>.
 
 =cut

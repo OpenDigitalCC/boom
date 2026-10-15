@@ -189,7 +189,7 @@ ok( length $jr{'comms.send'}{cells}{20}{evidence}, '... with its evidence' );
 
 ( $out, $rc ) = oom('matrix --json --series 16 --kind tool');
 $json = JSON::PP->new->decode($out);
-is_deeply( [ map { join ',', sort keys %{ $_->{cells} } } @$json ], [ ('16') x 6 ], '--json --series keeps that series only' );
+is_deeply( [ map { join ',', sort keys %{ $_->{cells} } } @$json ], [ ('16') x scalar( grep { $_->{kind} eq 'tool' } $m->rows ) ], '--json --series keeps that series only' );
 
 # --- --conf: the instance's own series, asked as doctor asks
 my $tmp = tempdir( CLEANUP => 1 );
