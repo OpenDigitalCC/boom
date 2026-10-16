@@ -118,6 +118,9 @@ for my $series ( 16, 18, 19 ) {
         is( $c->{vals}{steps}[0]{method}, 'action_confirm', '... Odoo\'s action' );
         ok( $plan->effects->{'sale.order'} && @{ $plan->effects->{'sale.order'} } >= 1, '... the plan carries the effects of the model' ) or diag explain $plan->effects;
         is( state( $fake, 'sale.order', $so ), 'draft', 'planning wrote nothing' );
+        is( $c->{line}, "sale.order $so (S00001): draft -> sale", 'the change carries the transition line' );
+        is_deeply( $c->{transition}, { from => 'draft', to => 'sale', model => 'sale.order', id => $so, name => 'S00001' }, 'and the facts behind it' );
+        is_deeply( $plan->summary->{lines}, [ $c->{line} ], 'the summary lists it' );
         is( scalar @{ $fx->{log} }, 0, '... and called nothing' );
 
         is( run_op( $fake, 'sale.confirm', order => 'name=S00001' )->changes->[0]{id}, $so, 'name= finds the order' );

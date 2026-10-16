@@ -101,6 +101,7 @@ sub fields ($class) {
         { name => 'sha1',        meaning => 'SHA-1 of what was written' },
         { name => 'checksum_ok', meaning => 'Stored copy only: Odoo\'s checksum equals the SHA-1 of what was written' },
         { name => 'stored',      meaning => 'Render of a report that stores a copy: the attachment id Odoo created or reloaded on the record. Odoo keeps the first stored copy and does not refresh it after posting, so a copy stored while the record was a draft stays the draft\'s (MAPPER-SPEC section 9); a draft record\'s result says so in notes' },
+        { name => 'stored_name', meaning => 'Render of a report that stores a copy: the name of that attachment (stored is its id), the name a person finds it by in Odoo' },
         { name => 'stored_at',   meaning => 'The stored copy\'s create_date (UTC). A record that is no longer a draft can still hold a copy stored while it was: compare this with the record\'s write_date' },
         { name => 'pages',       meaning => 'Pdf: pages counted from the /Type /Page objects; approximate (a pdf that packs them in object streams counts fewer)' },
         { name => 'note',        meaning => 'How a stored copy was chosen when the report\'s attachment expression is not a plain string' },
@@ -160,7 +161,7 @@ sub report ($self) {
         my $safe = Odoo::Ops::Core::Fetch::_safe_name( $want, $id );
         $safe = "$id-$safe" if $used{ lc $safe }++;
         my $path = File::Spec->catfile( $dir, $safe );
-        Odoo::Error->throw( kind => 'usage', message => "cannot write $path: it exists; overwrite=1 replaces it", fix => 'pass overwrite=1 to replace it, or choose another name or dir' )
+        Odoo::Error->throw( kind => 'refused', code => 'exists', message => "cannot write $path: it exists; overwrite=1 replaces it", fix => 'pass --set overwrite=1' )
             if -e $path && !$p{overwrite};
 
         my ( $bytes, %extra );
@@ -192,13 +193,16 @@ sub report ($self) {
                 if ( $att && ( $att->{id} > $before || $rep->{attachment_use} ) ) {
                     $extra{stored} = $att->{id};
                     $extra{stored_at} = $att->{create_date} if _text( $att->{create_date} ) ne '';
+                    $extra{stored_name} = $att->{name} if _text( $att->{name} ) ne '';
                 }
             }
         }
 
         my $flags = O_WRONLY | O_CREAT | ( $p{overwrite} ? O_TRUNC : O_EXCL );
         sysopen( my $fh, $path, $flags, 0600 )
-            or Odoo::Error->throw( kind => 'usage', message => "cannot write $path: $!" . ( -e $path ? ' (it exists; overwrite=1 replaces it)' : '' ), fix => 'pass overwrite=1 to replace it, or choose another name or dir' );
+            or Odoo::Error->throw( -e $path
+                ? ( kind => 'refused', code => 'exists', message => "cannot write $path: it exists; overwrite=1 replaces it", fix => 'pass --set overwrite=1' )
+                : ( kind => 'usage', message => "cannot write $path: $!", fix => 'give a path this user can write (dir, out or name), then plan again' ) );
         binmode $fh;
         print {$fh} $bytes;
         close $fh or Odoo::Error->throw( kind => 'usage', message => "cannot write $path: $!", fix => 'give a path this user can write (dir, out or name), then plan again' );
@@ -302,8 +306,8 @@ sub _stored_copy ($self, $model, $id, $fmt, $plain, $nodata = 0) {
     return undef if !$newest;
     return $self->model('ir.attachment')->read_one( $newest->{id}, [qw(name type checksum datas mimetype create_date)] )
         if !$nodata;
-    my $when = $self->model('ir.attachment')->read_one( $newest->{id}, ['create_date'] );
-    return { id => $newest->{id}, create_date => $when ? $when->{create_date} : undef };
+    my $when = $self->model('ir.attachment')->read_one( $newest->{id}, [ 'create_date', 'name' ] );
+    return { id => $newest->{id}, create_date => $when ? $when->{create_date} : undef, name => $when ? $when->{name} : undef };
 }
 
 # --- the render -------------------------------------------------------------

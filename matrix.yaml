@@ -17,33 +17,19 @@ rows:
     18: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: 62/62 on 16, 62/62 on 18, 65/65 on 19" }
     19: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: 62/62 on 16, 62/62 on 18, 65/65 on 19" }
     20: { grade: not-probed }
+  - name: core.archive
+    kind: operation
+    16: { grade: live, evidence: "t/50-core-archive-read-live.t 2026-10-16: 27/27 on 16, 27/27 on 18, 27/27 on 19 (a stamped partner archived through action_archive, read back with archived=1, held already and unknown-record, reverted through action_unarchive)" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/50-core-archive-read-live.t 2026-10-16: 27/27 on 16, 27/27 on 18, 27/27 on 19 (a stamped partner archived through action_archive, read back with archived=1, held already and unknown-record, reverted through action_unarchive)" }
+    19: { grade: live, evidence: "t/50-core-archive-read-live.t 2026-10-16: 27/27 on 16, 27/27 on 18, 27/27 on 19 (a stamped partner archived through action_archive, read back with archived=1, held already and unknown-record, reverted through action_unarchive)" }
+    20: { grade: not-probed }
   - name: core.attach
     kind: operation
     16: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: 37/37 on 16, 37/37 on 18, 37/37 on 19" }
     17: { grade: not-probed }
     18: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: 37/37 on 16, 37/37 on 18, 37/37 on 19" }
     19: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: 37/37 on 16, 37/37 on 18, 37/37 on 19" }
-    20: { grade: not-probed }
-  - name: core.fetch
-    kind: operation
-    16: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
-    17: { grade: not-probed }
-    18: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
-    19: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
-    20: { grade: not-probed }
-  - name: core.reports
-    kind: operation
-    16: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 16 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
-    17: { grade: source, evidence: "the 17.0 source (read in container odoo-cluster-odoo17-a-1, 2026-10-15) has the same route, the private render and the public get_wkhtmltopdf_state; the 17 instance shares its name with 18 and was not run against" }
-    18: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 18 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
-    19: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 19 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
-    20: { grade: not-probed }
-  - name: core.report
-    kind: operation
-    16: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 16 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
-    17: { grade: source, evidence: "the 17.0 source (read in container odoo-cluster-odoo17-a-1, 2026-10-15) has the same route, the private render and the public get_wkhtmltopdf_state; the 17 instance shares its name with 18 and was not run against" }
-    18: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 18 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
-    19: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 19 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
     20: { grade: not-probed }
   - name: core.check
     kind: operation
@@ -66,12 +52,40 @@ rows:
     18: { grade: not-probed, evidence: "2026-10-13 doctor entry: 18 not run" }
     19: { grade: live, evidence: "oom-ops doctor, 2026-10-13: run on 16 (exit 1, 2 warnings) and on 19 (exit 1, 1 warning); 18 not run, 17 unreachable" }
     20: { grade: not-probed }
+  - name: core.fetch
+    kind: operation
+    16: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
+    19: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
+    20: { grade: not-probed }
   - name: core.import
     kind: operation
     16: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
     17: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
     18: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
     19: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
+    20: { grade: not-probed }
+  - name: core.read
+    kind: operation
+    16: { grade: live, evidence: "t/50-core-archive-read-live.t 2026-10-16: 27/27 on 16, 27/27 on 18, 27/27 on 19 (a stamped partner read by domain, ids and fields, a many2one folded to id and label, archived=1, an unknown field and model refused by name)" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/50-core-archive-read-live.t 2026-10-16: 27/27 on 16, 27/27 on 18, 27/27 on 19 (a stamped partner read by domain, ids and fields, a many2one folded to id and label, archived=1, an unknown field and model refused by name)" }
+    19: { grade: live, evidence: "t/50-core-archive-read-live.t 2026-10-16: 27/27 on 16, 27/27 on 18, 27/27 on 19 (a stamped partner read by domain, ids and fields, a many2one folded to id and label, archived=1, an unknown field and model refused by name)" }
+    20: { grade: not-probed }
+  - name: core.report
+    kind: operation
+    16: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 16 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
+    17: { grade: source, evidence: "the 17.0 source (read in container odoo-cluster-odoo17-a-1, 2026-10-15) has the same route, the private render and the public get_wkhtmltopdf_state; the 17 instance shares its name with 18 and was not run against" }
+    18: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 18 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
+    19: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 19 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
+    20: { grade: not-probed }
+  - name: core.reports
+    kind: operation
+    16: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 16 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
+    17: { grade: source, evidence: "the 17.0 source (read in container odoo-cluster-odoo17-a-1, 2026-10-15) has the same route, the private render and the public get_wkhtmltopdf_state; the 17 instance shares its name with 18 and was not run against" }
+    18: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 18 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
+    19: { grade: live, evidence: "t/48-core-report-live.t 2026-10-15: 50/50 on 19 (render of sale's quotation over a password-credential web session, a stored copy by name and by newest pdf, a session signed out at Odoo opened again, needs-session over an API-key config)" }
     20: { grade: not-probed }
   - name: core.rights
     kind: operation
@@ -86,6 +100,13 @@ rows:
     17: { grade: not-probed }
     18: { grade: live, evidence: "t/89-migration-leftovers-live.t 2026-10-13: skeleton of res.partner on 16, 18 and 19" }
     19: { grade: live, evidence: "t/89-migration-leftovers-live.t 2026-10-13: skeleton of res.partner on 16, 18 and 19" }
+    20: { grade: not-probed }
+  - name: core.unarchive
+    kind: operation
+    16: { grade: live, evidence: "t/50-core-archive-read-live.t 2026-10-16: 27/27 on 16, 27/27 on 18, 27/27 on 19 (a stamped partner brought back through action_unarchive and the revert archives it again)" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/50-core-archive-read-live.t 2026-10-16: 27/27 on 16, 27/27 on 18, 27/27 on 19 (a stamped partner brought back through action_unarchive and the revert archives it again)" }
+    19: { grade: live, evidence: "t/50-core-archive-read-live.t 2026-10-16: 27/27 on 16, 27/27 on 18, 27/27 on 19 (a stamped partner brought back through action_unarchive and the revert archives it again)" }
     20: { grade: not-probed }
   - name: core.user
     kind: operation
@@ -332,6 +353,55 @@ rows:
     18: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/18.yaml)" }
     19: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/19.yaml)" }
     20: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/20.yaml)" }
+  - name: sale.confirm
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/sale/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/sale/20.yaml)" }
+  - name: sale.cancel
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/sale/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/sale/20.yaml)" }
+  - name: purchase.confirm
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/purchase/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/purchase/20.yaml)" }
+  - name: purchase.cancel
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/purchase/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/purchase/20.yaml)" }
+  - name: account.post
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/20.yaml)" }
+  - name: account.cancel
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/20.yaml)" }
+  - name: account.draft
+    kind: operation
+    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/17.yaml)" }
+    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/20.yaml)" }
   - name: transport.jsonrpc
     kind: transport
     16: { grade: live, evidence: "t/99-integration.t and t/98-integration-write.t 2026-10-13: the read and write paths over /jsonrpc on 16, 17, 18 and 19" }
@@ -500,52 +570,3 @@ rows:
     18: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: portal users created by the portal wizard, signed in over the web session, on 16, 18 and 19" }
     19: { grade: live, evidence: "t/35-core-user-live.t 2026-10-13: portal users created by the portal wizard, signed in over the web session, on 16, 18 and 19" }
     20: { grade: not-probed }
-  - name: sale.confirm
-    kind: operation
-    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/sale/17.yaml)" }
-    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/sale/20.yaml)" }
-  - name: sale.cancel
-    kind: operation
-    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/sale/17.yaml)" }
-    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/sale/20.yaml)" }
-  - name: purchase.confirm
-    kind: operation
-    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/purchase/17.yaml)" }
-    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/purchase/20.yaml)" }
-  - name: purchase.cancel
-    kind: operation
-    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/purchase/17.yaml)" }
-    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/purchase/20.yaml)" }
-  - name: account.post
-    kind: operation
-    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/17.yaml)" }
-    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/20.yaml)" }
-  - name: account.cancel
-    kind: operation
-    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/17.yaml)" }
-    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/20.yaml)" }
-  - name: account.draft
-    kind: operation
-    16: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 108/108 on 16 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    17: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/17.yaml)" }
-    18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
-    20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/20.yaml)" }

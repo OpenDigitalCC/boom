@@ -45,7 +45,8 @@ my %COMMAND = (
     show     => \&cmd_show,
     resume   => \&cmd_resume,
     guide    => \&cmd_guide,
-    'mapping-skeleton' => \&cmd_mapping_skeleton,
+    skeleton => \&cmd_skeleton,
+    'mapping-skeleton' => \&cmd_skeleton,    # the old name, still accepted, no longer listed
 );
 
 # One line each, in the order a person meets them.
@@ -63,7 +64,7 @@ my @SUMMARY = (
     [ 'doctor',   'whether the config can do what it claims' ],
     [ 'guide',    'where the guide for an AI agent is, and its first section' ],
     [ 'matrix',   'what OOM offers on which Odoo series, and how that is known' ],
-    [ 'mapping-skeleton', 'a commented Source mapping written from a model\'s fields' ],
+    [ 'skeleton', 'a commented Source mapping written from a model\'s fields (to a file with --set out=)' ],
 );
 
 sub top_help () {
@@ -317,6 +318,10 @@ sub print_plan_summary ($plan, %o) {
         say 'notes:';
         say "  $_" for @{ $s->{notes} };
     }
+    if ( @{ $s->{lines} // [] } ) {
+        say 'changes:';
+        say "  $_" for @{ $s->{lines} };
+    }
     if ( @{ $s->{held} } ) {
         say 'held:';
         my @h = @{ $s->{held} };
@@ -407,6 +412,7 @@ sub cmd_run () {
         print {$fh} $PRETTY->encode($out);    # the file keeps everything
         close $fh;
     }
+    return print_skeleton($out) if $name eq 'core.skeleton' && !$opt->json && ref $out eq 'HASH';
     my $show = ref $out eq 'HASH' ? { %$out } : $out;
     my $hidden = ref $show eq 'HASH' && exists $show->{fields} && !$schema ? delete $show->{fields} : undef;
     print ref $show eq 'HASH' ? ordered_json( $show, 'rows' ) : $PRETTY->encode($show);
@@ -414,18 +420,26 @@ sub cmd_run () {
     return 0;
 }
 
-# core.skeleton, with the mapping text on stdout (a file to redirect)
-sub cmd_mapping_skeleton () {
+# core.skeleton as text: the mapping on stdout, or a line saying where out= wrote it; JSON with --json
+sub print_skeleton ($out) {
+    if ( defined $out->{mapping} ) { print $out->{mapping} }
+    else { say "wrote $out->{out} ($out->{bytes} bytes, mode 0600)" }
+    return 0;
+}
+
+sub cmd_skeleton () {
     my $opt = options(
-        'mapping-skeleton %o',
+        'skeleton %o',
         [ 'conf|c=s', 'connection config', { required => 1 } ],
-        [ 'set|s=s@', 'model=res.partner (required) and pack=crm (optional)' ],
+        [ 'set|s=s@', 'model=res.partner (required); pack=crm, out=FILE (written 0600) and overwrite=1 (optional)' ],
+        [ 'json',     'the report as JSON instead of the mapping text' ],
     );
     my $class  = Odoo::Ops::Registry->new->class_for('core.skeleton');
     my $params = $class->check_params( set_params($opt) );
     my $op     = $class->new( ctx => context( $opt->conf ), params => $params );
-    print $op->run->{mapping};
-    return 0;
+    my $out = $op->run;
+    print $PRETTY->encode($out) and return 0 if $opt->json;
+    return print_skeleton($out);
 }
 
 # ---- matrix (self-contained: registers itself, one block) --------------------
@@ -441,7 +455,8 @@ F<matrix.yaml>: a row per operation, transport, tool and feature, a
 column per series, graded C<live>, C<src> (source), C<ref> (refused),
 C<n/a> or C<-> (not probed). C<--series N> lists that series only;
 C<--conf F> reads the instance's series the way C<doctor> does and
-prints its column under C<series N (db)>; C<--name> prints one row with
+prints its column under C<series N (db)>; with both, they must agree
+(C<--series 16 and --conf's series 19 differ> otherwise); C<--name> prints one row with
 the evidence of every cell; C<--verbose> adds the evidence to every row;
 C<--json> prints the rows as a list. It needs no config unless
 C<--conf> is given and writes nothing.
@@ -461,11 +476,12 @@ sub cmd_matrix () {
     );
     require Odoo::Ops::Matrix;
     my $m = Odoo::Ops::Matrix->load;
-    die Odoo::Error->new( kind => 'usage', message => '--series and --conf both name a series; give one' )
-        if defined $opt->series && defined $opt->conf;
     my ( $series, $heading ) = ( $opt->series );
     if ( defined $opt->conf ) {
         my $i = Odoo::Ops::Matrix->instance_series( $opt->conf );
+        die Odoo::Error->new( kind => 'usage', message => "--series $series and --conf's series $i->{series} differ",
+            fix => 'give one of them, or a --conf of an instance on that series' )
+            if defined $series && $series != $i->{series};
         ( $series, $heading ) = ( $i->{series}, "series $i->{series} ($i->{db})" );
     }
     die Odoo::Error->new( kind => 'usage', message => "series $series is not in the matrix (" . join( ', ', $m->series ) . ')' )
@@ -807,7 +823,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops show <run-id> --conf F
   oom-ops revert --conf F --journal J [--check] [--json]
   oom-ops resume --conf F --journal J [--check] [--json]
-  oom-ops mapping-skeleton --conf F --set model=res.partner [--set pack=crm]
+  oom-ops skeleton --conf F --set model=res.partner [--set pack=crm] [--set out=FILE [--set overwrite=1]] [--json]
   oom-ops guide
 
 =head1 DESCRIPTION
@@ -820,8 +836,11 @@ out once, through a journal, reads its writes back and reports
 C<verified> and C<not_verified> counts; C<revert> plans the undo from
 a journal; C<resume> plans the changes of a run that failed or were not
 attempted. C<apply> takes C<--continue-on-error>, C<--stop-after N> and
-C<--only KEY,KEY>. C<mapping-skeleton> prints a commented L<Odoo::Ops::Source>
-mapping written from a model's fields (the C<core.skeleton> operation).
+C<--only KEY,KEY>. C<skeleton> prints a commented L<Odoo::Ops::Source>
+mapping written from a model's fields (the C<core.skeleton> operation) as
+plain text, or writes it to C<--set out=FILE> (mode 0600; an existing file is
+C<refused/exists> unless C<--set overwrite=1>); C<--json> prints the report
+instead. C<mapping-skeleton> is the old name, still accepted, not listed.
 The config file (key = value) names the instance, the
 credential file and C<allow_writes = 1> where writes are permitted.
 

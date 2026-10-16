@@ -190,6 +190,7 @@ my %o = ( dir => $dir, overwrite => 1 );
     ok( $row->{stored}, 'a render of a storing report reports the attachment Odoo made: ' . ( $row->{stored} // 'none' ) );
     my $att = $odoo->model('ir.attachment')->read_one( $row->{stored}, [qw(name res_model res_id checksum mimetype)] );
     is( $att->{name}, "OOM-$stamp.pdf", 'it is on the record under the expression\'s name' );
+    is( $row->{stored_name}, "OOM-$stamp.pdf", 'stored_name is that attachment\'s name' );
     is( $att->{res_id}, $partner, '... on this partner' );
 
     my $s = report( $ctx, %a, source => 'auto' );

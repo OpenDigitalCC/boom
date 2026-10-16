@@ -247,6 +247,8 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     # no overwrite unless asked
     my $err = caught { run_op( $ctx, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1, dir => $d ) };
     like( "$err", qr/exists; overwrite=1 replaces it/, 'a file already there is refused' );
+    ok( ref $err && $err->is_refused && $err->code eq q(exists), q(... as refused/exists, not a usage error) );
+    is( $err->fix, q(pass --set overwrite=1), q(... with the fix) );
     my $n = @{ $web->{gets} };
     is( $n, 1, 'and no render was spent on it' );
     run_op( $ctx, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1, dir => $d, overwrite => 1 );
@@ -380,6 +382,8 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     ok( $r->{rows}[0]{stored}, 'the render of a storing report reports the attachment Odoo made' );
     my $first = $r->{rows}[0]{stored};
     is( $fake->record( 'ir.attachment', $first )->{name}, 'Stored-1.pdf', 'it is the one on the record' );
+    is( $r->{rows}[0]{stored_name}, 'Stored-1.pdf', 'stored_name is the attachment\'s name beside its id' );
+    ok( ( grep { $_->{name} eq 'stored_name' } @{ $reg->class_for('core.report')->fields } ), 'and fields says what it is' );
     is( scalar @{ $web->{gets} }, 1, 'one request' );
 
     # now the copy exists: auto reads it, no render

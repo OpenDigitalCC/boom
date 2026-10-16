@@ -238,7 +238,18 @@ then: oom-ops approve --conf C --plan P
 
 `will write` counts create, write, unlink, call and custom changes;
 `skip` the skips; `hold` the holds; each line lists its buckets with
-counts. A plan may add support rows beyond its inputs (a tag made for
+counts. A change may carry a line of its own, and the summary prints each under
+`changes:` as it stands: the state operations say what moves,
+
+```
+changes:
+  sale.order 135 (S00134): draft -> sale
+```
+
+and `core.archive` says `res.partner 189 (Name): active -> archived`. The
+same lines are `lines` in `--json` and in the plan summary
+(`Odoo::Ops::Plan::summary`); a change that carries a `line => '...'` gets
+it printed verbatim, so any operation may add one. A plan may add support rows beyond its inputs (a tag made for
 the contacts that carry it): they are inside `will write` and shown on an
 `of which` line, so `will write + skip + hold = input rows + support`.
 Held rows print their bucket, key and reason, ten at most and then `and
@@ -246,7 +257,7 @@ N more (oom-ops show ...)`. When `will write` is 0 the summary says
 `nothing to apply`, prints neither command, exits 0 (a hold is not an
 error) and the run's `run.json` carries `nothing_to_apply: 1`; a caller
 reads the flag. `--json` prints the same as one object (`will_write`,
-`skip`, `hold`, `buckets` as ever, `by_group`, `notes`, `held`,
+`skip`, `hold`, `buckets` as ever, `by_group`, `notes`, `lines`, `held`,
 `nothing_to_apply`, `support`, `plan`, `run_id`, `fingerprint`).
 `--check` plans and prints without recording a run: no folder, no
 `plan.json`, no commands to apply it. On a read, `--check` prints the rows
@@ -274,13 +285,15 @@ a value of the wrong shape), and every parameter usage error carries the fix
 and not the config file, is `usage` too, each with a fix that matches its
 message: a one2many field in a row of `core.import` (`load <model> with its own
 import: oom-ops describe core.import`), a text field as key (`use a char,
-integer or many2one field as key`), an output file that exists (`pass
-overwrite=1`), a rows file or mapping that cannot be read or parsed. `refused` is a thing that was
+integer or many2one field as key`), a rows file or mapping that cannot be read or parsed. `refused` is a thing that was
 named correctly and cannot be had or done: a record that does not exist
 (`unknown-mailing`, `unknown-list`, `unknown-contact`, `unknown-tag`,
 `unknown-product`, `unknown-lot`, `unknown-record`, each with the command that
 lists what does exist), an archived mailing read without `archived=1`
-(`archived`), a gate (`unapproved`, `expired`, `state`). `config` is a file
+(`archived`), a file that would be overwritten (`exists`: `core.report`,
+`core.fetch` and `core.skeleton` with `out=` refuse a reprint onto a file
+that is there, exit 1, fix `pass --set overwrite=1`; a wrong call stays
+`usage`), a gate (`unapproved`, `expired`, `state`). `config` is a file
 (the connection config, a credential file, a behaviour or profile, the
 transport) that is wrong; `fault` is Odoo saying no; `transport` is no usable
 answer. An id with no row behind it is a refusal, exit 1, never a usage
@@ -394,7 +407,10 @@ session (`is_no_session`). `oom-ops doctor` shows the file on
 | `crm.inspect` | read | profile check, modules, lead counts by stage/tag/source/team/type — aggregates only |
 | `crm.export` | read | leads as JSON lines under logical names (take one before writing) |
 | `crm.import` | write | a mapped source → create / update (fill-only) / hold, by exact email/phone match |
-| `core.skeleton` | read | a commented Source mapping for a model (`oom-ops mapping-skeleton`) |
+| `core.skeleton` | read | a commented Source mapping for a model (`oom-ops skeleton`), as text or written to a file |
+| `core.archive` | write | records of any model archived through Odoo's own `action_archive` (see "Archiving and reading back"); `mailing.archive` is the mailing's own |
+| `core.unarchive` | write | the mirror: archived records brought back through `action_unarchive` |
+| `core.read` | read | records of any model read back (`search_read`), a many2one as id and label; the plain read, which an import's `--check` is not |
 | `core.user` | write | users and portal users through Odoo's flows: create, password and API key from files, reset, activate, groups |
 | `core.access` | write | an app's groups, model access and record rules from its role file (see "Roles"), the stage 0 of `oom-accounts provision` |
 | `core.whoami` | read | the identity the connection acts as and the groups that user holds, by name (see "The groups a session holds") |
@@ -1001,7 +1017,8 @@ stores none), `attachment_use` (a later render reloads that copy),
 named by `name` (one document only) or, by default, Odoo's `print_report_name`
 when that is a plain quoted string, else `<report_name>-<id>.<format>` (dots of
 the report name kept), made safe the way `core.fetch` makes names safe. A file
-already there is refused unless `overwrite=1`, before anything is rendered.
+already there is refused (`refused/exists`, exit 1, fix `pass --set overwrite=1`)
+unless `overwrite=1`, before anything is rendered.
 `report` is a `report_name` (`sale.report_saleorder`) or the xml id of the
 report action (`sale.action_report_saleorder`); the records are `model` with
 `record` (an id or `field=value`) or `ids` (comma-separated), exactly one of
@@ -1049,7 +1066,9 @@ stored one, `source=attachment` or `auto`) carries `stored_at`, the copy's
 
 A render of a report that has `attachment` set makes Odoo store the PDF on the
 record (or reload it when `attachment_use` is on); the row's `stored` is the
-attachment id Odoo created or reloaded, so a caller knows a copy now exists. A
+attachment id Odoo created or reloaded, so a caller knows a copy now exists, and
+`stored_name` is that attachment's name (the name a person finds it by in Odoo;
+`stored` is the id, `stored_name` the name). A
 report with `attachment` set and `attachment_use` off stores on the first render
 only: Odoo keeps that copy and makes no other while it exists, so a later
 render's row has no `stored` (live on 16, the invoice).
@@ -1190,6 +1209,56 @@ Not here: invoicing an order (the invoicing wizard), receiving or delivering
 
 Live on 16, 18 and 19 (`t/49-documents-pack-live.t`, offline `t/49-documents-pack.t`;
 the live runs are in `docs/TEST-RESULTS.md`); 17 is not probed.
+
+## Archiving and reading back (`core.archive`, `core.unarchive`, `core.read`)
+
+An archive is Odoo's own: `core.archive` calls `action_archive` on the
+records and `core.unarchive` calls `action_unarchive`. `active` is never
+written (a write skips what the model does when it archives), the apply reads
+`active` back and the change is verified only when it reads as planned.
+
+    oom-ops run core.archive   --conf C --set model=res.partner --set record=ref=C001
+    oom-ops run core.archive   --conf C --set model=product.product --set ids=99,100
+    oom-ops run core.unarchive --conf C --set model=res.partner --set ids=189
+    oom-ops run core.read      --conf C --set model=sale.order --set 'domain=[["name","=","S00134"]]'
+
+The records are `record` (an id, or `field=value` such as `ref=C001`; a value
+that matches more than one record is refused with the ids named, give `ids`)
+or `ids` (comma-separated), exactly one of them. One change per record, in
+bucket `archive` (`unarchive` for the mirror), a `custom` change whose line
+reads `res.partner 189 (Name): active -> archived`. The holds:
+
+- `already`: the record is archived already (active already, for
+  `core.unarchive`);
+- `unknown-record`: no record has that id or matches that `field=value`;
+- `no-active-field`: the model has no `active` field (`res.country`, for one).
+
+A revert takes either back through the opposite action (`undo-unarchive`,
+`undo-archive`). Archiving is the end state for what a revert holds as
+`referenced` or `changed-since`: a partner an order was confirmed for, a
+product a confirm left stock moves on. Odoo's counters and the cancelled
+stock moves are not undone; the revert's fix line for such a record ends
+`or archive it: oom-ops run core.archive --conf <conf> --set model=<m> --set ids=<id>`.
+Archiving a partner that has contacts does not archive them (probed on 16, 18
+and 19: the contacts stay active). `mailing.archive` stays as it is, with its
+own holds for a mailing; `core.archive` is the general one.
+
+`core.read` is the plain read: `search_read` on any model, nothing written.
+It is not an import's `--check` (that compares a file with Odoo). `model` is
+required; `domain` is a JSON domain (default `[]`); `fields` is a
+comma-separated list (default `id,display_name` and the model's `state` when it
+has one); `ids` narrows to those ids; `limit` defaults to 80 and the report
+says `limit_reached` when the rows ran out of limit, not of records; `order` is
+Odoo's order string; `archived=1` includes inactive records. Rows are as Odoo
+returns them, except a many2one, which is its id under the field's name and its
+label under `<field>_name` (both null when empty). `--schema` prints the
+`fields` block for the fields asked: type, portable type, label, comodel,
+selection values. An unknown model or field is a `usage` error naming it, with
+the fix `oom-ops describe core.read` and `fields_get`. The read scope is the
+model's `search_read` and `fields_get`, nothing else.
+
+Series: probed live on 16, 18 and 19 (`t/50-core-archive-read-live.t`,
+2026-10-16); 17 not probed.
 
 ## Stock (`stock.inspect`, `stock.net`)
 
@@ -1415,12 +1484,17 @@ worked mapping is in `perldoc Odoo::Ops::Source` and runs in
 `t/27-source-lazysite.t`. A `json` transform turns a template's text into
 a list of records. Offline only so far: no run against a live site.
 
-`oom-ops mapping-skeleton --conf C --set model=res.partner [--set
-pack=crm]` (the read operation `core.skeleton`) prints a mapping with
-every stored, writable field of the model commented out, its Odoo and
-portable type beside it, relations with their comodel and the `lookup`
-an import would need, required fields first and selection values
-listed; with `pack` the names are the pack's logical ones.
+`oom-ops skeleton --conf C --set model=res.partner [--set pack=crm]
+[--set out=FILE [--set overwrite=1]] [--json]` (the read operation
+`core.skeleton`) prints a mapping with every stored, writable field of the
+model commented out, its Odoo and portable type beside it, relations with
+their comodel and the `lookup` an import would need, required fields first and
+selection values listed; with `pack` the names are the pack's logical ones.
+The mapping is plain text on stdout (`oom-ops run core.skeleton` the same); JSON
+only with `--json`. With `out=FILE` the text is written to the file, mode 0600,
+and one line says where; a file that is there is `refused/exists` unless
+`overwrite=1`. `skeleton` is the one name `oom-ops --help` lists;
+`mapping-skeleton` is the old name, still accepted and not listed.
 
 ## Messages (`comms.*`)
 
@@ -1477,7 +1551,17 @@ oom-ops matrix --conf site.conf       the column of the instance the config name
 
 `--conf` asks the instance for its version, as `oom-ops doctor` does, and
 prints `series 16 (demo16)` above that series' column; it reads nothing
-else. `--series` and `--conf` are alternatives.
+else. `--series` and `--conf` may be given together when they agree; when
+they differ the command is refused by name (`--series 16 and --conf's series
+19 differ`, exit 2).
+
+The listing is in `matrix.yaml`'s own order, which is the order a person
+meets the operations: by family (`core`, `comms`, `crm`, `stock`, `mailing`,
+`sale`, `purchase`, `account`, then the transports, the `accounts` tool, the
+`mailshot` tool), the core family by name (so `core.report` and `core.reports`
+sit among the core reads and the state operations with their packs), and the
+features last. The file carries the order; `Matrix.pm` does not sort, and
+`t/43-matrix.t` fails a row put out of place.
 
 Adding a row: a new operation, transport, tool or feature gets a row in
 `matrix.yaml` in the commit that adds it. `t/43-matrix.t` fails when a

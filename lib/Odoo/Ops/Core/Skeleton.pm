@@ -5,6 +5,8 @@ use warnings;
 use feature qw(signatures);
 no warnings 'experimental::signatures';
 
+use Fcntl qw(O_WRONLY O_CREAT O_EXCL O_TRUNC);
+
 use Odoo::Error;
 use Odoo::Portable;
 
@@ -16,8 +18,9 @@ Odoo::Ops::Core::Skeleton - a Source mapping to start from, written from a model
 
 =head1 SYNOPSIS
 
-    oom-ops mapping-skeleton --conf site.conf --set model=res.partner > partners.mapping.yaml
-    oom-ops mapping-skeleton --conf site.conf --set model=lead --set pack=crm
+    oom-ops skeleton --conf site.conf --set model=res.partner --set out=partners.mapping.yaml
+    oom-ops skeleton --conf site.conf --set model=res.partner > partners.mapping.yaml
+    oom-ops skeleton --conf site.conf --set model=lead --set pack=crm
 
 =head1 DESCRIPTION
 
@@ -48,8 +51,14 @@ its physical name), the fields are written under their logical names, and
 only the profile's fields are listed - a pack is the set of fields its
 operations accept. The C<target> is then the logical model.
 
-A read operation; nothing is written. The C<oom-ops mapping-skeleton>
-subcommand is C<run core.skeleton> that prints the text.
+A read operation; no Odoo record is written. With C<out> the mapping is written
+to that file (mode 0600, the directory made when absent); a file already
+there is refused (C<refused/exists>, fix C<--set overwrite=1>) unless
+C<overwrite> is on, and the report is C<{ out, bytes }> instead of the
+C<mapping>. Without C<out> the C<oom-ops skeleton> command (and C<oom-ops
+run core.skeleton>) prints the mapping as plain text, JSON only with
+C<--json>. C<oom-ops mapping-skeleton> is the old name of C<skeleton>, still
+accepted and no longer listed.
 
 =cut
 
@@ -59,6 +68,8 @@ sub pack    ($class) { undef }    # the pack, when given, is a parameter
 sub params ($class) {
     {   model => { type => 'str', required => 1, help => 'physical model, e.g. res.partner (a logical name with pack)' },
         pack  => { type => 'str', help => 'a profile pack (e.g. crm): logical field names instead of physical' },
+        out       => { type => 'path', help => 'write the mapping to this file (mode 0600) instead of leaving it to the caller' },
+        overwrite => { type => 'bool', default => 0, help => 'replace the file out names when it exists' },
     };
 }
 sub read_scope ($class) { {} }    # fields_get is always allowed
@@ -145,7 +156,19 @@ sub report ($self) {
     }
     $out .= "  # not listed (load " . join( ', ', map { $f->{$_}{relation} // $_ } @x2many ) . " with its own import): " . join( ', ', @x2many ) . "\n"
         if @x2many;
-    return { mapping => $out };
+    return { mapping => $out } if !defined $self->param('out');
+    my $path = $self->param('out');
+    Odoo::Error->throw( kind => 'refused', code => 'exists', message => "cannot write $path: it exists; overwrite=1 replaces it", fix => 'pass --set overwrite=1' )
+        if -e $path && !$self->param('overwrite');
+    sysopen( my $fh, $path, O_WRONLY | O_CREAT | ( $self->param('overwrite') ? O_TRUNC : O_EXCL ), 0600 )
+        or Odoo::Error->throw( -e $path
+            ? ( kind => 'refused', code => 'exists', message => "cannot write $path: it exists; overwrite=1 replaces it", fix => 'pass --set overwrite=1' )
+            : ( kind => 'usage', message => "cannot write $path: $!", fix => 'give a path in a directory this user can write' ) );
+    binmode $fh, ':utf8';
+    print {$fh} $out;
+    close $fh or Odoo::Error->throw( kind => 'usage', message => "cannot write $path: $!", fix => 'give a path in a directory this user can write' );
+    chmod 0600, $path;
+    return { out => $path, bytes => -s $path };
 }
 
 1;

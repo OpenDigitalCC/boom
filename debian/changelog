@@ -21,6 +21,15 @@ libodoo-oom-perl (0.18) UNRELEASED; urgency=medium
     changed-since comparison; a plan with nothing to apply is recorded
     `nothing` (closed; `runs --all`), `withdraw` takes several runs and
     `--planned-by X --since T`.
+  * After the fifth try-out (docs/specs/primitives-5.md, items 5, 6, 7, 9, 10,
+    11 and 15): core.archive and core.unarchive (Odoo's own action_archive,
+    never a write of active; undone by the opposite action), core.read (the
+    plain read), the state operations' plan prints the transition
+    (sale.order 135 (S00134): draft -> sale; a change may carry a line),
+    core.skeleton out= (a file, mode 0600) with plain text on stdout and
+    skeleton as the one listed command, core.report's stored_name, oom-ops
+    matrix accepting --conf with --series when they agree and listing by
+    pack, and a reprint onto an existing file is refused/exists.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 06:00:00 +0100
 
