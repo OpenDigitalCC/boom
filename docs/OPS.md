@@ -74,7 +74,7 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   before-image); deletes and sends are held as irreversible. Unlinking
   a lead needs Sales Manager rights in Odoo.
 - A journal is bound to the url, db and login that wrote it, with one
-  exception (owner ruling, 2026-10-16): an administrator may undo another
+  exception: an administrator may undo another
   user's run on the same instance. `revert` of a journal made by another
   login on the same url and db is planned when the reverting user is a
   member of `base.group_system`, as Odoo answers `has_group` at plan time
@@ -187,7 +187,7 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
 Each run folder is a record. `run` writes `run.json` beside `plan.json`
 (op, instance, params, fingerprint, buckets, who planned it and when,
 when it expires); approve and apply update it; a folder with no
-`run.json` (an older run) is read from the files in it, and gets one
+`run.json` is read from the files in it, and gets one
 the first time it is looked at. `oom-ops runs` lists them newest first,
 with the buckets and who planned and approved each; `--json` gives the
 full records. `Odoo::Ops::Runs` is the same thing as a library
@@ -451,8 +451,8 @@ readable by group or other is refused, naming the file and never the
 content, like the key file and like `core.user`'s `password_file`). The
 context opens `Odoo::Transport::Session` with `authenticate` at start, and
 every operation then runs as that user over the web session, RPC calls
-included; the session is opened again from the file when Odoo no longer
-knows it. An API key cannot open a web session on any series (Odoo's web
+included; the session is opened again from the file when the session is
+gone from Odoo. An API key cannot open a web session on any series (Odoo's web
 login takes the password), which is why this strategy exists: `core.report`
 renders documents over a web session only. Nothing prints the password and a
 journal names the file. A user with two-factor authentication gets no
@@ -567,9 +567,9 @@ after it (a skipped check says which failure it waits on):
   operations call) refuses the server's series by name (`refused/series`: the
   mailing pack, whose profile is for 16 only) is one `info` line, `profile.mailing not covered on 18: the mailing pack
   has a profile for 16 only; its operations are refused by name`, with its
-  behaviour and rights lines left out, because nothing is broken: a healthy
-  18 exits 0 or 1, not 2. `profile.stock no stock profile for series 18;
-  using 17` stays a warning, because the confirms make stock moves. Models without a behaviour file are named on one line. For
+  behaviour lines left out, because nothing is broken: a healthy
+  18 exits 0 or 1. `profile.stock no stock profile for series 18;
+  using 17` is a warning, because the confirms make stock moves. Models without a behaviour file are named on one line. For
   each model doctor reads beyond the login has one `probe.rights:<model>` line
   (`ir.model.data`, `ir.cron`, `ir.mail_server`, `ir.config_parameter`):
   `ok` when the acting user can read it, `info` with Odoo's own refusal
@@ -624,7 +624,7 @@ installs are held as irreversible. The serving container of a
 consumer still needs its restart after a module install (the cluster's
 module-install does that).
 
-Three additions in 0.08. `modules.install` calls
+`modules.install` calls
 `ir.module.module.update_list` once, before the search, when a named
 module is not found (an addon mounted since the last update is then
 seen; one still absent is `unknown-module`); that is the one call at
@@ -827,7 +827,7 @@ matching once the user signs in), so the change is irreversible (a
 `password` row with a new file is the way forward) and a second use of the
 link is held `invalid-token`. Odoo's page does not tell an unknown token
 from a used one (both read "Invalid signup token"); an expired one on 16
-opens the form and is refused at the post ("no longer valid"), on 18 and 19
+opens the form and is refused at the post with Odoo's message about the expired token, on 18 and 19
 it reads as invalid at once. `res.users` has no behaviour file, so the
 effect is stated here and in the plan's note: the signup token is consumed
 and the link stops working. A signup link (`/web/signup`) makes a user and is
@@ -875,10 +875,8 @@ depends on `libodoo-oom-perl` of the same version); their modules are
 in the run registry, behind the approval gate, with a journal: `oom-ops runs`
 shows it.
 
-- `oom-accounts` (`Odoo::Tools::Accounts`): see "Accounts" below. The old
-  module name `Odoo::Accounts` loads the new one and warns once; it is kept for
-  one release.
-- The plan printer's two shared pieces (0.22) are `Odoo::Ops::PlanPrint`:
+- `oom-accounts` (`Odoo::Tools::Accounts`): see "Accounts" below.
+- The plan printer's two shared pieces are `Odoo::Ops::PlanPrint`:
   `standing_effects` (the lines `oom-ops run` and `oom-mailshot` print under
   `side effects: N standing`) and `failed_lines` / `fix_lines` (what an apply
   that failed prints). `oom-ops` and `oom-mailshot` call the same code.
@@ -1070,7 +1068,7 @@ the group (`res.groups` by xml id `__oom__.role_<role>`), each access row
 name `oom:<role>:<label>`, the role's group only, never global); dots and
 dashes in the ids become underscores. A role is the truth for what it
 names: an access row or rule that carries the role's group and an
-`__oom__` xml id but is no longer in the file is removed, with its
+`__oom__` xml id but is absent from the file is removed, with its
 before-image in the journal so `oom-ops revert` recreates it; nothing
 without an `__oom__` xml id is touched. Rights flags on an access row
 default to refused; on a rule they default to applying (Odoo's default).
@@ -1303,7 +1301,7 @@ prints (`t/48-core-report-live.t`) are these. `C` is a config with
         --set model=purchase.order --set record=name=P00007 --set dir=out/
 
 `core.reports` shows which reports the Print menu binds (`binding`) and each
-one's `attachment` expression; it names no report as the one to use, so choose
+one's `attachment` expression, so choose
 the report by the document (`t/48-core-report-live.t` read the bindings on 16,
 18 and 19 on 2026-10-16: for `account.move` on 18, `account.report_invoice` and
 `account.report_original_vendor_bill` are bound and
@@ -1542,7 +1540,7 @@ permits) and `already-linked`. Irreversible. Live on 16, 18 and 19
 ## Behaviours
 
 `behaviours/<model>/<series>.yaml` records what a model does when
-touched - the lessons each operation used to carry alone: effects per
+touched - the lessons that each operation would otherwise carry alone: effects per
 trigger with the precondition they need, the context that suppresses
 them and their evidence; routes; probes; invariants (`perldoc
 Odoo::Ops::Behaviour`). Every plan is annotated: each change carries
@@ -1649,7 +1647,7 @@ matches, ambiguous matches, in-source duplicates, unknown stages and
 rows with no key are held. Missing tags/sources are created as support
 changes; a re-plan after apply is all `unchanged`.
 
-Since 0.08 a mapping can also read a legacy database and check its
+A mapping can also read a legacy database and check its
 values; `core.import` takes the same mappings, targeting a physical
 model. The reader `kind: dbi` runs one `SELECT` through DBI
 (`credential:` names a 600-mode file of `dsn`, `user`, `password`
@@ -1913,7 +1911,7 @@ profile and a probe.
   tested first is a workflow rule, and `oom-mailshot` (the tools package)
   enforces it from the run registry with `Odoo::Ops::Runs->find( op =>
   'mailing.test', param => { mailing => $id }, since => $write_date, state
-  => 'applied', ok => 1 )`; the pack no longer looks, but it notes: when no applied `mailing.test` of the
+  => 'applied', ok => 1 )`; the pack only notes: when no applied `mailing.test` of the
   mailing is newer than the mailing's `write_date` in this registry, the plan
   carries `no applied mailing.test of mailing N since it was last written is in
   this registry (oom-mailshot send refuses to send untested; this primitive
@@ -1985,8 +1983,7 @@ profile and a probe.
 
 **Deleting and archiving**
 
-The owner's position (2026-10-15, open to change): a sent mailing is the
-record of what went out and is kept.
+A sent mailing is the record of what went out and is kept.
 
 - `mailing.delete` (exactly one of `mailing`, `contact`, `email`, `list`;
   two together are refused by name; `force` with `list`): 
@@ -2026,8 +2023,7 @@ record of what went out and is kept.
   default lists and of Odoo's queue (the plan says so for a queued one);
   `mailing.status` and `mailing.preview` take `archived=1` to include it.
 
-**As a mailing operator** (docs/specs/mailing-4.md, from the marketing
-filing of 2026-10-16). The pack works for a user whose only group is
+**As a mailing operator.** The pack works for a user whose only group is
 mass-mailing: none of an administrator's, an accountant's or an access-rights
 administrator's rights. Three rules make it so.
 
@@ -2042,9 +2038,8 @@ administrator's rights. Three rules make it so.
   the mailing fixture's fake refuses one (`require_fields`) while `t/42` and
   `t/46` run every operation. On demo16 (2026-10-16, a user with the
   mass-mailing group, `mass_mailing_sale` and `mass_mailing_crm` installed)
-  the unnamed read answered: those computes run as sudo in that build, so the
-  fault the filing saw on 16.0-20250909 was not reproduced there (MAPPER-SPEC
-  section 9).
+  the unnamed read answered: those computes run as sudo in that build
+  (MAPPER-SPEC section 9).
 - What a mailing operator may not read and the operation can do without
   degrades to a null and a note, never a fault. `mailing.status`: `queue_due`
   (the cron records, through `ir.model.data` and `ir.cron`) is null with a
@@ -2131,8 +2126,7 @@ Latin-1 byte. One `--set` takes one `key=value`; give several parameters as
 several options. A second pair after one `--set` (`--set subject=... lists=...`)
 is refused `one --set takes one key=value; give --set lists=... as its own
 option` (usage, exit 2) before anything runs, for `run` and `skeleton`; a value
-may hold an equals sign. The other choice, several pairs after one `--set`, is
-not taken.
+may hold an equals sign.
 
 Live: `t/85` and `t/83` each make a user with only the mass-mailing group
 through `core.user` under the stamp, a password credential config copy at

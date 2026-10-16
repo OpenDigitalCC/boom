@@ -20,8 +20,9 @@ path).
 Mapper: client, model read and write paths, record objects
 (`Odoo::Record`/`Odoo::RecordSet` with lazy loading, relation
 traversal, dirty-tracked saves), the per-model behaviour overlay,
-fault classes and HTTP policy. Operations layer and CRM/messages packs:
-built and tested offline; live verification on Odoo 16 pending.
+fault classes and HTTP policy. Operations layer and its packs: tested
+offline, and live on the disposable Odoo instances (16, 18 and 19; `oom-ops
+matrix` names the test and the series of each operation).
 
 ## Layout
 
@@ -137,7 +138,7 @@ convention — field plumbing never does. With
 `sale.order.line` bless into `MyApp::Odoo::SaleOrderLine` (if it
 exists) in front of `Odoo::Record`: its methods win over field
 accessors, shadowed fields stay reachable via `get`/`set`, and models
-without an overlay class work exactly as before.
+without an overlay class use the plain records.
 
 ## Authenticating end users
 

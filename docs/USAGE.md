@@ -20,9 +20,9 @@ apt install ./libodoo-oom-perl_*.deb ./odoo-oom-tools_*.deb  # and the workflow 
 ```
 
 The tools are a second package from the same source, `odoo-oom-tools`; it
-needs the library package of the same version and nothing else. Upgrading from
-a library package older than 0.13 moves `oom-accounts` into it (the package
-declares Breaks and Replaces), so install both together.
+needs the library package of the same version and nothing else. It declares
+Breaks and Replaces on the library packages that held `oom-accounts`, so install
+both together.
 
 Everything else it needs is core Perl (HTTP::Tiny, JSON::PP,
 Time::Piece) or a stock Debian package (libxml-libxml-perl,
@@ -111,8 +111,9 @@ with nothing to write it says `nothing to apply` and prints neither.
 one object for a script. `apply` prints what was made (`created`,
 `written`, `unlinked`: model and ids) and `--json` the whole result. A
 read prints its rows first and its `fields` block only with `--schema`.
-`oom-ops withdraw --run ID` closes a run you will not apply;
-`oom-ops runs` filters by `--actor` and `--record model:id`. An error
+`oom-ops withdraw --run ID` ends a run you will not apply;
+`oom-ops runs close --run ID --reason T` ends a failed run you will not
+finish, and nothing goes to Odoo; `oom-ops runs` filters by `--actor` and `--record model:id`. An error
 prints as `oom-ops: kind/code: message` then `fix: ...`; with `--json` as
 `{ "error": { kind, code, message, fix } }`. Exit: 0 ok, 1 refused or
 failed, 2 usage, 3 apply stopped before the end. The full account is in
@@ -278,7 +279,7 @@ sub outstanding_lines ($self) {
 Model names camelize by dot and underscore (`sale.order.line` →
 `SaleOrderLine`). Overlay methods win over field accessors; a
 shadowed field stays reachable via `get`/`set`. Models without an
-overlay class behave exactly as before.
+overlay class give plain records.
 
 ## Error handling
 

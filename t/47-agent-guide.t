@@ -14,17 +14,7 @@ my $guide = 'docs/AGENT-GUIDE.md';
 ok( -f $guide, 'docs/AGENT-GUIDE.md exists' ) or BAIL_OUT('no guide');
 my $text = do { open my $fh, '<:encoding(UTF-8)', $guide or die $!; local $/; <$fh> };
 my @lines = split /\n/, $text, -1;
-# 600 until the second try-out added the stream table and the corrected sentences (docs/specs/second-try-out.md)
-# 660 since section 10 (the repository's scripts) was added for agents working on the source
-# 780 since the third try-out (docs/specs/mailshot-4.md): the error table names every code (about 35 rows), and
-# click-check, cleanup --check and the archived read each have the output a live run printed
-# 860 since the fourth try-out (docs/specs/guide-5.md): the documents walk from nothing to three PDFs, the state operations,
-# the usage/config kinds, the hold rows and the revert order
-# 880 since the fifth try-out (docs/specs/guide-6.md): the run states, core.read, the archive end state and three rows
-# 920 since the seventh try-out (docs/specs/guide-8.md): the report names by series, the stored copy by series, the line holds,
-# doctor on a series a pack does not cover, the blacklisted row in prepare
-# 940 since the eighth try-out (docs/specs/guide-9.md): the 19 column of the report table, section 7.3 (a mailing operator
-# from start to finish), the cleanup of a part-applied run
+# The guide keeps to 940 lines (docs/specs/guide-10.md): it states OOM as it stands and holds no record of how it got here.
 cmp_ok( scalar(@lines), '<', 940, 'under 940 lines' );
 like( $text, qr/\A---\ntitle: ".+"\nsubtitle: ".+"\nbrand: plain\n---\n/, 'the house front matter' );
 unlike( $text, qr/\x{2014}/, 'no em-dashes' );
@@ -94,7 +84,9 @@ for my $c (@cmds) {
     elsif ( $tool eq 'oom-accounts' ) { ok( $acc_cmd{$sub}, "oom-accounts $sub is a command ($c)" ) or next }
     else                              { fail("a bash block runs only the OOM tools, not '$tool'"); next }
     next if $sub eq 'run' && 0;
-    my $h = help_of( $tool, $sub );
+    my $h = $tool eq 'oom-ops' && $sub eq 'runs' && ( $rest[0] // '' ) eq 'close'
+        ? ( run_out( 'oom-ops', 'runs', 'close', '--help' ) )[0]
+        : help_of( $tool, $sub );
     for my $flag ( grep { /^--[a-z]/ } @rest ) {
         $flag =~ s/=.*//;
         like( $h, qr/\Q$flag\E\b/, "$tool $sub takes $flag" );
@@ -199,9 +191,9 @@ unlike( $text, qr{`docs/use-cases/documents\.md`}, 'and not at the repository pa
 like( $text, qr/\bkey=order_id,product_id\b/, 'lines are loaded by a composite key' );
 like( $text, qr/`sale\.confirm`.*`account\.post`/s, 'the state operations are named' );
 like( $text, qr/stored copy of a draft is the draft's/, 'the draft stored copy is said' );
-like( $text, qr/actor = t4-2017/, 'the actor may carry the stamp' );
+like( $text, qr/actor = g10-1016/, 'the actor may carry the stamp' );
 like( $text, qr/the lines, then the headers.*then the product, then the partner/s, 'the revert order for imported data' );
-like( $text, qr/No stamp cleanup for imported data exists yet/, 'and the absence of a cleanup is said' );
+like( $text, qr/`oom-mailshot cleanup` finds mailing data only/, 'and the reach of the cleanup is said' );
 like( $text, qr/names the credential files|credential files \(the key file/, 'doctor names the credential files by path' );
 # the fifth try-out's corrected sentences (docs/specs/guide-6.md)
 like( $text, qr/draft -> sale/, 'the transition line is shown' );
@@ -217,11 +209,11 @@ like( $text, qr/short expiry there is expected/, 'the tls.chain warning is expla
 like( $text, qr/`duplicate-in-source`/, 'the same product twice is said' );
 # the seventh try-out's wording (docs/specs/guide-8.md)
 like( $text, qr/account\.report_invoice_with_payments.*account\.report_invoice\b.*not bound/s, 'the invoice report names by series are said' );
-like( $text, qr/invoice reports store none/, 'the 18 and 19 invoice stores no copy' );
-like( $text, qr/differ by model, so the hold names them/, 'the line hold states differ by model' );
+like( $text, qr/invoice reports carry none/, 'the 18 and 19 invoice reports have no attachment expression' );
+like( $text, qr/differ by model/, 'the line states differ by model' );
 like( $text, qr/profile\.mailing.*16 only/s, 'doctor on a series the mailing pack does not cover' );
 like( $text, qr/subscribe it first and blacklist it after/, 'the blacklisted address order is said' );
-like( $text, qr/`--actor` leaves out the closed `nothing` runs/, 'runs --actor leaves out nothing runs' );
+like( $text, qr/A run in state `nothing` .* or `closed` is listed only with/, 'runs lists nothing and closed runs only on request' );
 like( $text, qr/it is not a run id/, 'the fingerprint is not a run id' );
 like( $text, qr/group_mass_mailing_user/, 'a mailing operator config is made through core.user' );
 # the eighth try-out's wording (docs/specs/guide-9.md)
@@ -231,6 +223,51 @@ like( $text, qr/\{"action":"deactivate"/, 'the user is taken away with a deactiv
 like( $text, qr/`stock\.move` has no `name` on 19/, 'stock.move has no name on 19' );
 like( $text, qr/^hold\/tag-not-allowed[ \t]/m, 'hold/tag-not-allowed is a row' );
 like( $text, qr/the scratch directory may be shared/, 'scripts get stamped names' );
+# the ninth try-out's sentences and the ruled behaviour (docs/specs/guide-10.md)
+like( $text, qr/`runs close --run <id>/, 'runs close is described' );
+like( $text, qr/^refused\/closed[ \t]/m, 'refused/closed is a row' );
+like( $text, qr/message_main_attachment_id/, 'the main attachment of a vendor bill is set through core.import' );
+like( $text, qr/`core\.attach` attaches a file and does not make it the main attachment/, 'core.attach does not set the main attachment' );
+like( $text, qr/keyed by `move_id,name` \(or `order_id,name`\)/, 'a repeated product is keyed by name' );
+like( $text, qr/`core\.import` on `res\.partner\.category`/, 'an administrator makes a partner tag with core.import' );
+like( $text, qr/A held row makes no contact/, 'a held row makes no contact' );
+like( $text, qr/[Aa] script reads the run's state and the\s+mailing's counters/, 'a script reads the counters after a send --now that is not verified' );
+like( $text, qr/its trace may still carry a `mail_id`/, 'a cancelled trace may carry a mail_id' );
+like( $text, qr/Filter it by `subject=`/, 'a shared instance is read with a filter' );
+like( $text, qr/The user's partner stays active/, 'the partner of a deactivated user stays' );
+like( $text, qr/A key written twice takes its later line/, 'the later line of a config wins' );
+like( $text, qr/state operations the pack has/, 'a revert plan names the state operations as a note' );
+
+# no shipped document tells the history of OOM's behaviour (docs/specs/guide-10.md): history is in debian/changelog
+{
+    my @shipped = ( 'README.md', 'docs/USAGE.md', 'docs/OPS.md', 'docs/AGENT-GUIDE.md', 'docs/PURPOSE.md', 'docs/MAPPER-SPEC.md', 'docs/TEST-PLAN.md',
+        'docs/use-cases/mailshot.md', 'docs/use-cases/documents.md' );
+    my %history = (
+        'no longer'                 => qr/\bno longer\b/i,
+        'used to'                   => qr/\bused to\b/i,
+        'from 0.NN'                 => qr/\bfrom 0\.\d\d\b/i,
+        'since 0.NN'                => qr/\bsince 0\.\d+/i,
+        '(0.NN)'                    => qr/\(0\.\d\d\)/,
+        'Done in 0.NN'              => qr/\bDone in 0\./,
+        'a try-out as the source'   => qr/\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth) try-out\b/i,
+        'stores_copy'               => qr/\bstores_copy\b/,
+        'force_for'                 => qr/\bforce_for\b/,
+        'HELD_WAY'                  => qr/\bHELD_WAY\b/,
+        'withdraw --planned-by'     => qr/\bwithdraw\b[^\n]*--planned-by/,
+        'the first-bound note'      => qr/first-bound|bound row[^\n]*offers first/,
+    );
+    for my $doc (@shipped) {
+        open my $fh, '<:encoding(UTF-8)', $doc or do { fail("cannot read $doc"); next };
+        my $body = do { local $/; <$fh> };
+        my @hit = map { my $re = $history{$_}; $body =~ $re ? $_ : () } sort keys %history;
+        is_deeply( \@hit, [], "$doc tells no history" ) or diag( "$doc: " . join( ', ', @hit ) );
+    }
+    # the check finds what it is for
+    my $probe = 'The pack no longer holds this; from 0.21 it says so; stores_copy.';
+    my @found = grep { $probe =~ $history{$_} } sort keys %history;
+    is_deeply( \@found, [ 'from 0.NN', 'no longer', 'stores_copy' ], 'the history check finds the words it names' );
+}
+
 my $usage = join "\n", ( split /\n/, do { open my $fh, '<', 'docs/USAGE.md' or die $!; local $/; <$fh> } )[ 0 .. 9 ];
 like( $usage, qr/AGENT-GUIDE\.md/, 'docs/USAGE.md points at it in its first ten lines' );
 my $readme = do { open my $fh, '<', 'README.md' or die $!; local $/; <$fh> };
