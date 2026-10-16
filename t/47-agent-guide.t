@@ -23,7 +23,9 @@ my @lines = split /\n/, $text, -1;
 # 880 since the fifth try-out (docs/specs/guide-6.md): the run states, core.read, the archive end state and three rows
 # 920 since the seventh try-out (docs/specs/guide-8.md): the report names by series, the stored copy by series, the line holds,
 # doctor on a series a pack does not cover, the blacklisted row in prepare
-cmp_ok( scalar(@lines), '<', 920, 'under 920 lines' );
+# 940 since the eighth try-out (docs/specs/guide-9.md): the 19 column of the report table, section 7.3 (a mailing operator
+# from start to finish), the cleanup of a part-applied run
+cmp_ok( scalar(@lines), '<', 940, 'under 940 lines' );
 like( $text, qr/\A---\ntitle: ".+"\nsubtitle: ".+"\nbrand: plain\n---\n/, 'the house front matter' );
 unlike( $text, qr/\x{2014}/, 'no em-dashes' );
 
@@ -219,6 +221,13 @@ like( $text, qr/subscribe it first and blacklist it after/, 'the blacklisted add
 like( $text, qr/`--actor` leaves out the closed `nothing` runs/, 'runs --actor leaves out nothing runs' );
 like( $text, qr/it is not a run id/, 'the fingerprint is not a run id' );
 like( $text, qr/group_mass_mailing_user/, 'a mailing operator config is made through core.user' );
+# the eighth try-out's wording (docs/specs/guide-9.md)
+like( $text, qr/^## 7\.3 A mailing operator$/m, 'the mailing operator has its section' );
+like( $text, qr/\{"action":"create".*\{"action":"password"/s, 'the two user rows are shown' );
+like( $text, qr/\{"action":"deactivate"/, 'the user is taken away with a deactivate row' );
+like( $text, qr/`stock\.move` has no `name` on 19/, 'stock.move has no name on 19' );
+like( $text, qr/^hold\/tag-not-allowed[ \t]/m, 'hold/tag-not-allowed is a row' );
+like( $text, qr/the scratch directory may be shared/, 'scripts get stamped names' );
 my $usage = join "\n", ( split /\n/, do { open my $fh, '<', 'docs/USAGE.md' or die $!; local $/; <$fh> } )[ 0 .. 9 ];
 like( $usage, qr/AGENT-GUIDE\.md/, 'docs/USAGE.md points at it in its first ten lines' );
 my $readme = do { open my $fh, '<', 'README.md' or die $!; local $/; <$fh> };

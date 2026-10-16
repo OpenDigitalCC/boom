@@ -3,6 +3,13 @@ libodoo-oom-perl (0.22) UNRELEASED; urgency=medium
   * The eighth try-out (0.21; the documents on 19, a mailshot as a
     mailing operator):
     docs/specs/mailing-7.md, primitives-8.md, guide-9.md.
+  * The eighth try-out's guide items (docs/specs/guide-9.md): the report
+    table has a 19 column; `stock.move` has no `name` on 19; section 7.3
+    makes a mailing operator from start to finish (the two user rows, the
+    config copy, what `doctor`, tags and `send --now` do for that user, and
+    the `deactivate` row); the failed-apply lines of the tool and the
+    cleanup of a part-applied run are worded as shipped; scripts in a shared
+    scratch directory get stamped names.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 19:00:00 +0100
 
