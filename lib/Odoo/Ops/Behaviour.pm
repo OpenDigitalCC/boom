@@ -54,7 +54,13 @@ series, so every operation on that model inherits it:
     state:                             # a state Odoo changes through its own actions
       field: state
       written_by: actions
+      also: [approval_state]            # other fields that carry the state, held the same way
       operations: [sale.confirm, sale.cancel]
+    module: hr_holidays                # the module that provides the model
+    actions:                           # public methods core.action may call
+      - { method: action_approve, undo: action_refuse, evidence: "source 18.0 ..." }
+    wizards:                           # transient models core.wizard may drive for this model
+      - { model: hr.holidays.cancel.leave, method: action_cancel_leave, evidence: "..." }
     volatile: [customer_rank, supplier_rank]   # Odoo bumps these itself; not a change of the record
     unlink_requires:                   # Odoo deletes a record only from these states
       state: [cancel]
@@ -176,11 +182,13 @@ sub known    ($self) { defined $self->{path} }
 
 =head2 state_rule / action_driven / unlink_requires
 
-C<state_rule> is the file's C<state> block (undef when none): the state
-field, C<written_by: actions> (Odoo changes it through its own methods and
-a write of it is not how a state is changed), and C<operations>, the OOM
-operations that change it. C<action_driven> is true when the block is
-there. C<unlink_requires> is C<< { state => [..], noun => '...' } >>, the
+C<state_rule> is the file's C<state> block when C<written_by> is C<actions>
+(Odoo changes the state through its own methods and a write of it is not how
+a state is changed), with the state C<field>, any C<also> fields Odoo computes
+from it, and C<operations>, the OOM operations that change it; undef when the
+file has no block or says C<written_by: write> (a status bar that is a plain
+write). C<state_info> returns the block either way. C<action_driven> is true
+when C<state_rule> is. C<unlink_requires> is C<< { state => [..], noun => '...' } >>, the
 states from which Odoo deletes a record and what the record is called in a
 sentence (C<noun>); undef when the file says nothing. A revert plan states
 it as a note when a record is in another state. The parent form

@@ -77,6 +77,8 @@ where to start:
   oom-ops list                    names the operations
   oom-ops describe <op>           gives an operation's parameters (the --set keys of run),
                                   its buckets and holds
+                                  (core.action and core.wizard: --set model=M [--conf F]
+                                  lists the methods or wizards a model's behaviour file has)
   oom-ops matrix                  says what is known per Odoo series
   oom-ops guide                   prints the path of the agent guide and its first section
   oom-ops doctor --conf F         first, whenever something does not work
@@ -876,7 +878,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops --help
   oom-ops <command> --help
   oom-ops list
-  oom-ops describe <op>
+  oom-ops describe <op> [--set model=M] [--conf F]
   oom-ops run <op> --conf F [--set k=v ...] [--check] [--json] [--schema]
   oom-ops matrix [--series N] [--kind K] [--pack P] [--name O] [--verbose] [--json] [--conf F]
   oom-ops approve --conf F --plan P [--note T] [--json]

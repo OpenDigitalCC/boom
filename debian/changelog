@@ -2,6 +2,23 @@ libodoo-oom-perl (0.24) UNRELEASED; urgency=medium
 
   * Odoo's HR modules through OOM (docs/reviews/hr18-survey-2026-10-16.md):
     docs/specs/primitives-10.md, actions-1.md, modules-1.md, guide-11.md.
+  * Odoo's own actions through two general operations
+    (docs/specs/actions-1.md): `core.action` calls a method the model's
+    behaviour file lists on the named records and reports the state before and
+    after and Odoo's answer (nothing, true, a window, another action; a window
+    is not followed); `core.wizard` makes the transient record with the values
+    and the context the button gives and calls its method. An unlisted or
+    private method or wizard and a listed entry whose module is not installed
+    are refused by name (`unlisted-action`, `unlisted-wizard`,
+    `module-not-installed`); a revert follows the entry's `undo` and holds
+    `irreversible` without one. Behaviour files gain `module`, `actions`,
+    `wizards` and `state.also`/`written_by: write`, and `core.import` holds a
+    row that sets any state field the file names. `oom-ops describe core.action
+    --set model=M` lists what a model's file has. Behaviour files for the HR
+    models of Odoo 18 (leave, allocation, expense, expense report, applicant,
+    candidate, appraisal, timesheet sheet, payslip, payslip batch, contract,
+    attendance, employee, work entry, course schedule, shift planning, page
+    history, challenge, badge, course, survey).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 22:30:00 +0100
 

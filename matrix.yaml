@@ -21,7 +21,7 @@ rows:
     kind: operation
     16: { grade: not-probed }
     17: { grade: not-probed }
-    18: { grade: not-probed }
+    18: { grade: live, evidence: "t/97-hr-actions-live.t 2026-10-16: 96/96 on hr18 (an Odoo 18 with the HR modules: leave, allocation, expense report, payslip, appraisal, timesheet sheet and applicant methods called and read back, Odoo's refusals reported in its words, revert by the file's undo) and 4/4 on the plain 18 (a listed method of a module that is not installed is refused module-not-installed); behaviour files are for 18 only" }
     19: { grade: not-probed }
     20: { grade: not-probed }
   - name: core.archive
@@ -133,7 +133,7 @@ rows:
     kind: operation
     16: { grade: not-probed }
     17: { grade: not-probed }
-    18: { grade: not-probed }
+    18: { grade: live, evidence: "t/97-hr-actions-live.t 2026-10-16: 96/96 on hr18 (the refuse wizards of the expense report and the application, the payslip batch wizard, and the leave cancel wizard, which Odoo refuses for a leave whose employee is not the acting user); behaviour files are for 18 only" }
     19: { grade: not-probed }
     20: { grade: not-probed }
   - name: comms.render

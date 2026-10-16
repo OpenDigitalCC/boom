@@ -23,7 +23,7 @@ names, the state of a record as Odoo holds it, whether the module that adds
 a method is installed, how Odoo's answer is put into words, and the
 refusals that name the behaviour file to edit.
 
-=head2 refuse_unlisted($model, $beh, $what, $detail)
+=head2 refuse_unlisted($ctx, $model, $what, $message)
 
 The C<refused> error for a method or wizard the model's behaviour file does
 not list. C<$what> is C<action> or C<wizard>; the C<fix> names the file to add
@@ -75,7 +75,7 @@ sub module_missing ( $class, $states, $module ) {
     return "module $module is not installed" . ( $s eq 'absent' ? '' : " (it is $s)" );
 }
 
-=head2 refuse_module($module, $what, $text)
+=head2 refuse_module($op, $subject, $why)
 
 C<refused/module-not-installed>: the entry is listed but its module is not
 installed here. The message says C<not applicable here> and names the module.
@@ -157,7 +157,7 @@ sub state_text ($class, $v) {
     return ref $v eq 'ARRAY' ? ( defined $v->[1] ? $v->[1] : $v->[0] ) : ( ref $v ? JSON::PP->new->canonical->encode($v) : "$v" );
 }
 
-=head2 answer($returned, $wizard)
+=head2 answer($returned, $wizard, $model, $wizard_method)
 
 Odoo's answer to a method, in words, with the parts a caller acts on:
 
