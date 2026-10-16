@@ -850,7 +850,7 @@ A user with the mass-mailing group and nothing else can run the mailshot. Making
 oom-ops run core.user --conf $C --set rows=users.jsonl
 ```
 
-Both rows go in one file: the password row names a user the create row makes, and the change waits for the create and is resolved when the plan is applied. (If your build answers `refused/two-plans`, plan the create row alone, apply it, then plan the password row.) Approve and apply as in section 2. The operator's config is a copy of the administrator's with these lines, each on its own line: `login` (the user's), `credential = password`, `password_file` (that file), `actor` (your stamp) and, on a development cluster, `mailcatcher`. Run `oom-ops doctor` with it first.
+Both rows go in one file: the password row names a user the create row makes, and the change waits for the create and is resolved when the plan is applied. Any other action on a user the same file creates (`groups`, `deactivate`) is held `unknown-user`: plan it after the apply. Approve and apply as in section 2. The operator's config is a copy of the administrator's with these lines, each on its own line: `login` (the user's), `credential = password`, `password_file` (that file), `actor` (your stamp) and, on a development cluster, `mailcatcher`. Run `oom-ops doctor` with it first.
 
 What that user meets:
 
