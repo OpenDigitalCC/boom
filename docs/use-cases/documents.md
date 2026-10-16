@@ -36,13 +36,19 @@ oom-ops run core.report  --conf C --set report=purchase.report_purchaseorder --s
 
 # Taking the trial data away
 
-`revert` of each import run, in the reverse of the order they were made: the lines, then the headers, then the product, then the partner (a record others still point at is held `referenced`). A purchase order is deleted by Odoo only from `cancel`, a sale order or a move from `draft` or `cancel`: the revert holds `state`, naming `sale.cancel` or `purchase.cancel`; run that, apply it, plan the revert again. `oom-ops runs --since T` lists the runs. There is no stamp cleanup for imported data yet (`oom-mailshot cleanup` finds mailing data only).
+`revert` of each import run, in the reverse of the order they were made, each a plan that is approved and applied:
+
+1. The lines. A line of a posted invoice, a confirmed sale order or a confirmed purchase order is held `state`, the reason naming its header and the operation to run first: `account.draft` for the invoice, `sale.cancel` or `purchase.cancel` for the orders (Odoo deletes a line only from draft or cancel, and a purchase order only from cancel). Run it, apply it, plan the revert of the lines again.
+2. The headers, held `state` in the same way when they are still confirmed or posted.
+3. The product and the partner. Others still point at them (the stock moves a confirm leaves, which a cancel does not remove), so they are held `referenced`; archive them with `core.archive` (`--set model=product.product --set ids=<id>`, and the same for `res.partner`). Odoo's own counters (`customer_rank`, `supplier_rank`) no longer make the partner `changed-since`.
+
+The end of a trial that confirmed or posted anything is: the partner and the products archived, the stock moves and pickings cancelled and still there, the sequence numbers consumed. That is expected. A trial that never confirms reverts to nothing. A revert that failed leaves its run `failed` or `partly-applied`; `resume` finishes it and the original run then reads `reverted`. `oom-ops runs --since T` lists the runs. There is no stamp cleanup for imported data yet (`oom-mailshot cleanup` finds mailing data only).
 
 # What to expect on disk
 
-One file per record under `out/` (made 0700), mode 0600, named `<report_name>-<id>.pdf` because these three reports' file names are Python expressions. A second print of the same record is refused unless `overwrite=1`. Each row carries `id` and `display_name` (the invoice's number), `size`, `sha1` (of the file) and `pages`. A PDF is about 25 to 32 KB and one page for a one-line document. A render carries its creation date, so printing again changes the SHA-1; a stored copy does not change.
+One file per record under `out/` (made 0700), mode 0600, named `<report_name>-<id>.pdf` because these three reports' file names are Python expressions. A second print of the same record is refused (`refused/exists`) unless `overwrite=1`. Each row carries `id` and `display_name` (the invoice's number), `size`, `sha1` (of the file) and `pages`. A PDF is about 25 to 32 KB and one page for a one-line document. A render carries its creation date, so printing again changes the SHA-1; a stored copy does not change.
 
-On Odoo 16 the invoice report stores its copy under the number with `/` turned to `_` (`INV_2026_00005.pdf`); the row's `stored` names it, Odoo makes no second copy while that one exists, and `source=attachment` returns the first print with `checksum_ok` and a `note` that the newest PDF on the record was chosen. On 18 and 19 none of the three reports stores a copy.
+On Odoo 16 the invoice report stores its copy under the number with `/` turned to `_` (`INV_2026_00005.pdf`); the row's `stored` is its id and `stored_name` its name, Odoo makes no second copy while that one exists, and `source=attachment` returns the first print with `checksum_ok` and a `note` that the newest PDF on the record was chosen. On 18 and 19 none of the three reports stores a copy.
 
 # Proof
 

@@ -1407,3 +1407,16 @@ deleted, their cancelled pickings deleted, invoices put back to draft and delete
 and partner deleted). Sequence numbers an invoice consumed stay consumed. The accidental leftovers of the
 early runs of this piece (archived products with a stock move) were deleted with their cancelled moves
 and pickings.
+
+## 2026-10-16 - after the fifth try-out: the guide and the use case (0.18), offline
+
+`docs/specs/guide-6.md`. No live run: the piece is the guide, the documents use case and `t/47`; the behaviour it
+describes is built by `runner-3` and `primitives-5` and proved by their own files.
+
+- Guide: the revert walk (lines with the parent's `state` hold, headers, then product and partner archived with
+  `core.archive`, the archived end state said plainly), the run states `failed`, `partly-applied` and `nothing`, the
+  resume marking the original `reverted`, `withdraw` of several runs, the volatile counters, `core.read`, the
+  transition line, `core.skeleton` with `out=`, `stored_name`, the clause on `existing records considered`, the
+  duplicate product, the state operations as live on 16, 18 and 19, doctor's `tls.chain` on an internal CA.
+- `t/47`: the line cap rose to 880; the rows `hold/unknown-record`, `hold/no-active-field` and `refused/exists` are
+  tabled on the other specs' names (taken on trust until the merge); eleven sentences of the new text are asserted.

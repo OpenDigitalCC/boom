@@ -3,6 +3,12 @@ libodoo-oom-perl (0.18) UNRELEASED; urgency=medium
   * A password-reset link becomes a credential (docs/specs/take-reset.md,
     from the marketing filing of 2026-10-16): core.user action
     reset-take and oom-accounts take-reset.
+  * The guide and the documents use case after the fifth try-out
+    (docs/specs/guide-6.md): the revert walk for imported data (lines with
+    the parent's state hold, headers, product and partner archived, the
+    archived end state), the run states failed, partly-applied and nothing,
+    core.read, the transition line, the skeleton file, stored_name, and
+    seven corrected sentences.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 06:00:00 +0100
 
