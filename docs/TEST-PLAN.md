@@ -6,7 +6,7 @@ restricted user); the disposable instance is where write paths, auth
 policy and the newer series get proven. Nothing in this plan runs
 against a production database, ever.
 
-Status: PLANNED — awaiting the disposable instance. Record results in
+Status: in use on the disposable instances of the local cluster. Record results in
 `docs/TEST-RESULTS.md` (one section per run: date, series, build,
 transport, cell outcomes, findings ref'd back to this plan).
 
@@ -88,7 +88,7 @@ parse both (V10 covers this).
 | V13 | crm profile (`core.check --set pack=crm`) | all | zero missing fields, or a new `profiles/crm/<n>.yaml` naming the renames (e.g. `mobile`, `is_blacklisted`) |
 | V14 | `read_group` row count key | 17+ | `<field>_count` on 16, `__count` later — `crm.inspect` reads both; confirm. **Done 2026-10-13 (16, 18, 19; 17 not probed):** `<field>_count` lazy, `__count` for lazy=false on every series; nothing to fix |
 | V15 | composer send on one crm.lead (`comms.send`, test first) | all | 16: mass_mail composer, lead history keeps a copy; 17+: composer fields changed (`res_ids`) — implement a sender per series only after probing. **Done 2026-10-13:** sender for 18 and 19 live (t/91), 17 the same shape graded source (not probed); 16 unchanged; other series refused |
-| V16 | `mail.message` search by model/res_id/subject for a restricted user | all | readable for leads the user can read (used to refuse a second send) |
+| V16 | `mail.message` search by model/res_id/subject for a restricted user | all | readable for leads the user can read |
 
 ## 4. Expected deltas by series (write results against these)
 

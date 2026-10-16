@@ -37,6 +37,17 @@ libodoo-oom-perl (0.23) UNRELEASED; urgency=medium
     `transport`; the revert hold of a `core.attach` attachment says it goes
     with its record; a revert plan names the records that hold a many2many
     link to a record it deletes.
+  * The documentation states OOM as it stands (docs/specs/guide-10.md): the
+    guide, OPS.md, the README, USAGE, the MAPPER-SPEC, the TEST-PLAN and the
+    two use cases describe the current behaviour and keep no history; the
+    nine try-out sections moved from the mailshot use case to
+    docs/tryouts.md, which is not shipped; the ninth try-out's guide
+    sentences are written (the original vendor bill's main attachment, the
+    stored copy read from `stored`, lines keyed by `move_id,name`, an
+    administrator's partner tag by `core.import`, a held row makes no
+    contact, `send --now` that is not verified, the later config line wins,
+    `runs close`, the revert's state note); `t/47` checks that no shipped
+    document tells history.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 21:00:00 +0100
 
