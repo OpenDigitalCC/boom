@@ -275,12 +275,151 @@ sub denied ($code, $what, $tail = '') {
     return @v if !$@;
     my $err = $@;
     die $err if !( blessed($err) && $err->isa('Odoo::Error') && $err->is_access_denied );
-    my $msg = $err->message // '';
-    my ($model) = $msg =~ /\(([a-z][\w.]*\.[\w.]+)\)/;
-    $model //= 'ir.model.data';
-    my ($first_group) = $msg =~ /^\s*-\s*(\S[^\n]*?)\s*$/m;
-    my $group = $NEEDS{$model} // $first_group // 'a group with the right to read it';
+    my ( $model, $group ) = _needs($err);
     return ( undef, "$what not readable by this user ($model needs $group)" . ( length $tail ? "; $tail" : '' ) );
+}
+
+=head2 search_read_named($op, $model, \@domain, \@fields, %o)
+
+=head2 read_named($op, $model, \@ids, \@fields, %o)
+
+A multi-field read that survives a field this user may not compute.
+Returns C<< ( $rows, $info ) >>. When the read is refused with Odoo's
+access text (a computed field whose compute reaches a model the user may
+not read: C<total> over C<account.move> for a mailing on partners filtered
+by invoices) the helper, once per call:
+
+=over
+
+=item 1.
+
+finds the ids (for a search, the same domain, order and limit asking for
+C<id> only);
+
+=item 2.
+
+reads those ids one computed (non-stored) field at a time and notes the
+fields that are refused;
+
+=item 3.
+
+reads the rows again without them, then each refused field per row: a value
+where it reads, a null where it does not.
+
+=back
+
+C<$info> is C<< { refused => [fields refused as a whole], unreadable => {
+id => { field => reason } } } >>; C<reason> is C<its compute reads
+account.move (needs Accounting/Billing or ...)>, composed with
+C<unreadable_note>. A fault that is not an access refusal, a refusal with no
+computed field behind it (the domain, a model the pack needs) and a refusal
+of a field named in C<< required => [...] >> (or C<id>) is thrown again
+as it was, with the fix line of an access fault. The audit record of the
+first, refused read carries C<refused_fields> (see L<Odoo::Ops::Guard>).
+
+=cut
+
+sub search_read_named ($op, $lm, $domain, $fields, %o) {
+    my $m  = $op->model($lm);
+    my %kw = map { defined $o{$_} ? ( $_ => $o{$_} ) : () } qw(order limit offset);
+    return _tolerant( $op, $m, $fields, $o{required},
+        sub { $m->search_read( $domain, $fields, %kw ) },
+        sub { [ map { $_->{id} } @{ $m->search_read( $domain, ['id'], %kw ) } ] } );
+}
+
+sub read_named ($op, $lm, $ids, $fields, %o) {
+    my $m = $op->model($lm);
+    return ( [], { refused => [], unreadable => {} } ) if !@$ids;
+    return _tolerant( $op, $m, $fields, $o{required}, sub { $m->read( $ids, $fields ) }, sub { [@$ids] } );
+}
+
+sub _is_access ($err) { blessed($err) && $err->isa('Odoo::Error') && $err->is_access_denied }
+
+sub _tolerant ($op, $m, $fields, $required, $first, $ids_of) {
+    my $guard = $op->ctx->guard;
+    $guard->hold_access_fault;
+    my $rows = eval { $first->() };
+    my $err  = $@;
+    if ( !$err ) {
+        $guard->release_access_fault;
+        return ( $rows, { refused => [], unreadable => {} } );
+    }
+    my ( $got, $die );
+    if ( _is_access($err) ) {
+        $got = eval { _diagnose( $m, $fields, $required, $ids_of ) };
+        $die = $@ if !$got;
+    }
+    $guard->release_access_fault( $got ? ( refused_fields => $got->[1]{refused} ) : () );
+    die( $die || $err ) if !$got;    # nothing to separate: the first fault stands
+    return @$got;
+}
+
+sub _diagnose ($m, $fields, $required, $ids_of) {
+    my $ids = $ids_of->();
+    return undef if !@$ids;
+    my $meta = $m->fields;
+    my %must = map { $_ => 1 } 'id', @{ $required // [] };
+    my ( @refused, %why );
+    for my $f ( grep { $_ ne 'id' && !( $meta->{$_} && $meta->{$_}{store} ) } @$fields ) {
+        eval { $m->read( $ids, [$f] ); 1 } and next;
+        my $e = $@;
+        die $e if !_is_access($e);
+        return undef if $must{$f};
+        push @refused, $f;
+        $why{$f} = access_reason($e);
+    }
+    return undef if !@refused;
+    my %gone = map { $_ => 1 } @refused;
+    my @ok   = grep { !$gone{$_} } @$fields;
+    my $base = eval { $m->read( $ids, [ 'id', grep { $_ ne 'id' } @ok ] ) };
+    if ( !$base ) {
+        # something else in the list is refused too (a stored field cannot be, on its compute): the first fault stands
+        my $e = $@;
+        die $e if !_is_access($e);
+        return undef;
+    }
+    my %unreadable;
+    for my $row (@$base) {
+        for my $f (@refused) {
+            my $one = eval { $m->read( [ $row->{id} ], [$f] )->[0] };
+            if ($one) { $row->{$f} = $one->{$f}; next }
+            my $e = $@;
+            die $e if !_is_access($e);
+            $row->{$f} = undef;
+            $unreadable{ $row->{id} }{$f} = access_reason($e);
+        }
+    }
+    return [ $base, { refused => [@refused], unreadable => \%unreadable, reasons => \%why } ];
+}
+
+=head2 access_reason($error)
+
+C<its compute reads account.move (needs Accounting/Billing or ...)> from
+Odoo's access text: the model it names and the groups it lists (the same
+administration groups C<denied> names for the models it knows).
+
+=cut
+
+sub access_reason ($err) {
+    my ( $model, $group ) = _needs($err);
+    return "its compute reads $model (needs $group)";
+}
+
+=head2 unreadable_note($label, $reason)
+
+C<< "$label not readable by this user: $reason" >>, the note a row carries
+for a field it could not read.
+
+=cut
+
+sub unreadable_note ($label, $reason) { "$label not readable by this user: $reason" }
+
+sub _needs ($err) {
+    my $model = $err->access_model // 'ir.model.data';
+    my @g     = $err->access_groups;
+    my $group = $NEEDS{$model}
+        // ( @g ? join( ' or ', @g[ 0 .. ( $#g < 2 ? $#g : 2 ) ] ) . ( @g > 3 ? ' or others' : '' ) : 'a group with the right to read it' );
+    return ( $model, $group );
 }
 
 =head2 audience($op, \@list_ids)

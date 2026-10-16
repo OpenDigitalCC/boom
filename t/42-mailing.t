@@ -1058,5 +1058,89 @@ my ( $PM, $PN, @PC );
     is( $pv->{text_derived_by}, 'oom', 'and the text is still said to be derived by oom' );
 }
 
+# --- a refused read names the field and reads the rest (docs/specs/mailing-5.md) ---------------------------------------
+# 0.19 named every field and mailing.status still faulted on office.example.com: total is computed by searching the
+# mailing's target model with its domain, and a mailing on partners filtered by invoices reaches account.move.
+{
+    my @groups = ( 'Purchase/User', 'Accounting/Billing', 'Sales/User: Own Documents Only', 'Sales/User: Own Documents Only' );
+    my ( $f1, $fx1 ) = fresh( operator => 1 );
+    my $ll = $f1->insert( 'mailing.list', { name => 'Ops' } );
+    my @ids = map { $f1->insert( 'mailing.mailing', { subject => $_, state => 'draft', mailing_model_id => 1, contact_list_ids => [$ll], write_date => stamp($T), body_html => '<p>x</p>' } ) } qw(One Partners Three);
+    Odoo::Test::MailingFixture::recompute($f1);
+    $f1->unreadable_field( 'mailing.mailing', 'total', 'Journal Entry', 'account.move', @groups );
+    $f1->unreadable_rows( 'mailing.mailing', 'total', $ids[1] );
+    @{ $f1->fieldless } = ();
+
+    my $ctx = ctx_for($f1);
+    my $all = $reg->class_for('mailing.status')->new( ctx => $ctx, params => {} )->run;
+    is( scalar @{ $all->{rows} }, 3, 'refused total: mailing.status returns three rows and no fault' );
+    my %by = map { $_->{subject} => $_ } @{ $all->{rows} };
+    ok( exists $by{Partners}{recipients} && !defined $by{Partners}{recipients}, 'the partner-domain mailing has recipients null, not 0' );
+    is_deeply( $by{Partners}{unreadable},
+        { recipients => 'recipients not readable by this user: its compute reads account.move (needs Purchase/User or Accounting/Billing or Sales/User: Own Documents Only)' },
+        'and unreadable says which model and which groups' );
+    ok( defined $by{Partners}{recipients_now}, 'recipients_now, counted from the subscriptions, is still given' );
+    is_deeply( [ map { $by{$_}{recipients} } qw(One Three) ], [ 0, 0 ], 'the other rows have their total' );
+    ok( !exists $by{One}{unreadable} && !exists $by{Three}{unreadable}, 'and no unreadable' );
+    is_deeply( $all->{unreadable_fields}, ['recipients'], 'the report lists unreadable_fields' );
+    is( $by{Partners}{sent}, 0, 'the counters of the same row are there' );
+    my $solo = $reg->class_for('mailing.status')->new( ctx => ctx_for($f1), params => { mailing => $ids[1] } )->run;
+    ok( !defined $solo->{rows}[0]{recipients} && $solo->{rows}[0]{unreadable}, 'named alone, the row is the same' );
+
+    # the audit: fields on every read, refused_fields on the refused one, and the retries as usual
+    my @rd = grep { ( $_->{method} // '' ) =~ /^(?:search_read|read)\z/ && ( $_->{model} // '' ) ne 'res.users' } @{ $ctx->audit->records };
+    is( scalar( grep { !exists $_->{fields} } @rd ), 0, 'every read line of the audit carries fields' );
+    my @ref = grep { exists $_->{refused_fields} } @rd;
+    is( scalar @ref, 1, 'exactly one line carries refused_fields' );
+    is_deeply( $ref[0]{refused_fields}, ['total'], 'the refused one, naming total' );
+    is_deeply( [ $ref[0]{outcome}, $ref[0]{fault_category}, $ref[0]{method}, $ref[0]{model} ], [ 'fault', 'access', 'search_read', 'mailing.mailing' ], 'and it is the first read, the access fault' );
+    ok( ( grep { $_ eq 'total' } @{ $ref[0]{fields} } ) && ( grep { $_ eq 'subject' } @{ $ref[0]{fields} } ), 'whose fields are the list asked' );
+    ok( scalar( grep { $_->{outcome} eq 'answered' && $_->{method} eq 'read' && $_->{model} eq 'mailing.mailing' } @rd ) >= 2, 'the retry reads are written as usual' );
+
+    # a refused subject cannot be done without: the fault stands, with the fix
+    $f1->unreadable_field( 'mailing.mailing', 'subject', 'Journal Entry', 'account.move', @groups );
+    my $e = caught { $reg->class_for('mailing.status')->new( ctx => ctx_for($f1), params => {} )->run };
+    ok( $e && $e->is_access_denied, 'a refused subject is still a fault' ) or diag $e;
+    like( $e->fix, qr/^this user may not read account\.move \(needs Purchase\/User or Accounting\/Billing or Sales\/User: Own Documents Only\); the call was mailing\.mailing\.search_read fields .*subject.*; ask the administrator/, 'with a fix naming the model, the groups and the read' );
+
+    # the other reads that name a computed field: lists (counts), contacts (blacklisted), send (total in the before-image)
+    {
+        my ($g) = fresh();
+        $g->{fields}{'mailing.list'}{$_}{store} = 0 for qw(contact_count_blacklisted contact_count_email);
+        $g->{fields}{'mailing.contact'}{is_blacklisted}{store} = 0;
+        my @l = map { $g->insert( 'mailing.list', { name => $_ } ) } qw(Alpha Beta);
+        my $c = $g->insert( 'mailing.contact', { name => 'Ann', email => 'ann@example.com' } );
+        $g->insert( 'mailing.contact.subscription', { contact_id => $c, list_id => $l[0], opt_out => 0 } );
+        my $mid = $g->insert( 'mailing.mailing', { subject => 'S', state => 'draft', mailing_model_id => 1, mailing_model_real => 'mailing.contact', contact_list_ids => [ $l[0] ], write_date => stamp($T), body_html => $html } );
+        Odoo::Test::MailingFixture::recompute($g);
+        $g->unreadable_field( 'mailing.list', 'contact_count_blacklisted', 'Contact', 'res.partner', 'Contact Creation' );
+        $g->unreadable_rows( 'mailing.list', 'contact_count_blacklisted', $l[1] );
+        my $ls = run_op( $g, 'mailing.lists' );
+        my %lb = map { $_->{name} => $_ } @{ $ls->{rows} };
+        ok( defined $lb{Alpha}{blacklisted} && !exists $lb{Alpha}{unreadable}, 'lists: the list whose count reads is given' );
+        ok( !defined $lb{Beta}{blacklisted} && $lb{Beta}{unreadable}{blacklisted} =~ /^blacklisted not readable by this user: its compute reads res\.partner/, 'lists: the one whose count is refused is null with the note' );
+        is_deeply( $ls->{unreadable_fields}, ['blacklisted'], 'lists: unreadable_fields' );
+        $g->unreadable_field( 'mailing.contact', 'is_blacklisted', 'Contact', 'res.partner', 'Contact Creation' );
+        my $cs = run_op( $g, 'mailing.contacts' );
+        ok( !defined $cs->{rows}[0]{blacklisted} && $cs->{rows}[0]{unreadable}{blacklisted}, 'contacts: a refused blacklisted is null with the note' );
+        is( $cs->{rows}[0]{email}, 'ann@example.com', 'and the rest of the row is read' );
+        delete $g->{unreadable}{'mailing.contact'};    # the send needs the contacts' own fields
+        $g->unreadable_field( 'mailing.mailing', 'total', 'Journal Entry', 'account.move', 'Accounting/Billing' );
+        my $sp = run_op( $g, 'mailing.send', mailing => $mid );
+        ok( !exists $sp->changes->[0]{before}{total}, 'send: a refused total is left out of the before-image, not a fault' ) or diag explain $sp->changes->[0]{before};
+    }
+
+    # an access fault from any op carries a fix
+    my ($f2) = fresh();
+    $f2->refuse_model( 'mailing.list', 'Mailing List', 'Marketing/User' );
+    my $e2 = caught { run_op( $f2, 'mailing.lists' ) };
+    ok( $e2 && $e2->is_access_denied, 'mailing.lists as a user who may not read mailing.list is an access fault' ) or diag $e2;
+    like( $e2->fix, qr/^this user may not read mailing\.list \(needs Marketing\/User\); the call was mailing\.list\.search_read fields /, 'its fix names the model, the group and the read' );
+    my $plain = Odoo::Error->new( kind => 'fault', message => "You are not allowed to create 'X' (x.y) records.", fault_class => 'odoo.exceptions.AccessError' );
+    like( $plain->fix, qr/^this user may not create x\.y; ask the administrator/, 'an access fault the guard never saw still has a fix' );
+    is( Odoo::Error->new( kind => 'fault', message => 'boom', fault_class => 'odoo.exceptions.UserError' )->fix, undef, 'a fault that is not an access refusal has none made up' );
+    is( Odoo::Error->new( kind => 'fault', message => 'x', fault_class => 'odoo.exceptions.AccessError', fix => 'mine' )->fix, 'mine', 'and a fix a caller set stands' );
+}
+
 
 done_testing;

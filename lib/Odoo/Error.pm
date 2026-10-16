@@ -83,8 +83,61 @@ sub throw ($class, %args) { die $class->new(%args) }
 sub kind        ($self) { $self->{kind} }
 sub message     ($self) { $self->{message} }
 sub code        ($self) { $self->{code} }
-sub fix         ($self) { $self->{fix} }
 sub fault_class ($self) { $self->{fault_class} }
+
+=head2 fix, and the fix of an access fault
+
+C<fix> is the line a caller set, or, for an access fault
+(C<fault_category> C<access>) that has none, the one worded here for every
+pack: which model this user may not touch and what for, the groups Odoo's
+text names, what was being read when the guard knew it (C<reading>, set by
+L<Odoo::Ops::Guard>: C<model.method fields a,b,c>), and what to do. So an
+access fault never reads C<fix: null>.
+
+=cut
+
+sub fix ($self) {
+    return $self->{fix} if defined $self->{fix};
+    return undef if !$self->is_access_denied;
+    return $self->access_fix;
+}
+
+# The model Odoo's access text names ("... (account.move) records"), or undef.
+sub access_model ($self) {
+    my ($model) = ( $self->{message} // '' ) =~ /\(([a-z][\w.]*\.[\w.]+)\)/;
+    return $model;
+}
+
+# The groups Odoo lists as allowed, once each, in its order.
+sub access_groups ($self) {
+    my %seen;
+    return grep { !$seen{$_}++ } ( $self->{message} // '' ) =~ /^\s*-\s*(\S[^\n]*?)\s*$/mg;
+}
+
+# What was refused: read, create, write or delete (Odoo says access, create, modify, delete).
+sub access_verb ($self) {
+    my ($v) = ( $self->{message} // '' ) =~ /not allowed to (access|create|modify|delete)\b/;
+    return { access => 'read', modify => 'write' }->{ $v // 'access' } // $v;
+}
+
+=head2 reading
+
+What the call was when the guard saw this fault (C<mailing.mailing fields
+subject,state,total>), or undef.
+
+=cut
+
+sub reading ($self) { $self->{reading} }
+
+sub access_fix ($self) {
+    my $model  = $self->access_model;
+    my @groups = $self->access_groups;
+    my $what   = defined $model ? $model : 'a model this call reaches';
+    my $needs  = @groups ? ' (needs ' . join( ' or ', @groups[ 0 .. ( $#groups < 3 ? $#groups : 3 ) ] ) . ( @groups > 4 ? ' or others' : '' ) . ')' : '';
+    return 'this user may not ' . $self->access_verb . " $what$needs"
+        . ( defined $self->{reading} ? "; the call was $self->{reading}" : '' )
+        . '; ask the administrator for the group, or narrow the call to records and fields that do not reach it';
+}
 
 sub is_fault     ($self) { $self->{kind} eq 'fault' }
 sub is_transport ($self) { $self->{kind} eq 'transport' }

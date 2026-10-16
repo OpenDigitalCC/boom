@@ -1505,3 +1505,30 @@ Findings:
 - The preview's `�` is the printer's: the rendered HTML carries U+00B7 and U+00A0, and `ordered_json` printed them with no UTF-8 layer. Fixed with `utf8` on the encoder; the entity decoding in the derived text is a second, separate gap: the old derivation decoded five entities by hand and left `&middot;` as written.
 
 What stays: nothing on demo16 (the operator user and its partner deleted, the stamped records removed by the tests' own cleanup, the config copy and the password file removed).
+
+## 2026-10-16 - a read refused on a field's compute names the field and reads the rest (0.20), live on 16
+
+Reproduced first on demo16 (`tmp/repro-total.pl`, a user with only `mass_mailing.group_mass_mailing_user`, a draft mailing stamped `m5r-1016` on `res.partner` with the domain `[('invoice_ids.state', '=', 'posted')]`, both removed afterwards): reading `total` of that mailing faults with `You are not allowed to access 'Journal Entry' (account.move) records.`, alone and among the latest 20; of the 99 fields of `mailing.mailing`, each read on its own, `total` is the only one that faults; `search_read` of `subject,state,total` over 20 rows faults as a whole. So the filing's first guess was the cause. MAPPER-SPEC section 9 has the row.
+
+Offline: the whole suite is green, 4989 checks in 75 files (`t/42-mailing.t` 480: three mailings with `total` refused on one, three rows, that one `recipients` null with `unreadable` and `unreadable_fields`, the other two with their total, a refused `subject` still faulting with the fix, `fields` on every read line of the audit and `refused_fields` on exactly the first, refused one, lists, contacts and the send plan beside a refused computed field, an access fault from any operation with a fix, the fix of an access fault the guard never saw, none made up for another fault, one a caller set standing).
+
+Live, `./scripts/live-proof.sh 16 t/85-mailing-live.t t/83-mailshot-tool-live.t` on demo16:
+
+```datatable
+columns: Series | Result | Evidence
+widths: 1.5cm | 3cm | X
+bold: 1
+---
+16 | 398 of 398 | t/85 256 and t/83 142; the operator block makes a stamped partner-domain mailing, `mailing.status` with no filter as the operator returns it among its rows with `recipients` null, `unreadable.recipients` naming `account.move` and its groups, `unreadable_fields` `["recipients"]`, `recipients_now` given, and `mailing.status mailing=<id>` reads it; the mailing, the operator user, its partner and the config copy were removed
+17 | not probed | the host's spare name is shared with 18
+18 | not run | the mailing pack has a profile for 16 only
+19 | not run | the mailing pack has a profile for 16 only
+```
+
+Findings:
+
+- The fault is `total` and only `total`: `_compute_total` searches the mailing's target model with its domain as the reading user.
+- Stored fields are never refused on their compute, so the helper tries only the non-stored fields asked, once each; a read refused for any other reason (a required field, a refusal no computed field explains) stays the fault, with the fix line.
+- The audit line of the refused read is held until the helper has found which fields were refused, so it is written after the retry lines; its `ts` is the time of the read.
+
+What stays: nothing on demo16.

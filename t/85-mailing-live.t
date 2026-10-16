@@ -592,7 +592,7 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
 # showed: a user is made here through core.user under the stamp, signs in with a password, and reads what the stamp made.
 SKIP: {
     my $opconf = $ENV{ODOO_OOM_LIVE_MAILOP_CONF} // '';
-    skip 'ODOO_OOM_LIVE_MAILOP_CONF is not set (./scripts/live-proof.sh sets it)', 22 if !length $opconf;
+    skip 'ODOO_OOM_LIVE_MAILOP_CONF is not set (./scripts/live-proof.sh sets it)', 28 if !length $opconf;
     require Odoo::Test::MailOperator;
     require Odoo::Ops::Core::Doctor;
     my $op = Odoo::Test::MailOperator->make( cfg => $cfg, odoo => $odoo, stamp => $stamp, conf => $opconf );
@@ -621,6 +621,38 @@ SKIP: {
     diag "a search_read of mailing.mailing with no field list, as the operator, $blind";
     my $named = eval { $oc->model('mailing.mailing')->search_read( [], [qw(subject state sale_invoiced_amount crm_lead_count)], limit => 1 ); 1 } ? 'answers' : 'faults: ' . ( split /\n/, "$@" )[0];
     diag "... naming sale_invoiced_amount and crm_lead_count: $named";
+
+    # the reproduction of docs/specs/mailing-5.md (the marketing filing of 2026-10-16): a mailing on partners whose domain
+    # reaches invoices makes Odoo's total search account.move, which this user may not read. The stamped mailing is deleted by
+    # the cleanup below; mailing.status with no filter has it among its rows.
+    {
+        my $pmodel = $odoo->model('ir.model')->search( [ [ 'model', '=', 'res.partner' ] ] )->[0];
+        my $pm = $odoo->model('mailing.mailing')->create( { subject => "$stamp partner domain", mailing_model_id => $pmodel,
+            mailing_domain => "[('invoice_ids.state', '=', 'posted')]", body_html => '<p>x</p>' } );
+        my $why = eval { $oc->model('mailing.mailing')->read( [$pm], ['total'] ); 1 } ? '' : ( split /\n/, "$@" )[0];
+        my @bad = grep { !eval { $oc->model('mailing.mailing')->read( [$pm], [$_] ); 1 } } qw(subject state total expected sent opened clicked bounced received_ratio opened_ratio);
+        diag length $why ? "reproduced on this instance: reading total of the partner-domain mailing faults ($why); the fields that fault, read one at a time: @bad"
+                         : 'NOT reproduced on this instance: total of the partner-domain mailing reads for the operator; the helper is proved with the fake only';
+        my $rs = $as_op->('mailing.status');
+        my ($pr) = grep { $_->{id} == $pm } @{ $rs->{rows} };
+        ok( $pr, 'mailing.status with no filter, as the operator, has the partner-domain mailing among its rows and no fault' ) or diag explain $rs->{rows};
+        if ( length $why ) {
+            ok( $pr && !defined $pr->{recipients}, 'its recipients is null' );
+            like( $pr->{unreadable}{recipients} // '', qr/^recipients not readable by this user: its compute reads account\.move \(needs /, 'with unreadable naming the model and the groups' );
+            is_deeply( $rs->{unreadable_fields}, ['recipients'], 'and the report lists unreadable_fields' );
+            ok( defined $pr->{recipients_now}, 'recipients_now is still given' );
+            is_deeply( \@bad, ['total'], 'total is the one field that faults' );
+        }
+        else {
+            ok( $pr && defined $pr->{recipients}, 'its recipients is read' );
+            ok( !$pr->{unreadable}, 'with no unreadable note' );
+            is_deeply( $rs->{unreadable_fields}, [], 'and unreadable_fields is empty' );
+            ok( defined $pr->{recipients_now}, 'recipients_now is given' );
+            ok( 1, 'nothing faulted to name' );
+        }
+        my $solo = $as_op->( 'mailing.status', mailing => $pm )->{rows}[0];
+        is( $solo->{id}, $pm, 'mailing.status mailing=<id> of it, as the operator, is read as well' );
+    }
 
     # 1 and 2: the reads
     my $all = $as_op->('mailing.status');

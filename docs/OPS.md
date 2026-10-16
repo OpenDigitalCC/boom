@@ -1934,6 +1934,36 @@ administrator's rights. Three rules make it so.
   `probe.rights:ir.cron`, `probe.rights:ir.mail_server` and
   `probe.rights:ir.config_parameter` for the mailing pack: `ok` when readable,
   `info` naming the group that would read it when not.
+- A field this user may not compute is named, not a fault (0.20). The 0.19
+  change made every read name its fields and `mailing.status` still faulted on
+  office.example.com: `total` is computed by searching the mailing's target model
+  with its `mailing_domain`, so a mailing on partners whose domain filters on
+  invoices (`[('invoice_ids.state', '=', 'posted')]`) makes Odoo check access
+  to `account.move`, and the user has none. It faults only when such a
+  mailing is among the rows, which is why the reads of one mailing worked.
+  When a multi-field read of `mailing.status`, `mailing.lists`,
+  `mailing.contacts` or the `mailing.send` plan is refused with Odoo's access
+  text (`Odoo::Ops::Mailing::Common::search_read_named`), OOM reads the same
+  ids one computed field at a time, reads the rows again without the refused
+  fields, then reads each refused field per row: the value where it reads,
+  null where it does not. The row carries `unreadable`, `{ recipients =>
+  "recipients not readable by this user: its compute reads account.move
+  (needs Purchase/User or Accounting/Billing or ...)" }`, and the report
+  `unreadable_fields`. In `mailing.status` a refused `total` makes
+  `recipients` null with that note and `recipients_now`, counted from the
+  subscriptions, is still given; a refused counter is null with the note,
+  never 0. A refused `id`, `subject` or `state` (or a refusal no computed
+  field explains) is the fault, with the fix line below. The helper makes at
+  most one read per computed field asked, once per call.
+- The audit names the fields. Every `read` and `search_read` line carries
+  `fields`, the list asked (null when it named none); the line of a refused
+  read the tolerant helper looked into also carries `refused_fields`. The
+  retry reads are written as usual. An access fault (`fault_category:
+  access`) never has `fix: null`: `Odoo::Error` words it for every pack, as
+  `this user may not read account.move (needs Accounting/Billing or Sales/User:
+  Own Documents Only); the call was mailing.mailing.search_read fields
+  subject,state,total,...; ask the administrator for the group, or narrow the
+  call to records and fields that do not reach it`.
 - `mailing.preview`'s derived text decodes HTML entities (named, decimal and
   hex, through `HTML::Entities`, `libhtml-parser-perl`): `&middot;` is `·`, a
   `&nbsp;` is a space. It is still `text_derived_by: oom`.

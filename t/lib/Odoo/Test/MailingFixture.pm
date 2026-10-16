@@ -50,7 +50,8 @@ sub fields () {
             body_arch => { type => 'html' }, state => $c->(), mailing_model_id => $m2o->('ir.model'), mailing_model_real => $c->(),
             contact_list_ids => $m2m->('mailing.list'), schedule_type => $c->(), schedule_date => $dt->(), sent_date => $dt->(),
             write_date => $dt->(), create_date => $dt->(), active => $bool->(),
-            ( map { $_ => $i->() } qw(total expected scheduled canceled sent delivered opened clicked replied bounced failed received_ratio opened_ratio) ),
+            # computed and not stored in Odoo 16 (total by _compute_total, the rest by _compute_statistics)
+            ( map { $_ => { type => 'integer', store => 0 } } qw(total expected scheduled canceled sent delivered opened clicked replied bounced failed received_ratio opened_ratio) ),
             # what mass_mailing_sale and mass_mailing_crm add (computed, not stored): the first reads account.move
             sale_quotation_count => { type => 'integer', store => 0 }, sale_invoiced_amount => { type => 'integer', store => 0 },
             crm_lead_count => { type => 'integer', store => 0 },
