@@ -260,6 +260,8 @@ The plan as a person reviewing it reads it, as one hashref:
     by_group                      { will_write => {bucket => n}, skip => {...}, hold => {...} }
     notes                         the plan's notes, in order
     held                          [ { seq, bucket, key, reason } ] for every hold
+    lines                         the line of every change that carries one, in order (a state change
+                                  says "sale.order 135 (S00134): draft -> sale"), printed by oom-ops
     nothing_to_apply              1 when will_write is 0, else 0
 
 =cut
@@ -267,17 +269,18 @@ The plan as a person reviewing it reads it, as one hashref:
 sub summary ($self) {
     my %count = ( will_write => 0, skip => 0, hold => 0 );
     my %b     = ( will_write => {}, skip => {}, hold => {} );
-    my ( $support, @held ) = (0);
+    my ( $support, @held, @lines ) = (0);
     for my $c ( @{ $self->{changes} } ) {
         my $g = $c->{action} eq 'hold' ? 'hold' : $c->{action} eq 'skip' ? 'skip' : 'will_write';
         $count{$g}++;
         $b{$g}{ $c->{bucket} }++;
         $support++ if $c->{support};
+        push @lines, $c->{line} if defined $c->{line} && length $c->{line} && $g eq 'will_write';
         push @held, { seq => $c->{seq}, bucket => $c->{bucket}, key => $c->{key}, reason => $c->{reason} } if $g eq 'hold';
     }
     return {
         op => $self->{op}, input_count => $self->{input_count}, support => $support,
-        %count, buckets => $self->buckets, by_group => \%b, notes => [ @{ $self->{notes} } ], held => \@held,
+        %count, buckets => $self->buckets, by_group => \%b, notes => [ @{ $self->{notes} } ], held => \@held, lines => \@lines,
         nothing_to_apply => $count{will_write} ? 0 : 1,
     };
 }

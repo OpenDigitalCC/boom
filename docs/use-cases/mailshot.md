@@ -480,19 +480,19 @@ Run on 2026-10-16 (stamp `t5-0510`) by an agent that had `oom-ops guide` (the 0.
 
 4. `revert` of the partner held `changed-since: res.partner 189 has moved on since (customer_rank: 1 -> 2)`: `sale.confirm` bumps the rank, so a partner that had an order confirmed can never be reverted, and the guide's own walk always ends here. Ask: leave Odoo's counters out of the comparison, or say the partner is archived.
 
-5. `revert` of the products held `referenced: 3 stock.move row(s) point at product.product 100 ... ondelete restrict`; the fix "remove or repoint them first" names nothing OOM can do; the guide says "archive it or leave it" and names no operation. The agent found `core.import on_match=overwrite` with `active=0`. Ask: name that route or add an archive operation; say in section 4 that confirming an order makes products undeletable.
+5. `revert` of the products held `referenced: 3 stock.move row(s) point at product.product 100 ... ondelete restrict`; the fix "remove or repoint them first" names nothing OOM can do; the guide says "archive it or leave it" and names no operation. The agent found `core.import on_match=overwrite` with `active=0`. Ask: name that route or add an archive operation; say in section 4 that confirming an order makes products undeletable. Done in 0.18: `core.archive` and `core.unarchive` (Odoo's `action_archive`, never a write of `active`); the revert's fix line naming it is the runner piece's.
 
-6. `core.skeleton` prints one JSON object whose `mapping` is an escaped string; nothing is written; `--help` also lists `mapping-skeleton`. Ask: write the file or print plain text; one name.
+6. `core.skeleton` prints one JSON object whose `mapping` is an escaped string; nothing is written; `--help` also lists `mapping-skeleton`. Ask: write the file or print plain text; one name. Done in 0.18: `skeleton` is the one listed command (`mapping-skeleton` still works, unlisted); plain text on stdout, JSON only with `--json`, `--set out=FILE` writes it (0600).
 
-7. `sale.confirm` planned `will write 1 transition: 1` and `side effects: 2 standing`; neither the summary nor `show` prints the state before and after, and the order number appears only in the apply line. Ask: `sale.order 135 (S00134): draft -> sale` in the plan.
+7. `sale.confirm` planned `will write 1 transition: 1` and `side effects: 2 standing`; neither the summary nor `show` prints the state before and after, and the order number appears only in the apply line. Ask: `sale.order 135 (S00134): draft -> sale` in the plan. Done in 0.18: the plan summary and `--json` carry the transition line (`sale.order 135 (S00134): draft -> sale`).
 
 8. A plan that holds everything or has nothing to apply stays `planned` in `runs` and counts as live; twelve of them were withdrawn by hand. Ask: a closed state for nothing-to-apply runs, or `withdraw` taking several ids.
 
-9. `core.import --check` is the only way to read an order, invoice or line back (`unresolved: unknown order_id ...`). Ask: a plain `core.read`, or say the import's `--check` is the read.
+9. `core.import --check` is the only way to read an order, invoice or line back (`unresolved: unknown order_id ...`). Ask: a plain `core.read`, or say the import's `--check` is the read. Done in 0.18: `core.read`, the plain read (an import's `--check` is not).
 
-10. `stored` is `270`, an id; the guide says it "names the copy" and the use case names `INV_2026_00005.pdf`. Ask: print the name, or word it as an id.
+10. `stored` is `270`, an id; the guide says it "names the copy" and the use case names `INV_2026_00005.pdf`. Ask: print the name, or word it as an id. Done in 0.18: the row carries `stored_name` beside `stored` (the id).
 
-11. `matrix --conf C --series 16` refused `--series and --conf both name a series; give one`; the matrix lists the seven state operations after `behaviours` and `portal-user`, and the two report reads before `core.check`. Ask: accept both when they agree; order by pack.
+11. `matrix --conf C --series 16` refused `--series and --conf both name a series; give one`; the matrix lists the seven state operations after `behaviours` and `portal-user`, and the two report reads before `core.check`. Ask: accept both when they agree; order by pack. Done in 0.18: `--conf` and `--series` are accepted when they agree; the listing is in pack order, `core.report` and `core.reports` among the core reads.
 
 12. `doctor` on both configs exits 1: `warn tls.chain verifies; expires 2026-10-16T16:01:48Z (0 days)`. The proxy leaf expires today. Ask: renew it (an operator item, not OOM's).
 
@@ -500,7 +500,7 @@ Run on 2026-10-16 (stamp `t5-0510`) by an agent that had `oom-ops guide` (the 0.
 
 14. The same product on both lines of a document is held `duplicate-in-source` under the composite key; the agent made a second product. Ask: say so beside the example.
 
-15. The reprint refusal (`cannot write ...: it exists; overwrite=1 replaces it`) exits 2 as `usage` though the call was right. Ask: a refusal.
+15. The reprint refusal (`cannot write ...: it exists; overwrite=1 replaces it`) exits 2 as `usage` though the call was right. Ask: a refusal. Done in 0.18: the reprint is `refused/exists`, exit 1, fix `pass --set overwrite=1`.
 
 Guide sentences that were wrong or incomplete:
 

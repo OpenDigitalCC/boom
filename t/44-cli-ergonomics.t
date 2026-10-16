@@ -500,4 +500,46 @@ like( $err, qr/--conf is required/, 'naming the option' );
         '--json: failed_changes carries seq, key, model, id and the message' ) or diag $out;
 }
 
+# --- 0.18: the skeleton as text or a file, the transition line, a reprint is a refusal, the matrix with both flags
+{
+    my ( $out, $rc, $err ) = oom( 'skeleton', '--conf', $conf, '--set', 'model=res.partner' );
+    is( $rc, 0, 'skeleton exits 0' ) or diag $err;
+    like( $out, qr/^target: res\.partner$/m, 'skeleton prints the mapping as plain text' );
+    unlike( $out, qr/"mapping"/, '... not JSON' );
+    ( $out, $rc ) = oom( 'mapping-skeleton', '--conf', $conf, '--set', 'model=res.partner' );
+    like( $out, qr/^target: res\.partner$/m, 'mapping-skeleton, the old name, still works' );
+    ( $out, $rc ) = oom('--help');
+    unlike( $out, qr/mapping-skeleton/, '... and is not listed' );
+    like( $out, qr/^\s+skeleton\s/m, 'skeleton is' );
+    ( $out, $rc ) = oom( 'run', 'core.skeleton', '--conf', $conf, '--set', 'model=res.partner' );
+    like( $out, qr/^target: res\.partner$/m, 'run core.skeleton prints the text too' );
+    ( $out, $rc ) = oom( 'run', 'core.skeleton', '--conf', $conf, '--json', '--set', 'model=res.partner' );
+    like( json($out)->{mapping}, qr/^target: res\.partner$/m, '... and JSON only with --json' );
+
+    my $file = "$tmp/sk.yaml";
+    ( $out, $rc ) = oom( 'skeleton', '--conf', $conf, '--set', 'model=res.partner', '--set', "out=$file" );
+    is( $rc, 0, 'out= writes the file' );
+    like( $out, qr/^wrote \Q$file\E \(\d+ bytes, mode 0600\)$/m, '... and says so' );
+    is( sprintf( '%04o', ( stat $file )[2] & 07777 ), '0600', '... mode 0600' );
+    ( $out, $rc, my $e ) = oom( 'skeleton', '--conf', $conf, '--set', 'model=res.partner', '--set', "out=$file" );
+    is( $rc, 1, 'a reprint exits 1' );
+    like( $e, qr/^oom-ops: refused\/exists: cannot write \Q$file\E: it exists; overwrite=1 replaces it$/m, '... as refused/exists' );
+    like( $e, qr/^fix: pass --set overwrite=1$/m, '... with the fix' );
+    ( $out, $rc ) = oom( 'skeleton', '--conf', $conf, '--set', 'model=res.partner', '--set', "out=$file", '--set', 'overwrite=1' );
+    is( $rc, 0, 'overwrite=1 replaces it' );
+
+    ( $out, $rc ) = oom( 'run', 'core.archive', '--conf', $conf, '--check', '--set', 'model=res.partner', '--set', 'ids=1' );
+    is( $rc, 0, 'a plan prints' ) or diag $out;
+    like( $out, qr/^changes:\n  res\.partner 1[^\n]*: active -> archived$/m, 'the summary prints the change line' );
+    ( $out, $rc ) = oom( 'run', 'core.archive', '--conf', $conf, '--check', '--json', '--set', 'model=res.partner', '--set', 'ids=1' );
+    like( json($out)->{lines}[0], qr/^res\.partner 1[^\n]*: active -> archived$/, '--json carries the lines' );
+
+    ( $out, $rc, my $e2 ) = oom( 'matrix', '--conf', $conf, '--series', '16' );
+    is( $rc, 0, 'matrix accepts --conf and --series when they agree' ) or diag $e2;
+    like( $out, qr/^series 16 \(local16\)/m, '... under the instance heading' );
+    ( $out, $rc, $e2 ) = oom( 'matrix', '--conf', $conf, '--series', '19' );
+    is( $rc, 2, 'and refuses them when they differ' );
+    like( $e2, qr/--series 19 and --conf's series 16 differ/, '... naming both' );
+}
+
 done_testing;

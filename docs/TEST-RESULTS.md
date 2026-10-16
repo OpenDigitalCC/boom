@@ -1407,3 +1407,14 @@ deleted, their cancelled pickings deleted, invoices put back to draft and delete
 and partner deleted). Sequence numbers an invoice consumed stay consumed. The accidental leftovers of the
 early runs of this piece (archived products with a stock move) were deleted with their cancelled moves
 and pickings.
+
+## 2026-10-16 — core.archive, core.unarchive, core.read, stored_name, the transition line (0.18), live on 16, 18 and 19
+
+Target: the local odoo-cluster demo instances for 16, 18 and 19 through the API-key configs (`./scripts/live-proof.sh <series> t/50-core-archive-read-live.t t/48-core-report-live.t t/49-documents-pack-live.t`). 17 is not probed (it shares its name with 18). Offline: t/50-core-archive-read.t (67), additions to t/23, t/36, t/43, t/44, t/48 and t/49.
+
+- t/50-core-archive-read-live.t: 27/27 on 16, 27/27 on 18, 27/27 on 19, under a fresh stamp (`oomA` and six digits). Two partners (one the contact of the other) archived through `action_archive` (verified by the read-back of `active`, no write of `active` in the audit), read with `archived=1`, held `already` and `unknown-record`, brought back through `action_unarchive`, archived again and reverted (`undo-unarchive`, through `action_unarchive`); `core.read` by domain, by ids and by fields, a many2one as id and `<field>_name`, an unknown field and an unknown model refused by name. The partners were deleted at the end; nothing without the stamp was touched.
+- FACT, 16, 18, 19: archiving a partner that has a contact through `action_archive` leaves the contact active (the contact is archived by its own change; the plan holds nothing back for it).
+- FACT, 16, 18, 19: `res.country` has no `active` field, so `core.archive` holds it `no-active-field`.
+- t/48-core-report-live.t: `stored_name` equals the stored attachment's name on 16, 18 and 19 (one added assertion; the run passes on all three).
+- t/49-documents-pack-live.t passes on 16, 18 and 19 with the transition line in the plan (offline asserts the line; live runs the unchanged operations).
+- Whole-run totals (the three files in one prove): 278 checks on 16, 283 on 18, 268 on 19, all passing.

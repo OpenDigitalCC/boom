@@ -171,7 +171,9 @@ like( caught { run_op( $fake, 'core.attach' ) }, qr/exactly one of records, rows
     like( $r{3}{path}, qr{/3-a\.txt\z}, 'two attachments of one name do not overwrite each other' );
     is( $r{4}{skipped}, 'a link, not a file', 'a link has no file' );
     ok( !exists $r{1}{datas}, 'the report carries no content' );
-    like( caught { run_op( $f, 'core.fetch', model => 'res.partner', record => 'ref=C001', dir => $out ) }, qr/exists/, 'a file already there is not overwritten' );
+    my $ex = caught { run_op( $f, q(core.fetch), model => q(res.partner), record => q(ref=C001), dir => $out ) };
+    like( $ex, qr/exists/, q(a file already there is not overwritten) );
+    ok( ref $ex && $ex->is_refused && $ex->code eq q(exists) && $ex->fix eq q(pass --set overwrite=1), q(... as refused/exists with the fix) );
     ok( !caught { run_op( $f, 'core.fetch', model => 'res.partner', record => 'ref=C001', dir => $out, overwrite => 1 ) }, 'unless overwrite is on' );
     my $one = run_op( $f, 'core.fetch', model => 'res.partner', record => 1, name => 'a.txt', dir => "$tmp/out2" );
     is( $one->{count}, 2, 'by name' );

@@ -45,6 +45,30 @@ for my $n (qw(transport.jsonrpc transport.xmlrpc transport.session transport.jso
 }
 is_deeply( [ map { $row{$_}{kind} } qw(transport.json2 accounts.list behaviours core.user) ], [qw(transport tool feature operation)], 'kinds' );
 
+# --- the listing is ordered as a person meets the operations: matrix.yaml's own order, by family
+# (the registry's packs), the core family by name, the features last
+{
+    my @fam = qw(core comms crm stock mailing sale purchase account transport accounts mailshot);
+    my %rank;
+    @rank{@fam} = 0 .. $#fam;
+    my ( @seq, $feature_seen, $feature_before_end );
+    for my $r ( $m->rows ) {
+        if ( $r->{kind} eq 'feature' ) { $feature_seen = 1; next }
+        $feature_before_end = 1 if $feature_seen;
+        my ($f) = $r->{name} =~ /^([a-z]+)[.]/;
+        push @seq, $rank{ $f // '' } // 99;
+    }
+    is_deeply( \@seq, [ sort { $a <=> $b } @seq ], 'rows run in family order (core, comms, crm, stock, mailing, sale, purchase, account, transport, accounts, mailshot)' );
+    ok( !$feature_before_end, 'the features come last' );
+    my @core = map { $_->{name} } grep { $_->{name} =~ /^core[.]/ } $m->rows;
+    is_deeply( \@core, [ sort @core ], 'the core family is by name, the two report reads among the core reads' );
+    my @names = map { $_->{name} } $m->rows;
+    my %at;
+    @at{@names} = 0 .. $#names;
+    ok( $at{'sale.confirm'} < $at{'account.post'} && $at{'account.draft'} < $at{'transport.jsonrpc'}, 'the state operations sit with their packs, before the transports' );
+    for my $n (qw(core.archive core.unarchive core.read)) { ok( $row{$n} && $row{$n}{cells}{16}{grade} eq 'live', "$n is live on 16" ) }
+}
+
 # --- every row states every series, with a known grade, in the file itself
 my %grade = map { $_ => 1 } qw(live source not-probed refused n/a);
 my $bad   = 0;
@@ -204,8 +228,15 @@ my $i = Odoo::Ops::Matrix->instance_series( "$tmp/ops.conf", transport => Odoo::
 is_deeply( $i, { series => 19, db => 'demo19' }, 'instance_series reads the series and the database through the config' );
 ( $out, $rc ) = oom("matrix --conf $tmp/nonexistent.conf");
 isnt( $rc, 0, 'a config that is not there is refused' );
-( $out, $rc ) = oom("matrix --conf $tmp/ops.conf --series 16");
-is( $rc, 2, '--conf with --series is a usage error' );
-like( $out, qr/give one/, '... saying so' );
+{
+    local $ENV{OOM_OPS_TEST_TRANSPORT} = 'Odoo::Test::CliFake';
+    local $ENV{PERL5LIB} = join ':', 'lib', 't/lib', grep { defined } $ENV{PERL5LIB};
+    ( $out, $rc ) = oom("matrix --conf $tmp/ops.conf --series 16");
+    is( $rc, 0, '--conf with --series is accepted when the instance is on that series' ) or diag $out;
+    like( $out, qr/^series 16 \(demo19\)/m, '... under the instance heading' );
+    ( $out, $rc ) = oom("matrix --conf $tmp/ops.conf --series 19");
+    is( $rc, 2, '--conf with a different --series is a usage error' );
+    like( $out, qr/--series 19 and --conf's series 16 differ/, '... naming both' );
+}
 
 done_testing;

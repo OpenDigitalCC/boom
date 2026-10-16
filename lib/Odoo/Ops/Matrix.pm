@@ -37,6 +37,12 @@ series by name), C<n/a> (the series has no such feature), C<not-probed>
 (nothing known; it does not refuse, it has not been tried). A series a
 row leaves out is C<not-probed>: an unknown is never written as known.
 
+The rows come out in the file's order, which is the order a person meets
+the operations: grouped by family (core, comms, crm, stock, mailing, sale,
+purchase, account, then the transports, the C<accounts> tool, the
+C<mailshot> tool), the core family by name, and the features last. The
+file carries the order; nothing here sorts. t/43-matrix.t keeps it.
+
 The file is found like profiles are: C<dirs> passed in, then
 C<$ENV{ODOO_OOM_MATRIX}> (a file), the source tree, then
 F</usr/share/odoo-oom/matrix.yaml>.
@@ -216,7 +222,12 @@ sub instance_series ($class, $path, %o) {
     require Odoo::Ops::Config;
     require Odoo::Ops::Context;
     my $config = Odoo::Ops::Config->load($path);
-    my $ctx    = Odoo::Ops::Context->new( config => $config, ( $o{transport} ? ( transport => $o{transport} ) : () ) );
+    my @test;
+    if ( !$o{transport} && ( my $pkg = $ENV{OOM_OPS_TEST_TRANSPORT} ) ) {    # as bin/oom-ops does, so the command can be driven offline
+        require( $pkg =~ s{::}{/}gr . '.pm' );
+        @test = $pkg->context_args;
+    }
+    my $ctx    = Odoo::Ops::Context->new( config => $config, @test, ( $o{transport} ? ( transport => $o{transport} ) : () ) );
     return { series => $ctx->client->server_series, db => $config->get('db') };
 }
 

@@ -102,7 +102,9 @@ sub report ($self) {
         my $bytes = decode_base64( $r->{datas} );
         my $flags = O_WRONLY | O_CREAT | ( $self->param('overwrite') ? O_TRUNC : O_EXCL );
         sysopen( my $fh, $path, $flags, 0600 )
-            or Odoo::Error->throw( kind => 'usage', message => "cannot write $path: $!" . ( -e $path ? ' (it exists; overwrite=1 replaces it)' : '' ), fix => 'pass overwrite=1 to replace it, or choose another name or dir' );
+            or Odoo::Error->throw( -e $path
+                ? ( kind => 'refused', code => 'exists', message => "cannot write $path: it exists; overwrite=1 replaces it", fix => 'pass --set overwrite=1' )
+                : ( kind => 'usage', message => "cannot write $path: $!", fix => 'give a path this user can write (dir, out or name), then plan again' ) );
         binmode $fh;
         print {$fh} $bytes;
         close $fh or Odoo::Error->throw( kind => 'usage', message => "cannot write $path: $!", fix => 'give a path this user can write (dir, out or name), then plan again' );

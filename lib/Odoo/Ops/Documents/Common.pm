@@ -87,7 +87,7 @@ sub write_scope ($spec) { return { $spec->{model} => [ 'read', map { "&$_" } @{ 
 =head2 plan_state($op, $spec)
 
 The plan: one change in bucket C<transition> (a C<custom> change carrying the
-steps), or one hold: C<already> (the record is in a state the operation
+steps) and a C<line> the plan summary prints (C<sale.order 135 (S00134): draft -E<gt> sale>), with the same facts in C<transition>, or one hold: C<already> (the record is in a state the operation
 ends in), C<state> (Odoo's action does not work from this state; the
 reason names the state and what gets there), C<ambiguous> (C<name=> matches
 more than one record), C<unknown-E<lt>modelE<gt>> (no such record), or the
@@ -170,6 +170,8 @@ sub plan_state ($op, $spec) {
         bucket => 'transition', action => 'custom', handler => $op->op_name, kind => 'state', %at,
         before => { $sf => $state },
         vals   => { steps => \@steps, state_field => $sf, to => \@final, name_field => $f->('name'), undo => $undo },
+        transition => { from => $state, to => $final[0], model => $model, id => $id, name => $name },
+        line   => "$label: $state -> $final[0]",
         reason => "$label goes from $state to $final[0] through " . join( ' then ', map { $_->{method} } @steps ),
     );
     $plan->note('the number Odoo assigns is read back after apply') if $spec->{numbered};
@@ -256,6 +258,7 @@ sub undo_state ($class, $entry) {
         model => $entry->{model}, id => $entry->{id}, key => "undo:$entry->{model} $entry->{id}",
         before => { $sf => $now },
         vals   => { %$v, steps => $u->{steps}, to => $u->{to}, undo => { why => 'this is the undo; run the operation again to repeat it' } },
+        line   => "$entry->{model} $entry->{id}: $now -> $u->{to}[0]",
         reason => "$entry->{model} $entry->{id} goes from $now back through " . join( ' then ', map { $_->{method} } @{ $u->{steps} } )
             . " (it was $was before the run)",
     };

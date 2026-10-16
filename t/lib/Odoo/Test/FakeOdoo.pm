@@ -169,6 +169,15 @@ sub call ($self, $service, $method, @args) {
         $self->_unlink( $model, $_ ) for @{ $margs->[0] };
         return 1;
     }
+    # Odoo's own archive actions (the active mixin): a model without an active field has none
+    if ( $m eq 'action_archive' || $m eq 'action_unarchive' ) {
+        _fault( 'AttributeError', "type object '$model' has no attribute '$m'" ) if !$f->{active};
+        for my $id ( @{ $margs->[0] } ) {
+            my $r = $self->{data}{$model}{$id} or _fault( 'MissingError', "record $id gone" );
+            $r->{active} = $m eq 'action_archive' ? 0 : 1;
+        }
+        return JSON::PP::true;
+    }
     _fault( 'UserError', "fake has no method $model.$m" );
 }
 

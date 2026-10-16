@@ -95,4 +95,25 @@ like( caught { skeleton( model => 'lead' ) }, qr/must be a physical model name/,
 like( caught { skeleton( model => 'nope', pack => 'crm' ) }, qr/pack 'crm' has no model 'nope' \(its models: /, 'an unknown logical model names the pack' );
 like( caught { skeleton( model => 'no.such' ) }, qr/cannot describe model 'no\.such'/, 'a model Odoo cannot describe is named' );
 
+# out=: the mapping as a file (0600), a reprint is refused/exists, overwrite=1 replaces it
+{
+    my $path = "$tmp/written.mapping.yaml";
+    my $r = Odoo::Ops::Registry->new->class_for('core.skeleton')->new( ctx => $ctx, params => { model => 'res.partner', out => $path, overwrite => 0 } )->run;
+    is( $r->{out}, $path, 'out= names the file written' );
+    ok( !exists $r->{mapping}, '... and the report does not repeat the text' );
+    is( sprintf( '%04o', ( stat $path )[2] & 07777 ), '0600', 'the file is mode 0600' );
+    open my $fh, '<', $path or die $!;
+    my $text = do { local $/; <$fh> };
+    close $fh;
+    is( $text, skeleton( model => 'res.partner' ), 'it holds the same text the report gives without out=' );
+    is( $r->{bytes}, length $text, 'bytes says how much' );
+    my $e = eval { Odoo::Ops::Registry->new->class_for('core.skeleton')->new( ctx => $ctx, params => { model => 'res.partner', out => $path, overwrite => 0 } )->run; 1 } ? undef : $@;
+    ok( $e && $e->is_refused && $e->code eq 'exists', 'a reprint is refused/exists' );
+    like( $e->message, qr/cannot write \Q$path\E: it exists; overwrite=1 replaces it/, '... naming the path' );
+    is( $e->fix, 'pass --set overwrite=1', '... with the fix' );
+    spew( $path, "old\n" );
+    Odoo::Ops::Registry->new->class_for('core.skeleton')->new( ctx => $ctx, params => { model => 'res.partner', out => $path, overwrite => 1 } )->run;
+    like( do { open my $h, '<', $path or die; local $/; <$h> }, qr/^target: res\.partner$/m, 'overwrite=1 replaces it' );
+}
+
 done_testing;
