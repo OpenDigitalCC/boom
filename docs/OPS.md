@@ -89,9 +89,10 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   the audit line of each write names both logins (`login` is the
   administrator, `for_login` the run's owner); and the original run reads
   `reverted` (or `partly-reverted`) as for its own login. `oom-mailshot
-  cleanup` with an administrator's config reverts the stamp's subscribe runs
-  of another login as it does its own; without administrator rights it keeps
-  them with the owner's name. (t/50-runner-4.t, t/46; live on 16, t/85, t/83.)
+  cleanup` asks the runner to revert the stamp's subscribe runs: with an
+  administrator's config the runs of another login are reverted as its own
+  are; otherwise the runner's refusal and its fix are printed and the cleanup
+  goes on. (t/50-runner-4.t, t/46; live on 16, t/85, t/83.)
 - A revert checks the live record first (Odoo 16, t/84). A create is
   undone only while the record is as it was made, a write only while the
   fields it set are as it left them; otherwise the row is held in bucket
@@ -871,7 +872,17 @@ shows it.
   of `prepare`. `cleanup` prints a revert's counts as it does a delete's
   (`applied <run>: ok, undone 5, verified 5, not verified 0 (undo-create 5)`).
   `no mailing N` fixes with `oom-ops run mailing.status --conf C lists the
-  mailings`.
+  mailings`. `cleanup` reverts the stamp's subscribe runs, found by the run
+  registry's record index (a run whose journal holds a stamped list or
+  contact, in any state that wrote something) and by the stamp in the run's
+  parameters, and deletes the stamp's other records through `mailing.delete`.
+  `--check` lists what it will plan. Where the runner or `mailing.delete`
+  refuses a step (a run of another login, a list a mailing still names), the
+  refusal and its `fix:` print under `stayed:`, the rest goes on, and the exit
+  is 1; a change that failed part-way exits 3. `prepare` prints, for each
+  kind of held row, `held: N <kind> (addresses)` and then each reason as the
+  hold wrote it. `test` always ends with `then: ... send`; `send --now`
+  pushes the mails left outgoing, which reads `mail.mail`.
 
 A tool may approve its own plan when `approval = self` is in the ops config or
 `--yes` is passed; otherwise it stops after planning and prints the
@@ -1827,7 +1838,8 @@ profile and a probe.
   `mailing.blacklist mode=remove`), `invalid-email`, `duplicate-in-input`
   (the later row), `ambiguous` (two contacts have the address and neither is
   the one on the list), `held-*` and `invalid-row`. `input_count` is the rows
-  plus one when the list is made. A row that needs a subscription change and
+  of the file; the list made and the tags made are support changes, outside
+  it (`of which N support rows ... outside the M input row(s)`). A row that needs a subscription change and
   also differs in name, company or tags lands in its subscription bucket with
   the update as a support change of the same row. A second run of the same
   file is `already-subscribed` throughout. A revert undoes creates and
@@ -2021,10 +2033,11 @@ administrator's rights. Three rules make it so.
   `queue_due not readable by this user (ir.model.data needs
   Administration/Access Rights); the counters are Odoo's own`; the `queue=1`
   list (the `mail.mail` rows) is null with a `queue_note` in the same form,
-  naming `mail.mail` and `Administration/Settings`. `mailing.preview`:
+  naming `mail.mail`. The model and the groups in a note are the ones Odoo's
+  refusal text names. `mailing.preview`:
   `sent_from` is the From as written and `from_note` says the outgoing servers
   and the sender parameters are not readable (`ir.mail_server` or
-  `ir.config_parameter`, `Administration/Settings`); `tracking` keeps the
+  `ir.config_parameter`); `tracking` keeps the
   trace's `mail_id` and its note says whether the mail still exists is
   unchecked (`mail.mail`). `mailing.send`: the plan's note leaves out the next
   cron call and says so. A fault that is not an access refusal is never turned
@@ -2035,27 +2048,26 @@ administrator's rights. Three rules make it so.
   `probe.rights:ir.cron`, `probe.rights:ir.mail_server` and
   `probe.rights:ir.config_parameter` for the mailing pack: `ok` when readable,
   `info` naming the group that would read it when not.
-- A field this user may not compute is named, not a fault (0.20). The 0.19
-  change made every read name its fields and `mailing.status` still faulted on
-  office.example.com: `total` is computed by searching the mailing's target model
-  with its `mailing_domain`, so a mailing on partners whose domain filters on
-  invoices (`[('invoice_ids.state', '=', 'posted')]`) makes Odoo check access
-  to `account.move`, and the user has none. It faults only when such a
-  mailing is among the rows, which is why the reads of one mailing worked.
-  When a multi-field read of `mailing.status`, `mailing.lists`,
+- A field this user may not compute is named, not a fault. `total` is
+  computed by searching the mailing's target model with its `mailing_domain`,
+  so a mailing on partners whose domain filters on invoices
+  (`[('invoice_ids.state', '=', 'posted')]`) makes Odoo check access to
+  `account.move`, and a user with none is refused the read of every row it
+  is among. When a multi-field read of `mailing.status`, `mailing.lists`,
   `mailing.contacts` or the `mailing.send` plan is refused with Odoo's access
   text (`Odoo::Ops::Mailing::Common::search_read_named`), OOM reads the same
-  ids one computed field at a time, reads the rows again without the refused
-  fields, then reads each refused field per row: the value where it reads,
-  null where it does not. The row carries `unreadable`, `{ recipients =>
+  ids one computed field at a time, once, to find which fields are refused,
+  then reads the rows without them. A refused field is null on every row. The
+  row carries `unreadable`, `{ recipients =>
   "recipients not readable by this user: its compute reads account.move
   (needs Purchase/User or Accounting/Billing or ...)" }`, and the report
   `unreadable_fields`. In `mailing.status` a refused `total` makes
   `recipients` null with that note and `recipients_now`, counted from the
   subscriptions, is still given; a refused counter is null with the note,
-  never 0. A refused `id`, `subject` or `state` (or a refusal no computed
-  field explains) is the fault, with the fix line below. The helper makes at
-  most one read per computed field asked, once per call.
+  never 0. A reader who needs the rows that do read asks for `mailing=<id>`.
+  A refused `id`, `subject` or `state` (or a refusal no computed field
+  explains) is the fault, with the fix line below. The helper makes at most
+  one read per computed field asked, once per call.
 - The audit names the fields. Every `read` and `search_read` line carries
   `fields`, the list asked (null when it named none); the line of a refused
   read the tolerant helper looked into also carries `refused_fields`. The
@@ -2065,39 +2077,31 @@ administrator's rights. Three rules make it so.
   Own Documents Only); the call was mailing.mailing.search_read fields
   subject,state,total,...; ask the administrator for the group, or narrow the
   call to records and fields that do not reach it`.
-- `mailing.send` with `now=1` as a mailing operator (0.22). The push of the
-  mails `action_send_mail` left outgoing reads `mail.mail`, which only
-  Administration/Settings opens; 0.21 let Odoo's refusal fail the change
-  though the mail had gone (the run read `failed`, TOUCHED `-`, exit 3).
-  Now a refused push or read is dropped: the change is applied, not
-  verified, and what it returns carries `note` (`the push of the mails left
-  outgoing not readable by this user (mail.mail needs
+- `mailing.send` with `now=1` as a mailing operator. The push of the mails
+  `action_send_mail` left outgoing reads `mail.mail`, which only
+  Administration/Settings opens. A refused push or read is dropped: the
+  change is applied, not verified, and what it returns carries `note` (`the
+  push of the mails left outgoing not readable by this user (mail.mail needs
   Administration/Settings); the mailing was sent; queued mails are sent by
-  Odoo's cron`). The change still fails when Odoo refuses the send itself
+  Odoo's cron`). The change fails when Odoo refuses the send itself
   (`action_send_mail`, or `action_put_in_queue` without `now`), and any
-  other fault of the push is the change's. `oom-mailshot test` says
-  `send --now` only for a user who can read the mail queue and `send` alone
-  for one who cannot; `oom-mailshot send` prints the note under its
-  `applied` line. The `oom-ops apply` print shows it in `custom:`.
-- `mailing.subscribe`, a tags column for a user who may not create tags
-  (0.22). When a row names a tag that does not exist, the plan asks Odoo
-  once (`check_access_rights('create', raise_exception=False)` on
+  other fault of the push is the change's. `oom-mailshot send` prints the
+  note under its `applied` line. The `oom-ops apply` print shows it in
+  `custom:`.
+- `mailing.subscribe`, a tags column for a user who may not create tags.
+  When a row names a tag that does not exist, the plan asks Odoo once
+  (`check_access_rights('create', raise_exception=False)` on
   `res.partner.category`, read scope `tag`). If this user may not, the row
   is held `tag-not-allowed` with `<address> names the tag 'x', which does
-  not exist: this user may not create partner tags (needs Extra
-  Rights/Contact Creation or Sales/User): make the tag with an
-  administrator's config first, or leave the tags column empty`; a row
-  whose tags all exist is planned as usual (existing tags are linked), and
-  no `tag-create` is planned. 0.21 made the list and then failed on
-  `tag-create`, leaving an empty list and a `partly-applied` run. A server
+  not exist: this user may not create partner tags (Odoo's access check says
+  no): make the tag with a config that may, or leave the tags column empty`;
+  the held row makes no contact. A row whose tags all exist is planned as
+  usual (existing tags are linked), and no `tag-create` is planned. A server
   that cannot be asked is not taken for a refusal.
-- `mailing.delete`, `list` with `force_for` (0.22): mailing ids that may
-  lose the list, `force=1` for those mailings only. A list named by them
-  alone is deleted (Odoo's many2many row `mail_mass_mailing_list_rel`
-  cascades, source 16.0; the mailing keeps its subject, body and traces); a
-  mailing outside them still holds it `in-use`, and the hold names it and
-  the covered ones. The change carries `named_by` (the mailing ids). A
-  cleanup passes the stamped mailings it archives or deletes.
+- `mailing.delete` with `list`: a list a mailing still names is held
+  `in-use`, naming the mailings; `force=1` deletes it, and Odoo's
+  many2many row `mail_mass_mailing_list_rel` cascades (source 16.0), so the
+  mailing keeps its subject, body and traces and loses the list.
 - `mailing.preview`'s derived text decodes HTML entities (named, decimal and
   hex, through `HTML::Entities`, `libhtml-parser-perl`): `&middot;` is `·`, a
   `&nbsp;` is a space. It is still `text_derived_by: oom`.

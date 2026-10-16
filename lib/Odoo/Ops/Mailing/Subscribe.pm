@@ -53,9 +53,9 @@ C<mapping> is refused by name.
 A contact is found by its normalised address (trimmed, lower-cased)
 against Odoo's C<email_normalized>, never by name. A missing list is
 made in the same plan when C<create_list> is on (the default) and the
-mode is C<subscribe>; the plan then counts it as one more input row.
+mode is C<subscribe>; the list is a support change, outside the input rows.
 
-Every row lands in exactly one bucket:
+Every row lands in exactly one bucket (C<list-create> and C<tag-create> are support changes of the plan, outside the rows):
 
     list-create          the list does not exist yet
     contact-create       no contact has the address; made, subscribed (unique_by email)
@@ -103,7 +103,7 @@ sub pack    ($class) { 'mailing' }
 # t/99-declared-buckets.t checks them against what the tests plan).
 sub buckets ($class) {
     return [
-        { name => 'list-create', meaning => 'the list does not exist yet; it is made' },
+        { name => 'list-create', meaning => 'the list does not exist yet; it is made (a support row)' },
         { name => 'contact-create', meaning => 'no contact has the address; one is made and subscribed' },
         { name => 'subscribe', meaning => 'the contact exists and was not on the list; it is subscribed' },
         { name => 'resubscribe', meaning => 'the contact had opted out of this list; it is subscribed again' },
@@ -123,7 +123,7 @@ sub holds ($class) {
         { name => 'invalid-row', meaning => 'the source could not map the row, or it has no values' },
         { name => 'duplicate-in-input', meaning => 'an earlier row carries the same address' },
         { name => 'ambiguous', meaning => 'more than one contact has the address and the file cannot say which; merge them in Odoo' },
-        { name => 'tag-not-allowed', meaning => 'subscribe: the row names a tag that does not exist and this user may not create partner tags (needs Extra Rights/Contact Creation or Sales/User); an administrator makes the tag first, or the tags column is left empty' },
+        { name => 'tag-not-allowed', meaning => 'subscribe: the row names a tag that does not exist and this user may not create partner tags (Odoo\'s access check says no); make the tag with a config that may, or leave the tags column empty' },
         { name => 'held-<kind>', meaning => 'the source or the caller held the row, with the reason' },
     ];
 }
@@ -222,13 +222,13 @@ sub plan ($self) {
         push @decisions, $self->_decide( $p, $mode, $row, $i, $lid, $make, \%contacts, \%subs, \%black, \%tags, \%seen, \%need_tag, \%named_from_address, $tag_ok );
     }
 
-    my $plan = $self->new_plan( input_count => scalar(@$rows) + $make );
+    my $plan = $self->new_plan( input_count => scalar(@$rows) );
     $plan->note( 'list ' . ( $make ? "'$ref' will be created" : "'$list->{ $f->( list => 'name' ) }' (id $list->{id})" ) . "; mode $mode; " . scalar(@$rows) . ' rows' );
     if ( my @n = sort keys %named_from_address ) {
         $plan->note( 'named from the address (no name was given): ' . join( ', ', map { "$_ as '$named_from_address{$_}'" } @n ) );
     }
     if ($make) {
-        $plan->add( bucket => 'list-create', action => 'create', model => $p->model_name('list'), ref => 'list', key => "list:$ref",
+        $plan->add( bucket => 'list-create', action => 'create', model => $p->model_name('list'), ref => 'list', support => 1, key => "list:$ref",
             vals => { $f->( list => 'name' ) => $ref }, unique_by => $f->( list => 'name' ) );
     }
     if ( my @new = sort keys %need_tag ) {
@@ -306,7 +306,7 @@ sub _decide ($self, $p, $mode, $row, $n, $lid, $make, $contacts, $subs, $black, 
     # tags by name; unknown names become support creates, unless this user may not make a tag: then the row is held
     my @missing = grep { !$tags->{ lc $_ } } @tagnames;
     return $hold->( 'tag-not-allowed', "$e names " . ( @missing == 1 ? "the tag '$missing[0]'" : 'the tags ' . join( ', ', map { "'$_'" } @missing ) ) . ', which does not exist: '
-        . 'this user may not create partner tags (needs Extra Rights/Contact Creation or Sales/User): make the tag with an administrator\'s config first, or leave the tags column empty' )
+        . "this user may not create partner tags (Odoo's access check says no): make the tag with a config that may, or leave the tags column empty" )
         if @missing && !$tag_ok->();
     my @tag_ids;
     for my $t (@tagnames) {

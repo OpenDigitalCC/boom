@@ -2,6 +2,20 @@ libodoo-oom-perl (0.23) UNRELEASED; urgency=medium
 
   * OOM held to its purpose (docs/PURPOSE.md) and the ninth try-out:
     docs/specs/primitives-9.md, mailing-8.md, guide-10.md.
+  * The mailing pack and `oom-mailshot` report facts and leave decisions to
+    the caller (docs/specs/mailing-8.md): `cleanup` reverts the stamp's
+    subscribe runs and deletes the stamp's other records, prints the runner's
+    or `mailing.delete`'s refusal with its `fix:` where one refuses, carries
+    on and exits 1; the cross-login logic, `force_for` and the `in-use`
+    prediction are removed (`mailing.delete` keeps `force=1`); a subscribe run
+    is found by the run registry's record index and the stamp in its
+    parameters; `test` always ends with `then: ... send` and `send_now` is
+    gone from `--json`; `prepare`'s `held:` lines print each reason as the
+    hold wrote it; `read_named` and `search_read_named` make one diagnostic
+    pass and a refused field is null on every row; the model and groups in a
+    "not readable" note come from Odoo's own text; `tag-not-allowed` names no
+    groups; the subscribe plan's `outside the N input row(s)` counts the rows
+    of the file, the list made being a support change.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 21:00:00 +0100
 

@@ -156,18 +156,19 @@ send an approved `prepare` is refused `sent-before` (`--new-draft` makes the
 second mailing), and `ids:` names the contacts an earlier call applied.
 A row the contacts file named that was held (an address on the blacklist, two
 contacts with one address, a bad address) does not fail the call, which still
-exits 0, but the list is short by it: before `ids:` it prints one line per kind,
-with the count and the addresses (`held: 1 blacklisted (a@example.com): Odoo
-never mails it; mailing.blacklist mode=remove first if it should be on the
-list`), and `--json` carries the same as `held` (`kind`, `count`, `addresses`,
-`text`, and the plan's `rows`). A blacklist add reports its row under
+exits 0, but the list is short by it, and a held row makes no contact: before
+`ids:` it prints one line per kind, with the count and the addresses, then each
+reason as the hold wrote it (`held: 1 blacklisted (a@example.com)` and under it
+`a@example.com is on the blacklist: Odoo never mails it, ...`), and `--json`
+carries the same as `held` (`kind`, `count`, `addresses`, `text`, and the
+plan's `rows`). A blacklist add reports its row under
 `created: mail.blacklist ID` (or `written:` when an archived row came back),
 and a removal names the row it archived under `written:`.
 `test` is `mailing.test` followed by the mail itself: the catcher's copy when
 the config names one (subject, sender, the first lines of the text part, the
 unsubscribe link with its token left out), else `mailing.preview`'s rendering,
 and it says which; `--to` is always named, `--to me` being the connected
-user's own address on purpose. `send` carries the rule `mailing.send` no longer has: it
+user's own address on purpose. `send` carries the rule that a mailing is tested before it is sent: it
 refuses `untested` unless the run registry holds an applied `mailing.test`
 for this mailing since the mailing was last written (a later edit voids the
 test), refuses `over-max`, prints the audience from the plan's notes and then
@@ -182,42 +183,39 @@ back, after reading the traces so that no trace is `not-recipient` and a
 cancelled one says why; `click-check` follows a tracked link for a recipient's
 trace the same way and shows `clicked` move (and `opened`, which a click also
 marks). `status --archived` reads an archived mailing. `cleanup --check` lists
-what it would do, by id and name, and changes nothing; `cleanup` deletes what a stamp made (drafts deleted, a queued mailing
-cancelled and deleted, blacklist rows found with `mailing.blacklisted` and
-removed, whether or not a contact has the address, the lists and contacts of
-a `mailing.subscribe` run reverted: found by the stamp in its parameters and by the
-records its journal touched, so a run that named its list by id is found too; from 0.22 a run in any state that wrote something is found, a partly-applied one included, and `--check` says `would hold` for a list a mailing still names) and then deletes outright, with
-`mailing.delete`, any stamped contact or list no `mailing.subscribe` run in this
-registry touched, naming each in its report (a list a mailing still names is held and stays,
-with the hold as the reason). It archives a sent mailing, or leaves it live
+what it will plan, by id and name, and changes nothing. `cleanup` reverts the
+stamp's `mailing.subscribe` runs and deletes the stamp's other records: drafts
+deleted, a queued mailing cancelled and deleted, blacklist rows found with
+`mailing.blacklisted` and taken off (whether or not a contact has the
+address), and any stamped contact or list no revert covered deleted outright
+with `mailing.delete`, each named in the report. A subscribe run is found by the run
+registry's record index (a run whose journal holds a stamped list or
+contact, in any state that wrote something, a partly-applied one included) and
+by the stamp in its parameters. It archives a sent mailing, or leaves it live
 with `--keep-sent`; it reports what stayed and why: a sent mailing is the
-record of what went out. Its `removed:` block names the lists, contacts and
-tags of each revert by id and name, and with a catcher in the config it removes
-the catcher's mails of the stamp (`catcher: removed N`; `--keep-mail` leaves
-them).
+record of what went out. Where the runner or `mailing.delete` refuses a step (a
+run another login made, reverted by that login's config or an administrator's;
+a list a mailing still names, which `oom-ops run mailing.delete --set list=N
+--set force=1` deletes), cleanup prints the refusal with its `fix:` line under
+`stayed:`, carries on with the rest, and exits 1. Its `removed:` block names
+the lists, contacts and tags of each revert by id and name, and with a catcher
+in the config it removes the catcher's mails of the stamp (`catcher: removed
+N`; `--keep-mail` leaves them).
 
-From 0.22 the tool answers the eighth try-out's five findings (a user with only the
-mass-mailing group, on 16). `send --now` as that user is applied: the
+`send --now` as a user with only the mass-mailing group is applied: the
 push of the mails Odoo left outgoing reads `mail.mail`, which the user may not,
-and Odoo's refusal is a note (`note: ... mail.mail needs Administration/Settings`)
-and a send that is not verified, not a failed change; the run reads `applied`.
-`test` ends with `then: oom-mailshot send --conf C --mailing ID` and the line
-`send without --now: this user may not read mail.mail ...` for such a user, and
-`... --now` only for one who can read the mail queue (`send_now` in `--json`).
-A contacts file whose tags column names a tag that does not exist is held
-`tag-not-allowed` for a user who may not create partner tags (the `held:` line
-names the addresses; the other rows and the mailing are made, nothing fails
-after the list is made); an administrator makes the tag first, or the column is
-left empty. When a change fails part-way, `prepare`, `send` and `cleanup` print
-the same `fix:` line as `oom-ops apply` and end with `then: oom-ops resume
---conf C --journal J`. `cleanup` finds a `mailing.subscribe` run in any state
-that wrote something, `partly-applied` too, and reverts it; a run an operator
-made is reverted only under that operator's login (a journal is bound to the
-login that wrote it), so an administrator's cleanup says whose run it is, keeps
-it, and removes the stamped list outright when only stamped mailings name it
-(`would delete list 186 ... named only by mailing 429, 430`; the mailings are
-archived and keep their traces, and lose the list), or predicts the hold
-(`would hold list N (...): ... named by mailing M`) when another mailing names it.
+and Odoo's refusal is a note (`note: ... mail.mail needs ...`, the groups
+Odoo's text names) and a send that is not verified, not a failed change; the run
+reads `applied`. `test` always ends with `then: oom-mailshot send --conf C
+--mailing ID`, and prints a line saying that `send --now` pushes the mails left
+outgoing, which reads `mail.mail`, and that without `--now` Odoo's cron worker
+sends the mailing. A contacts file whose tags column names a tag that does not
+exist is held `tag-not-allowed` for a user whom Odoo's access check says may not
+create partner tags (the `held:` line names the addresses and the reason; the
+other rows and the mailing are made, nothing fails after the list is made);
+the tag is made with a config that may, or the column is left empty. When a
+change fails part-way, `prepare`, `send` and `cleanup` print the same `fix:`
+line as `oom-ops apply` and end with `then: oom-ops resume --conf C --journal J`.
 `prepare` and `mailing.archive` print the `standing:` lines under
 `side effects: N standing`, as `oom-ops run` does.
 
