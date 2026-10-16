@@ -373,8 +373,7 @@ fix: plan again (oom-ops run): the record changed between planning and applying
 
 ```text
 kind/code           meaning                                         what to do
-refused/stale       the record changed after the plan; the message  plan again, read the new plan, approve that one
-                    names the fields (old -> new)                   (a re-plan, never a retry of the same plan)
+refused/stale       the record changed after the plan; the message names the fields (old -> new)  plan again, read the new plan, approve that one (a re-plan, never a retry of the same plan)
 refused/unapproved  no approval is recorded                         read the plan, oom-ops approve, then apply
 refused/approval-stale  not the plan that was approved              approve the plan you mean to apply
 refused/expired     past its time (24 hours, or plan_ttl)          plan again
@@ -392,11 +391,8 @@ config              the config file, the credential files or the         correct
                     transport setup is wrong: an unknown key, an
                     unreadable file, a key file of the wrong mode
 transport           the server did not answer                       oom-ops doctor; try again when it answers
-fault               Odoo refused the call, in Odoo's words: a write   read the message; do not retry blindly
-                    or a delete it would not do, an HTTP error from
-                    the report route that carries Odoo's message
-fault (access)      the user may not read or write a model; the fix  ask the administrator for the group it names, or name one
-                    names the model, its groups and the read         record (--set mailing=<id>) so the call does not reach it
+fault               Odoo refused the call, in Odoo's words: a write or a delete it would not do, an HTTP error from the report route that carries Odoo's message  read the message; do not retry blindly
+fault (access)      the user may not read or write a model; the fix names the model, its groups and the read  ask the administrator for the group it names, or name one record (--set mailing=<id>) so the call does not reach it
 error               a failure that is none of the others            read the message; report it
 refused/state       the run's state does not allow it (withdraw of a withdrawn one; runs close of a planned, approved or applied one)  oom-ops show <run>; the fix line says what to do
 refused/applied     this plan was applied already from its folder   plan again for a new run
@@ -413,6 +409,9 @@ refused/not-draft   the mailing is not a draft (send, create)       oom-mailshot
 refused/not-queued  mailing.cancel: the mailing is not in_queue     oom-mailshot status
 refused/not-testable  test: only a draft or queued mailing is tested  oom-mailshot status
 refused/not-a-list-mailing  the mailing is not to mailing lists     none: the pack handles list mailings only
+refused/unlisted-action  core.action: the method is private or not in the model's behaviour file  the fix names the file to add it to; oom-ops describe core.action --set model=M lists the methods
+refused/unlisted-wizard  core.wizard: the wizard model and method are not in the target model's behaviour file  the fix names the file; oom-ops describe core.wizard --set for=M lists the wizards
+refused/module-not-installed  core.action or core.wizard: the entry is listed and its module is not installed here  none here: the module belongs to a server that has it
 refused/no-recipients  nobody on the lists can be mailed           oom-mailshot audience --list L
 refused/redirect    the server answered a redirect; OOM follows none  correct the url in the config
 refused/oversize    the response is over the size cap               none: narrow the read

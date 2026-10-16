@@ -278,9 +278,28 @@ sub cmd_guide () {
 }
 
 sub cmd_describe () {
-    options('describe <op>');
+    my $opt = options(
+        'describe <op> %o',
+        [ 'set|s=s@', 'for core.action and core.wizard: --set model=M (core.wizard: --set for=M) lists the methods or wizards the behaviour file of M has' ],
+        [ 'conf|c=s', 'a connection config: the server\'s series picks the behaviour file and an entry whose module is not installed says so' ],
+    );
+    refuse_stray_pairs(@ARGV);
     my $name  = shift @ARGV // die Odoo::Error->new( kind => 'usage', message => 'describe needs an operation name', fix => 'oom-ops list names the operations' );
     my $class = Odoo::Ops::Registry->new->class_for($name);
+    if ( $class->can('describe_model') ) {
+        my $params = set_params($opt);
+        my $key    = $class->can('describe_key') ? $class->describe_key : 'model';
+        die Odoo::Error->new( kind => 'usage', message => "describe $name: --set $key=<model> is needed to list what its behaviour file has",
+            fix => "oom-ops describe $name --set $key=hr.leave" ) if !length( $params->{$key} // '' );
+        my $ctx = $opt->conf ? context( $opt->conf ) : undef;
+        print $PRETTY->encode( {
+            op => $name, summary => $class->summary, params => $class->params,
+            %{ $class->describe_model( $ctx, $params->{$key} ) },
+        } );
+        return 0;
+    }
+    die Odoo::Error->new( kind => 'usage', message => "describe $name takes no --set or --conf", fix => "oom-ops describe $name" )
+        if $opt->set || $opt->conf;
     print $PRETTY->encode( {
         op          => $name,
         summary     => $class->summary,

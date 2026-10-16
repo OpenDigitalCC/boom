@@ -17,6 +17,13 @@ rows:
     18: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: 62/62 on 16, 62/62 on 18, 65/65 on 19" }
     19: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: 62/62 on 16, 62/62 on 18, 65/65 on 19" }
     20: { grade: not-probed }
+  - name: core.action
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
   - name: core.archive
     kind: operation
     16: { grade: live, evidence: "t/50-core-archive-read-live.t 2026-10-16: 27/27 on 16, 27/27 on 18, 27/27 on 19 (a stamped partner archived through action_archive, read back with archived=1, held already and unknown-record, reverted through action_unarchive)" }
@@ -121,6 +128,13 @@ rows:
     17: { grade: not-probed }
     18: { grade: not-probed, evidence: "as 16" }
     19: { grade: not-probed, evidence: "as 16" }
+    20: { grade: not-probed }
+  - name: core.wizard
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: not-probed }
+    19: { grade: not-probed }
     20: { grade: not-probed }
   - name: comms.render
     kind: operation
