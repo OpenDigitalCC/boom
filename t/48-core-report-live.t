@@ -75,14 +75,14 @@ ok( $odoo->uid, "seeding as the API-key user on Odoo $series" );
 my $stamp = 'oomR' . substr( time, -7 );
 my $runs  = $cfg->get('runs_dir');
 my $dir   = tempdir( 'report-XXXX', DIR => $runs, CLEANUP => 1 );
-my ( @cleanup, $partner, $so, $rA, $rB, $rC, @views, $prod, $cso, $inv, $dinv, $po, @left );
+my ( @cleanup, $partner, $so, $rA, $rB, $rC, $rD, @views, $prod, $cso, $inv, $dinv, $po, @left );
 sub gone ( $model, $id ) { return !@{ $odoo->model($model)->search( [ [ 'id', '=', $id ] ] ) } }
 my $cleanup = sub {
     my $atts = eval { $odoo->model('ir.attachment')->search( [ [ 'res_model', '=', 'res.partner' ], [ 'res_id', '=', $partner ] ] ) } // [];
     for my $att (@$atts) {
         eval { $odoo->model('ir.attachment')->unlink( [$att] ) };
     }
-    for my $r ( grep {$_} $rA, $rB, $rC ) { eval { $odoo->model('ir.actions.report')->unlink( [$r] ) } }
+    for my $r ( grep {$_} $rA, $rB, $rC, $rD ) { eval { $odoo->model('ir.actions.report')->unlink( [$r] ) } }
     for my $v (@views) { eval { $odoo->model('ir.ui.view')->unlink( [$v] ) } }
     if ($so) { eval { $odoo->execute_kw( 'sale.order', 'action_cancel', [ [$so] ] ) }; eval { $odoo->model('sale.order')->unlink( [$so] ) } }
     # the documents block: orders are cancelled and deleted; a posted invoice cannot be deleted whatever
@@ -151,31 +151,40 @@ my $ctx = sctx();
     my ($a) = grep { $_->{report_name} eq "oomrpt${stamp}a.doc" } @{ $mine->{rows} };
     is( $a->{attachment}, "'OOM-$stamp.pdf'", 'the stored-copy expression as Odoo holds it' );
     is( $a->{attachment_use}, JSON::PP::true, 'attachment_use' );
-    is( $a->{stores_copy}, JSON::PP::true, 'stores_copy is true for a report with attachment set' );
 }
 
-# stores_copy follows attachment on every report of account.move, and one bound report carries the
-# note: the lowest action id of those bound, the order Odoo lists a model's bindings in
+# reports carry what the server holds: binding, the attachment expression or null, attachment_use
 {
     my $r = op( $ctx, 'Odoo::Ops::Core::Reports', model => 'account.move' );
     ok( $r->{count} >= 1, "account.move has $r->{count} report(s) on $series" );
-    my @bad = grep { ( length $_->{attachment} ? JSON::PP::true : JSON::PP::false ) ne $_->{stores_copy} } @{ $r->{rows} };
-    is( scalar @bad, 0, 'stores_copy is true exactly when attachment is set' ) or diag explain \@bad;
-    my @bound = sort { $a->{id} <=> $b->{id} } grep { $_->{binding} } @{ $r->{rows} };
-    my @noted = grep { defined $_->{note} } @{ $r->{rows} };
-    is( scalar @noted, scalar(@bound) ? 1 : 0, 'one note when any report is bound' );
-    is( $noted[0]{id}, $bound[0]{id}, "the note is on the lowest-id bound report ($bound[0]{report_name}) on $series" ) if @bound;
-    like( $noted[0]{note}, qr/Print menu offers this one first for account\.move/, '... saying what it is' ) if @noted;
-    diag 'account.move reports on ' . $series . ': ' . join( ', ', map { "$_->{report_name} bound=" . ( $_->{binding} ? 1 : 0 ) . " stores=" . ( $_->{stores_copy} ? 1 : 0 ) . ( $_->{note} ? ' FIRST' : '' ) } @{ $r->{rows} } );
+    is( scalar( grep { exists $_->{stores_copy} || exists $_->{note} } @{ $r->{rows} } ), 0, 'no stores_copy and no note on any row' );
+    is( scalar( grep { defined $_->{attachment} && !length $_->{attachment} } @{ $r->{rows} } ), 0, 'attachment is the expression or null, never empty text' );
+    diag 'account.move reports on ' . $series . ': ' . join( ', ', map { "$_->{report_name} bound=" . ( $_->{binding} ? 1 : 0 ) . ' attachment=' . ( $_->{attachment} // 'null' ) . ' attachment_use=' . ( $_->{attachment_use} // 'null' ) } @{ $r->{rows} } );
 }
 
-# a refusal for a report that stores nothing names the reports of its model that do
+# a refusal says what was found: no attachment expression, no attachment on the record
 {
     $rC = $odoo->model('ir.actions.report')->create( { name => "OOM $stamp c", model => 'res.partner', report_type => 'qweb-pdf',
         report_name => "oomrpt${stamp}c.doc", print_report_name => "'OOMdoc-${stamp}c'" } );
     my $e = caught { report( $ctx, report => "oomrpt${stamp}c.doc", model => 'res.partner', record => $partner, source => 'attachment', dir => $dir ) };
-    ok( $e && $e->is_refused && $e->code eq 'no-stored-copy', 'source=attachment on a report that stores none is refused/no-stored-copy' ) or diag why($e);
-    like( $e->fix, qr/; oomrpt${stamp}a\.doc \(OOM $stamp a\), oomrpt${stamp}b\.doc \(OOM $stamp b\) store a copy for res\.partner/, 'its fix names the reports of the model that do store one' ) or diag $e->fix;
+    ok( $e && $e->is_refused && $e->code eq 'no-stored-copy', 'source=attachment on a report with no attachment expression is refused/no-stored-copy' ) or diag why($e);
+    like( $e->message, qr/report oomrpt${stamp}c\.doc has no attachment expression/, 'the message says so' ) or diag $e->message;
+    like( $e->fix, qr/^use source=render /, 'the fix names source=render' );
+    unlike( $e->fix, qr/oomrpt${stamp}[ab]\.doc/, '... and no other report' );
+}
+
+# the report route's HTTP 400 with Odoo's message in the body is Odoo's fault with that message, not transport
+{
+    my $key  = "oomrpt${stamp}d.doc";
+    my $view = $odoo->model('ir.ui.view')->create( { name => "oomrpt${stamp}d", type => 'qweb', key => $key,
+        arch => qq{<t t-name="$key"><t t-call="web.html_container"><t t-foreach="docs" t-as="o"><div class="page"><h2><span t-field="o.name"/></h2></div></t></t></t>} } );
+    push @views, $view;
+    $rD = $odoo->model('ir.actions.report')->create( { name => "OOM $stamp d", model => 'res.partner', report_type => 'qweb-pdf',
+        report_name => $key, attachment => "'OOMd-$stamp.pdf'", print_report_name => "'OOMdoc-${stamp}d'" } );
+    my $e = caught { report( $ctx, report => $key, model => 'res.partner', record => $partner, source => 'render', dir => $dir, overwrite => 1 ) };
+    ok( $e && $e->is_fault && !$e->is_transport, 'a report route that answers 400 with Odoo\'s message is a fault, not transport' ) or diag why($e);
+    like( $e->message, qr/HTTP 4\d\d [A-Za-z ]+: .*Can(?: )?not separate file to save as attachment/, 'with Odoo\'s message verbatim' ) or diag $e->message;
+    ok( !defined $e->fix, '... and no fix about the url or the CA file' );
 }
 
 # --- render: sale's quotation, pdf --------------------------------------------------------------------------------------------------
@@ -206,7 +215,7 @@ my %o = ( dir => $dir, overwrite => 1 );
 {
     my %a = ( report => "oomrpt${stamp}a.doc", model => 'res.partner', record => $partner, %o );
     my $e = caught { report( $ctx, %a, source => 'attachment' ) };
-    like( why($e), qr/refused\/no-stored-copy: .*holds no stored pdf copy/, 'no copy yet: refused/no-stored-copy' );
+    like( why($e), qr/refused\/no-stored-copy: core\.report: no attachment on res\.partner \d+ for report oomrpt\Q$stamp\Ea\.doc/, 'no copy yet: refused/no-stored-copy' );
 
     my $r = report( $ctx, %a, source => 'auto' );
     my $row = $r->{rows}[0];
@@ -344,7 +353,7 @@ sub document ( $label, $report, $model, $id, %opt ) {
     else {
         ok( !exists $row->{stored} && !exists $r2->{stored}, "$label: the report stores no copy, so the render names none" );
         my $n = caught { report( $ctx, %a, source => 'attachment', overwrite => 1 ) };
-        like( why($n), qr/refused\/no-stored-copy: .*stores no copy/, "$label: source=attachment is refused, saying the report stores none" );
+        like( why($n), qr/refused\/no-stored-copy: .*has no attachment expression/, "$label: source=attachment is refused, saying the report has no attachment expression" );
         my $au = report( $ctx, %a, source => 'auto', overwrite => 1 );
         is( $au->{rows}[0]{source}, 'render', "$label: auto renders" );
         $res{auto} = 'render';

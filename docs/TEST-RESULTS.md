@@ -1657,3 +1657,20 @@ Findings:
 - A revert whose every change is held because the record is already gone leaves the original run `partly-applied` for good. Left open: whether "already gone" should count as undone.
 
 What stays: nothing on demo16 beyond the tests' own stamps; the leftover's records were already gone and none was touched.
+
+## 2026-10-16 - core held to its purpose: facts instead of guesses, runs close, the ninth try-out's core facts (0.23), live on 16, 18 and 19
+
+From docs/specs/primitives-9.md. Series 16, 18 and 19; 17 is not probed.
+
+Offline, `./scripts/run-tests.sh --summary`: 77 files, 5513 checks, all pass. Changed or added: `t/50-runner-3.t` (a line's revert states its parent's state in a note and plans the delete; Odoo's refusal at apply fails the run and `resume` finishes it; a closed run is refused by `resume`, `revert` and a second `close_run`), `t/49-documents-pack.t` (the same for a purchase order and a sale order), `t/45-runner-fixes.t` (a refused model is named with Odoo's reason; a many2many reference names the records that hold it), `t/48-core-report.t` (no `stores_copy` or `note`; `attachment` is null when empty; `no-stored-copy` says what was found and its fix names `source=render` and no other report; an HTTP 400 and a 500 with Odoo's message are faults with that message and no fix, a 502 without one stays `transport`), `t/37-doctor.t` (`probe.rights:<model>` carries Odoo's refusal text; the mailing pack on 18 is `info` through its own `ready`), `t/36-core-attach.t` (the revert hold of an attachment names its cause), `t/32-cli-runs.t` (`withdraw` takes `--run` only; `runs close` from `failed`, `partly-applied` and `partly-reverted`, refused from `planned` and `applied` with the fix, `usage` for an empty reason or an unknown run, a closed run left out of `runs` and shown by `--state closed` and `--all`, `apply` of it refused `closed`), `t/47-agent-guide.t` and `t/99-declared-buckets.t` pass.
+
+Live, `./scripts/live-proof.sh <series> t/48-core-report-live.t t/49-documents-pack-live.t t/50-core-archive-read-live.t`, and on 16 also `t/84-runner-fixes-live.t` and `t/37-doctor-operator-live.t`: 16 passes (370 checks in five files), 18 passes (328 in three), 19 passes (312 in three).
+
+- `t/49-documents-pack-live.t`, the line walk on 16, 18 and 19: the revert of a line of a confirmed sale or purchase order and of a posted move plans the delete with the note naming the parent's state; Odoo refuses it at apply (the words are in MAPPER-SPEC section 9); the run reads failed; `sale.cancel`, `purchase.cancel` or `account.draft`, then `resume`, deletes the line. The same for a confirmed purchase order created by `core.import`.
+- `t/48-core-report-live.t`: a report with `attachment` set and a template that lacks the article attributes answers HTTP 400 on 18 (16 the same as 2026-10-15) and HTTP 422 on 19; `core.report` raises a fault carrying Odoo's message, with no fix. `core.reports` rows carry `binding`, `attachment` (null when empty) and `attachment_use`.
+- `t/37-doctor-operator-live.t` on 16: as a mass-mailing operator `doctor` prints one `probe.rights:<model>` line for each of its four models, three `info` with Odoo's text and one `ok`, and exits 1 for `tls.chain` only.
+- The inbound-reference walk on 16 and 18 names `hr.employee.base (access refused)`, a model Odoo has no flag for and this user may not read; 19 flags it abstract and the walk skips it.
+
+The eighth try-out's leftover run `20261016170511-mailing.subscribe` on demo16 (stamp `t8-1016`) was `partly-applied`; `oom-ops runs close` with the reason `list 186 was deleted by cleanup; nothing left to undo` records it `closed` (`was: partly-applied`). Its folder, journal and touched record are unchanged and nothing went to Odoo.
+
+What stays: nothing on the demo instances beyond the tests' own stamps.

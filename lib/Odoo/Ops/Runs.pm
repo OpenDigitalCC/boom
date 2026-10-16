@@ -39,7 +39,7 @@ A record:
     id op instance params planned{at,by} fingerprint buckets changes
     state approval{at,by,note,fingerprint} applied{at,by}
     result{ok,counts,stopped_by,journal} expires reverts reverted
-    withdrawn{by,at,note} nothing_to_apply
+    withdrawn{by,at,note} closed{by,at,reason,was} nothing_to_apply
 
 States: C<planned>, C<approved>, C<applied> (every change applied, held or
 skipped; C<result.ok> is false only when an invariant broke), C<failed>
@@ -50,8 +50,11 @@ closed when it was planned: not live, not listed unless asked for),
 C<reverted>, C<partly-reverted> (a
 revert of it applied some of its changes and held or lost others: the
 held ones are on the revert run), C<withdrawn> (a planned or approved
-run somebody closed without applying it: C<withdrawn> in the record
-holds C<by> and C<at>; apply refuses it by name); and two that are worked
+run somebody ended without applying it: C<withdrawn> in the record
+holds C<by> and C<at>; apply refuses it by name), C<closed> (a failed,
+partly-applied or partly-reverted run the caller ended with a reason:
+C<closed> in the record holds C<by>, C<at>, C<reason> and C<was>; apply, resume
+and revert refuse it by name); and two that are worked
 out when the record is read, never stored: C<expired> (planned or
 approved and past C<expires>, 24 hours after planning unless the
 config's C<plan_ttl> says otherwise) and C<superseded> (planned or
@@ -83,7 +86,8 @@ Records, newest first. Filters: C<op>, C<state>, C<instance> (the url
 or the db), C<since> (a date or ISO time; planned at or after), C<actor>
 (who planned or approved it), C<planned_by>, C<approved_by> and C<applied_by>
 (one role each) and C<record> (C<model:id>: the run touched that record, see
-C<touched>). Runs in state C<nothing> (closed at planning) are left out unless C<state> is C<nothing> or C<all> is true. The applier is recorded as the operating-system user that ran the
+C<touched>). Runs in state C<nothing> (closed at planning) and C<closed> (see
+C<close_run>) are left out unless C<state> names them or C<all> is true. The applier is recorded as the operating-system user that ran the
 apply and says nothing about who decided it, so C<actor> leaves it out; ask for
 it with C<applied_by>.
 
@@ -95,7 +99,7 @@ sub list ($self, %f) {
     for my $r (@all) {
         next if defined $f{op}    && $r->{op} ne $f{op};
         next if defined $f{state} && $r->{state} ne $f{state};
-        next if !$f{all} && !defined $f{state} && $r->{state} eq 'nothing';
+        next if !$f{all} && !defined $f{state} && $r->{state} =~ /^(nothing|closed)\z/;
         next if defined $f{instance}
             && $r->{instance}{url} ne $f{instance} && ( $r->{instance}{db} // '' ) ne $f{instance};
         next if defined $f{since} && $r->{planned}{at} lt $f{since};
@@ -170,6 +174,55 @@ sub withdraw ($self, $id, %o) {
     $idx->{withdrawn} = { by => $o{by} // $ENV{USER} // 'unknown', at => Odoo::Ops::iso_time( $o{now} // $self->_now ), note => $o{note} };
     _write( $d, $idx );
     return $idx;
+}
+
+=head2 close_run($id, by => ..., reason => ..., now => ...)
+
+Records that the caller has ended a run OOM cannot finish: state C<closed>,
+with C<closed: { by, at, reason, was }>, C<was> being the state it left.
+Allowed from C<failed>, C<partly-applied> and C<partly-reverted>. The folder,
+the journal and what it touched stay as they are and nothing goes to Odoo.
+Refused (C<state>) from any other state: for C<planned> and C<approved> the
+fix names C<withdraw>, for C<applied> it names C<revert>. An unknown id and an
+empty reason are C<usage>. A closed run is not applied, resumed or reverted
+(C<refuse_closed>).
+
+=cut
+
+sub close_run ($self, $id, %o) {
+    my $reason = $o{reason};
+    Odoo::Error->throw( kind => 'usage', message => 'close: --reason must say why the run is closed', fix => 'oom-ops runs close --help' )
+        if !defined $reason || $reason !~ /\S/;
+    my $d   = File::Spec->catdir( $self->{dir}, $id );
+    my $idx = -d $d ? $self->_load_dir($d) : undef;
+    $idx or Odoo::Error->throw( kind => 'usage', message => "no run '$id' in " . $self->{dir},
+        fix => 'oom-ops runs --conf <conf> --all lists the runs' );
+    my $was = $idx->{state};
+    Odoo::Error->throw( kind => 'refused', code => 'state',
+        message => "run $id is $was; only a failed, partly-applied or partly-reverted run can be closed",
+        fix => $was =~ /^(planned|approved)\z/ ? "it was never applied: oom-ops withdraw --conf <conf> --run $id"
+            :  $was eq 'applied'               ? "nothing is outstanding; to undo it: oom-ops revert --conf <conf> --journal $d/journal.jsonl"
+            :                                    'nothing to do: the run is closed already' )
+        if $was !~ /^(failed|partly-applied|partly-reverted)\z/;
+    $idx->{state}  = 'closed';
+    $idx->{closed} = { by => $o{by} // $ENV{USER} // 'unknown', at => Odoo::Ops::iso_time( $o{now} // $self->_now ), reason => $reason, was => $was };
+    _write( $d, $idx );
+    return $idx;
+}
+
+=head2 Odoo::Ops::Runs->refuse_closed($dir)
+
+Throws C<refused/closed> when the run in C<$dir> was closed: the apply,
+resume and revert of it are the caller's decision already taken.
+
+=cut
+
+sub refuse_closed ($class, $dir) {
+    my $idx = $class->_load_dir($dir) or return;
+    return if ( $idx->{state} // '' ) ne 'closed';
+    Odoo::Error->throw( kind => 'refused', code => 'closed',
+        message => "run $idx->{id} was closed by $idx->{closed}{by} at $idx->{closed}{at}: $idx->{closed}{reason}",
+        fix => 'a closed run is not applied, resumed or reverted; plan again with oom-ops run ' . ( $idx->{op} // '<op>' ) . ' ... if the change is still wanted' );
 }
 
 =head2 find(%filter)

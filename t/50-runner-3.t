@@ -31,12 +31,12 @@ sub int_ ()    { { type => 'integer', store => 1 } }
 sub m2o ($rel) { { type => 'many2one', relation => $rel, store => 1 } }
 
 my %LINE = (
-    'sale.order.line'     => { parent => 'sale.order',     field => 'order_id', noun => 'order', bad => 'sale',     good => 'cancel', via => 'sale.cancel --set order=%d',
-                               words => 'draft or sent or cancel' },
+    'sale.order.line'     => { parent => 'sale.order',     field => 'order_id', noun => 'order', bad => 'sale',     good => 'cancel',
+                               words => 'draft or sent or cancel', ops => 'sale.confirm, sale.cancel' },
     'purchase.order.line' => { parent => 'purchase.order', field => 'order_id', noun => 'order', bad => 'purchase', good => 'draft',  via => 'purchase.cancel --set order=%d',
-                               words => 'draft or sent or to approve or cancel' },
+                               words => 'draft or sent or to approve or cancel', ops => 'purchase.confirm, purchase.cancel' },
     'account.move.line'   => { parent => 'account.move',   field => 'move_id',  noun => 'move',  bad => 'posted',   good => 'draft',  via => 'account.draft --set move=%d',
-                               words => 'draft or cancel' },
+                               words => 'draft or cancel', ops => 'account.post, account.cancel, account.draft' },
 );
 
 sub make_fake () {
@@ -75,7 +75,7 @@ sub revert ($fake, $r) { Odoo::Ops::Runner->revert_plan( ctx_for($fake), $r->to_
 sub rec ($dir) { Odoo::Ops::Runs->new( dir => $runs_dir )->get( File::Spec->abs2rel( $dir, $runs_dir ) ) }
 sub rel ($dir) { File::Spec->abs2rel( $dir, $runs_dir ) }
 
-# --- item 1: a line's revert holds on its parent ----------------------------------------------------
+# --- item 1: a line's revert states its parent's state and plans the delete ---------------------------
 for my $model ( sort keys %LINE ) {
     my $l    = $LINE{$model};
     my $fake = make_fake();
@@ -89,22 +89,27 @@ for my $model ( sort keys %LINE ) {
 
     $fake->record( $l->{parent}, $pid )->{state} = $l->{bad};
     my $undo = revert( $fake, $r );
-    my ($h) = grep { $_->{action} eq 'hold' } @{ $undo->changes };
-    ok( $h && $h->{bucket} eq 'state', "$model: the revert holds state while its parent is $l->{bad}" ) or diag explain $undo->buckets;
+    is_deeply( $undo->buckets, { 'undo-create' => 1 }, "$model: the delete is planned while its parent is $l->{bad}" ) or diag explain $undo->buckets;
     my $is = $l->{bad} eq 'posted' ? 'posted' : "in state $l->{bad}";
-    is( $h->{reason},
-        "$model $line->{id}: its $l->{noun} DOC/00005 ($pid) is $is; Odoo deletes a line only from $l->{words}: oom-ops run " . sprintf( $l->{via}, $pid ),
-        "$model: the reason names the parent, its state and the operation that gets there" );
-    ok( !( grep { $_->{action} eq 'unlink' } @{ $undo->changes } ), "$model: and plans no delete" );
+    my ($note) = grep { /^\Q$model\E $line->{id}: / } @{ $undo->to_hash->{notes} };
+    is( $note,
+        "$model $line->{id}: its $l->{noun} DOC/00005 ($pid) is $is; Odoo deletes a line only from $l->{words}; state operations for $l->{parent}: $l->{ops}",
+        "$model: the note names the parent, its state and the state operations the pack has" );
 
-    $fake->record( $l->{parent}, $pid )->{state} = $l->{good};
-    my $ok = revert( $fake, $r );
-    is_deeply( $ok->buckets, { 'undo-create' => 1 }, "$model: with the parent $l->{good} the revert plans the delete" ) or diag explain $ok->buckets;
-    my ($rr) = apply( $fake, $ok );
-    ok( $rr->ok && !%{ $fake->{data}{$model} }, "$model: and it applies" );
+    # Odoo refuses the delete at apply: the run reads failed and resume finishes it
+    $fake->{fail}{"$model.unlink"} = Odoo::Error->new( kind => 'fault', message => 'You cannot delete an item linked to a posted entry' );
+    my $rd = run_dir($undo);
+    my $rr = Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1, approval => 'none' ), $undo, dir => $rd );
+    ok( !$rr->ok, "$model: Odoo's refusal fails the delete" );
+    is( rec($rd)->{state}, 'failed', "$model: the revert run reads failed" );
+    delete $fake->{fail}{"$model.unlink"};
+    my $resume = Odoo::Ops::Runner->resume_plan( ctx_for($fake), $rr->to_hash->{journal} );
+    my $xd = run_dir($resume);
+    my $xr = Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1, approval => 'none' ), $resume, dir => $xd );
+    ok( $xr->ok && !%{ $fake->{data}{$model} }, "$model: resume finishes it" );
 }
 
-# --- a hold reads as English: the article follows the noun (primitives-6) ----------------------------
+# --- a state note reads as English: the article follows the noun (primitives-6) ----------------------------
 {
     require Odoo::Ops::Behaviour;
     my %seen;
@@ -115,10 +120,10 @@ for my $model ( sort keys %LINE ) {
         my $ctx = bless { b => { $b->model => $b } }, 'Stub::Ctx';
         my $m = $b->model;
         my $text = $b->parent_field
-            ? Odoo::Ops::Runner::_state_hold( $ctx, { model => $m, id => 1 },
-                { $m => { 1 => { state => 'posted', parent_model => 'p', parent_id => 2, parent_name => 'X/1' } } } )
-            : Odoo::Ops::Runner::_state_hold( $ctx, { model => $m, id => 1 }, { $m => { 1 => 'posted' } } );
-        ok( defined $text, "$file: a hold text" ) or next;
+            ? Odoo::Ops::Runner::_state_fact( $ctx, { model => $m, id => 1 },
+                { $m => { 1 => { state => 'posted', parent_model => $m, parent_id => 2, parent_name => 'X/1' } } } )
+            : Odoo::Ops::Runner::_state_fact( $ctx, { model => $m, id => 1 }, { $m => { 1 => 'posted' } } );
+        ok( defined $text, "$file: a state note" ) or next;
         unlike( $text, qr/\ban (?![aeiou])/i, "$file: no 'an' before a consonant: $text" );
         unlike( $text, qr/\ba (?=[aeiou])/i,  "$file: no 'a' before a vowel: $text" );
         like( $text, qr/\b(?:an? $u->{noun}|its $u->{noun})\b/, "$file: the noun is named" ) if length( $u->{noun} // '' );
@@ -236,6 +241,24 @@ sub partner_plan ($fake, @rows) {
     ok( ( grep { $_->{id} eq rel($d) } $runs->list( state => 'nothing' ) ), 'and by state nothing' );
     my $e = eval { $runs->withdraw( rel($d) ); 1 } ? undef : $@;
     is( $e && $e->code, 'state', 'it cannot be withdrawn: it is closed' );
+}
+
+# --- a closed run is not applied, resumed or reverted -----------------------------------------------
+{
+    my $fake = make_fake();
+    my ( $r, $d ) = apply( $fake, partner_plan( $fake, ['good'], [ 'bad', { bogus => 1 } ] ) );
+    is( rec($d)->{state}, 'partly-applied', 'a run that stopped part way' );
+    my $reg = Odoo::Ops::Runs->new( dir => $runs_dir );
+    $reg->close_run( rel($d), by => 'tester', reason => 'the rest is not wanted' );
+    is( rec($d)->{state}, 'closed', 'closed' );
+    is( rec($d)->{closed}{was}, 'partly-applied', '... remembering what it was' );
+    for my $verb (qw(resume revert)) {
+        my $e = eval { Odoo::Ops::Runner->can("${verb}_plan")->( 'Odoo::Ops::Runner', ctx_for($fake), $r->to_hash->{journal} ); 1 } ? undef : $@;
+        is( $e && $e->code, 'closed', "$verb of a closed run is refused: closed" );
+        like( $e && $e->message, qr/the rest is not wanted/, '... with the reason' );
+    }
+    my $again = eval { $reg->close_run( rel($d), by => 'tester', reason => 'x' ); 1 } ? undef : $@;
+    is( $again && $again->code, 'state', 'a closed run cannot be closed again' );
 }
 
 done_testing;

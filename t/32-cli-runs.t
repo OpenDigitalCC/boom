@@ -130,14 +130,76 @@ is( $rc, 2, 'show of an unknown run is a usage error' );
     is( $rc, 0, 'withdraw takes several --run' ) or diag $out;
     like( $out, qr/^withdrawn \Q$ia\E /m, 'one line for the first' );
     like( $out, qr/^withdrawn \Q$ie\E /m, 'one line for the second' );
-    ( $out, $rc ) = oom("withdraw --conf $conf --planned-by bob --since 2000-01-01");
-    like( $out, qr/^withdrawn \Q$ib\E /m, '--planned-by withdraws the actor\'s planned runs' );
-    unlike( $out, qr/\Q$ic\E/, '... not another actor\'s' );
-    unlike( $out, qr/\Q$in\E/, '... nor a closed one' );
-    ( $out, $rc ) = oom("runs --conf $conf --state planned --planned-by bob");
-    unlike( $out, qr/test\.many/, 'none of bob\'s is still planned' );
+    ( $out, $rc ) = oom("withdraw --conf $conf --run $ib");
+    like( $out, qr/^withdrawn \Q$ib\E /m, 'withdraw of a third' );
+    ( $out, $rc ) = oom("withdraw --conf $conf --planned-by bob");
+    is( $rc, 2, '--planned-by is not an option' );
     ( $out, $rc ) = oom("withdraw --conf $conf");
-    is( $rc, 2, 'withdraw with neither --run nor --planned-by is a usage error' );
+    is( $rc, 2, 'withdraw with no --run is a usage error' );
+}
+
+# --- runs close ---------------------------------------------------------------------------------------
+{
+    my $set = sub {
+        my ( $stamp, $state, $name ) = @_;
+        my $pl = Odoo::Ops::Plan->new( op => 'test.close', instance => $inst, input_count => 1, created => Odoo::Ops::iso_time( time - 60 ), actor => 'planner' );
+        $pl->add( bucket => 'create', action => 'create', model => 'x.item', vals => { name => $name } );
+        $pl->set_scope( { 'x.item' => [qw(create read)] } );
+        $pl->finalize;
+        my $d = "$runs/$stamp-test.close";
+        mkdir $d;
+        $pl->save("$d/plan.json");
+        my $idx = Odoo::Ops::Runs->index_plan( $d, $pl, by => 'planner' );
+        if ( $state ne 'planned' ) {
+            $idx->{state} = $state;
+            open my $fh, '>', "$d/run.json" or die $!;
+            print {$fh} Odoo::Ops::json()->encode($idx);
+            close $fh;
+        }
+        return ( "$stamp-test.close", $d );
+    };
+    my ( $if, $df ) = $set->( '20261016200001', 'failed',          'f' );
+    my ( $ip, $dp ) = $set->( '20261016200002', 'partly-applied',  'p' );
+    my ( $ir )      = $set->( '20261016200003', 'partly-reverted', 'r' );
+    my ( $ia )      = $set->( '20261016200004', 'applied',         'a' );
+    my ( $il )      = $set->( '20261016200005', 'planned',         'l' );
+
+    ( $out, $rc ) = oom("runs close --conf $conf --run $if");
+    is( $rc, 2, 'close without --reason is a usage error' );
+    ( $out, $rc ) = oom(qq(runs close --conf $conf --run $if --reason " "));
+    is( $rc, 2, 'an empty reason is a usage error' );
+    like( $out, qr/usage: close: --reason/, '... naming it' );
+    ( $out, $rc ) = oom(qq(runs close --conf $conf --run no-such-run --reason "x"));
+    is( $rc, 2, 'an unknown run is a usage error' );
+    ( $out, $rc ) = oom(qq(runs close --conf $conf --run $il --reason "x"));
+    is( $rc, 1, 'a planned run is refused' );
+    like( $out, qr{refused/state: run \Q$il\E is planned.*\n.*fix: .*oom-ops withdraw --conf \S+ --run \Q$il\E}s, '... with a fix naming withdraw' ) or diag $out;
+    ( $out, $rc ) = oom(qq(runs close --conf $conf --run $ia --reason "x"));
+    is( $rc, 1, 'an applied run is refused' );
+    like( $out, qr/fix: .*oom-ops revert/, '... with a fix naming revert' );
+
+    ( $out, $rc ) = oom(qq(runs close --conf $conf --run $if --run $ip --run $ir --reason "list 186 was deleted by cleanup"));
+    is( $rc, 0, 'failed, partly-applied and partly-reverted runs close' ) or diag $out;
+    like( $out, qr/^closed \Q$if\E  \(was failed; by alice at /m, 'one line each, with the state it left' );
+    my $rec = Odoo::Ops::json()->decode( do { open my $fh, '<', "$df/run.json" or die $!; local $/; <$fh> } );
+    is( $rec->{state}, 'closed', 'the record reads closed' );
+    is_deeply( [ @{ $rec->{closed} }{qw(by reason was)} ], [ 'alice', 'list 186 was deleted by cleanup', 'failed' ], '... with who, why and what it was' );
+    ok( $rec->{closed}{at}, '... and when' );
+
+    ( $out, $rc ) = oom("runs --conf $conf");
+    unlike( $out, qr/test\.close\s+closed/, 'runs leaves a closed run out by default' );
+    ( $out, $rc ) = oom("runs --conf $conf --state closed");
+    like( $out, qr/\Q$if\E\s+test\.close\s+closed\s/, '--state closed lists it' );
+    ( $out, $rc ) = oom("runs --conf $conf --all");
+    like( $out, qr/\Q$ip\E\s+test\.close\s+closed\s/, '--all lists it' );
+
+    ( $out, $rc ) = oom(qq(runs close --conf $conf --run $if --reason "again"));
+    is( $rc, 1, 'a closed run is refused again' );
+    like( $out, qr{refused/state: run \Q$if\E is closed}, '... by state' );
+
+    ( $out, $rc ) = oom("apply --conf $conf --plan $df/plan.json");
+    is( $rc, 1, 'apply of a closed run is refused' );
+    like( $out, qr{refused/closed: run \Q$if\E was closed by alice}, '... as closed' ) or diag $out;
 }
 
 

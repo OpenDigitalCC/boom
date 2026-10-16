@@ -183,4 +183,19 @@ like( caught { run_op( $fake, 'core.attach' ) }, qr/exactly one of records, rows
     like( caught { run_op( $f, 'core.fetch', dir => "$tmp/out5" ) }, qr/attachment, or model and record/, 'no target is refused' );
 }
 
+# --- the revert of an attachment holds, and says why ---------------------------------------------------
+{
+    my $f    = make_fake();
+    my $plan = run_op( $f, 'core.attach', records => [ { model => 'res.partner', record => 'ref=C001', file => "$tmp/notes.txt" } ] );
+    my $res  = apply( $f, $plan );
+    ok( $res->ok, 'an attachment is made' );
+    my ($att) = atts($f);
+    my $undo = Odoo::Ops::Runner->revert_plan( ctx_for($f), $res->to_hash->{journal} );
+    is_deeply( $undo->buckets, { irreversible => 1 }, 'its revert is held' );
+    is( $undo->changes->[0]{reason},
+        'attachment ' . $att->{id} . ' on res.partner 1 is not undone by OOM: core.attach defines no inverse for it; Odoo deletes an attachment with the record it is on, so it goes when that record is deleted',
+        'the hold names the attachment, the record and the real cause' );
+    unlike( $undo->changes->[0]{reason}, qr/sent email/, 'and not a sent email' );
+}
+
 done_testing;

@@ -8,7 +8,6 @@ unlink_requires:
   - sent
   - cancel
   noun: order
-  via: sale.cancel --set order={parent}
 effects:
 - 'on': call
   method: unlink

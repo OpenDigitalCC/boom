@@ -9,7 +9,6 @@ unlink_requires:
   - to approve
   - cancel
   noun: order
-  via: purchase.cancel --set order={parent}
 effects:
 - 'on': call
   method: unlink

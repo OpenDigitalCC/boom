@@ -13,7 +13,6 @@ unlink_requires:
   - draft
   - cancel
   noun: move
-  via: account.draft --set move={id}
 effects:
 - 'on': call
   method: action_post

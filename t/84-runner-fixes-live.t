@@ -120,7 +120,7 @@ my @pe = map { $_->{effect} } @{ $pc->{effects} // [] };
 my ($lead_e) = grep { /crm\.lead/ } @pe;
 like( $lead_e, qr/^2 crm\.lead rows point here \(partner_id\), ondelete set null/, 'live: the two leads are counted through ir.model.fields, with the on_delete it holds' ) or diag explain \@pe;
 my $te = join "\n", map { $_->{effect} } @{ $ch{"res.partner.category:$tag"}{effects} // [] };
-like( $te, qr/^1 res\.partner row link to it through category_id \(many2many\)/m, 'live: the tag is held by one other contact (the run\'s own P is not "other")' ) or diag $te;
+like( $te, qr/^res\.partner \d+ names this record through category_id \(many2many\): the links are removed with it$/m, 'live: the tag is held by one other contact (the run\'s own P is not "other")' ) or diag $te;
 my $unreadable = join ' ', grep { /not counted/ } @{ $undo->to_hash->{notes} };
 diag "plan notes: " . join( ' | ', @{ $undo->to_hash->{notes} } );
 ok( ( grep { /^inbound references: \d+ row\(s\) point at 2 record\(s\)/ } @{ $undo->to_hash->{notes} } ), 'the plan note totals the references' );

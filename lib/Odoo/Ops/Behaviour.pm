@@ -59,13 +59,11 @@ series, so every operation on that model inherits it:
     unlink_requires:                   # Odoo deletes a record only from these states
       state: [cancel]
       noun: order
-      via: sale.cancel --set order={id}
     # a line has no state of its own: Odoo deletes it by its parent's state
     unlink_requires:
       parent: order_id                 # the many2one to the parent; its state is the one that counts
       state: [draft, sent, cancel]
       noun: order                      # what the parent is called
-      via: sale.cancel --set order={parent}
 
     invariants:                        # checked around every apply, see L<Odoo::Ops::Invariant>
       - name: probability-manual
@@ -163,14 +161,14 @@ C<state_rule> is the file's C<state> block (undef when none): the state
 field, C<written_by: actions> (Odoo changes it through its own methods and
 a write of it is not how a state is changed), and C<operations>, the OOM
 operations that change it. C<action_driven> is true when the block is
-there. C<unlink_requires> is C<< { state => [..], via => '...' } >>, the
-states from which Odoo deletes a record, what the record is called in a
-sentence (C<noun>) and the operation (with C<{id}> for the record) that
-gets a record there; undef when the file says nothing. The parent form
+there. C<unlink_requires> is C<< { state => [..], noun => '...' } >>, the
+states from which Odoo deletes a record and what the record is called in a
+sentence (C<noun>); undef when the file says nothing. A revert plan states
+it as a note when a record is in another state. The parent form
 (C<parent>: the many2one field to the parent record) is for a line model
 whose rule reads the parent's state: C<state> then lists the parent's states
-from which Odoo deletes a line, C<noun> names the parent and C<{parent}> in
-C<via> is the parent's id. C<parent_field> returns the field, or undef.
+from which Odoo deletes a line and C<noun> names the parent.
+C<parent_field> returns the field, or undef.
 
 =cut
 

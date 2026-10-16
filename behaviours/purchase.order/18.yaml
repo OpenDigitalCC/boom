@@ -11,7 +11,6 @@ unlink_requires:
   state:
   - cancel
   noun: order
-  via: purchase.cancel --set order={id}
 effects:
 - 'on': call
   method: button_confirm
