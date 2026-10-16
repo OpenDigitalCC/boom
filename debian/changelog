@@ -12,6 +12,16 @@ libodoo-oom-perl (0.20) UNRELEASED; urgency=medium
     `refused_fields`. An access fault always has a fix naming the model, the
     groups and the read. Reproduced on demo16 as a mailing operator.
 
+  * A hold reads as English and the stored copy's row says what it is
+    (docs/specs/primitives-6.md, sixth try-out items 9 and 3). The state
+    hold chooses its article from the noun ("a move", "an order"; it read
+    "an move"); t/50 renders every behaviour file's hold and checks it. The
+    unlink states of sale, purchase and account were checked against the 16,
+    18 and 19 source and none differed (MAPPER-SPEC section 9). core.report
+    with source=attachment returns `stored` and `stored_name` as a render
+    row does, and its note says the report names its file with an
+    expression OOM does not evaluate, so the newest PDF was taken.
+
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 11:00:00 +0100
 
 libodoo-oom-perl (0.19) trixie; urgency=medium

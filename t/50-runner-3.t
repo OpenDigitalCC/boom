@@ -104,6 +104,31 @@ for my $model ( sort keys %LINE ) {
     ok( $rr->ok && !%{ $fake->{data}{$model} }, "$model: and it applies" );
 }
 
+# --- a hold reads as English: the article follows the noun (primitives-6) ----------------------------
+{
+    require Odoo::Ops::Behaviour;
+    my %seen;
+    package Stub::Ctx { sub behaviour ( $s, $m ) { $s->{b}{$m} } }
+    for my $file ( sort glob 'behaviours/*/*.yaml' ) {
+        my $b = Odoo::Ops::Behaviour->from_file($file);
+        my $u = $b->unlink_requires or next;
+        my $ctx = bless { b => { $b->model => $b } }, 'Stub::Ctx';
+        my $m = $b->model;
+        my $text = $b->parent_field
+            ? Odoo::Ops::Runner::_state_hold( $ctx, { model => $m, id => 1 },
+                { $m => { 1 => { state => 'posted', parent_model => 'p', parent_id => 2, parent_name => 'X/1' } } } )
+            : Odoo::Ops::Runner::_state_hold( $ctx, { model => $m, id => 1 }, { $m => { 1 => 'posted' } } );
+        ok( defined $text, "$file: a hold text" ) or next;
+        unlike( $text, qr/\ban (?![aeiou])/i, "$file: no 'an' before a consonant: $text" );
+        unlike( $text, qr/\ba (?=[aeiou])/i,  "$file: no 'a' before a vowel: $text" );
+        like( $text, qr/\b(?:an? $u->{noun}|its $u->{noun})\b/, "$file: the noun is named" ) if length( $u->{noun} // '' );
+        $seen{ $u->{noun} // '' }++;
+    }
+    ok( $seen{move} && $seen{order}, 'both nouns in use were rendered' );
+    is( Odoo::Ops::Runner::_with_article('invoice'), 'an invoice', 'an invoice' );
+    is( Odoo::Ops::Runner::_with_article('picking'), 'a picking',  'a picking' );
+}
+
 # --- item 4: a counter Odoo bumps is not a change ---------------------------------------------------
 {
     my $fake = make_fake();

@@ -100,11 +100,11 @@ sub fields ($class) {
         { name => 'size',        meaning => 'Bytes written' },
         { name => 'sha1',        meaning => 'SHA-1 of what was written' },
         { name => 'checksum_ok', meaning => 'Stored copy only: Odoo\'s checksum equals the SHA-1 of what was written' },
-        { name => 'stored',      meaning => 'Render of a report that stores a copy: the attachment id Odoo created or reloaded on the record. Odoo keeps the first stored copy and does not refresh it after posting, so a copy stored while the record was a draft stays the draft\'s (MAPPER-SPEC section 9); a draft record\'s result says so in notes' },
-        { name => 'stored_name', meaning => 'Render of a report that stores a copy: the name of that attachment (stored is its id), the name a person finds it by in Odoo' },
+        { name => 'stored',      meaning => 'The stored copy\'s attachment id. On an attachment row it is the copy that was read (the id in source); on a render row, of a report that stores a copy: the attachment id Odoo created or reloaded on the record. Odoo keeps the first stored copy and does not refresh it after posting, so a copy stored while the record was a draft stays the draft\'s (MAPPER-SPEC section 9); a draft record\'s result says so in notes' },
+        { name => 'stored_name', meaning => 'The name of the stored copy (stored is its id), the name a person finds it by in Odoo: on an attachment row the file that was read, on a render row the file Odoo stored' },
         { name => 'stored_at',   meaning => 'The stored copy\'s create_date (UTC). A record that is no longer a draft can still hold a copy stored while it was: compare this with the record\'s write_date' },
         { name => 'pages',       meaning => 'Pdf: pages counted from the /Type /Page objects; approximate (a pdf that packs them in object streams counts fewer)' },
-        { name => 'note',        meaning => 'How a stored copy was chosen when the report\'s attachment expression is not a plain string' },
+        { name => 'note',        meaning => 'Attachment row, when the report names its stored file with an expression OOM does not evaluate: OOM took the newest PDF attached to the record, and stored_name is the file it took' },
     ];
 }
 
@@ -174,9 +174,12 @@ sub report ($self) {
         if ( $source eq 'attachment' || ( $source eq 'auto' && $stores ) ) {
             my $att = $self->_stored_copy( $model, $id, $fmt, $plain );
             if ($att) {
-                ( $bytes, %extra ) = ( decode_base64( $att->{datas} ), source => "attachment $att->{id}", _att => $att,
-                    ( _text( $att->{create_date} ) ne '' ? ( stored_at => $att->{create_date} ) : () ) );
-                $extra{note} = 'the newest ' . uc($fmt) . ' on the record: the report\'s attachment expression is not a plain string' if !defined $plain;
+                ( $bytes, %extra ) = ( decode_base64( $att->{datas} ), source => "attachment $att->{id}", _att => $att, stored => $att->{id},
+                    ( _text( $att->{name} ) ne ''        ? ( stored_name => $att->{name} )        : () ),
+                    ( _text( $att->{create_date} ) ne '' ? ( stored_at   => $att->{create_date} ) : () ) );
+                $extra{note} = 'the report names its stored file with an expression OOM does not evaluate, so OOM took the newest '
+                    . uc($fmt) . ' attached to the record; stored_name is the file it took'
+                    if !defined $plain;
             }
             elsif ( $source eq 'attachment' ) {
                 Odoo::Error->throw( kind => 'refused', code => 'no-stored-copy',
