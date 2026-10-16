@@ -23,7 +23,7 @@ libodoo-oom-perl (0.24) UNRELEASED; urgency=medium
     and the context the button gives and calls its method. An unlisted or
     private method or wizard and a listed entry whose module is not installed
     are refused by name (`unlisted-action`, `unlisted-wizard`,
-    `module-not-installed`); a revert follows the entry's `undo` and holds
+    `not-applicable`); a revert follows the entry's `undo` and holds
     `irreversible` without one. Behaviour files gain `module`, `actions`,
     `wizards` and `state.also`/`written_by: write`, and `core.import` holds a
     row that sets any state field the file names. `oom-ops describe core.action
@@ -32,6 +32,33 @@ libodoo-oom-perl (0.24) UNRELEASED; urgency=medium
     candidate, appraisal, timesheet sheet, payslip, payslip batch, contract,
     attendance, employee, work entry, course schedule, shift planning, page
     history, challenge, badge, course, survey).
+  * OOM is the shape of the installed modules (docs/specs/modules-1.md): a
+    module that is not installed is `not applicable here`, one code
+    (`refused/not-applicable`, exit 1) for every absent module, and the rest
+    works. `Odoo::Ops::Modules` reads `ir.module.module` once per context and
+    only when a decision needs it (a user who may not read it, or an empty
+    answer, gives no claim). `core.read`, `core.import`, `core.skeleton`,
+    `core.archive`, `core.unarchive`, `core.action`, `core.wizard` and
+    `describe` of a model Odoo does not have are refused `not-applicable`
+    (`model fleet.vehicle is not on this server: module fleet is not
+    installed`; `behaviours/fleet.vehicle`, `lunch.order` and `planning.slot`
+    name only their module; a model nothing names says no installed module
+    provides it or the user may not read it; a model the user may not describe
+    keeps Odoo's access text). Profiles take `module:` on the pack, a model or
+    a field (`stock.lot.expiration` needs `product_expiry`, `sale_id` and
+    `sale_line_id` need `sale_stock`); a missing one whose module is absent is
+    `not_applicable` in the validation and `info` in `doctor` and `core.check`,
+    not a failure. Every pack operation is refused `not-applicable` first when
+    the pack's module is absent (`mass_mailing`, `sale`, `purchase`, `account`,
+    `stock`, `crm`), so `mailing.*` on hr18 names `mass_mailing` and not the
+    series. `core.check pack=hr` is a `usage` error saying OOM has no hr pack.
+    `list`, `describe` and `matrix` with `--conf` mark each operation and
+    `core.action` method `applies` or `not applicable here (module X)`. `doctor`
+    has a `module.<name>` line for each module the behaviour files and profiles
+    name, in place of the fixed `modules` list and the `probe.module:*` lines.
+  * The packs no longer read a string "0" as empty (CRM, mailing, documents,
+    comms): `undef` is empty, and `read_group` gives the group of an empty
+    field as undef.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 22:30:00 +0100
 

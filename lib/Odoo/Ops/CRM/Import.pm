@@ -353,7 +353,7 @@ sub _resolve ($self, $lf, $relation, $name) {
 sub _empty ($v, $type) {
     return 1 if !defined $v;
     return 0 if $type =~ /^(integer|float|monetary|boolean)\z/;
-    return 1 if !ref $v && ( $v eq '0' || $v eq '' );
+    return 1 if !ref $v && $v eq '';
     return 1 if $type eq 'html' && _text($v) eq '';
     return 0;
 }

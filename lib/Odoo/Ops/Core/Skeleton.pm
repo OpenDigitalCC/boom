@@ -8,6 +8,7 @@ no warnings 'experimental::signatures';
 use Fcntl qw(O_WRONLY O_CREAT O_EXCL O_TRUNC);
 
 use Odoo::Error;
+use Odoo::Ops::Modules;
 use Odoo::Portable;
 
 use parent 'Odoo::Ops::Operation';
@@ -112,7 +113,7 @@ sub report ($self) {
         ( $physical, $target ) = ( $given, $given );
     }
     my $f = eval { $self->client->model($physical)->fields }
-        or Odoo::Error->throw( kind => 'usage', message => "core.skeleton: Odoo cannot describe model '$physical' (not installed, or no access)" );
+        || Odoo::Ops::Modules->absent_model( $self->ctx, 'core.skeleton', $physical, $@ );
 
     my ( @listed, @x2many );
     for my $pf ( sort keys %$f ) {

@@ -252,7 +252,9 @@ parameters (the `--set` keys of `run`), buckets and holds, and that
 --help` prints that command's help and exits 0; the config is read only
 when the command runs.
 
-`describe <op>` prints, beside the parameters and scopes, the `buckets`
+`list --conf F` marks each operation, and then each `core.action` method, `applies` or
+`not applicable here (module X)`; `describe <op> --conf F` says the same of one
+operation (see "What the installed modules decide"). `describe <op>` prints, beside the parameters and scopes, the `buckets`
 a plan of a write operation sorts rows into and the `holds` that wait
 for a person, each `{ name, meaning }` in one line; a read declares the
 keys of its `fields` block instead. A name may carry a placeholder
@@ -565,7 +567,15 @@ after it (a skipped check says which failure it waits on):
   `profiles/` validated against the server (missing fields by name,
   "using N" fallbacks as warnings), every behaviour file of the pack's
   models with its warnings, and the behaviour probes as `core.check`
-  runs them. A pack whose own readiness test (the `ready` the mailing
+  runs them. A pack whose own module is not installed (`mass_mailing` for the
+  mailing pack, `sale`, `purchase`, `account`, `stock`, `crm` for theirs) is one
+  `info` line before any series question, `profile.mailing not applicable here:
+  module mass_mailing is not installed`, and is not validated. A mapped field
+  or model whose module (`module:` in the profile) is not installed is one
+  `info` line of its own, `profile.stock.lot.expiration  lot.expiration: not
+  applicable here, module product_expiry is not installed`, and the pack
+  line stays `ok` (it counts them: `1 not applicable here`); a field whose
+  module is installed, or that names none, is still a `fail`. A pack whose own readiness test (the `ready` the mailing
   operations call) refuses the server's series by name (`refused/series`: the
   mailing pack, whose profile is for 16 only) is one `info` line, `profile.mailing not covered on 18: the mailing pack
   has a profile for 16 only; its operations are refused by name`, with its
@@ -581,14 +591,20 @@ after it (a skipped check says which failure it waits on):
   instance. Where a probe cannot be made because the user may not read the
   model, the line is `info` and carries Odoo's refusal text; a probe that read something and found it wrong stays `warn`. So a
   mailing operator's `doctor` on a healthy instance exits 0, or 1 only for a
-  real warning such as `tls.chain`: the `probe.module:*` lines, `modules` and
-  `write.base_url` (and `write.mail_server`) read `ir.module.module not
+  real warning such as `tls.chain`: the module lines (one `info` line, `modules`, replaces
+  them), and `write.base_url` (and `write.mail_server`) read `ir.module.module not
   readable by this user: ...: <Odoo's refusal>`, and
   `write.catchall` is `skipped`. Proved live on 16 as a user with the
   mass-mailing group only (`t/37-doctor-operator-live.t`, 2026-10-16).
-- `modules`: installed state of `crm sale_management account stock
-  hr_expense portal product_expiry base_vat mail` (informational; `info` when
-  the user may not read `ir.module.module`).
+- `module.<name>`: one line for each module the behaviour files and profiles
+  name (a model's `module:`, an action's or wizard's `module:`, a `module:X`
+  probe, a profile's pack, model and field `module:`), read once from
+  `ir.module.module` (`state = installed`): `ok` when it is installed, `info`
+  when it is not, saying what names it (`module fleet: not installed; not
+  applicable here: fleet.vehicle`). There is no list in `doctor`: a module
+  appears because a file names it. A user who may not read `ir.module.module`
+  gets one `info` line, `modules`, carrying Odoo's refusal, and nothing is
+  claimed about any module.
 - `server.wkhtmltopdf`: the state Odoo reports for its pdf renderer
   (`ir.actions.report.get_wkhtmltopdf_state`): `ok` for `ok` and `upgrade`,
   `warn` for `workers`, `broken` or `install` (naming the state and that
@@ -1514,6 +1530,76 @@ model's `search_read` and `fields_get`, nothing else.
 Series: probed live on 16, 18 and 19 (`t/50-core-archive-read-live.t`,
 2026-10-16); 17 not probed.
 
+## What the installed modules decide (`not-applicable`)
+
+OOM is the shape of the modules a server has. What a missing module would
+need is not applicable here: a stated fact, never a failure, and everything
+the server has still works. The one code for it is `refused/not-applicable`
+(exit 1), with the module named: `not applicable here: module X is not
+installed`.
+
+The installed modules are read once per run, from `ir.module.module` with
+`state = installed`, and only when a decision needs them (a profile with no
+field missing never asks). A user who may not read that table, or a server
+that answers it empty, gives no claim: no module is called missing, the
+operations run as if every module were present and Odoo's own answer decides,
+and `doctor` says so on one `info` line.
+
+Where it applies:
+
+- A **model of an absent module** is refused by `core.read`, `core.import`,
+  `core.skeleton`, `core.archive`, `core.unarchive`, `core.action`,
+  `core.wizard` and `describe core.action|core.wizard --conf`:
+  `core.read: model fleet.vehicle is not on this server: module fleet is not
+  installed`. The module comes from the model's behaviour file (`module:`) or a
+  profile model that maps to it; `behaviours/fleet.vehicle/16.yaml`,
+  `lunch.order` and `planning.slot` hold nothing else. When OOM does not know
+  which module provides the model the refusal says `no model 'x' on this server
+  (no installed module provides it, or this user may not read it)`. It is still
+  `not-applicable` and not `usage`. A model that exists and that this user may
+  not describe keeps Odoo's access text (`fault`, access).
+- A **profile model or field** can carry `module:` (a model's key, or the map
+  form of a field: `expiration: { name: expiration_date, module: product_expiry
+  }`). When the module is not installed the missing field is listed in
+  `validation.not_applicable` (`lot.expiration: not applicable here, module
+  product_expiry is not installed`), not in `missing`, and the profile reads it
+  as known-absent (`field` gives undef, `fields` and `has_field` leave it out).
+  `doctor` and `core.check` call it information. A missing field whose module is
+  installed, or that names none, is still a mismatch.
+- A **pack's own module** (`module:` at the top of the profile): `mailing`
+  needs `mass_mailing`, `sale` needs `sale`, `purchase` needs `purchase`,
+  `account` needs `account`, `stock` needs `stock`, `crm` needs `crm`. Every
+  operation of the pack is refused `not-applicable` before the series check, so
+  `mailing.lists` on a server without `mass_mailing` names `mass_mailing` and
+  not the series. `core.check pack=mailing` there says the pack is not
+  applicable and validates nothing; `doctor` says `info profile.mailing not
+  applicable here: module mass_mailing is not installed`.
+- A **pack OOM does not have**: `core.check pack=hr` is a `usage` error, `no hr
+  pack: OOM has no profile for hr; core.read, core.import and core.action reach
+  its models`.
+- A **method or wizard** whose module (the entry's own, else the model's) is not
+  installed is refused `not-applicable` by `core.action` and `core.wizard`.
+- `doctor` has one `module.<name>` line for each module the behaviour files and
+  profiles name, `ok` or `info` (see its section).
+
+With a config, `list`, `describe` and `matrix` read the instance's modules and
+mark what applies:
+
+```
+oom-ops list --conf site.conf                 every operation: applies | not applicable here (module X)
+                                              then every core.action method, the same way
+oom-ops describe mailing.lists --conf site.conf    "here": "not applicable here (module mass_mailing)"
+oom-ops describe core.action --set model=hr.leave --conf site.conf
+oom-ops matrix --conf site.conf               a last column, "here"; --json carries it as "here"
+```
+
+An operation needs its pack's module; a `core.*` operation and a pack with no
+`module:` apply. A `core.action` method needs the module of its entry, else of
+its model's file, and applies when it names none. Without `--conf` the three
+commands show everything and say nothing of a server. Proved live on hr18
+(no `mass_mailing`, `fleet` or `product_expiry`), 16 and 18
+(`t/56-modules-live.t`).
+
 ## Odoo's own actions (`core.action`, `core.wizard`)
 
 Odoo changes a state by the method behind a button, not by a write. OOM makes
@@ -1573,16 +1659,17 @@ read:
   and the `describe` command that lists what is there;
 - `refused/unlisted-wizard`: the wizard model and method are not listed for the
   target model;
-- `refused/module-not-installed`: the entry is listed and the module that adds it is
-  not installed on this server (`not applicable here: module X is not
-  installed`). A server that does not let the user read the module table is
-  not asked: the call is planned.
+- `refused/not-applicable`: the model's module, or the module that adds the entry,
+  is not installed on this server (`not applicable here: module X is not
+  installed`; see "What the installed modules decide"). A server that does
+  not let the user read the module table is not asked: the call is planned.
 
 `describe` prints the behaviour file's state block and each entry with its
 `from`, `to`, `undo`, `wizard`, `note` and `evidence`. With `--conf` the server's
-series picks the file and an entry whose module is not installed carries `here:
-not applicable here: module X is not installed`; without it the newest file is
-read and nothing is said about a server.
+series picks the file and each entry carries `here`: `applies`, or `not applicable
+here (module X)` when its module is not installed; a model the server does not
+have is refused `not-applicable`. Without it the newest file is read and
+nothing is said about a server.
 
 A revert follows the file. When the entry names an `undo` (another listed
 action of the model: `action_approve` has `action_refuse`), the revert plans
@@ -1946,8 +2033,9 @@ oom-ops matrix --conf site.conf       the column of the instance the config name
 ```
 
 `--conf` asks the instance for its version, as `oom-ops doctor` does, and
-prints `series 16 (demo16)` above that series' column; it reads nothing
-else. `--series` and `--conf` may be given together when they agree; when
+prints `series 16 (demo16)` above that series' column. It reads the instance's
+installed modules too, and adds a last column, `here`: `applies` or `not
+applicable here (module X)` for each operation (`--json` carries it as `here`). `--series` and `--conf` may be given together when they agree; when
 they differ the command is refused by name (`--series 16 and --conf's series
 19 differ`, exit 2).
 
@@ -2362,3 +2450,7 @@ A namespace of `Odoo::Ops::Operation` subclasses (registered by
 defaults), a profile under `profiles/<pack>/`, tests against
 `t/lib/Odoo/Test/FakeOdoo.pm`. Declare `read_scope`/`write_scope`
 honestly — the guard enforces them.
+Name the module the pack needs with `module:` at the top of each profile file
+(and `module:` on a model or field that comes from an optional module): a server
+without it then refuses the pack's operations `not-applicable` and `doctor` says
+so without a failure (see "What the installed modules decide").

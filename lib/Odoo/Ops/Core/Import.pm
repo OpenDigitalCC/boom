@@ -9,6 +9,7 @@ no warnings 'experimental::builtin';
 use JSON::PP ();
 
 use Odoo::Error;
+use Odoo::Ops::Modules;
 use Odoo::Ops;
 use Odoo::Ops::Rows;
 use Odoo::Ops::Source;
@@ -196,7 +197,7 @@ sub plan ($self) {
         if @in != 1;
     my $model = $self->_model_name;
     my $m     = $self->model($model);
-    my $f     = $m->fields;
+    my $f     = eval { $m->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, 'core.import', $model, $@ );
     $self->{create_ok} = { map { $_ => 1 } @{ $self->param('create_missing') } };
     my $on_match = $self->param('on_match');
     Odoo::Error->throw( kind => 'usage', message => "core.import: on_match must be fill or overwrite, got '$on_match'" )

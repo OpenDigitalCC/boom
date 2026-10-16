@@ -85,6 +85,13 @@ sub refuse_model ($self, $model, $label, @groups) {
 }
 sub allow_model ($self, $model) { delete $self->{refused}{$model}; return $self }
 
+# Models the server does not have at all (their module is not installed): any call on them fails
+# with a KeyError, as a registry lookup does, and not as an access refusal.
+sub no_such_model ($self, @models) {
+    $self->{no_model}{$_} = 1 for @models;
+    return $self;
+}
+
 # A computed field whose compute reads a model the test user may not: reading
 # the field (named, or by a read that names none) faults; any other field reads.
 sub unreadable_field ($self, $model, $field, $label, $relation, @groups) {
@@ -177,6 +184,8 @@ sub call ($self, $service, $method, @args) {
         return [ { id => 2, login => 'tester', name => 'Test User', email => 'tester@ours.example',
                 partner_id => [ 7, 'Test User' ] } ];
     }
+    # a model of a module the server lacks: Odoo's registry lookup fails with a KeyError, which is no access fault
+    Odoo::Error->throw( kind => 'fault', message => "KeyError: '$model'", fault_class => 'builtins.KeyError' ) if $self->{no_model}{$model};
     my $f = $self->{fields}{$model} or _fault( 'AccessError', "unknown model $model" );
     return {%$f} if $m eq 'fields_get';
     # Odoo's defaults: a field whose definition carries a default has one (what a new record would get)

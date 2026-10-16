@@ -215,7 +215,7 @@ sub _plan_schedule ($self, $plan, $r, $l, $key, $won, $block, $open, $sp_f, $tag
     # the brief goes to the lead body, once
     if ( my $b = $r->{brief} ) {
         my $old   = $l->{$notes_f};
-        my $old_s = defined $old && !ref $old && $old ne '0' ? $old : '';
+        my $old_s = defined $old && !ref $old ? $old : '';
         if ( index( _plain($old_s), _plain($b) ) < 0 ) {
             $plan->add( bucket => 'brief', action => 'write', model => $self->profile->model_name('lead'), id => $l->{id}, support => 1,
                 key => "$key brief", vals => { $notes_f => $old_s . $b }, before => { $notes_f => $old },
@@ -278,7 +278,7 @@ sub _route ($self) {
 
 sub _same_value ($a, $b) {
     $b = $b->[0] if ref $b eq 'ARRAY' && @$b == 2;    # many2one read as [id, name]
-    return 1 if !defined $a && ( !defined $b || $b eq '' || $b eq '0' );
+    return 1 if !defined $a && ( !defined $b || $b eq '' );
     return 0 if !defined $a || !defined $b;
     return "$a" eq "$b";
 }

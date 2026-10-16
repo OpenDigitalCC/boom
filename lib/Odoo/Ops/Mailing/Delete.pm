@@ -161,7 +161,7 @@ sub _plan_mailing ($self, $p) {
     }
 
     my %recreate = (
-        ( map { $f->($_) => $m->{ $f->($_) } } grep { my $v = $m->{ $f->($_) }; defined $v && !ref $v && $v ne '0' && $v ne '' } @KEEP ),
+        ( map { $f->($_) => $m->{ $f->($_) } } grep { my $v = $m->{ $f->($_) }; defined $v && !ref $v && $v ne '' } @KEEP ),
         $f->('model') => Odoo::Ops::Mailing::Common::id_of( $m->{ $f->('model') } ),
         $f->('lists') => [ [ 6, 0, $m->{ $f->('lists') } // [] ] ],
         $f->('active') => $m->{ $f->('active') } ? JSON::PP::true : JSON::PP::false,

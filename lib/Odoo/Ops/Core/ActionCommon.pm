@@ -10,6 +10,7 @@ use JSON::PP ();
 use Scalar::Util qw(blessed);
 
 use Odoo::Error;
+use Odoo::Ops::Modules;
 
 =head1 NAME
 
@@ -48,47 +49,18 @@ sub refuse_unlisted ( $class, $ctx, $model, $what, $message ) {
     Odoo::Error->throw( kind => 'refused', code => 'unlisted-action', message => $message, fix => $fix );
 }
 
-=head2 module_states($client, @modules)
+=head2 refuse_module($ctx, $op, $subject, $module)
 
-C<< { module => state } >> from C<ir.module.module>: Odoo's own state
-(C<installed>, C<uninstalled>, C<to install> ...), C<absent> when no such
-module is known to the server, and C<unreadable> for every module when the
-user may not read the table (nothing is then claimed about them). The caller
-declares C<search_read> on C<ir.module.module>.
-
-=cut
-
-sub module_states ( $class, $client, @modules ) {
-    my %want = map { $_ => 1 } grep { defined && length } @modules;
-    return {} if !%want;
-    my $rows = eval { $client->model('ir.module.module')->search_read( [ [ 'name', 'in', [ sort keys %want ] ] ], [ 'name', 'state' ] ) };
-    return { map { $_ => 'unreadable' } keys %want } if !$rows;
-    my %have = map { $_->{name} => $_->{state} } @$rows;
-    return { map { $_ => $have{$_} // 'absent' } keys %want };
-}
-
-# why a module is not there, or undef when it is (or cannot be told)
-sub module_missing ( $class, $states, $module ) {
-    return undef if !defined $module || !length $module;
-    my $s = $states->{$module} // 'unreadable';
-    return undef if $s eq 'installed' || $s eq 'unreadable';
-    return "module $module is not installed" . ( $s eq 'absent' ? '' : " (it is $s)" );
-}
-
-=head2 refuse_module($op, $subject, $why)
-
-C<refused/module-not-installed>: the entry is listed but its module is not
-installed here. The message says C<not applicable here> and names the module.
+The module check of an entry: C<refused/not-applicable> (via
+L<Odoo::Ops::Modules>) when the module is not installed here, naming the
+module. Nothing is claimed when the module table cannot be read.
+C<$module> is the entry's own module or, when it names none, its model's.
 
 =cut
 
-sub refuse_module ( $class, $op, $subject, $why ) {
-    Odoo::Error->throw(
-        kind    => 'refused',
-        code    => 'module-not-installed',
-        message => "$op: $subject is not applicable here: $why",
-        fix     => 'install the module on this server, or leave the call to a server that has it',
-    );
+sub refuse_module ( $class, $ctx, $op, $subject, $module ) {
+    my $why = Odoo::Ops::Modules->missing( $ctx, $module ) // return;
+    Odoo::Ops::Modules->refuse( $op, $subject, $why );
 }
 
 =head2 resolve_records($client, $op, $model, $fields, $record, $ids, \@read)
@@ -213,28 +185,36 @@ sub undo_scope ($class) {
 
 The document C<oom-ops describe core.action|core.wizard --set model=M> prints.
 C<$kind> is C<actions> or C<wizards>. With a context (a connection) the server's
-series picks the behaviour file and each entry whose module is not installed
-says C<here: not applicable here: module X is not installed>; without one the
-newest file is read and nothing is claimed about the server.
+series picks the behaviour file, each entry says C<here: applies> or C<here:
+not applicable here (module X)>, and a model the server does not have is
+refused C<not-applicable> (L<Odoo::Ops::Modules/absent_model>); without a
+context the newest file is read and nothing is claimed about the server.
 
 =cut
 
 sub describe_entries ( $class, $ctx, $model, $kind ) {
     require Odoo::Ops::Behaviour;
-    my ( $beh, $states, $own );
+    my $beh;
+    my $op = "describe core." . ( $kind eq 'wizards' ? 'wizard' : 'action' );
     if ($ctx) {
         $beh = $ctx->behaviour($model);
-        my @mods = grep { defined } $beh->module, map { $_->{module} } @{ $beh->$kind };
-        $states = $ctx->guard->with_scope( { 'ir.module.module' => ['search_read'] }, "describe core.$kind", sub { $class->module_states( $ctx->client, @mods ) } ) if @mods;
+        # a model of a module this server lacks is not described: it is not applicable here
+        if ( my $why = Odoo::Ops::Modules->missing( $ctx, $beh->module ) ) {
+            Odoo::Ops::Modules->refuse_model( $op, $model, $why );
+        }
+        # a model with no file for the module to say: ask the server whether it has the model at all
+        if ( !defined $beh->module ) {
+            my $f = eval { $ctx->client->model($model)->fields };
+            Odoo::Ops::Modules->absent_model( $ctx, $op, $model, $@ ) if !$f;
+        }
     }
     else {
         my $latest = Odoo::Ops::Behaviour->latest($model);
         $beh = defined $latest ? Odoo::Ops::Behaviour->load( model => $model, series => $latest ) : Odoo::Ops::Behaviour->load( model => $model, series => 1 );
     }
     my $here = sub ($module) {
-        return () if !$states || !defined $module;
-        my $why = $class->module_missing( $states, $module ) or return ();
-        return ( here => "not applicable here: $why" );
+        return () if !$ctx;
+        return ( here => Odoo::Ops::Modules->missing( $ctx, $module ) ? "not applicable here (module $module)" : 'applies' );
     };
     my %mh      = defined $beh->module ? $here->( $beh->module ) : ();
     my @entries = map { +{ %$_, $here->( $_->{module} // $beh->module ) } } @{ $beh->$kind };

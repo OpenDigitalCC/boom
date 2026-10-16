@@ -134,7 +134,7 @@ sub plan ($self) {
         }
         if ( my $n = $r->{append_notes} ) {
             my $old = $cur->{$notes_f};
-            my $old_s = defined $old && !ref $old && $old ne '0' ? $old : '';
+            my $old_s = defined $old && !ref $old ? $old : '';
             if ( index( _plain($old_s), _plain($n) ) < 0 ) {
                 $set{$notes_f}    = $old_s . $n;
                 $before{$notes_f} = $old;
@@ -194,7 +194,7 @@ sub _tag_id ($self, $name) {
 sub _empty ($v, $type) {
     return 1 if !defined $v;
     return 0 if $type =~ /^(integer|float|monetary|boolean)\z/;
-    return 1 if !ref $v && ( $v eq '0' || $v eq '' );
+    return 1 if !ref $v && $v eq '';
     return 1 if $type eq 'html' && _plain($v) eq '';
     return 0;
 }

@@ -491,7 +491,8 @@ SKIP: {
     my $d = Odoo::Ops::Core::Doctor->examine($conf_path);
     if ( $series != 16 ) {
         is( $k{'profile.mailing'}{status}, 'info', "doctor on $series: profile.mailing is information" ) or diag $k{'profile.mailing'}{detail};
-        like( $k{'profile.mailing'}{detail}, qr/^not covered on $series: the mailing pack has a profile for 16 only/, '... saying why' );
+        # a server without mass_mailing says that first (the module, not the series); one with it says the series
+        like( $k{'profile.mailing'}{detail}, qr/^(?:not applicable here: module mass_mailing is not installed|not covered on $series: the mailing pack has a profile for 16 only)/, '... saying why' );
         is( scalar( grep { /^behaviour\.mailing\./ } keys %k ), 0, '... and its behaviour lines are left out' );
         cmp_ok( $d->{summary}{exit}, '<', 2, 'doctor on demo18 exits 0 or 1' ) or diag $d->{summary}{text} if $series == 18;
         diag "doctor on $series: $d->{summary}{text}";

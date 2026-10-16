@@ -401,8 +401,28 @@ sub execute_kw ($self, $model, $method, $args = [], $kwargs = {}) {
         $self->{db}, $self->uid, $self->{key},
         $model, $method, $args, \%kw,
     );
+    return $self->_empty_groups( $model, $args->[2], $result ) if $method eq 'read_group';
     return $result if $method ne 'read' && $method ne 'search_read';
     return $self->_empties_as_undef( $model, $result );
+}
+
+# A read_group row names its group by the field (or field:granularity) it was grouped on, and
+# the group of records with nothing there is Odoo's false, decoded as 0. For a field of a type
+# that is empty as false (and a many2many or one2many, which group by false too) that group is
+# the empty value. A boolean or a number groups by its own value, 0 included.
+sub _empty_groups ($self, $model, $groupby, $rows) {
+    return $rows if ref $rows ne 'ARRAY' || !@$rows || ref $groupby ne 'ARRAY';
+    my $fields = eval { $self->model($model)->fields };
+    return $rows if ref $fields ne 'HASH';
+    for my $spec (@$groupby) {
+        my ($name) = split /:/, $spec;
+        my $type = $fields->{$name} && $fields->{$name}{type};
+        next if !defined $type || !( Odoo::Portable::empty_is_false($type) || $type =~ /\A(?:many2many|one2many)\z/ );
+        for my $row (@$rows) {
+            $row->{$spec} = undef if ref $row eq 'HASH' && exists $row->{$spec} && Odoo::Portable::is_false_value( $row->{$spec} );
+        }
+    }
+    return $rows;
 }
 
 # The one place Odoo's false becomes an empty value. The wire sends false

@@ -58,6 +58,9 @@ sub name  ($self) { 'guard(' . ( eval { $self->{inner}->name } // '?' ) . ')' }
 sub inner ($self) { $self->{inner} }
 sub set_audit ($self, $audit) { $self->{audit} = $audit }
 
+# the operation whose scope is in force (undef outside one)
+sub op ($self) { $self->{op} }
+
 =head2 with_scope(\%scope, $op_name, $code)
 
 Runs C<$code> with C<%scope> (physical model => [methods]) in force,

@@ -1,6 +1,7 @@
 # Sale pack, Odoo 19: the state operations sale.confirm and sale.cancel on sale.order. Read from the master/19.0 source (sale/models/sale_order.py) and proved live by t/49-documents-pack-live.t.
 pack: sale
 series: 19
+module: sale
 actions:
   confirm: action_confirm
   cancel: action_cancel

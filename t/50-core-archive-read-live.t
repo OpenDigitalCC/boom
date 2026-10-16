@@ -77,7 +77,8 @@ is_deeply( [ sort keys %{ $r->{rows}[0] } ], [qw(display_name id)], 'default fie
 my $e = refused { run_op( 'core.read', model => 'res.partner', fields => 'no_such_field' ) };
 like( "$e", qr/res\.partner has no field 'no_such_field'/, 'an unknown field is refused by name' );
 $e = refused { run_op( 'core.read', model => 'no.such.model' ) };
-like( "$e", qr/Odoo has no model 'no\.such\.model'/, 'an unknown model is refused by name' );
+like( "$e", qr/no model 'no\.such\.model' on this server/, 'an unknown model is refused by name' );
+is( $e->code, 'not-applicable', '... as not applicable here' );
 my $so = run_op( 'core.read', model => 'sale.order', limit => 1 );
 ok( exists $so->{count}, 'a model with state reads' );
 is_deeply( [ grep { $_ eq 'state' } keys %{ $so->{fields} } ], ['state'], 'with its state in the default fields' );

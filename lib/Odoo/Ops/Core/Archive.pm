@@ -8,6 +8,7 @@ no warnings 'experimental::signatures';
 use JSON::PP ();
 
 use Odoo::Error;
+use Odoo::Ops::Modules;
 use Odoo::Ops;
 
 use parent 'Odoo::Ops::Operation';
@@ -107,9 +108,7 @@ sub plan ($self) {
     Odoo::Error->throw( kind => 'usage', message => "$me: ids must be whole numbers, got '$bad[0]'" ) if @bad;
 
     my $m = eval { $self->client->model($model) };
-    my $fields = eval { $m->fields } || Odoo::Error->throw( kind => 'usage',
-        message => "$me: Odoo has no model '$model' (or this user cannot describe it)",
-        fix     => "oom-ops describe $me lists the parameters; the model is a physical name such as res.partner" );
+    my $fields = eval { $m->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, $me, $model, $@ );
     my $has_active = $fields->{active} ? 1 : 0;
     my @read       = ( 'id', 'display_name', ( $has_active ? ('active') : () ) );
     my $all        = { active_test => JSON::PP::false };

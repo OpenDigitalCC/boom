@@ -1,6 +1,7 @@
 # Purchase pack, Odoo 18: the state operations purchase.confirm and purchase.cancel on purchase.order. Read from the 18.0 source (purchase/models/purchase_order.py) and proved live by t/49-documents-pack-live.t.
 pack: purchase
 series: 18
+module: purchase
 actions:
   confirm: button_confirm
   cancel: button_cancel

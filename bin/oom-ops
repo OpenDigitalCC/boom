@@ -17,6 +17,7 @@ use Scalar::Util qw(blessed);
 
 use Odoo::Ops;
 use Odoo::Ops::Config;
+use Odoo::Ops::Modules;
 use Odoo::Ops::Context;
 use Odoo::Ops::Plan;
 use Odoo::Ops::PlanPrint;
@@ -232,11 +233,26 @@ sub set_params ($opt) {
 }
 
 sub cmd_list () {
-    options('list');
+    my $opt = options(
+        'list %o',
+        [ 'conf|c=s', 'a connection config: read the instance\'s installed modules and mark each operation and each core.action method applies or not applicable here (module X)' ],
+    );
     my $reg = Odoo::Ops::Registry->new;
+    my $ctx = $opt->conf ? context( $opt->conf ) : undef;
+    my $v   = $ctx ? Odoo::Ops::Modules->applicability( $ctx, $reg ) : undef;
     for my $name ( $reg->names ) {
         my $class = $reg->class_for($name);
-        printf "%-20s %-5s %s\n", $name, ( $class->writes ? 'write' : 'read' ), $class->summary;
+        if ($v) {
+            printf "%-20s %-5s %-44s %s\n", $name, ( $class->writes ? 'write' : 'read' ), $v->{operations}{$name}{text}, $class->summary;
+        }
+        else {
+            printf "%-20s %-5s %s\n", $name, ( $class->writes ? 'write' : 'read' ), $class->summary;
+        }
+    }
+    if ($v) {
+        print "\ncore.action methods (a behaviour file lists them; oom-ops describe core.action --set model=M --conf F)\n";
+        printf "  %-48s %s\n", "$_->{model} $_->{method}", $_->{text} for @{ $v->{actions} };
+        print "\nmodules: not read ($v->{read_error}); nothing above is claimed as not applicable\n" if defined $v->{read_error};
     }
     return 0;
 }
@@ -283,7 +299,7 @@ sub cmd_describe () {
     my $opt = options(
         'describe <op> %o',
         [ 'set|s=s@', 'for core.action and core.wizard: --set model=M (core.wizard: --set for=M) lists the methods or wizards the behaviour file of M has' ],
-        [ 'conf|c=s', 'a connection config: the server\'s series picks the behaviour file and an entry whose module is not installed says so' ],
+        [ 'conf|c=s', 'a connection config: the server\'s series picks the behaviour file, and the operation or each entry says applies or not applicable here (module X)' ],
     );
     refuse_stray_pairs(@ARGV);
     my $name  = shift @ARGV // die Odoo::Error->new( kind => 'usage', message => 'describe needs an operation name', fix => 'oom-ops list names the operations' );
@@ -300,12 +316,15 @@ sub cmd_describe () {
         } );
         return 0;
     }
-    die Odoo::Error->new( kind => 'usage', message => "describe $name takes no --set or --conf", fix => "oom-ops describe $name" )
-        if $opt->set || $opt->conf;
+    die Odoo::Error->new( kind => 'usage', message => "describe $name takes no --set", fix => "oom-ops describe $name" )
+        if $opt->set;
+    # with a connection: does this server's module set make the operation applicable
+    my $here = $opt->conf ? Odoo::Ops::Modules->operation_verdict( context( $opt->conf ), $class ) : undef;
     print $PRETTY->encode( {
         op          => $name,
         summary     => $class->summary,
         pack        => $class->pack,
+        ( $here ? ( here => $here->{text}, ( defined $here->{module} ? ( module => $here->{module} ) : () ) ) : () ),
         writes      => $class->writes ? 1 : 0,
         params      => $class->params,
         read_scope  => $class->read_scope,
@@ -509,7 +528,9 @@ F<matrix.yaml>: a row per operation, transport, tool and feature, a
 column per series, graded C<live>, C<src> (source), C<ref> (refused),
 C<n/a> or C<-> (not probed). C<--series N> lists that series only;
 C<--conf F> reads the instance's series the way C<doctor> does and
-prints its column under C<series N (db)>; with both, they must agree
+prints its column under C<series N (db)>, with a last column saying whether
+the instance's installed modules make each operation C<applies> or
+C<not applicable here (module X)> (C<--json> carries it as C<here>); with both, they must agree
 (C<--series 16 and --conf's series 19 differ> otherwise); C<--name> prints one row with
 the evidence of every cell; C<--verbose> adds the evidence to every row;
 C<--json> prints the rows as a list. It needs no config unless
@@ -530,9 +551,11 @@ sub cmd_matrix () {
     );
     require Odoo::Ops::Matrix;
     my $m = Odoo::Ops::Matrix->load;
-    my ( $series, $heading ) = ( $opt->series );
+    my ( $series, $heading, $here ) = ( $opt->series );
     if ( defined $opt->conf ) {
         my $i = Odoo::Ops::Matrix->instance_series( $opt->conf );
+        # the instance's modules decide which operations apply here
+        $here = Odoo::Ops::Modules->applicability( $i->{ctx}, Odoo::Ops::Registry->new )->{operations};
         die Odoo::Error->new( kind => 'usage', message => "--series $series and --conf's series $i->{series} differ",
             fix => 'give one of them, or a --conf of an instance on that series' )
             if defined $series && $series != $i->{series};
@@ -542,14 +565,14 @@ sub cmd_matrix () {
         if defined $series && !defined $opt->conf && !grep { $_ == $series } $m->series;
     my @rows = $m->select( map { defined $opt->$_ ? ( $_ => $opt->$_ ) : () } qw(kind pack name) );
     if ( $opt->json ) {
-        print $PRETTY->encode( $m->to_data( rows => \@rows, series => $series ) );
+        print $PRETTY->encode( $m->to_data( rows => \@rows, series => $series, here => $here ) );
     }
     elsif ( defined $opt->name ) {
         print $heading, "\n" if defined $heading;
         print $m->format_row($_) for @rows;
     }
     else {
-        print $m->format_text( rows => \@rows, series => $series, verbose => $opt->verbose, heading => $heading );
+        print $m->format_text( rows => \@rows, series => $series, verbose => $opt->verbose, heading => $heading, here => $here );
     }
     return 0;
 }

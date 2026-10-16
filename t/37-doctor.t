@@ -63,7 +63,7 @@ sub fake (%o) {
         series => $o{series} // 16,
         fields => \%fields,
         records => {
-            'ir.module.module' => [ map { { name => $_, state => 'installed' } } qw(crm sale_management account stock hr_expense portal product_expiry base_vat mail contacts stock_account) ],
+            'ir.module.module' => [ map { { name => $_, state => 'installed' } } qw(crm sale_management account stock hr_expense portal product_expiry base_vat mail contacts stock_account sale purchase mass_mailing) ],
             'ir.config_parameter' => [
                 { key => 'web.base.url',         value => $o{base_url} // 'https://odoo.example' },
                 { key => 'mail.catchall.domain', value => 'odoo.example' },
@@ -139,13 +139,17 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     is( $r->{uid}, 2, 'uid reported' );
     for my $n (qw(config.file config.keys config.url config.fields config.transport config.runs_dir config.writes credential.key_file
         tls.ca tls.chain reach.version reach.login_page reach.clock db.list auth.transport auth.login auth.user auth.groups
-        db.served profile.crm profile.stock profile.mailing behaviour.crm.lead behaviour.stock.picking probe.acting_user_email modules
+        db.served profile.crm profile.stock profile.mailing behaviour.crm.lead behaviour.stock.picking probe.acting_user_email module.crm
         write.base_url write.catchall write.mail_server write.notification_type runs config.mailcatcher transport.session server.wkhtmltopdf)) {
         isnt( status( $r, $n ), 'absent', "check $n is present" );
     }
     like( by_name($r)->{'tls.chain'}{detail}, qr/subject \/CN=odoo\.example; expires 2026-\d\d-\d\dT.* \(90 days\)/, 'TLS subject and expiry reported' );
     like( by_name($r)->{'db.list'}{detail}, qr/refused.*closed/, 'a refused db/list is the good case' );
-    like( by_name($r)->{modules}{detail}, qr/crm installed.*mail installed/, 'modules listed with state' );
+    like( by_name($r)->{'module.crm'}{detail}, qr/^module crm: installed$/, 'a module the files name is listed installed' );
+    is( status( $r, 'module.crm' ), 'ok', '... ok' );
+    is( status( $r, 'module.crm_iap_mine' ), 'info', 'a module the files name and the server lacks is information' );
+    like( by_name($r)->{'module.crm_iap_mine'}{detail}, qr/^module crm_iap_mine: not installed; not applicable here: \S/, '... saying what it makes not applicable' );
+    ok( !exists by_name($r)->{modules}, 'no fixed list line: the lines come from the files' );
 
     # no secret anywhere, in either form
     my $text = Odoo::Ops::Core::Doctor->format_text($r);
@@ -182,8 +186,8 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
 # --- a user who may not read the module list or the parameters: info, not warn (primitives-8 item 1) ------
 {
     my $base = examine( conf() );
-    my @mods = grep { /^probe\.module:/ } keys %{ by_name($base) };
-    ok( scalar @mods, 'the healthy fake has module probes to refuse' );
+    my @mods = grep { /^module\./ } keys %{ by_name($base) };
+    ok( scalar @mods, 'the healthy fake has module lines to withhold' );
 
     my $fake = fake();
     $fake->refuse_model( 'ir.module.module',    'Module', 'Administration/Settings' );
@@ -191,10 +195,8 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     $fake->refuse_model( 'ir.mail_server',      'Outgoing Mail Servers', 'Administration/Settings' );
     delete $fake->{methods}{'ir.mail_server.search_count'};
     my $r = examine( conf(), fake => $fake );
-    for my $m (@mods) {
-        is( status( $r, $m ), 'info', "$m is information for a user who may not read modules" );
-        like( by_name($r)->{$m}{detail}, qr/ir\.module\.module is not readable by this user.*Administration\/Settings/, '... naming the model and the group' );
-    }
+    is( scalar( grep { /^module\./ } keys %{ by_name($r) } ), 0, 'a user who may not read modules gets no module line: nothing is claimed about any module' );
+    is( scalar( grep { /^profile\./ && by_name($r)->{$_}{detail} =~ /not applicable here/ } keys %{ by_name($r) } ), 0, '... and no pack is called not applicable' );
     is( status( $r, 'modules' ), 'info', 'modules is information' );
     like( by_name($r)->{modules}{detail}, qr/ir\.module\.module is not readable by this user.*Administration\/Settings/, '... naming the model and the group' );
     is( status( $r, 'write.base_url' ), 'info', 'write.base_url is information' );
@@ -220,7 +222,7 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     like( by_name($none)->{'config.mailcatcher'}{detail}, qr/no mailcatcher key: oom-mailshot test shows mailing\.preview's rendering instead; on a development cluster add `mailcatcher = http:\/\/127\.0\.0\.1:8025`/, '... saying what the test does and what to add' ) if 1;
     is( $none->{summary}{exit}, $have_ssl ? 0 : 2, '... and the exit code is unchanged' );
     like( Odoo::Ops::Core::Doctor->format_text($none), qr/^info\s+config\.mailcatcher\s/m, '... printed as an info line' );
-    like( $none->{summary}{text}, qr/, 2 info\z/, '... counted apart from the warnings (with transport.session, also information)' );
+    is( scalar( grep { $_->{status} eq 'info' && $_->{name} !~ /^module\./ } @{ $none->{checks} } ), 2, '... counted apart from the warnings (with transport.session, also information)' );
 
     my $up = CatcherHttp->new;
     my $r  = examine( conf( extra => ['mailcatcher = http://127.0.0.1:8025'] ), fake => fake(), catcher_http => $up );
