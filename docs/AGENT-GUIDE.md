@@ -823,6 +823,7 @@ The installed package has no scripts. These live in the repository (`/srv/projec
 | `worktree-add.sh <name>` | a worktree on branch `build/<name>` for a spec-driven build |
 | `worktree-merge.sh <name>` | merge with `--no-ff`; append-only conflicts keep both sides and stop for a look; `--finish <name>` commits them and removes the worktree |
 | `commit.sh [path...]` | stage and commit with the message written to `tmp/commit-msg.txt` |
+| `oca <verb> ...` | OCA on GitHub, read-only but for `clone`: `repos [filter]`, `branches <repo>`, `modules <repo> <branch>`, `count`, `matrix <repo>...`, `readme`, `manifest <repo> <branch> <module>`, `search <words>`, `clone <repo> <branch> <stack>` (into the cluster's `custom/<stack>/`), `cloned <stack>`; answers cached a day under `tmp/oca-cache/`; this one reaches the network |
 | `cluster.sh <verb> ...` | the development cluster in one call each: `instances`, `hosts`, `modules <domain>`, `has <domain> <module>...`, `install <domain> <mod,...>`, `instance-add`, `restart`, `custom <stack>`, `container <series>`, `src <series> <path> [pattern]` (the Odoo source inside the container), `find <series> <pattern>` |
 | `worktree-rm.sh <name>` | remove the worktree and the branch |
 | `build-deb.sh` | both debs into `dist/`, lintian, older versions pruned |

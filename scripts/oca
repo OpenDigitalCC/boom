@@ -1,0 +1,197 @@
+#!/usr/bin/perl
+# OCA on GitHub (https://github.com/OCA), one verb per recurring request.
+# This script reaches the network (api.github.com, raw.githubusercontent.com,
+# github.com for a clone); it writes nothing on GitHub. Answers are cached
+# under tmp/oca-cache/ for a day. An API token in ~/.config/oca-token (0600)
+# or $GITHUB_TOKEN lifts the unauthenticated rate limit (60 calls an hour).
+#
+#   oca repos [filter]                 OCA repositories (name, description); filter is a regex
+#   oca branches <repo>                which of 14.0 .. 19.0 exist, with the last commit date
+#   oca modules <repo> <branch>        the branch's modules from its README (name, version, summary)
+#   oca count <repo> <branch>          installable (and unported) counts
+#   oca matrix <repo>...               repos x 16.0 17.0 18.0 19.0: installable (unported), last commit month
+#   oca readme <repo> <branch>         the README as is
+#   oca manifest <repo> <branch> <module>   the module's __manifest__.py
+#   oca search <words>                 GitHub repository search within OCA
+#   oca clone <repo> <branch> <stack>  shallow clone into the cluster's custom/<stack>/<repo>
+#   oca cloned <stack>                 what custom/<stack> holds, with each clone's branch
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+use HTTP::Tiny;
+use JSON::PP;
+use File::Path qw(make_path);
+use File::Spec;
+use POSIX qw(strftime);
+
+my $repo_root = File::Spec->rel2abs( File::Spec->catdir( ( File::Spec->splitpath( File::Spec->rel2abs($0) ) )[1], '..' ) );
+my $cache     = "$repo_root/tmp/oca-cache";
+my $cluster   = '/srv/projects/odoo/hosting/odoo-cluster';
+my @series    = qw(16.0 17.0 18.0 19.0);
+my $ttl       = 86400;
+make_path($cache);
+
+my $token = $ENV{GITHUB_TOKEN};
+if ( !$token && -f "$ENV{HOME}/.config/oca-token" ) {
+    open my $t, '<', "$ENV{HOME}/.config/oca-token" or die;
+    chomp( $token = <$t> // '' );
+    close $t;
+}
+my $http = HTTP::Tiny->new(
+    timeout         => 30,
+    default_headers => { 'User-Agent' => 'oom-oca-helper', ( $token ? ( Authorization => "Bearer $token" ) : () ) },
+);
+
+sub cache_path ($key) { $key =~ s{[^A-Za-z0-9._-]}{_}g; "$cache/$key" }
+
+sub fetch ($url, %o) {
+    my $p = cache_path($url);
+    if ( !$o{fresh} && -f $p && ( time - ( stat $p )[9] ) < $ttl ) {
+        open my $h, '<', $p or die; local $/; my $t = <$h>; close $h; return $t;
+    }
+    my $res = $http->get($url);
+    if ( !$res->{success} ) {
+        return undef if $res->{status} == 404;
+        die "GET $url: $res->{status} $res->{reason}" . ( $res->{status} == 403 ? ' (rate limit? put a token in ~/.config/oca-token)' : '' ) . "\n";
+    }
+    open my $h, '>', $p or die "$p: $!"; print {$h} $res->{content}; close $h;
+    return $res->{content};
+}
+
+sub api ($path, %o) { my $t = fetch( "https://api.github.com$path", %o ); defined $t ? decode_json($t) : undef }
+
+sub raw ($repo, $branch, $file) { fetch("https://raw.githubusercontent.com/OCA/$repo/$branch/$file") }
+
+# the README's addon tables: "[name](name/) | version | ... | summary"; a heading
+# containing "unported" starts the unported table
+sub modules ($repo, $branch) {
+    my $t = raw( $repo, $branch, 'README.md' ) // return undef;
+    my ( @ok, @unported, $unported );
+    for my $l ( split /\n/, $t ) {
+        $unported = 1 if $l =~ /^#+.*unported/i;
+        $unported = 0 if $l =~ /^#+.*available/i;
+        next unless $l =~ /^\[([\w.]+)\]\(\1\/?\)\s*\|\s*([^|]*)\|(.*)$/;
+        my ( $name, $ver, $rest ) = ( $1, $2, $3 );
+        $ver =~ s/^\s+|\s+$//g;
+        my @cols = map { s/^\s+|\s+$//gr } split /\|/, $rest;
+        my $summary = $cols[-1] // '';
+        my $row = { name => $name, version => $ver, summary => $summary };
+        if ( $unported || $l =~ /unported/i ) { push @unported, $row } else { push @ok, $row }
+    }
+    return { installable => \@ok, unported => \@unported };
+}
+
+sub last_commit ($repo, $branch) {
+    my $c = api("/repos/OCA/$repo/commits?sha=$branch&per_page=1") // return undef;
+    return undef unless ref $c eq 'ARRAY' && @$c;
+    return substr( $c->[0]{commit}{committer}{date} // '', 0, 10 );
+}
+
+my $verb = shift // '';
+my %v = (
+    repos => sub {
+        my $filter = shift;
+        my @all;
+        for my $page ( 1 .. 10 ) {
+            my $r = api("/orgs/OCA/repos?per_page=100&page=$page&type=public") // last;
+            last unless @$r;
+            push @all, @$r;
+            last if @$r < 100;
+        }
+        for my $r ( sort { $a->{name} cmp $b->{name} } @all ) {
+            next if defined $filter && "$r->{name} $r->{description}" !~ /$filter/i;
+            printf "%-32s %s\n", $r->{name}, $r->{description} // '';
+        }
+        print scalar(@all), " repositories\n";
+    },
+    branches => sub {
+        my $repo = shift // die "usage: oca branches <repo>\n";
+        for my $b ( qw(14.0 15.0), @series ) {
+            my $d = last_commit( $repo, $b );
+            printf "%-5s %s\n", $b, defined $d ? "last commit $d" : 'no such branch';
+        }
+    },
+    modules => sub {
+        my ( $repo, $branch ) = @_;
+        die "usage: oca modules <repo> <branch>\n" unless $repo && $branch;
+        my $m = modules( $repo, $branch ) // die "OCA/$repo has no README on $branch\n";
+        printf "%-40s %-12s %s\n", $_->{name}, $_->{version}, $_->{summary} for @{ $m->{installable} };
+        print "unported: $_->{name}\n" for @{ $m->{unported} };
+        printf "%d installable, %d unported\n", scalar @{ $m->{installable} }, scalar @{ $m->{unported} };
+    },
+    count => sub {
+        my ( $repo, $branch ) = @_;
+        die "usage: oca count <repo> <branch>\n" unless $repo && $branch;
+        my $m = modules( $repo, $branch );
+        print defined $m ? sprintf( "%s %s: %d installable, %d unported\n", $repo, $branch, scalar @{ $m->{installable} }, scalar @{ $m->{unported} } ) : "$repo $branch: no branch\n";
+    },
+    matrix => sub {
+        my @repos = @_ or die "usage: oca matrix <repo>...\n";
+        printf "%-20s %-22s %-22s %-22s %-22s\n", 'repository', @series;
+        for my $repo (@repos) {
+            my @cells;
+            for my $b (@series) {
+                my $m = modules( $repo, $b );
+                if ( !defined $m ) { push @cells, '-'; next }
+                my $d = last_commit( $repo, $b ) // '?';
+                push @cells, sprintf( "%d (%d) %s", scalar @{ $m->{installable} }, scalar @{ $m->{unported} }, substr( $d, 0, 7 ) );
+            }
+            printf "%-20s %-22s %-22s %-22s %-22s\n", $repo, @cells;
+        }
+        print "cells: installable (unported) last-commit-month; - means no branch\n";
+    },
+    readme => sub {
+        my ( $repo, $branch ) = @_;
+        die "usage: oca readme <repo> <branch>\n" unless $repo && $branch;
+        print raw( $repo, $branch, 'README.md' ) // "no README on OCA/$repo $branch\n";
+    },
+    manifest => sub {
+        my ( $repo, $branch, $mod ) = @_;
+        die "usage: oca manifest <repo> <branch> <module>\n" unless $repo && $branch && $mod;
+        print raw( $repo, $branch, "$mod/__manifest__.py" ) // "no $mod/__manifest__.py on OCA/$repo $branch\n";
+    },
+    search => sub {
+        my $q = join ' ', @_ or die "usage: oca search <words>\n";
+        $q =~ s/ /+/g;
+        my $r = api("/search/repositories?q=$q+org:OCA&per_page=50") // die "search failed\n";
+        printf "%-32s %s\n", $_->{name}, $_->{description} // '' for @{ $r->{items} };
+        print "$r->{total_count} matching\n";
+    },
+    clone => sub {
+        my ( $repo, $branch, $stack ) = @_;
+        die "usage: oca clone <repo> <branch> <stack>\n" unless $repo && $branch && $stack;
+        my $dir = "$cluster/custom/$stack";
+        -d $dir or die "no $dir (stacks: " . join( ' ', map { ( File::Spec->splitdir($_) )[-1] } glob "$cluster/custom/*" ) . ")\n";
+        my $dest = "$dir/$repo";
+        if ( -d "$dest/.git" ) {
+            print "$dest exists; pulling $branch\n";
+            system( 'git', '-C', $dest, 'pull', '--ff-only', '-q' ) == 0 or die "git pull failed\n";
+        }
+        else {
+            system( 'git', 'clone', '--depth', '1', '-b', $branch, '-q', "https://github.com/OCA/$repo.git", $dest ) == 0 or die "git clone failed\n";
+        }
+        system( 'chmod', '-R', 'a+rX', $dest );    # uid 1000 in the container must read it
+        my @mods = sort map { ( File::Spec->splitdir($_) )[-1] } grep { -f "$_/__manifest__.py" } glob "$dest/*";
+        print "custom/$stack/$repo on $branch: ", scalar(@mods), " modules\n";
+        print "  $_\n" for @mods;
+        print "then: restart the slot once after the first module lands (./scripts/cluster.sh restart $stack a)\n";
+    },
+    cloned => sub {
+        my $stack = shift // die "usage: oca cloned <stack>\n";
+        my $dir = "$cluster/custom/$stack";
+        for my $d ( sort glob "$dir/*" ) {
+            next unless -d "$d/.git";
+            my $b = qx(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null);
+            chomp $b;
+            my $n = grep { -f "$_/__manifest__.py" } glob "$d/*";
+            printf "%-28s %-6s %d modules\n", ( File::Spec->splitdir($d) )[-1], $b, $n;
+        }
+    },
+);
+if ( !$v{$verb} ) {
+    open my $h, '<', $0 or die; my @l = <$h>; close $h;
+    print map { s/^# ?//r } grep { /^#/ } @l[ 1 .. 17 ];
+    exit 2;
+}
+$v{$verb}->(@ARGV);
