@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.24) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.24) trixie; urgency=medium
 
   * Odoo's HR modules through OOM (docs/reviews/hr18-survey-2026-10-16.md):
     docs/specs/primitives-10.md, actions-1.md, modules-1.md, guide-11.md.
