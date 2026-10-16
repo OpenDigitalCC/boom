@@ -1004,6 +1004,54 @@ fresh();
     is_deeply( [ grep { /^mailing\./ } @{ $fake->fieldless } ], [], 'and no read of the pack let Odoo choose its fields' );
 }
 
+# --- the seventh try-out, item 12: prepare says what it held ----------------------------------------------------------------------------------
+fresh();
+{
+    open my $cf, '>', "$tmp/held.csv" or die;
+    print {$cf} "name,email\nAnn,ann\@example.com\nBea,bea\@example.com\nCid,t7-1016-c\@example.com\n";
+    close $cf;
+    $fake->insert( 'mail.blacklist', { email => 't7-1016-c@example.com', active => 1 } );
+    my ( $t, $out ) = tool();
+    is( $t->prepare( list => 'T7 List', contacts => "$tmp/held.csv", subject => 'T7 news', body => $html ), 0, 'a held row is not a failure: prepare exits 0' );
+    like( $$out, qr/^held: 1 blacklisted \(t7-1016-c\@example\.com\): Odoo never mails it; mailing\.blacklist mode=remove first if it should be on the list$/m, 'prepare names the held kind, its count and address' );
+    like( $$out, qr/^held: .*\n(?:.*\n)*?ids: list \d+, contacts \d+ \d+, mailing \d+$/m, 'before the ids line' );
+    my $h = $t->result->{held};
+    is_deeply( [ map { @$_{qw(kind count addresses)} } @$h ], [ 'blacklisted', 1, ['t7-1016-c@example.com'] ], '--json carries it as held' );
+    is( scalar @{ $t->result->{ids}{contacts} }, 2, 'and the list has the two contacts' );
+    my ( $t2, $out2 ) = tool();
+    $t2->prepare( list => 'Clean List', contacts => $csv, subject => 'Clean news', body => $html );
+    unlike( $$out2, qr/^held:/m, 'a prepare that held nothing prints no held line' );
+    ok( !exists $t2->result->{held}, 'and --json has no held' );
+}
+
+# --- the seventh try-out, item 14: cleanup finds a subscribe run by what it touched --------------------------------------------------------------
+fresh();
+{
+    my $stamp = 'OOMY9876';
+    my $lid = $fake->insert( 'mailing.list', { name => "$stamp List" } );
+    open my $cf, '>', "$tmp/touch.csv" or die;
+    print {$cf} "name,email\nPat,oomy9876-c\@example.com\n";
+    close $cf;
+    # the run names the list by id, so the stamp is nowhere in its parameters
+    my ($t) = tool();
+    $t->_step( 'contacts', 'mailing.subscribe', { list => $lid, rows => "$tmp/touch.csv" } );
+    my ($run) = $t->{runs}->list( op => 'mailing.subscribe', state => 'applied' );
+    ok( $run && $run->{params}{list} !~ /oomy9876/i, 'the subscribe run carries no stamp in its parameters' );
+    $fake->insert( 'mailing.contact', { name => 'By hand', email => 'oomy9876-d@example.com' } );
+
+    my ( $tk, $outk ) = tool( conf => { approval => 'required' } );
+    is( $tk->cleanup( stamp => $stamp, check => 1 ), 0, 'cleanup --check exits 0' );
+    like( $$outk, qr/^  would revert \S+-mailing\.subscribe \(mailing\.subscribe\)$/m, 'it finds the run by the records it touched' );
+    unlike( $$outk, qr/contact oomy9876-c\@example\.com/, 'and does not delete the contact the run made outright' );
+    like( $$outk, qr/^  would delete contact oomy9876-d\@example\.com outright \(no mailing\.subscribe run in this registry touched it\)$/m, 'a contact no run touched: the reason says so' );
+
+    my ( $tc, $outc ) = tool();
+    is( $tc->cleanup( stamp => $stamp ), 0, 'cleanup exits 0' );
+    like( $$outc, qr/^removed:\n(?:.*\n)*?  revert \S+-mailing\.subscribe\n/m, 'the run is reverted like the others' );
+    ok( !by( 'mailing.contact', email => 'oomy9876-c@example.com' ), 'the contact it made is gone' );
+    ok( !by( 'mailing.contact', email => 'oomy9876-d@example.com' ), 'and the one by hand' );
+}
+
 # --- the old name still loads, once warned --------------------------------------------------------------------------------------------------------
 {
     my @w;

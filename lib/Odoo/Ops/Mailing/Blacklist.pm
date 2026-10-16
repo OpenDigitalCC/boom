@@ -155,12 +155,14 @@ sub apply_custom ($class, $client, $c) {
     my $v   = $c->{vals};
     my $m   = $client->model( $c->{model} );
     my $id  = $c->{id};
+    my $reported = 'write';    # created when Odoo made the row, written when it was brought back or archived
     if ($add) {
         if ($id) { $m->write( $id, { $v->{active_field} => JSON::PP::true } ) }
         else {
             # create returns the existing row when the address is already there (Odoo's own create), so a row made since planning is reused
             my $made = $m->create( { $v->{email_field} => $v->{email} } );
             $id = ref $made eq 'ARRAY' ? $made->[0] : $made;
+            $reported = 'create';
             $m->write( $id, { $v->{active_field} => JSON::PP::true } );
         }
     }
@@ -174,7 +176,7 @@ sub apply_custom ($class, $client, $c) {
     }
     my $after = $m->read_one( $id, [ $v->{email_field}, $v->{active_field} ] );
     my $ok = $after && ( $after->{ $v->{active_field} } ? 1 : 0 ) == ( $add ? 1 : 0 );
-    return { id => $id, after => $ok ? $after : undef, returned => $id };
+    return { id => $id, after => $ok ? $after : undef, returned => $id, reported => $reported };
 }
 
 # a revert of an add archives the row; a revert of a removal brings it back

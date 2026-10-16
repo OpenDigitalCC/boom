@@ -176,6 +176,10 @@ sub apply ($class, $ctx, $plan, %opts) {
                 my %made = ( create => \%created, write => \%written, unlink => \%unlinked );
                 push @{ $made{ $c->{action} }{ $c->{model} } }, $entry->{id} // $c->{id} if $made{ $c->{action} };
                 push @custom, { key => $c->{key}, kind => $c->{kind}, returned => $entry->{returned} } if $c->{action} eq 'custom';
+                # a custom change that made or changed a record says which, so its id is where ids are (created, written), not only in custom
+                if ( $c->{action} eq 'custom' && ( $entry->{reported} // '' ) =~ /^(create|write)\z/ && defined( my $rid = $entry->{id} // $c->{id} ) ) {
+                    push @{ ( $1 eq 'create' ? \%created : \%written )->{ $c->{model} } }, $rid;
+                }
             }
             $entry->{outcome} = $outcome;
             $journal->change(%$entry);
@@ -490,6 +494,7 @@ sub _do_change ($class, $client, $c, $entry) {
         my $out = $class->apply_custom( $client, $c );
         $entry->{id}       = $out->{id} if defined $out->{id};
         $entry->{returned} = $out->{returned} if exists $out->{returned};
+        $entry->{reported} = $out->{reported} if defined $out->{reported};
         return $out->{after};
     }
     if ( $action eq 'call' ) {
