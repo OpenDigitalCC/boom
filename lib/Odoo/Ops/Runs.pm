@@ -344,6 +344,8 @@ sub index_plan ($class, $dir, $plan, %o) {
     my $p = $h->{params} // {};
     $r{reverts} = basename( dirname( $p->{reverts} ) ) if $h->{op} eq 'revert' && defined $p->{reverts} && !ref $p->{reverts};
     $r{reverts} = $o{reverts} if defined $o{reverts};
+    # an administrator's revert of another login's run says whose it was
+    $r{reverted_for} = $p->{reverted_for} if $h->{op} eq 'revert' && defined $p->{reverted_for};
     $r{resumes} = basename( dirname( $p->{resumes} ) ) if defined $p->{resumes} && !ref $p->{resumes};
     _write( $dir, \%r ) if !$o{nowrite};
     return \%r;

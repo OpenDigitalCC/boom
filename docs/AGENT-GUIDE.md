@@ -445,7 +445,7 @@ oom-ops: transport: jsonrpc common.version: Could not connect to '127.0.0.1:1': 
 
 # 6. Undo
 
-`oom-ops revert --conf $C --journal J` plans the undo (J is the run's `journal.jsonl`; `oom-ops show <run-id>` prints its path) of an applied run from its journal; it prints the same summary as `run`, and you approve and apply it the same way. What it can undo: a create (unlinked) and a write (the before-image written back). What it holds as `irreversible`: a send, a test, the removal of a subscription (`mailing.subscribe mode=remove`), and anything else with no inverse (a deleted draft is recreated, with a new id).
+`oom-ops revert --conf $C --journal J` plans the undo (J is the run's `journal.jsonl`; `oom-ops show <run-id>` prints its path) of an applied run from its journal; it prints the same summary as `run`, and you approve and apply it the same way. An administrator's config may revert another user's run on the same instance (a member of `base.group_system`; the plan notes `this run was applied by <login>; you revert it as an administrator (<your login>)`); any other config is refused `refused/instance`, and a different url or db always is. What it can undo: a create (unlinked) and a write (the before-image written back). What it holds as `irreversible`: a send, a test, the removal of a subscription (`mailing.subscribe mode=remove`), and anything else with no inverse (a deleted draft is recreated, with a new id).
 
 ```bash
 oom-ops revert --conf $C --journal $J --check

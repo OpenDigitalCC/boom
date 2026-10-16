@@ -72,6 +72,26 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
 - `revert` undoes creates (unlink) and writes (write back the
   before-image); deletes and sends are held as irreversible. Unlinking
   a lead needs Sales Manager rights in Odoo.
+- A journal is bound to the url, db and login that wrote it, with one
+  exception (owner ruling, 2026-10-16): an administrator may undo another
+  user's run on the same instance. `revert` of a journal made by another
+  login on the same url and db is planned when the reverting user is a
+  member of `base.group_system`, as Odoo answers `has_group` at plan time
+  (the check is `Runner->is_admin`; an answer that cannot be had counts as
+  no). Otherwise it is refused `refused/instance`, and the fix line says an
+  administrator's config may revert it. A `resume` of a revert follows the
+  same rule; a `resume` of an ordinary apply stays bound to its login (it
+  finishes someone else's write, which is not undoing it), and a different
+  url or db is always refused, administrator or not. When the rule lets an
+  administrator through, the plan notes `this run was applied by <login>;
+  you revert it as an administrator (<your login>)` and carries
+  `reverted_for`; the revert's run record carries `reverted_for: <login>`;
+  the audit line of each write names both logins (`login` is the
+  administrator, `for_login` the run's owner); and the original run reads
+  `reverted` (or `partly-reverted`) as for its own login. `oom-mailshot
+  cleanup` with an administrator's config reverts the stamp's subscribe runs
+  of another login as it does its own; without administrator rights it keeps
+  them with the owner's name. (t/50-runner-4.t, t/46; live on 16, t/85, t/83.)
 - A revert checks the live record first (Odoo 16, t/84). A create is
   undone only while the record is as it was made, a write only while the
   fields it set are as it left them; otherwise the row is held in bucket

@@ -36,6 +36,19 @@ libodoo-oom-perl (0.22) UNRELEASED; urgency=medium
     deletes a list only stamped mailings name (`mailing.delete` gains
     `force_for`); `oom-mailshot` plans print their `standing:` lines through
     the printer shared with `oom-ops` (`Odoo::Ops::PlanPrint`).
+  * An administrator may undo another user's run on the same instance
+    (docs/specs/runner-4.md; owner ruling 2026-10-16): `revert` of a
+    journal made by another login on the same url and db is planned when
+    the reverting user is a member of `base.group_system` (asked of Odoo at
+    plan time), noted `this run was applied by <login>; you revert it as an
+    administrator (<your login>)`, with `reverted_for` in the revert's run
+    record and `for_login` beside `login` in the audit line of each write;
+    otherwise it is refused with a fix line that says an administrator's
+    config may revert it. A `resume` of a revert follows the rule, a `resume`
+    of an ordinary apply stays bound to its login, and another url or db is
+    always refused. `oom-mailshot cleanup` with an administrator's config
+    reverts another login's subscribe runs of the stamp; without it keeps
+    them as before.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 19:00:00 +0100
 

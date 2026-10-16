@@ -976,7 +976,9 @@ sub click_check ($self, %a) {
 Removes what a stamp made: drafts (C<mailing.delete>), blacklist rows
 (C<mailing.blacklisted> finds them, with or without a contact, and
 C<mailing.blacklist> remove takes them off), the lists and contacts a
-C<mailing.subscribe> run of this registry made (C<revert> of the run),
+C<mailing.subscribe> run of this registry made (C<revert> of the run; one
+another login made is reverted too when this config's user is an
+administrator, and kept with the owner's name when not),
 and then whatever still carries the stamp that no run of this registry
 made, deleted outright by C<mailing.delete> (contacts by address, lists by
 id; a list a mailing still names is held and stays, and the report says
@@ -1048,9 +1050,16 @@ sub _subscribe_runs ($self, $stamp) {
             && -e File::Spec->catfile( $self->{runs}->dir, $r->{id}, 'journal.jsonl' )
             && ( index( lc( $r->{params}{list} // '' ), lc $stamp ) >= 0 || grep { $mine{$_} } @touched )
     } $self->{runs}->list( op => 'mailing.subscribe' );
-    # A journal is bound to the login that wrote it (Runner refuses to revert it under another): a run an operator made is
-    # not an administrator's to revert with this config. It is marked, so the callers say so instead of failing on it.
-    return map { my $who = $self->_foreign_login($_); +{ %$_, ( $who ? ( foreign => $who ) : () ) } } @found;
+    # A journal is bound to the login that wrote it, except that an administrator may revert another login's run on the
+    # same instance (Runner). A config without that right keeps such a run: it is marked, so the callers say so instead of failing on it.
+    my @marked = map { my $who = $self->_foreign_login($_); +{ %$_, ( $who ? ( foreign => $who ) : () ) } } @found;
+    return @marked if !grep { $_->{foreign} } @marked;
+    return $self->_is_admin ? @found : @marked;
+}
+
+# whether this config's user is an administrator (base.group_system, as Odoo answers), asked once
+sub _is_admin ($self) {
+    return $self->{is_admin} //= Odoo::Ops::Runner->is_admin( $self->_ctx, 'revert' ) ? 1 : 0;
 }
 
 # the login that wrote a run's journal when it is not the config's own (same server), else undef
@@ -1064,7 +1073,7 @@ sub _foreign_login ($self, $r) {
 
 sub _foreign_why ($self, $r) {
     return "the run was made by $r->{foreign}, and a journal is reverted only by the login that wrote it (this config is "
-        . ( $self->{config}->instance->{login} // 'another login' ) . "): oom-ops revert with $r->{foreign}'s config undoes it; what it made and still carries the stamp is removed outright instead";
+        . ( $self->{config}->instance->{login} // 'another login' ) . "): oom-ops revert with $r->{foreign}'s config undoes it, and so does an administrator's config; what it made and still carries the stamp is removed outright instead";
 }
 
 # The stamped mailings a cleanup leaves no longer naming a list as live records: the drafts it deletes, the sent ones it

@@ -1640,3 +1640,20 @@ Findings:
 - Odoo 16's `contact_list_ids` is a plain many2many (`mail_mass_mailing_list_rel`), whose rows cascade, and `mailing.list` has no `unlink` guard (source 16.0): deleting a list a mailing names is allowed and the mailing keeps its subject, body and traces.
 
 What stays: nothing on demo16 beyond the tests' own stamps and the archived mailings 429 and 430 of `t8-1016`.
+
+## 2026-10-16 - an administrator may undo another user's run on the same instance (0.22), live on 16
+
+From docs/specs/runner-4.md (owner ruling 2026-10-16: "yes, admin can reverse user change"). Series 16 (demo16) only; 17, 18 and 19 are not probed for it.
+
+Offline, `./scripts/run-tests.sh --summary`: 77 files, 5488 checks, all pass. `t/50-runner-4.t` (33, new) runs on the fake: a journal of login A reverted by login B with `base.group_system` is planned with the note `this run was applied by alice; you revert it as an administrator (bob)`, applied, the original reads `reverted`, the revert's run record carries `reverted_for`, and each unlink's audit line names `login` bob and `for_login` alice; the same by a login without the group is `refused/instance` with the fix line that says an administrator's config may revert it, and an answer from `has_group` that cannot be had counts as no; a different db or url is refused for an administrator (who is not even asked) on `revert` and `resume`; `resume` of another login's ordinary apply is refused, administrator or not; `resume` of another login's revert is planned by an administrator (with the note) and refused to a login without the group. The fake's `has_group` answers only for `base.group_system`, so a wrong argument shape fails the test. `t/46-mailshot-tool.t` (435) gains the case of an administrator's `cleanup` of an operator's `partly-applied` subscribe run: `--check` says `would revert`, not `would keep revert`, and does not delete the list outright; `cleanup` reverts it, the run reads `reverted`, the revert's record carries `reverted_for`; the existing case (no group: kept with the owner's name) is unchanged.
+
+Live, `./scripts/live-proof.sh 16 t/85-mailing-live.t t/83-mailshot-tool-live.t`: both pass (441 checks: t/85 274, t/83 167). In `t/85` the mailing operator makes a `mailing.subscribe` run under the stamp, the admin config plans its revert with the note naming the operator's login, applies it, the operator's run reads `reverted`, the revert's record carries `reverted_for` (the operator's login) and the list is gone. In `t/83` the operator makes a stamped subscribe run and the admin's `oom-mailshot cleanup --check` says `would revert` for it (three revert lines, none kept), and `cleanup` reverts it, prints the note, and the operator's list is gone.
+
+The try-out's leftover (`/srv/projects/odoo/oom/tmp/ops-local16.conf`, run `20261016170511-mailing.subscribe`, stamp `t8-1016`): `oom-ops revert --check` as the admin config was planned (it was `refused/instance` before) with the note `this run was applied by t8-1016-op@example.com; you revert it as an administrator (admin)`, and holds its one change, `changed-since: mailing.list 186 is already gone` (the 0.22 cleanup had deleted the list outright). The run has nothing to undo, so `revert` recorded `20261016183835-revert` as `nothing` (closed, nothing written, nothing applied) and the subscribe run still reads `partly-applied`, not `reverted`.
+
+Findings:
+
+- The first live try of the check on the leftover was refused: `has_group` was sent its argument wrapped one list too deep, which the fake had accepted. The fake now answers only for `base.group_system` as a bare string, as Odoo 16 takes it.
+- A revert whose every change is held because the record is already gone leaves the original run `partly-applied` for good. Left open: whether "already gone" should count as undone.
+
+What stays: nothing on demo16 beyond the tests' own stamps; the leftover's records were already gone and none was touched.
