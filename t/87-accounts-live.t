@@ -5,6 +5,7 @@ no warnings 'experimental::signatures';
 use Test::More;
 use File::Temp qw(tempdir);
 use JSON::PP ();
+use lib q(t/lib);
 
 # oom-accounts live, on a disposable Odoo: a file of four accounts under a fresh
 # stamp is provisioned (two stages, approved and applied), re-run quietly, probed
@@ -13,6 +14,8 @@ use JSON::PP ();
 # the groups of a person's session and of a portal user's, and the named
 # fault (is_no_session) for the two-factor account. Secrets live in a tempdir under
 # the runs directory and are searched for in everything printed.
+# Then take-reset: a reset link (a user made and sent Odoo's reset mail) becomes a password
+# file and a scratch config that the doctor proves, and a second use of the link is held.
 # Gated twice: an ops config with allow_writes = 1, and ODOO_OOM_LIVE_ACCOUNTS=1.
 
 my $conf_path = $ENV{ODOO_OOM_OPS_CONF} // '';
@@ -26,6 +29,8 @@ use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Registry;
 use Odoo::Transport::Session;
+use Odoo::Ops::Core::Doctor;
+use Odoo::Test::ResetLive ();
 
 my $cfg = Odoo::Ops::Config->load($conf_path);
 plan skip_all => 'config does not set allow_writes = 1' if !$cfg->allow_writes;
@@ -214,6 +219,72 @@ ok( scalar( grep { $_->{xmlid} } @{ $who->{groups} } ), 'core.whoami: an adminis
     my $t = Odoo::Transport::Session->new(%http);
     ok( eval { $t->authenticate( $cfg->get('db'), $logins[2], first_line("$dir/$logins[2].password") ) }, 'and the password signs in' );
     $t->destroy;
+}
+
+# --- take-reset: a reset link becomes a password file and a config that the doctor proves --------------------
+{
+    my $catcher = $cfg->get('mailcatcher') // 'http://127.0.0.1:8025';
+    my $rt   = Odoo::Test::ResetLive::reset_user( $cfg, $odoo, $stamp, 'tr' );
+    my ( undef, $mail_id ) = Odoo::Test::ResetLive::catcher_link( $catcher, $rt->{login} );
+    my ( $mlink ) = Odoo::Test::ResetLive::catcher_link( $catcher, $rt->{login} );
+    my $link = Odoo::Test::ResetLive::rebase( $rt->{signup_url}->() // $mlink // 'https://x.invalid/', $cfg );
+    like( $link, qr{/web/reset_password\?db=\S+&token=\S+}, "take-reset on $series: a user with a reset link" ) or diag explain $rt;
+    my $tdir = tempdir( 'tr-XXXX', DIR => $runs, CLEANUP => 1 );
+    my $conf = "$tdir/scratch.conf";
+    my $pwf  = "$tdir/scratch.password";
+    # the scratch config holds only what the tool cannot know: the instance's private CA, and where to keep runs
+    { open my $fh, '>', $conf or die; chmod 0600, $conf; print {$fh} ( $cfg->get('ssl_ca_file') ? 'ssl_ca_file = ' . $cfg->get('ssl_ca_file') . "\n" : '' ), "runs_dir = $tdir/runs\n"; close $fh }
+    my ( $o, $e );
+    my $take = sub (%a) {
+        ( $o, $e ) = ( '', '' );
+        open my $oh, '>', \$o or die;
+        open my $eh, '>', \$e or die;
+        return Odoo::Tools::Accounts->take_reset( link => $link, password_file => $pwf, conf => $conf, out => $oh, err => $eh, yes => 1, %a );
+    };
+    # 19's form names no user, so --login is required there and cannot be checked before the post
+    my @who = $series >= 19 ? ( login => $rt->{login} ) : ();
+    if ( $series < 19 ) {
+        is( $take->( login => 'nobody@oom.example' ), 1, 'a wrong --login exits 1' );
+        like( $o, qr/HELD login-mismatch/, 'held login-mismatch' );
+    }
+    else {
+        is( $take->(), 1, '19: no --login exits 1' );
+        like( $o, qr/HELD needs-login/, 'held needs-login' );
+    }
+    is( $take->( check => 1, @who ), 0, '--check exits 0' ) or diag "$o\n$e";
+    like( $o, qr/form: login \Q$rt->{login}\E.*name .*database \Q@{[ $cfg->get('db') ]}\E, Odoo $series/, '--check prints login, name, database and series' );
+    ok( !-e $pwf, '--check and the held run write nothing' );
+
+    is( $take->(@who), 0, 'take-reset exits 0' ) or diag "$o\n$e";
+    like( $o, qr/applied: done 1.*verified 1, not verified 0/, 'applied and verified' );
+    like( $o, qr/config written: \Q$conf\E|config completed: \Q$conf\E/, 'the config is completed' );
+    like( $o, qr/doctor: summary:/, 'the doctor ran and its summary line is printed' );
+    like( $o, qr/^then: oom-ops doctor --conf \Q$conf\E$/m, 'the then line' );
+    my $ct = slurp($conf);
+    like( $ct, qr/^url = \Q@{[ $cfg->get('url') ]}\E$/m, 'url from the link' );
+    like( $ct, qr/^db = \Q@{[ $cfg->get('db') ]}\E$/m, 'db from the link' );
+    like( $ct, qr/^login = \Q$rt->{login}\E$/m, 'login from the form' );
+    like( $ct, qr/^credential = password$/m, 'credential = password' );
+    like( $ct, qr/^password_file = \Q$pwf\E$/m, 'password_file' );
+    like( $ct, qr/^runs_dir = /m, 'the keys it already had stay' );
+    is( sprintf( '%04o', ( stat $pwf )[2] & 07777 ), '0600', 'the password file is 0600' );
+    my $report = Odoo::Ops::Core::Doctor->examine($conf);
+    my ($login_check) = grep { $_->{name} eq 'auth.login' } @{ $report->{checks} };
+    is( $login_check->{status}, 'ok', 'oom-ops doctor --conf <scratch conf>: auth.login ok' ) or diag( Odoo::Ops::Core::Doctor->format_text($report) );
+    like( $login_check->{detail}, qr/\Q$rt->{login}\E/, 'and it reports the login' );
+    like( $login_check->{detail}, qr/uid \Q$rt->{uid}\E/, 'as the user the link was for (the password credential opens a web session)' );
+    diag 'doctor, not ok: ' . $_->{status} . ' ' . $_->{name} . ': ' . $_->{detail} for grep { $_->{status} =~ /fail|warn/ } @{ $report->{checks} };
+    diag 'doctor on the scratch config, ' . $series . ': ' . ( split /\n/, Odoo::Ops::Core::Doctor->format_text($report) )[-1];
+    my $secret = first_line($pwf);
+    ok( index( $o . $e, $secret ) < 0 && index( $o . $e, ( $link =~ /token=([^&]+)/ )[0] ) < 0, 'neither the password nor the token was printed' );
+
+    is( $take->(@who), 1, 'the same link again exits 1' );
+    like( $o, qr/HELD invalid-token: Odoo says: Invalid signup token/, 'held invalid-token: the token is consumed' );
+    diag "second use of the link on $series: " . ( $o =~ /HELD invalid-token: (.*)/ )[0];
+
+    my @stays = Odoo::Test::ResetLive::remove_user( $odoo, $rt );
+    diag "take-reset user removed on $series" . ( @stays ? ': ' . join( '; ', @stays ) : ' (user and partner deleted)' );
+    Odoo::Test::ResetLive::mail_cleanup( $catcher, $mail_id );
 }
 
 # leave the test users archived

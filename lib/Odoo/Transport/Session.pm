@@ -249,6 +249,34 @@ sub get ($self, $path, %opts) {
     return $res;
 }
 
+=head2 post_form($path, \%fields, %opts)
+
+A form POST (C<application/x-www-form-urlencoded>) to a route under the
+server's URL, with every cookie held, answering the raw response as C<get>
+does and keeping the cookies it sets. It is how a public page's form is
+submitted as a browser would (the password-reset page); no redirect is
+followed, so a 303 is the caller's to read.
+
+=cut
+
+sub post_form ($self, $path, $fields, %opts) {
+    my %headers;
+    my $cookie = $self->_cookie_header;
+    $headers{cookie} = $cookie if length $cookie;
+    my $http = $self->{http};
+    my $was  = $http->can('timeout') ? $http->timeout : undef;
+    $http->timeout( $opts{timeout} ) if defined $opts{timeout} && $http->can('timeout');
+    my $res = eval { $http->post_form( "$self->{url}$path", $fields, { headers => \%headers } ) };
+    my $err = $@;
+    $http->timeout($was) if defined $was && defined $opts{timeout};
+    die $err if $err;
+    $self->_absorb_cookies($res);
+    my $status = $res->{status} // 0;
+    Odoo::Error->throw( kind => 'refused', code => 'oversize', message => "$path: response over the configured size cap" )
+        if $status == 599 && ( $res->{content} // '' ) =~ /exceeds the maximum allowed/;
+    return $res;
+}
+
 =head2 cookies
 
 The names of the cookies held (never the values): C<session_id> and

@@ -1452,3 +1452,32 @@ Target: the local odoo-cluster demo instances for 16, 18 and 19 through the API-
 - t/48-core-report-live.t: `stored_name` equals the stored attachment's name on 16, 18 and 19 (one added assertion; the run passes on all three).
 - t/49-documents-pack-live.t passes on 16, 18 and 19 with the transition line in the plan (offline asserts the line; live runs the unchanged operations).
 - Whole-run totals (the three files in one prove): 278 checks on 16, 283 on 18, 268 on 19, all passing.
+## 2026-10-16 - a password-reset link becomes a credential: core.user reset-take and oom-accounts take-reset (0.18), live on 16, 18 and 19
+
+Offline: `t/35-core-user.t` 111 (the plan from a fake reset page, GET and POST, csrf, the invalid-token page, the 19 form that names no user, the holds, the file, the journal), `t/38-accounts.t` 136 + the command block (config written, completed and refused, the then line, nothing printed), `t/47` the new rows, `t/99` the buckets and holds. The whole offline suite is green.
+
+Live, `./scripts/live-proof.sh <series> t/35-core-user-live.t t/87-accounts-live.t`, gates `ODOO_OOM_LIVE_USER=1` and `ODOO_OOM_LIVE_ACCOUNTS=1` (set by the script):
+
+```datatable
+columns: Series | Result | Evidence
+widths: 1.5cm | 3cm | X
+bold: 1
+---
+16 | 152 of 152 | the reset link from `signup_url` and from the caught mail (the same token); taken under the key connection; second use held `invalid-token`; scratch config proved by the doctor (`auth.login` ok, uid of the user)
+17 | not probed | the host's spare name is shared with 18
+18 | 152 of 152 | no `signup_url` field: the link is the mail's (a server to the catcher made for the run); the rest as 16
+19 | 150 of 150 | no `signup_url` field; the form names no user: `needs-login` without `--login`, the row's login proved by the sign-in; the rest as 16
+```
+
+Each run made a user under a fresh stamp (`core.user create`, an internal user with an email), sent Odoo's reset mail (`core.user reset`), took the link, and then deactivated and deleted the user and its partner.
+
+Findings:
+
+- `res.partner.signup_url` exists on 16 only. On 18 and 19 the field is gone (`Invalid field 'signup_url' on model 'res.partner'`; the source has the private `_get_signup_url` only), so the mail is the only carrier of the link there. The spec's "read the link from signup_url" holds on 16; the test reads the caught mail on 18 and 19.
+- 19's reset form asks for the passwords alone: it does not name the user. `reset-take` therefore holds `needs-login` on 19 without a `login`, and the login is proved by the sign-in after the post. 16 and 18 name the user (read-only `login` and `name`).
+- 18 and 19 of the local cluster had no usable outgoing mail server (18 none, 19 `smtp.example.invalid`). The tests add a server to `mailcatcher:1025` (lower sequence on 19) for the run and remove it; nothing stays.
+- 16 consumes a token by clearing `signup_token`; 18 and 19 clear `signup_type`, and their token is a signed payload that also stops matching when the user signs in. Every series answers a used token `Invalid signup token` at the GET, so a used link is held `invalid-token` on all three. An expired token on 16 opens the form and is refused at the post, quoting the token (scrubbed in the journal).
+- The doctor run on the scratch config reports the login over the user's password session on all three; its own exit is 2 on 18 and 19 because the mailing pack's profile is for 16 only. `take-reset` judges the take by the doctor's `auth.login` check, not that exit.
+- `handover` prints no reset link, so the sentence the specification asked for in its output is in `perldoc oom-accounts` (take-reset) and the guide; no output of `handover` changed.
+
+What stays: nothing (users and partners deleted, the test mail server removed, the caught mails deleted).

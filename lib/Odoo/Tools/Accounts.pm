@@ -8,6 +8,7 @@ no warnings 'experimental::signatures';
 use Fcntl qw(O_WRONLY O_CREAT O_EXCL O_TRUNC);
 use File::Basename qw(dirname);
 use File::Path qw(make_path);
+use File::Temp ();
 use File::Spec;
 use JSON::PP ();
 use MIME::Base64 ();
@@ -24,6 +25,7 @@ use Odoo::Ops::Core::Access;
 use Odoo::Ops::Core::User;
 use Odoo::Ops::Journal;
 use Odoo::Ops::Plan;
+use Odoo::Ops::ResetForm;
 use Odoo::Ops::Runner;
 use Odoo::Ops::Runs;
 
@@ -783,6 +785,175 @@ sub _judge_rights ($self, $a, $rights) {
 sub _why ($e) {
     return "$e" if !( blessed($e) && $e->isa('Odoo::Error') );
     return ( $e->fault_category // $e->kind ) . ': ' . $e->message;
+}
+
+# --- take-reset ---------------------------------------------------------------------------------
+
+=head2 take_reset(link => L, password_file => F, ...)
+
+Class method: the workflow that turns a password-reset link, the artefact
+Odoo hands out when an administrator makes a user for an integration, into a
+password file and a config that works. It needs no accounts file and no
+config: C<link> alone carries the url and the database. Options: C<link>
+(required), C<password_file> (required: a 0600 file to take the password
+from, or the path of one to make), C<conf> (a config to write or complete),
+C<login> (the login the form must name), C<ca_file> (a private CA for the
+instance), C<check> (read the form and stop), C<yes>, C<confirm>, C<out>,
+C<err>, C<now>, and for a program or a test C<context> (a code ref given the
+config, returning a L<Odoo::Ops::Context>) and C<doctor> (a code ref given
+the config path, returning the doctor's report).
+
+The steps, each a line on the screen: the form is read through a
+C<core.user> C<reset-take> plan (login, name, database, series, and the
+holds); a C<conf> that already says otherwise is refused as
+C<refused/conf-differs> before anything is consumed; the plan is approved
+(C<yes>, or C<approval = self> or C<none> in the C<conf>) and applied, which
+makes the password, writes the file, submits the form and proves the password
+by signing in; the C<conf> is written or completed (only the keys it lacks:
+C<url>, C<db>, C<login>, C<credential = password>, C<password_file> as an
+absolute path, and C<ssl_ca_file> when C<ca_file> is given); the doctor runs
+on it and its summary line is printed, then a C<then:> line. Without a
+C<conf> the four values a config needs are printed. The password and the
+token are not printed. Returns 0, or 1 when the form was held, the apply was
+declined or failed, or the doctor failed.
+
+=cut
+
+sub take_reset ($class, %o) {
+    my $link = $o{link} // Odoo::Error->throw( kind => 'usage', message => 'take-reset needs --link (the reset URL Odoo gave)' );
+    my $pf   = $o{password_file} // Odoo::Error->throw( kind => 'usage', message => 'take-reset needs --password-file (a 0600 file, or the path of one to make)' );
+    my $l    = Odoo::Ops::ResetForm->parse_link($link);
+    Odoo::Error->throw( kind => 'usage', message => 'the link carries no db: --link must be the whole reset URL (https://host/web/reset_password?db=...&token=...)' )
+        if $l->{path} eq '/web/reset_password' && ( !defined $l->{db} || $l->{db} eq '' );
+    my $abs = File::Spec->rel2abs($pf);
+
+    my ( $lines, $have ) = defined $o{conf} && -e $o{conf} ? $class->_conf_read( $o{conf} ) : ( [], {} );
+    my $self = bless {
+        out => $o{out} // \*STDOUT, err => $o{err} // \*STDERR, confirm => $o{confirm}, now => $o{now} // sub { time },
+        yes => ( $o{yes} || ( $have->{approval} // '' ) =~ /^(?:self|none)\z/ ? 1 : 0 ),
+    }, $class;
+    my $ca = $o{ca_file} // $have->{ssl_ca_file};
+    my $cfg = Odoo::Ops::Config->new(
+        url => $l->{url}, db => $l->{db} // 'unknown', login => $o{login} // 'take-reset', allow_writes => 1, approval => 'required',
+        runs_dir => $have->{runs_dir} // File::Temp::tempdir( 'oom-take-reset-XXXXXX', TMPDIR => 1, CLEANUP => 1 ),
+        ( defined $ca ? ( ssl_ca_file => $ca ) : () ),
+        ( defined $have->{ssl_verify} ? ( ssl_verify => $have->{ssl_verify} ) : () ),
+        ( defined $have->{timeout} ? ( timeout => $have->{timeout} ) : () ),
+    );
+    my $ctx = $o{context} ? $o{context}->($cfg) : Odoo::Ops::Context->new( config => $cfg, credential => { login => 'take-reset', api_key => 'none' }, retries => [0] );
+    $self->{context} = sub { $ctx };
+
+    my $row = { action => 'reset-take', link => $link, password_file => $abs, ( defined $o{login} ? ( login => $o{login} ) : () ) };
+    my $tok = $l->{token} // '';
+    $self->_p( 'take-reset: ' . $l->{url} . ( defined $l->{db} ? " database $l->{db}" : '' ) . ( length $tok ? ', token ' . Odoo::Ops::ResetForm->prefix($tok) : '' ) );
+
+    # 1. the form
+    my $plan = Odoo::Ops::Core::User->new( ctx => $ctx, params => { records => [$row] } )->run;
+    my ($held) = grep { $_->{action} eq 'hold' } @{ $plan->changes };
+    if ($held) {
+        $self->_p("   HELD $held->{bucket}: $held->{reason}");
+        return 1;
+    }
+    my ($c) = grep { $_->{action} eq 'custom' } @{ $plan->changes };
+    $self->_p("   form: login $c->{login}, name $c->{name}, database $c->{db}, Odoo $c->{series}");
+    $self->_p("   password file: $abs" . ( -e $abs ? ' (exists: its password is the one set)' : ' (to be made, mode 0600)' ));
+
+    # 2. a config that says otherwise is refused before the link is consumed
+    my @add;
+    if ( defined $o{conf} ) {
+        my %want = ( url => $l->{url}, db => $c->{db}, login => $c->{login}, credential => 'password', password_file => $abs,
+            ( defined $o{ca_file} ? ( ssl_ca_file => File::Spec->rel2abs( $o{ca_file} ) ) : () ) );
+        my %said = ( url => 'the link says', db => 'the link says', login => 'the form says', credential => 'take-reset sets', password_file => '--password-file says', ssl_ca_file => '--ca-file says' );
+        for my $k (qw(url db login credential password_file ssl_ca_file)) {
+            next if !exists $want{$k};
+            my $now = $have->{$k};
+            if ( !defined $now ) { push @add, $k; next }
+            my $same = $k eq 'url' ? Odoo::Ops::ResetForm->same_origin( $now, $want{$k} )
+                : $k =~ /^(?:password_file|ssl_ca_file)\z/ ? File::Spec->rel2abs($now) eq $want{$k}
+                : $k eq 'login' ? lc $now eq lc $want{$k} : $now eq $want{$k};
+            Odoo::Error->throw( kind => 'refused', code => 'conf-differs', message => "$k is $now and $said{$k} $want{$k}",
+                fix => "$o{conf} is not changed; correct that line, or give the --conf of the instance the link is for" ) if !$same;
+        }
+    }
+    if ( $o{check} ) {
+        $self->_p('   check: nothing was changed (the link is not used up)');
+        return 0;
+    }
+
+    # 3. apply
+    my $res = $self->_stage( 'take-reset', [$row], ctx => $ctx, note => 'oom-accounts take-reset' );
+    return 1 if $res->{declined} || $res->{failed} || $res->{held} || !$res->{applied};
+
+    # 4. the config
+    my $conf = $o{conf};
+    if ( defined $conf ) {
+        my $new = !-e $conf;
+        my %val = ( url => $l->{url}, db => $c->{db}, login => $c->{login}, credential => 'password', password_file => $abs,
+            ( defined $o{ca_file} ? ( ssl_ca_file => File::Spec->rel2abs( $o{ca_file} ) ) : () ) );
+        $self->_conf_complete( $conf, $new, \%val, \@add );
+        $self->_p( $new ? "   config written: $conf (mode 0600)" : '   config completed: ' . $conf . ( @add ? ' (' . join( ', ', @add ) . ' added)' : ' (nothing to add)' ) );
+    }
+    else {
+        $self->_p('   a config needs:');
+        $self->_p("      $_") for "url = $l->{url}", "db = $c->{db}", "login = $c->{login}", 'credential = password', "password_file = $abs",
+            ( defined $o{ca_file} ? 'ssl_ca_file = ' . File::Spec->rel2abs( $o{ca_file} ) : () );
+        $self->_p("   password file written: $abs") if -e $abs;
+    }
+
+    # 5. the proof
+    my $code = 0;
+    if ( defined $conf ) {
+        my $report = $o{doctor} ? $o{doctor}->($conf) : do { require Odoo::Ops::Core::Doctor; Odoo::Ops::Core::Doctor->examine($conf) };
+        my ($sum) = grep { /^summary:/ } split /\n/, Odoo::Ops::Core::Doctor->format_text($report);
+        $self->_p("   doctor: $sum");
+        # the exit says whether the credential works: a doctor failure of a pack the series lacks (the mailing
+        # profile is 16 only) is the doctor's own report, not a failed take
+        my ($login_check) = grep { $_->{name} eq 'auth.login' } @{ $report->{checks} // [] };
+        $code = 1 if $login_check ? $login_check->{status} ne 'ok' : ( $report->{summary}{exit} // 0 ) >= 2;
+        $self->_p("then: oom-ops doctor --conf $conf");
+    }
+    else {
+        $self->_p('then: save those keys as a config (mode 0600), then run: oom-ops doctor --conf <that config>');
+    }
+    return $code;
+}
+
+# key => value of a config file, and its lines (comments and unknown lines kept as they are)
+sub _conf_read ($class, $path) {
+    open my $fh, '<', $path or Odoo::Error->throw( kind => 'config', message => "cannot read config $path: $!" );
+    my ( @lines, %v );
+    while ( my $line = <$fh> ) {
+        push @lines, $line;
+        $v{$1} = $2 if $line =~ /^\s*([\w.]+)\s*=\s*(.*?)\s*\z/ && $line !~ /^\s*#/;
+    }
+    close $fh;
+    return ( \@lines, \%v );
+}
+
+# a new config is made 0600 with a comment naming this tool and the date; an
+# existing one gets only the lines it lacks, appended
+sub _conf_complete ($self, $path, $new, $val, $add) {
+    my @keys = $new ? grep { exists $val->{$_} } qw(url db login credential password_file ssl_ca_file) : @$add;
+    my $text = '';
+    if ($new) {
+        my @t = gmtime $self->{now}->();
+        $text = sprintf "# written by oom-accounts take-reset on %04d-%02d-%02d\n", $t[5] + 1900, $t[4] + 1, $t[3];
+    }
+    elsif ( -s $path ) {
+        open my $in, '<', $path or Odoo::Error->throw( kind => 'config', message => "cannot read config $path: $!" );
+        seek $in, -1, 2;
+        read $in, my $last, 1;
+        close $in;
+        $text = "\n" if $last ne "\n";
+    }
+    $text .= "$_ = $val->{$_}\n" for @keys;
+    return if $text eq '';
+    my $fh;
+    if ($new) { sysopen( $fh, $path, O_WRONLY | O_CREAT | O_EXCL, 0600 ) or Odoo::Error->throw( kind => 'config', message => "cannot create config $path: $!" ) }
+    else      { open( $fh, '>>', $path ) or Odoo::Error->throw( kind => 'config', message => "cannot append to config $path: $!" ) }
+    print {$fh} $text;
+    close $fh or Odoo::Error->throw( kind => 'config', message => "cannot write config $path: $!" );
+    return;
 }
 
 # --- handover -----------------------------------------------------------------------------------

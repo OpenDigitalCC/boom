@@ -5,12 +5,15 @@ no warnings 'experimental::signatures';
 use Test::More;
 use File::Temp qw(tempdir);
 use JSON::PP ();
+use lib q(t/lib);
 
 # core.user live, on a disposable Odoo: an internal and a portal user are
 # created through Odoo's own flows, given passwords from files, the
 # portal user signs in over the web session, the internal user mints an
 # API key (as itself, through the identity check) and uses it, then
 # users are deactivated and reactivated and their groups changed.
+# A reset link then becomes a password (reset-take: a user made and sent Odoo's reset
+# mail, the link read from signup_url and from the caught mail, taken, proved, used up).
 # Gated twice: an ops config with allow_writes = 1, and
 # ODOO_OOM_LIVE_USER=1 in the environment.
 
@@ -27,6 +30,8 @@ use Odoo::Ops::Runner;
 use Odoo::Ops::Runs;
 use Odoo::Ops::Core::User;
 use Odoo::Transport::Session;
+use Odoo::Ops::ResetForm;
+use Odoo::Test::ResetLive ();
 
 my $cfg = Odoo::Ops::Config->load($conf_path);
 plan skip_all => 'config does not set allow_writes = 1' if !$cfg->allow_writes;
@@ -168,6 +173,94 @@ ok( ( grep { $_ == $pm } @{ $odoo->model('res.users')->read_one( $u{ lc $interna
 $plan = plan_users( { action => 'groups', login => $internal, remove => 'base.group_partner_manager' } );
 ok( apply($plan)->ok, 'group removed' );
 ok( !( grep { $_ == $pm } @{ $odoo->model('res.users')->read_one( $u{ lc $internal }{id}, [$gfield] )->{$gfield} } ), 'the user no longer holds it' );
+
+# --- reset-take: a reset link becomes a password, through Odoo's public reset page ------------------------------
+{
+    my $catcher = $cfg->get('mailcatcher') // 'http://127.0.0.1:8025';
+    my $rt = Odoo::Test::ResetLive::reset_user( $cfg, $odoo, $stamp );
+    ok( $rt->{created}->ok && $rt->{reset}->ok, 'reset-take: a user made with core.user create, Odoo\'s reset mail sent with core.user reset' )
+        or diag explain [ map { grep { $_->{error} } @{ journal($_) } } @$rt{qw(created reset)} ];
+    my ( $mail_link, $mail_id ) = Odoo::Test::ResetLive::catcher_link( $catcher, $rt->{login} );
+    ok( $mail_link, 'the catcher took the reset mail and it carries a /web/reset_password link' );
+    my $mail = Odoo::Test::ResetLive::rebase( $mail_link // 'https://x.invalid/', $cfg );
+    my $su  = $rt->{signup_url}->();
+    # 16 has the field; 18 and 19 do not (read in the source and live), so there the mail is the only source of the link
+    my $sig = defined $su ? Odoo::Test::ResetLive::rebase( $su, $cfg ) : $mail;
+    diag defined $su ? "$series: the partner has a signup_url" : "$series: res.partner has no signup_url field; the link is the caught mail's";
+    like( $sig, qr{/web/reset_password\?db=\Q@{[ $cfg->get('db') ]}\E&token=\S+}, "the reset link ($series)" );
+
+    # the link in the mail and the link in signup_url open the same form
+    my $reader = sub ($l) {
+        my $q = Odoo::Ops::ResetForm->parse_link($l);
+        Odoo::Ops::ResetForm->read( Odoo::Transport::Session->new(%http), db => $q->{db}, token => $q->{token} );
+    };
+    my ( $f_sig, $f_mail ) = ( $reader->($sig), $reader->($mail) );
+    is( $f_sig->{kind}, 'form', 'signup_url opens the reset form' ) or diag explain $f_sig;
+    # 16 and 18 show the user's login and name in the form; 19's form asks for the passwords alone
+    if ( $series < 19 ) {
+        is( $f_sig->{login}, $rt->{login}, 'which names the user' );
+        is( $f_mail->{login}, $f_sig->{login}, 'the link in the mail opens the form of the same user' );
+        is( $f_sig->{name}, "OOM Reset $stamp rt", 'and its name' );
+    }
+    else { ok( !defined $f_sig->{login}, '19: the form names no user (passwords alone), so the row gives the login' ) }
+    my ( $ts, $tm ) = map { Odoo::Ops::ResetForm->parse_link($_)->{token} } $sig, $mail;
+    diag $series . ( !defined $su ? ': the mail is the only source of the link' : $ts eq $tm ? ': the mail and signup_url carry the same token' : ': the mail and signup_url carry different tokens (both valid until one is used)' );
+
+    # holds, planned under the key connection: the route needs none of it
+    my $pwf = "$dir/rt.password";
+    my $row = sub (%r) { plan_users( { action => 'reset-take', password_file => $pwf, %r } ) };
+    is_deeply( $row->( link => $sig, login => 'nobody@oom.example' )->buckets, { 'login-mismatch' => 1 }, 'a wrong login is held login-mismatch' ) if $series < 19;
+    is_deeply( $row->( link => $sig )->buckets, { 'needs-login' => 1 }, '19: no login, and a form that names none, is held needs-login' ) if $series >= 19;
+    is_deeply( $row->( link => rebase_path( $sig, '/web/signup' ) )->buckets, { 'not-a-reset-form' => 1 }, 'a signup link is held not-a-reset-form' );
+    is_deeply( $row->( link => rebase_path( $sig, '/web/login', 'no-token' ) )->buckets, { 'not-a-reset-form' => 1 }, 'a login URL is held not-a-reset-form' );
+    my $bad = $sig =~ s/token=[^&]+/token=notatoken/r;
+    my $inv = $row->( link => $bad );
+    is_deeply( $inv->buckets, { 'invalid-token' => 1 }, 'an unknown token is held invalid-token' );
+    diag 'Odoo\'s words for an unknown token on ' . $series . ': ' . $inv->changes->[0]{reason};
+    is_deeply( $row->( link => $sig =~ s/db=[^&]+/db=not_this_db/r )->buckets, { 'db-mismatch' => 1 }, 'another database is held db-mismatch' );
+    ok( !-e $pwf, 'nothing is written by planning' );
+
+    # the take
+    my $plan = $row->( link => $sig, login => $rt->{login} );
+    is_deeply( $plan->buckets, { 'reset-take' => 1 }, 'the plan: one reset-take' ) or diag explain $plan->changes;
+    my ($c) = grep { $_->{bucket} eq 'reset-take' } @{ $plan->changes };
+    is( $c->{login}, $rt->{login}, 'it names the login the form carries' );
+    is( $c->{series}, $series, 'and the series' );
+    my $r = apply($plan);
+    ok( $r->ok, 'applied' ) or diag explain [ grep { $_->{error} } @{ journal($r) } ];
+    ok( -s $pwf, 'the password file is made' );
+    is( sprintf( '%04o', ( stat $pwf )[2] & 07777 ), '0600', 'mode 0600' );
+    my $new = slurp1($pwf);
+    my $web = Odoo::Transport::Session->new(%http);
+    my $id  = eval { $web->authenticate( $cfg->get('db'), $rt->{login}, $new ) };
+    ok( $id && $id->{uid} == $rt->{uid}, 'the new password signs in as the user over a web session' ) or diag "$@";
+    $web->destroy if $id;
+    my ($j) = grep { $_->{bucket} eq 'reset-take' } @{ journal($r) };
+    is( $j->{returned}{uid}, $rt->{uid}, 'the journal carries the uid read back' );
+    is( $j->{returned}{password_file}, $pwf, 'and the file' );
+    {
+        local $/;
+        open my $jh, '<', $r->to_hash->{journal} or die;
+        my $jt = <$jh>;
+        ok( index( $jt, $new ) < 0 && index( $jt, $ts ) < 0 && index( $jt, $tm ) < 0, 'neither the password nor a token is in the journal' );
+    }
+
+    # the link is used up: a second use is held, whichever of the two links it is
+    my $again = $row->( link => $sig );
+    is_deeply( $again->buckets, { 'invalid-token' => 1 }, "a second use of the link is held invalid-token ($series)" );
+    diag "Odoo's words for a used link on $series: " . $again->changes->[0]{reason};
+    is_deeply( $row->( link => $mail )->buckets, { 'invalid-token' => 1 }, 'and so is the link from the mail' );
+
+    my @stays = Odoo::Test::ResetLive::remove_user( $odoo, $rt );
+    diag "reset-take user removed on $series" . ( @stays ? ': ' . join( '; ', @stays ) : ' (user and partner deleted)' );
+    Odoo::Test::ResetLive::mail_cleanup( $catcher, $mail_id );
+}
+
+sub rebase_path ( $link, $path, $notoken = 0 ) {
+    my $q = $link =~ s{\A(https?://[^/]+)/[^?]*}{$1$path}r;
+    $q =~ s/\?.*//s if $notoken;
+    return $q;
+}
 
 # leave the test users inactive
 apply( plan_users( map { { action => 'deactivate', login => $_ } } $internal, $portal, $portal2, $nm ) );

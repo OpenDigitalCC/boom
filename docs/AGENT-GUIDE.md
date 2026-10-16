@@ -386,6 +386,12 @@ hold/state-field    core.import: a row sets state on a model whose state changes
 hold/unknown-sale.order   sale.confirm or sale.cancel: no such sale order  name one that exists
 hold/unknown-purchase.order  purchase.confirm or purchase.cancel: no such purchase order  name one that exists
 hold/unknown-account.move   account.post, account.cancel or account.draft: no such move  name one that exists
+refused/conf-differs  take-reset: the config already holds another url, db, login, credential or password_file than the link and form give  correct that line, or give the config of the instance the link is for; nothing was used up
+hold/invalid-token  take-reset or core.user reset-take: Odoo says the signup token is invalid (used, expired or unknown; its page does not say which)  ask for a new link (core.user action=reset)
+hold/not-a-reset-form  reset-take: the URL is not the reset page (a signup link, a login URL)  give the /web/reset_password link
+hold/needs-login    reset-take on 19: the form names no user  give --login
+hold/login-mismatch  reset-take: --login is not the user the form names  give the login the form names
+hold/db-mismatch    reset-take: the link names another database or instance (url-mismatch)  use the config of the instance the link is for
 refused/archived    the mailing is archived                         oom-mailshot status ... --archived
 refused/not-recipient  the address has no trace of the mailing     oom-mailshot status ... --traces
 refused/no-mail     the address's trace is cancel, or the catcher holds no mail for it  oom-mailshot status ... --traces
@@ -821,6 +827,7 @@ A scheduled or queued mailing: `mailing.create --set schedule="2026-11-01 08:00:
 - `oom-accounts provision|upgrade --conf $C --accounts F [--yes]` plans and applies the file; each stage is shown, confirmed or `--yes`, and recorded as approved in the run registry.
 - `probe --conf $C --accounts F` proves each account logs in and holds the rights its role grants; `list` prints them; `rotate --login L [--password] [--api-key] [--forget]` renews a secret; `handover [--for NAME] [--out FILE]` writes what a consumer needs, naming files and never printing a secret.
 - The file names `secrets_dir` (0700, one 0600 file per secret: `<login>.password`, `<login>.key`), `roles` (role files: a group, its model access and its record rules), and `accounts`.
+- An agent given an Odoo password-reset link (`https://host/web/reset_password?db=D&token=T`) runs `oom-accounts take-reset --link '<link>' --password-file F [--conf C] [--login L] --yes`: it makes the password, writes it to the 0600 file `F`, proves it by signing in, and writes `url`, `db`, `login`, `credential = password` and `password_file` into `C` (only the keys `C` lacks; a differing value is refused `conf-differs` before the link is used), then runs `oom-ops doctor --conf C`; `--check` reads the form without using the link up, a link works once, and Odoo 19's form names no user, so give `--login`.
 - Nothing prints a secret value; plans and journals name files only. `oom-accounts <command> --help` needs no config. `perldoc oom-accounts` has the file's fields and the exit codes; `docs/use-cases/lazysite.md` is the worked example (a lazysite connection). The rules of section 1 hold: read the plan, never work around a refusal, ask for the file and the config you lack.
 
 # 9. For an MCP consumer

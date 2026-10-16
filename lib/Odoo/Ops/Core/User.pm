@@ -13,6 +13,7 @@ use Odoo::Commands qw(x2m_set);
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Credential;
+use Odoo::Ops::ResetForm;
 use Odoo::Ops::Rows;
 use Odoo::Ops::Totp;
 
@@ -85,6 +86,32 @@ C<login>, case-insensitively.
                  unlink of another user's key is refused by the
                  model's access list (read live on 16, 18 and 19);
                  one key of that name is unchanged. Internal users without two-factor.
+    reset-take   take a password-reset link: link (the whole URL Odoo
+                 mailed or showed, https://host/web/reset_password?
+                 db=...&token=...) or token (the instance and database
+                 are then the config's), password_file (a 0600 file
+                 holding the password, or the path of one to make), and
+                 optionally login (it must be the one the form names).
+                 It is what a person's "forgot password" page does, so
+                 it holds on every series: the form is read (GET), the
+                 password is made (24 characters of a safe alphabet)
+                 and written to password_file first, the form is
+                 submitted (POST) and the password is proved by
+                 signing in with it. The route is public: the row
+                 needs no login of an administrator, only the
+                 instance's url (and CA) in the config, and a plan or
+                 apply of it makes no authenticated call. The token is
+                 consumed by Odoo (the link stops working); the plan
+                 is therefore irreversible, and a second use of the
+                 same link is held C<invalid-token>. The journal
+                 carries the login, the database, the file's path,
+                 the uid read back and the first six characters of the
+                 token; the plan file carries the link, because the
+                 apply needs it, so a runs directory is as private as
+                 the password file is. A signup link
+                 (C</web/signup>) makes a user: it is held
+                 C<not-a-reset-form>. C<oom-accounts take-reset> is
+                 the workflow around this row.
     deactivate / activate
     groups       add and remove: lists of group xml ids.
 
@@ -94,12 +121,13 @@ in a cell are separated by C<;> or C<,>). No password is ever a row
 value.
 
 Every row lands in one bucket: C<create>, C<password>, C<reset>,
-C<api-key>, C<api-key-revoke>, C<totp>, C<deactivate>, C<activate>, C<groups>, C<unchanged>, or a
+C<api-key>, C<api-key-revoke>, C<totp>, C<reset-take>, C<deactivate>, C<activate>, C<groups>, C<unchanged>, or a
 hold named for the reason: C<unknown-user>, C<exists>,
 C<unknown-group>, C<unknown-partner>, C<ambiguous-partner>,
 C<unknown-company>, C<no-email>, C<login-not-email>,
 C<password-file-missing>, C<not-internal>, C<key-file-exists>,
-C<no-totp>, C<inactive-user>, C<two-factor-on>, C<invalid>, C<held-flag>.
+C<no-totp>, C<inactive-user>, C<two-factor-on>, C<invalid-token>, C<not-a-reset-form>,
+C<url-mismatch>, C<db-mismatch>, C<login-mismatch>, C<needs-login>, C<invalid>, C<held-flag>.
 
 A re-run is quiet: a password that already authenticates and a key file
 whose key already authenticates are C<unchanged>.
@@ -124,6 +152,7 @@ sub buckets ($class) {
         { name => 'api-key', meaning => 'an API key is made and written to a 0600 file' },
         { name => 'api-key-revoke', meaning => 'the user\'s API keys are removed' },
         { name => 'totp', meaning => 'two-factor is turned on or off for the user' },
+        { name => 'reset-take', meaning => 'a password-reset link is taken: the password is set through Odoo\'s own reset page, from a file; the link is consumed' },
         { name => 'deactivate', meaning => 'the user is archived' },
         { name => 'activate', meaning => 'the user is restored' },
         { name => 'groups', meaning => 'the user\'s groups are written' },
@@ -146,6 +175,12 @@ sub holds ($class) {
         { name => 'no-totp', meaning => 'this instance has no two-factor (auth_totp is not installed)' },
         { name => 'inactive-user', meaning => 'the user is archived and cannot sign in to set two-factor up; activate it first' },
         { name => 'two-factor-on', meaning => 'two-factor is on, so the password session an API key is made or removed in cannot open; turn it off first' },
+        { name => 'invalid-token', meaning => 'reset-take: Odoo says the signup token is invalid (unknown, used already or expired: the page does not say which)' },
+        { name => 'not-a-reset-form', meaning => 'reset-take: the URL answers but is not the password-reset form (a signup link, a 404, a login page)' },
+        { name => 'url-mismatch', meaning => 'reset-take: the link names another instance than the config\'s url' },
+        { name => 'db-mismatch', meaning => 'reset-take: the link names another database than the config\'s' },
+        { name => 'needs-login', meaning => 'reset-take: the series\' reset form does not name the user (19), and the row gives no login' },
+        { name => 'login-mismatch', meaning => 'reset-take: the login the row gives is not the one the form names' },
         { name => 'invalid', meaning => 'the row is malformed: no action or login, an unknown action, a secret in the row, a value that does not fit' },
         { name => 'held-flag', meaning => 'the source flagged the row as held' },
     ];
@@ -179,7 +214,7 @@ sub write_scope ($class) {
     };
 }
 
-my %ACTION = map { $_ => 1 } qw(create password reset api-key api-key-revoke totp deactivate activate groups);
+my %ACTION = map { $_ => 1 } qw(create password reset api-key api-key-revoke totp reset-take deactivate activate groups);
 
 sub plan ($self) {
     my @in = grep { defined $self->param($_) } qw(records rows);
@@ -187,13 +222,19 @@ sub plan ($self) {
         if @in != 1;
     my $rows = Odoo::Ops::Rows->load( 'core.user', map { $_ => $self->param($_) } @in );
 
-    my $users  = $self->model('res.users');
-    my $gfield = $users->fields->{group_ids} ? 'group_ids' : 'groups_id';
-    $self->{gfield} = $gfield;
-    $self->{portal_wizard} = eval { $self->model('portal.wizard')->fields; $self->model('portal.wizard.user')->fields; 1 } ? 1 : 0;
+    # a reset-take row is the public reset page and needs no authenticated call:
+    # the users are read only when some row is about a user
+    my @about = grep { lc( _s( ref $_->{values} eq 'HASH' ? $_->{values}{action} : undef ) // '' ) ne 'reset-take' } @$rows;
+    my ( $users, $gfield );
+    if (@about) {
+        $users  = $self->model('res.users');
+        $gfield = $users->fields->{group_ids} ? 'group_ids' : 'groups_id';
+        $self->{gfield} = $gfield;
+        $self->{portal_wizard} = eval { $self->model('portal.wizard')->fields; $self->model('portal.wizard.user')->fields; 1 } ? 1 : 0;
+    }
 
     # one read of every login named, archived included; matched exactly (no case) here
-    my %logins = map { lc( _s( $_->{values}{login} ) // '' ) => 1 } @$rows;
+    my %logins = map { lc( _s( $_->{values}{login} ) // '' ) => 1 } @about;
     delete $logins{''};
     my %have;
     if (%logins) {
@@ -205,7 +246,9 @@ sub plan ($self) {
     }
 
     my $plan = $self->new_plan( input_count => scalar @$rows );
-    $plan->note( 'core.user: ' . scalar(@$rows) . ' rows; ' . ( $self->{portal_wizard} ? 'portal users through the portal wizard' : 'no portal wizard on this instance: portal users are created directly with the portal group' ) );
+    $plan->note( 'core.user: ' . scalar(@$rows) . ' rows' . ( @about ? '; ' . ( $self->{portal_wizard} ? 'portal users through the portal wizard' : 'no portal wizard on this instance: portal users are created directly with the portal group' ) : '' ) );
+    $plan->note('reset-take: Odoo\'s public reset page, so no administrator credential is used; the signup token is consumed and the link stops working')
+        if @about < @$rows;
     for my $row (@$rows) {
         $self->_plan_row( $plan, $row, \%have );
     }
@@ -240,6 +283,7 @@ sub _plan_row ($self, $plan, $row, $have) {
     my $action = lc( _s( $v->{action} ) // '' );
     return _hold( $plan, 'invalid', $row, 'row has no action (' . join( ', ', sort keys %ACTION ) . ')' ) if $action eq '';
     return _hold( $plan, 'invalid', $row, "unknown action '$action' (" . join( ', ', sort keys %ACTION ) . ')' ) if !$ACTION{$action};
+    return $self->_plan_reset_take( $plan, $row, $v ) if $action eq 'reset-take';
     my $login = _s( $v->{login} );
     return _hold( $plan, 'invalid', $row, 'row has no login' ) if !defined $login || $login eq '';
 
@@ -454,6 +498,121 @@ sub _plan_portal ($self, $plan, $row, $v, $login, $name, $company, $extra) {
         reason => 'portal.wizard grant access; Odoo sends the invitation email' );
 }
 
+# --- reset-take ---------------------------------------------------------------
+
+# The default would name res.users, whose invariants are read around an apply
+# with an authenticated call; this change makes none.
+sub models_touched ($class, $change) {
+    return () if ( $change->{kind} // '' ) eq 'reset-take';
+    return grep { defined } $change->{model};
+}
+
+sub _plan_reset_take ($self, $plan, $row, $v) {
+    my $key = 'reset-take';
+    my ( $link, $token ) = ( _s( $v->{link} ), _s( $v->{token} ) );
+    return _hold( $plan, 'invalid', $row, 'reset-take takes link (the URL) or token, not both and not neither' ) if defined $link == defined $token;
+    my $pf = _s( $v->{password_file} );
+    return _hold( $plan, 'invalid', $row, 'reset-take needs password_file (a 0600 file, or the path of one to make)' ) if !defined $pf || $pf eq '';
+
+    my $config = $self->ctx->config;
+    my ( $cfg_url, $cfg_db ) = ( $config->get('url') =~ s{/+\z}{}r, $config->get('db') );
+    my ( $db, $tok ) = ( $cfg_db, $token );
+    if ( defined $link ) {
+        my $l = eval { Odoo::Ops::ResetForm->parse_link($link) };
+        return _hold( $plan, 'invalid', $row, 'the link is not an http(s) URL (https://host/web/reset_password?db=...&token=...)' ) if !$l;
+        return _hold( $plan, 'not-a-reset-form', $row, "the link is $l->{path}, not /web/reset_password"
+                . ( $l->{path} =~ m{\A/web/signup} ? ': a signup link makes a user, a reset link sets a password for one that exists' : '' ) )
+            if $l->{path} ne '/web/reset_password';
+        return _hold( $plan, 'invalid', $row, 'the link carries no token' ) if !defined $l->{token} || $l->{token} eq '';
+        return _hold( $plan, 'url-mismatch', $row, "the link is for $l->{url} and this config's url is $cfg_url" )
+            if !Odoo::Ops::ResetForm->same_origin( $l->{url}, $cfg_url );
+        $tok = $l->{token};
+        $db  = $l->{db} if defined $l->{db} && $l->{db} ne '';
+    }
+    return _hold( $plan, 'db-mismatch', $row, "the link is for database $db and this config's database is $cfg_db" ) if $db ne $cfg_db;
+
+    my $who = _s( $v->{login} );
+    if ( -e $pf ) {
+        my $pw = $self->_secret( $pf, 'password_file' );
+        return _hold( $plan, 'password-file-missing', $row, $pw->{why} ) if !defined $pw->{secret};
+    }
+    else {
+        ( my $dir = $pf ) =~ s{[^/]*\z}{};
+        $dir = '.' if $dir eq '';
+        return _hold( $plan, 'password-file-missing', $row, "password_file $pf does not exist and its directory $dir cannot be written" ) if !-d $dir || !-w $dir;
+    }
+
+    my $page = Odoo::Ops::ResetForm->read( $self->client->web_session, db => $db, token => $tok );
+    my $p6   = Odoo::Ops::ResetForm->prefix($tok);
+    return _hold( $plan, 'invalid-token', $row, 'Odoo says: ' . Odoo::Ops::ResetForm->scrub( $page->{error}, $tok )
+            . " (token $p6): a link already used, expired or unknown reads this way; ask for a new one (core.user action=reset)" )
+        if $page->{kind} eq 'invalid-token';
+    return _hold( $plan, 'not-a-reset-form', $row, "the link does not open the password-reset form: $page->{what}" ) if $page->{kind} ne 'form';
+    if ( !defined $page->{login} ) {
+        # 19's reset form asks for the passwords alone; the login is the row's, and the sign-in after the post proves it
+        return _hold( $plan, 'needs-login', $row, 'this form does not name the user (Odoo 19 asks for the passwords alone): give the login' ) if !defined $who;
+        $page->{login} = $who;
+        $page->{from_row} = 1;
+    }
+    return _hold( $plan, 'login-mismatch', $row, "the form names '$page->{login}' and the row says '$who'" ) if defined $who && lc $who ne lc $page->{login};
+
+    my $series = $self->client->server_series;
+    return $plan->add( bucket => 'reset-take', action => 'custom', model => 'res.users', handler => $self->op_name, kind => 'reset-take',
+        key => "reset-take:$page->{login}", login => $page->{login}, name => $page->{name}, db => $db, series => $series, login_from_row => $page->{from_row} ? 1 : 0,
+        link => defined $link ? $link : undef, token => $tok, password_file => $pf,
+        reason => "sets the password of '$page->{login}' ($page->{name}) on database $db (Odoo $series) through the reset page" . ( $page->{from_row} ? ' (the form does not name the user: the login is the row\'s)' : '' ) . ", token $p6; the password goes to $pf only and the link is consumed" );
+}
+
+sub _apply_reset_take ($class, $client, $c) {
+    my ( $pf, $tok, $db, $login ) = @{$c}{qw(password_file token db login)};
+    my $p6 = Odoo::Ops::ResetForm->prefix($tok);
+    my $pw;
+    if ( -e $pf ) { $pw = Odoo::Ops::Credential->secret_file( $pf, 'password_file' ) }
+    else {
+        # the file first: a password set with nowhere to keep it would lock the account
+        $pw = _generate_password();
+        sysopen( my $fh, $pf, O_WRONLY | O_CREAT | O_EXCL, 0600 )
+            or Odoo::Error->throw( kind => 'usage', message => "cannot create password_file $pf: $!", fix => 'give a path this user can write, then plan again' );
+        print {$fh} "$pw\n";
+        close $fh or Odoo::Error->throw( kind => 'usage', message => "cannot write password_file $pf: $!" );
+        my $back = Odoo::Ops::Credential->secret_file( $pf, 'password_file' );
+        Odoo::Error->throw( kind => 'fault', message => "password_file $pf does not hold what was written" ) if $back ne $pw;
+    }
+    my $kept = "the password is in $pf, which stays; plan again to use it";
+
+    my $web  = $client->web_session;
+    my $page = Odoo::Ops::ResetForm->read( $web, db => $db, token => $tok );
+    Odoo::Error->throw( kind => 'fault', message => 'Odoo says: ' . Odoo::Ops::ResetForm->scrub( $page->{error}, $tok ) . " (token $p6); $kept" )
+        if $page->{kind} eq 'invalid-token';
+    Odoo::Error->throw( kind => 'fault', message => "the link no longer opens the reset form: " . ( $page->{what} // $page->{kind} ) . "; $kept" ) if $page->{kind} ne 'form';
+    Odoo::Error->throw( kind => 'fault', message => "the form now names '$page->{login}', not '$login'; $kept" ) if defined $page->{login} && lc $page->{login} ne lc $login;
+
+    my $r = Odoo::Ops::ResetForm->submit( $web, $page, password => $pw, login => $login );
+    Odoo::Error->throw( kind => 'fault', message => 'Odoo refused the reset: ' . Odoo::Ops::ResetForm->scrub( $r->{error}, $tok ) . " (token $p6); $kept" ) if !$r->{ok};
+
+    # proved from a fresh client, as the consumer will use it
+    my $as = $client->web_session;
+    my $id = eval { $as->authenticate( $db, $login, $pw ) };
+    if ( my $err = $@ ) {
+        my $why = ref $err && $err->can('message') ? $err->message : "$err";
+        $why = 'the password is right but the account has two-factor on, which opens no web session' if ref $err && $err->can('is_no_session') && $err->is_no_session;
+        Odoo::Error->throw( kind => 'fault', message => "the reset was submitted and '$login' cannot sign in with the new password: $why; $kept" );
+    }
+    my $uid = $id->{uid};
+    eval { $as->destroy };
+    return { id => $uid, returned => { login => $login, db => $db, password_file => $pf, uid => $uid, token => $p6, verified => 1 },
+        after => { verified => 1, uid => $uid } };
+}
+
+# 24 characters from a 64-character alphabet (a byte's low six bits, so no bias)
+sub _generate_password () {
+    open my $r, '<:raw', '/dev/urandom' or Odoo::Error->throw( kind => 'config', message => "cannot read /dev/urandom: $!" );
+    read( $r, my $bytes, 24 ) == 24 or Odoo::Error->throw( kind => 'config', message => 'short read from /dev/urandom' );
+    close $r;
+    my @a = ( 'A' .. 'Z', 'a' .. 'z', 0 .. 9, '-', '_' );
+    return join '', map { $a[ ord($_) & 63 ] } split //, $bytes;
+}
+
 # --- helpers --------------------------------------------------------------
 
 # { secret } or { why }: a 0600 file's first line, said as a hold reason when unusable
@@ -516,6 +675,7 @@ sub apply_custom ($class, $client, $c) {
     return $class->_apply_api_key( $client, $c )  if $kind eq 'api-key';
     return $class->_apply_totp( $client, $c )     if $kind eq 'totp';
     return $class->_apply_revoke( $client, $c )   if $kind eq 'api-key-revoke';
+    return $class->_apply_reset_take( $client, $c ) if $kind eq 'reset-take';
     Odoo::Error->throw( kind => 'usage', message => "core.user cannot apply kind '$kind'" );
 }
 
