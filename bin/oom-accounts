@@ -198,7 +198,7 @@ rules that narrow it. One file per role:
       unlink: false
 
 The file is the truth for what it names: an access row or rule that
-carries the role's xml id but is no longer in the file is removed; nothing
+carries the role's xml id but is not in the file is removed; nothing
 without an __oom__ xml id is touched. Nobody sets permissions in Odoo; the
 administrator runs this tool. See L<Odoo::Ops::Core::Access>
 (C<core.access> in L<oom-ops>) for the buckets and the holds.

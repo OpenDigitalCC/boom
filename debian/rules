@@ -1,5 +1,6 @@
 #!/usr/bin/make -f
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+VERSION := $(shell dpkg-parsechangelog -SVersion)
 
 %:
 	dh $@
@@ -12,9 +13,9 @@ override_dh_auto_test:
 	ODOO_OOM_TEST_CONF=/nonexistent prove -l t/
 
 override_dh_auto_build:
-	pod2man --section=1 --center="libodoo-oom-perl" --release="0.13" bin/oom-ops debian/oom-ops.1
-	pod2man --section=1 --center="odoo-oom-tools" --release="0.13" bin/oom-accounts debian/oom-accounts.1
-	pod2man --section=1 --center="odoo-oom-tools" --release="0.13" bin/oom-mailshot debian/oom-mailshot.1
+	pod2man --section=1 --center="libodoo-oom-perl" --release="$(VERSION)" bin/oom-ops debian/oom-ops.1
+	pod2man --section=1 --center="odoo-oom-tools" --release="$(VERSION)" bin/oom-accounts debian/oom-accounts.1
+	pod2man --section=1 --center="odoo-oom-tools" --release="$(VERSION)" bin/oom-mailshot debian/oom-mailshot.1
 
 # Two binary packages from one tree: the tools' modules (lib/Odoo/Tools and
 # the Odoo::Accounts compatibility stub) go to odoo-oom-tools only, and

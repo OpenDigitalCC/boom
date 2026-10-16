@@ -290,7 +290,7 @@ them (C<contacts 172 173 (already subscribed)>). After a send, a C<prepare>
 that is to apply (C<--yes> or C<approval = self>) is refused
 C<refused/sent-before>, exit 1, printing the plan with its C<sent before:>
 note and the fix; C<--new-draft> is the deliberate second mailing. Without
-approval the plan is shown with the note, as before.
+approval the plan is shown with the note.
 
 =head2 test
 
