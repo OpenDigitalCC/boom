@@ -6,7 +6,10 @@
 # or $GITHUB_TOKEN lifts the unauthenticated rate limit (60 calls an hour).
 #
 #   oca repos [filter]                 OCA repositories (name, description); filter is a regex
-#   oca branches <repo>                which of 14.0 .. 19.0 exist, with the last commit date
+#   oca branches <repo>                every branch (the API), the series ones with their last commit date
+#   oca api <path> [out-file]          any GitHub API GET under api.github.com (e.g. /repos/OCA/payroll/branches?per_page=100),
+#                                      printed, or written to out-file; the HTTP status is printed last
+#   oca get <url> [out-file]           any https GET (raw.githubusercontent.com and the like), the same way
 #   oca modules <repo> <branch>        the branch's modules from its README (name, version, summary)
 #   oca count <repo> <branch>          installable (and unported) counts
 #   oca matrix <repo>...               repos x 16.0 17.0 18.0 19.0: installable (unported), last commit month
@@ -107,10 +110,38 @@ my %v = (
     },
     branches => sub {
         my $repo = shift // die "usage: oca branches <repo>\n";
-        for my $b ( qw(14.0 15.0), @series ) {
-            my $d = last_commit( $repo, $b );
-            printf "%-5s %s\n", $b, defined $d ? "last commit $d" : 'no such branch';
+        my $all = api("/repos/OCA/$repo/branches?per_page=100") // die "no repository OCA/$repo\n";
+        my %is_series = map { $_ => 1 } qw(12.0 13.0 14.0 15.0), @series;
+        for my $b ( sort { $a->{name} cmp $b->{name} } @$all ) {
+            if ( $is_series{ $b->{name} } ) {
+                my $d = last_commit( $repo, $b->{name} ) // '?';
+                printf "%-24s last commit %s\n", $b->{name}, $d;
+            }
+            else { printf "%-24s\n", $b->{name} }
         }
+        print scalar(@$all), " branches\n";
+    },
+    api => sub {
+        my ( $path, $out ) = @_;
+        die "usage: oca api </path?query> [out-file]\n" unless $path && $path =~ m{^/};
+        my $res = $http->get("https://api.github.com$path");
+        if ($out) {
+            open my $h, '>', $out or die "$out: $!"; print {$h} $res->{content}; close $h;
+            print "written $out (", length( $res->{content} ), " bytes)\n";
+        }
+        else { print $res->{content}, "\n" }
+        print "$res->{status}\n";
+    },
+    get => sub {
+        my ( $url, $out ) = @_;
+        die "usage: oca get <https-url> [out-file]\n" unless $url && $url =~ m{^https://};
+        my $res = $http->get($url);
+        if ($out) {
+            open my $h, '>', $out or die "$out: $!"; print {$h} $res->{content}; close $h;
+            print "written $out (", length( $res->{content} ), " bytes)\n";
+        }
+        else { print $res->{content}, "\n" }
+        print "$res->{status}\n";
     },
     modules => sub {
         my ( $repo, $branch ) = @_;
@@ -191,7 +222,7 @@ my %v = (
 );
 if ( !$v{$verb} ) {
     open my $h, '<', $0 or die; my @l = <$h>; close $h;
-    print map { s/^# ?//r } grep { /^#/ } @l[ 1 .. 17 ];
+    print map { s/^# ?//r } grep { /^#/ } @l[ 1 .. 21 ];
     exit 2;
 }
 $v{$verb}->(@ARGV);
