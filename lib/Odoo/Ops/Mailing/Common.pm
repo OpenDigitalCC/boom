@@ -6,6 +6,7 @@ use feature qw(signatures);
 no warnings 'experimental::signatures';
 
 use JSON::PP ();
+use Scalar::Util qw(blessed);
 use Time::Local qw(timegm);
 
 use Odoo::Error;
@@ -242,6 +243,44 @@ sub xmlid_id ($op, $xmlid) {
     my $row = $op->client->model('ir.model.data')->search_read(
         [ [ 'module', '=', $module ], [ 'name', '=', $name ] ], ['res_id'], limit => 1 )->[0];
     return $row ? 0 + $row->{res_id} : undef;
+}
+
+=head2 denied($code, $what, $tail)
+
+Runs a convenience read - one a mailing operator may not be allowed to
+make, and whose answer the operation can do without (the queue's cron
+through C<ir.model.data> and C<ir.cron>, the outgoing servers and the
+sender parameters, the C<mail.mail> rows of the queue) - and returns C<< ( $value, undef ) >>. When Odoo
+refuses it for want of rights (an access fault, whichever model it names)
+it returns C<< ( undef, $note ) >>, the note saying what is not
+readable, which model needs which group, and C<$tail> (what is still
+true). Any other failure is the caller's: a fault that is not an access
+refusal, a transport error, a refusal of the pack, is thrown again.
+
+=cut
+
+# the group that opens each model a convenience read touches, for the note
+# (read from the 16.0 ir.model.access rows: all of them are administration)
+my %NEEDS = (
+    'ir.model.data'       => 'Administration/Access Rights',
+    'ir.cron'             => 'Administration/Settings',
+    'ir.cron.trigger'     => 'Administration/Settings',
+    'ir.config_parameter' => 'Administration/Settings',
+    'ir.mail_server'      => 'Administration/Settings',
+    'mail.mail'           => 'Administration/Settings',
+);
+
+sub denied ($code, $what, $tail = '') {
+    my @v = eval { $code->() };
+    return @v if !$@;
+    my $err = $@;
+    die $err if !( blessed($err) && $err->isa('Odoo::Error') && $err->is_access_denied );
+    my $msg = $err->message // '';
+    my ($model) = $msg =~ /\(([a-z][\w.]*\.[\w.]+)\)/;
+    $model //= 'ir.model.data';
+    my ($first_group) = $msg =~ /^\s*-\s*(\S[^\n]*?)\s*$/m;
+    my $group = $NEEDS{$model} // $first_group // 'a group with the right to read it';
+    return ( undef, "$what not readable by this user ($model needs $group)" . ( length $tail ? "; $tail" : '' ) );
 }
 
 =head2 audience($op, \@list_ids)

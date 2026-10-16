@@ -7,6 +7,8 @@ no warnings 'experimental::signatures';
 
 use JSON::PP ();
 
+use HTML::Entities ();
+
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Mailing::Common;
@@ -211,7 +213,13 @@ sub report ($self) {
         [ [ $t{mailing}, '=', $id ], [ $t{res_id}, '=', $who->{id} ], [ $t{model}, '=', $p->model_name('contact') ] ], [ values %t ], order => 'id desc', limit => 1 )->[0];
     if ($tr) {
         my $mail = Odoo::Ops::Mailing::Common::id_of( $tr->{ $t{mail} } );
-        $mail = undef if $mail && !$self->model('mail')->count( [ [ 'id', '=', $mail ] ] );
+        # whether the mail still exists is a convenience: mail.mail needs Administration/Settings, so for a mailing
+        # operator the trace's own mail id stands and the note says it is unchecked
+        my $unchecked;
+        if ($mail) {
+            my ( $there, $why ) = Odoo::Ops::Mailing::Common::denied( sub { $self->model('mail')->count( [ [ 'id', '=', $mail ] ] ) }, 'whether the mail still exists' );
+            if ( defined $why ) { $unchecked = $why } else { $mail = undef if !$there }
+        }
         $out{tracking} = {
             trace_id => $tr->{id},
             status   => $tr->{ $t{status} },
@@ -219,6 +227,7 @@ sub report ($self) {
                 token => 'signed by Odoo (an HMAC under database.secret); the image is appended to the sent body' ) : ( mail_id => undef ) ),
         };
         $out{tracking}{note} = 'Odoo deleted the delivered mail; the tracking image went out in it' if !$mail;
+        $out{tracking}{note} = "$unchecked; mail_id is the trace's own record and Odoo may have deleted the mail since" if defined $unchecked;
     }
     my %l = map { $_ => $f->( link_tracker => $_ ) } qw(mailing url short_url count);
     my $links = $self->model('link_tracker')->search_read( [ [ $l{mailing}, '=', $id ] ], [ values %l ], order => 'id asc' );
@@ -239,13 +248,15 @@ sub _sent_from ($self, $from) {
     $name = ( split /\@/, $addr, 2 )[0] if !length $name;
 
     my ( @servers, %param );
-    my $ok = eval {
+    my ( $ok, $why_not ) = eval { Odoo::Ops::Mailing::Common::denied( sub {
         @servers = sort { ( $a->{sequence} // 0 ) <=> ( $b->{sequence} // 0 ) || $a->{id} <=> $b->{id} }
             @{ $self->client->model('ir.mail_server')->search_read( [ [ 'active', '=', JSON::PP::true ] ], [qw(name sequence from_filter active)] ) };
         %param = map { $_->{key} => Odoo::Ops::Mailing::Common::text( $_->{value} ) }
             @{ $self->client->model('ir.config_parameter')->search_read( [ [ 'key', 'in', [qw(mail.default.from mail.catchall.domain mail.default.from_filter)] ] ], [qw(key value)] ) };
         1;
-    };
+    }, 'the outgoing mail servers and the sender parameters', 'the rewrite is not worked out and the header may differ' ) };
+    # a mailing operator may not read either model: say which group would, and go on with the From as written
+    return ( $from, $why_not ) if defined $why_not;
     return ( $from, 'the outgoing mail servers or the sender parameters could not be read, so the rewrite is not worked out; the header may differ' ) if !$ok;
 
     my $df = $param{'mail.default.from'} // '';
@@ -360,12 +371,10 @@ sub _plain ($html) {
     $t =~ s{</li>}{\n}gi;
     $t =~ s{<hr\b[^>]*>}{\n}gi;
     $t =~ s{<[^>]+>}{}g;
-    $t =~ s/&nbsp;/ /g;
-    $t =~ s/&lt;/</g;
-    $t =~ s/&gt;/>/g;
-    $t =~ s/&quot;/"/g;
-    $t =~ s/&#0*39;/'/g;
-    $t =~ s/&amp;/&/g;
+    # named, decimal and hex entities become their characters (after the tags are gone, so an
+    # escaped "<b>" stays text); a no-break space reads as the space it stands for
+    $t = HTML::Entities::decode_entities($t);
+    $t =~ tr/\x{A0}/ /;
     $t =~ s/[ \t]+\n/\n/g;
     $t =~ s/^[ \t]+//mg;
     $t =~ s/\n{3,}/\n\n/g;

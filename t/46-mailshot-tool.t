@@ -964,6 +964,46 @@ fresh();
     is( $tz->click_check( mailing => $id, email => 'emery@example.com' ), 0, 'click-check works with no catcher in the config' );
 }
 
+# --- as a mailing operator: no ir.model.data, ir.cron or outgoing-server rights (docs/specs/mailing-4.md) ----------------------------
+# The marketing filing: for a user who is not an access-rights administrator, status by id and test faulted on the
+# queue_due lookup. The fake refuses those models (and the field over account.move) to this user; the tool runs.
+{
+    $runs = sprintf q(%s/runs%d), $tmp, ++$n;
+    mkdir $runs;
+    ( $fake, $fx ) = Odoo::Test::MailingFixture->fake( operator => 1 );
+    $fx->{now} = stamp($T);
+    my ($t) = tool();
+    is( $t->prepare(@args), 0, 'operator: prepare works' );
+    my $id = $t->result->{ids}{mailing};
+
+    my ( $tt, $outt ) = tool();
+    is( $tt->test( mailing => $id, to => 'me@example.com' ), 0, 'operator: test works (it reads the mailing\'s status, which no longer needs ir.model.data)' ) or diag $$outt;
+    like( $$outt, qr/subject: caught/, 'and shows the mail' );
+
+    my ( $ts, $outs ) = tool();
+    is( $ts->send( mailing => $id ), 0, 'operator: send queues' ) or diag $$outs;
+    is( $fake->record( 'mailing.mailing', $id )->{state}, 'in_queue', 'in_queue' );
+    like( $$outs, qr/next scheduled call not readable by this user \(ir\.model\.data needs Administration\/Access Rights\)/, 'the plan says the next cron call is not readable, and carries on' );
+
+    my ( $tw, $outw ) = tool( on_sleep => sub ($vt) { Odoo::Test::MailingFixture::_send( $fake, $id ) if $vt >= 3 } );
+    is( $tw->watch( mailing => $id, until => 'done', timeout => 30, interval => 3 ), 0, 'operator: watch reaches done' ) or diag $$outw;
+    like( $$outw, qr/mailing $id: done; recipients 5, expected 5, sent 5/, 'with the counters' );
+
+    my ( $tst, $outst ) = tool();
+    is( $tst->status( mailing => $id, traces => 1, queue => 1 ), 0, 'operator: status by id, with traces and queue' ) or diag $$outst;
+    like( $$outst, qr/mailing $id: done;/, 'prints the counters' );
+    like( $$outst, qr/mail queue: queue not readable by this user \(mail\.mail needs Administration\/Settings\)/, 'and says the mail queue is not readable, in the place the queue would be' );
+    my ( $tj, $outj ) = tool( json => 1 );
+    $tj->status( mailing => $id );
+    my $row = JSON::PP::decode_json($$outj)->{mailing};
+    is( $row->{state}, 'done', 'status --json reads the mailing' );
+
+    my $to = ( map { $_->{email_normalized} } grep { $_->{email_normalized} } @{ rows('mailing.contact') } )[0];
+    my ( $to2, $outo ) = tool();
+    is( $to2->open_check( mailing => $id, email => $to ), 0, 'operator: open-check works' ) or diag $$outo;
+    is_deeply( [ grep { /^mailing\./ } @{ $fake->fieldless } ], [], 'and no read of the pack let Odoo choose its fields' );
+}
+
 # --- the old name still loads, once warned --------------------------------------------------------------------------------------------------------
 {
     my @w;

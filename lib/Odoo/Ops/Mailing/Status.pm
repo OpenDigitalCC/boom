@@ -74,6 +74,16 @@ mass mail deletes its row, so what is left there is waiting or failed.
 C<queue_due> is the one thing kept at the top of the report, because it
 belongs to the instance and not to a mailing.
 
+C<queue_due> is a convenience read: the cron records come through
+C<ir.model.data> and C<ir.cron>, which only an administrator may read. For a
+user without those rights (a mailing operator) it is C<null>, with
+C<queue_due_note> saying which model needs which group, and the mailing's own
+counters are returned all the same; the same for C<queue>, whose
+C<mail.mail> rows an administrator reads (C<queue> is null, with C<queue_note>). Every read of this operation names the
+fields it reports, so a module installed beside C<mass_mailing> (C<mass_mailing_sale>
+adds a compute over C<account.move>) cannot add a field this user may not
+compute.
+
 C<archived> includes archived mailings (and C<active> on each row says
 which they are), as C<mailing.lists> does for lists; naming an archived
 mailing by C<mailing> without it is refused with that advice.
@@ -107,6 +117,8 @@ sub fields ($class) {
         { name => 'canceled', meaning => 'Cancelled (opted out, blacklisted, duplicate)' },
         { name => 'received_ratio', meaning => 'Received %' },
         { name => 'opened_ratio', meaning => 'Opened %' },
+        { name => 'queue_due', meaning => 'When Odoo next moves a queued mailing by itself; null when this user may not read the cron records' },
+        { name => 'queue_due_note', meaning => 'Present when queue_due is null: what this user may not read and which group would' },
     ];
 }
 
@@ -153,7 +165,9 @@ sub report ($self) {
             fix => 'oom-ops run mailing.status --conf <conf> lists the mailings' );
     }
 
-    my $due = $self->_queue_due;
+    # a convenience: Odoo's cron records are read through ir.model.data, which only an access-rights
+    # administrator may read; a mailing operator gets the mailing's own counters and a null here
+    my ( $due, $due_note ) = Odoo::Ops::Mailing::Common::denied( sub { $self->_queue_due }, 'queue_due', q(the counters are Odoo's own) );
     my %lname;
     my @lids = keys %{ { map { $_ => 1 } map { @{ $_->{ $f->( mailing => 'lists' ) } // [] } } @$rows } };
     %lname = map { $_->{id} => $_->{ $f->( list => 'name' ) } } @{ $self->model('list')->read( [ sort { $a <=> $b } @lids ], [ $f->( list => 'name' ) ] ) } if @lids;
@@ -175,10 +189,13 @@ sub report ($self) {
             recipients_now => $self->_contacts_now( $r->{ $f->( mailing => 'lists' ) } ),
             ( map { $_ => $r->{ $f->( mailing => $_ ) } // 0 } @COUNTERS ),
         );
-        $row{queue_due} = $due if $state eq 'in_queue' || $state eq 'sending';
+        if ( $state eq 'in_queue' || $state eq 'sending' ) {
+            $row{queue_due} = $due;
+            $row{queue_due_note} = $due_note if defined $due_note;
+        }
         push @out, \%row;
     }
-    my %rep = ( count => scalar @out, queue_due => $due, rows => \@out, fields => $self->_fields );
+    my %rep = ( count => scalar @out, queue_due => $due, ( defined $due_note ? ( queue_due_note => $due_note ) : () ), rows => \@out, fields => $self->_fields );
     my %by_id = map { $_->{id} => $_ } @out;
     my @ids = map { $_->{id} } @out;
     if ( $self->param('traces') && @ids ) {
@@ -196,7 +213,16 @@ sub report ($self) {
     }
     if ( $self->param('queue') && @ids ) {
         my %m = map { $_ => $f->( mail => $_ ) } qw(mailing state failure_reason);
-        my $mails = $self->model('mail')->search_read( [ [ $m{mailing}, 'in', \@ids ] ], [ values %m ], order => 'id asc', limit => 5000 );
+        # mail.mail is an administration model (Administration/Settings): a mailing operator asks for the queue
+        # and gets a null with the reason, not a fault, and the counters above stay Odoo's own
+        my ( $mails, $queue_note ) = Odoo::Ops::Mailing::Common::denied(
+            sub { $self->model('mail')->search_read( [ [ $m{mailing}, 'in', \@ids ] ], [ values %m ], order => 'id asc', limit => 5000 ) },
+            'queue', q(scheduled, sent and failed above are Odoo's own counters) );
+        if ( defined $queue_note ) {
+            @{ $by_id{$_} }{qw(queue queue_note)} = ( undef, $queue_note ) for @ids;
+            $rep{queue_note} = $queue_note;
+            return \%rep;
+        }
         my %q;
         for my $x (@$mails) {
             my $mid = Odoo::Ops::Mailing::Common::id_of( $x->{ $m{mailing} } );
@@ -296,8 +322,11 @@ sub _fields ($self) {
         canceled      => $int->('Cancelled (opted out, blacklisted, duplicate)'),
         received_ratio => $int->('Received %'),
         opened_ratio   => $int->('Opened %'),
+        queue_due      => { portable_type => 'object', string => 'When Odoo next moves a queued mailing by itself: the two crons\' interval, next call and pending triggers; null when this user may not read them (see queue_due_note)' },
+        queue_due_note => { portable_type => 'text', string => 'Present when queue_due is null: which model this user may not read and which group would' },
         traces         => { portable_type => 'list', string => 'With traces=1: one entry per recipient. id is the trace; mail_id the mail.mail (absent once Odoo deleted the delivered mail); contact_id the mailing.contact; status outgoing, sent, open, reply, bounce, error or cancel; sent, opened, clicked, replied are the times Odoo recorded' },
         traces_total   => $int->('With traces=1: how many traces the mailing has (traces may show fewer)'),
+        queue_note     => { portable_type => 'text', string => 'With queue=1, present when queue is null: this user may not read mail.mail and which group would' },
         queue          => { portable_type => 'list', string => 'With queue=1: mail.mail rows of the mailing as { state, count, failure_reason? }; a delivered mass mail deletes its row, so what is left is waiting or failed' },
     };
 }

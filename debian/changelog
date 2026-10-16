@@ -2,8 +2,19 @@ libodoo-oom-perl (0.19) UNRELEASED; urgency=medium
 
   * Mailing on a real 16 as a mailing operator (docs/specs/mailing-4.md,
     from the marketing filing of 2026-10-16): every read names its
-    fields, the queue lookup degrades, the preview's text decodes entities,
-    --json is strict UTF-8, --set says it takes one pair.
+    fields (t/51 fails for a model call without a field list; the mailing
+    fixture's fake refuses one and faults for a compute over account.move);
+    what a user with only the mass-mailing group may not read degrades to a
+    null and a note, never a fault (mailing.status: queue_due and queue,
+    mailing.preview: sent_from and tracking, the mailing.send plan note), so
+    oom-mailshot test, send, watch, status and open-check work for such a
+    user, and core.doctor adds probe.rights:<model> lines naming the group
+    that would read each; the preview's text decodes HTML entities
+    (HTML::Entities, libhtml-parser-perl in Depends); every --json output
+    is one strict UTF-8 JSON document (ordered_json had no utf8 layer: a
+    Wide character warning and Latin-1 bytes for non-ASCII text); one --set
+    takes one key=value and a second pair after it is refused by that name.
+    Live as a mailing-operator user made through core.user (t/85, t/83).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 10:00:00 +0100
 

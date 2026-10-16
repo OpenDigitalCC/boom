@@ -176,6 +176,10 @@ BEGIN {
 gives its parameters (the --set keys), the buckets and holds a plan of it can
 contain, and for a read the fields it returns.
 
+One --set takes one name=value; give several parameters as several options:
+--set subject=... --set lists=... (a second pair after the first, with no --set
+of its own, is refused: "one --set takes one key=value").
+
 A write operation plans and writes nothing: it prints the plan as will write /
 skip / hold with the notes and the held rows, and the commands to approve and
 apply it. --check plans and prints without recording a run (no folder); on a read
@@ -198,6 +202,18 @@ sub context ($conf_path) {
         @test = $pkg->context_args;
     }
     return Odoo::Ops::Context->new( config => Odoo::Ops::Config->load($conf_path), @test );
+}
+
+# One --set takes one name=value: a second pair after it (--set a=1 b=2) is not a
+# second --set, and is refused by that name rather than ignored. $stray is what
+# was left on the command line once the options and the operation name were taken.
+sub refuse_stray_pairs (@stray) {
+    my ($pair) = grep { /^[\w.-]+=/ } @stray;
+    return if !defined $pair;
+    my ($key) = $pair =~ /^([\w.-]+)=/;
+    die Odoo::Error->new( kind => 'usage',
+        message => "one --set takes one key=value; give --set $key=... as its own option",
+        fix => "repeat --set for each pair: --set a=1 --set $key=..." );
 }
 
 # --set name=value (repeatable) into a hash
@@ -284,13 +300,14 @@ sub ordered_json ($h, @first) {
     my %seen;
     my @keys = ( ( grep { exists $h->{$_} && !$seen{$_}++ } @first ), ( grep { !$seen{$_}++ } sort keys %$h ) );
     push @keys, splice( @keys, ( grep { $keys[$_] eq 'html' } 0 .. $#keys )[0], 1 ) if grep { $_ eq 'html' } @keys;
-    my $one = JSON::PP->new->canonical->pretty->indent_length(2);
+    # utf8: the document leaves as bytes, one strict JSON text, never a wide character on a bare handle
+    my $one = JSON::PP->new->utf8->canonical->pretty->indent_length(2);
     my @parts;
     for my $k (@keys) {
         my $v = $one->encode( $h->{$k} );
         chomp $v;
         $v =~ s/\n/\n  /g;
-        push @parts, '  ' . JSON::PP->new->allow_nonref->encode($k) . " : $v";
+        push @parts, '  ' . JSON::PP->new->utf8->allow_nonref->encode($k) . " : $v";
     }
     return "{\n" . join( ",\n", @parts ) . "\n}\n";
 }
@@ -381,11 +398,13 @@ sub cmd_run () {
     my $opt = options(
         'run <op> %o',
         [ 'conf|c=s', 'connection config', { required => 1 } ],
-        [ 'set|s=s@', 'parameter as name=value (repeatable); oom-ops describe <op> lists the names' ],
+        [ 'set|s=s@', 'one parameter as one name=value; repeat --set for each (oom-ops describe <op> lists the names)' ],
         [ 'check',    'plan (or read) and print without recording a run: no folder, no plan.json, no report.json' ],
         [ 'json',     'a plan as one JSON object (will_write, skip, hold, buckets, by_group, notes, held, nothing_to_apply, plan, run_id)' ],
         [ 'schema',   'a read: also print its fields block (the descriptors of the rows)' ],
     );
+    # an operation name that is a pair, or pairs after the name: one --set took only the first
+    refuse_stray_pairs(@ARGV);
     my $name = shift @ARGV // '';
     die Odoo::Error->new( kind => 'usage', message => 'run needs an operation name', fix => 'oom-ops list names the operations' ) if !$name;
     my $params = set_params($opt);
@@ -434,6 +453,7 @@ sub cmd_skeleton () {
         [ 'set|s=s@', 'model=res.partner (required); pack=crm, out=FILE (written 0600) and overwrite=1 (optional)' ],
         [ 'json',     'the report as JSON instead of the mapping text' ],
     );
+    refuse_stray_pairs(@ARGV);
     my $class  = Odoo::Ops::Registry->new->class_for('core.skeleton');
     my $params = $class->check_params( set_params($opt) );
     my $op     = $class->new( ctx => context( $opt->conf ), params => $params );

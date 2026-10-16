@@ -502,7 +502,13 @@ after it (a skipped check says which failure it waits on):
   `profiles/` validated against the server (missing fields by name,
   "using N" fallbacks as warnings), every behaviour file of the pack's
   models with its warnings, and the behaviour probes as `core.check`
-  runs them. Models without a behaviour file are named on one line.
+  runs them. Models without a behaviour file are named on one line. For
+  the mailing pack, `probe.rights:<model>` (`ir.model.data`, `ir.cron`,
+  `ir.mail_server`, `ir.config_parameter`): `ok` when the acting user can
+  read it, `info` naming the group that would (`Administration/Access
+  Rights`, `Administration/Settings`) when not, because a mailing operator
+  is not meant to, and `mailing.status` and `mailing.preview` then answer
+  with a null and a note.
 - `modules`: installed state of `crm sale_management account stock
   hr_expense portal product_expiry base_vat mail` (informational).
 - `server.wkhtmltopdf`: the state Odoo reports for its pdf renderer
@@ -1887,6 +1893,66 @@ record of what went out and is kept.
   archived mailing keeps its traces and counters and drops out of the
   default lists and of Odoo's queue (the plan says so for a queued one);
   `mailing.status` and `mailing.preview` take `archived=1` to include it.
+
+**As a mailing operator** (docs/specs/mailing-4.md, from the marketing
+filing of 2026-10-16). The pack works for a user whose only group is
+mass-mailing: none of an administrator's, an accountant's or an access-rights
+administrator's rights. Three rules make it so.
+
+- Every read names its fields. A `search_read` or `read` that passes no
+  field list lets Odoo choose them, which asks for every stored and computed
+  field of the model, so a module installed beside `mass_mailing` can add one
+  whose compute this user may not run (`mass_mailing_sale` adds
+  `sale_invoiced_amount`, over `account.move`). The reads of the pack ask for
+  the fields the profile maps and the operation reports, nothing else, and so
+  does every other read of the operation layer and the tools:
+  `t/51-reads-name-fields.t` fails for any model call without a field list, and
+  the mailing fixture's fake refuses one (`require_fields`) while `t/42` and
+  `t/46` run every operation. On demo16 (2026-10-16, a user with the
+  mass-mailing group, `mass_mailing_sale` and `mass_mailing_crm` installed)
+  the unnamed read answered: those computes run as sudo in that build, so the
+  fault the filing saw on 16.0-20250909 was not reproduced there (MAPPER-SPEC
+  section 9).
+- What a mailing operator may not read and the operation can do without
+  degrades to a null and a note, never a fault. `mailing.status`: `queue_due`
+  (the cron records, through `ir.model.data` and `ir.cron`) is null with a
+  `queue_due_note` (at the top of the report and on each queued row) reading
+  `queue_due not readable by this user (ir.model.data needs
+  Administration/Access Rights); the counters are Odoo's own`; the `queue=1`
+  list (the `mail.mail` rows) is null with a `queue_note` in the same form,
+  naming `mail.mail` and `Administration/Settings`. `mailing.preview`:
+  `sent_from` is the From as written and `from_note` says the outgoing servers
+  and the sender parameters are not readable (`ir.mail_server` or
+  `ir.config_parameter`, `Administration/Settings`); `tracking` keeps the
+  trace's `mail_id` and its note says whether the mail still exists is
+  unchecked (`mail.mail`). `mailing.send`: the plan's note leaves out the next
+  cron call and says so. A fault that is not an access refusal is never turned
+  into a null. `oom-mailshot test`, `send`, `watch`, `status` and `open-check`
+  therefore work for such a user. `mailing.process`, which pushes the cron
+  and the mail queue, is an administrator's operation and still refuses with
+  Odoo's own text. `core.doctor` adds `probe.rights:ir.model.data`,
+  `probe.rights:ir.cron`, `probe.rights:ir.mail_server` and
+  `probe.rights:ir.config_parameter` for the mailing pack: `ok` when readable,
+  `info` naming the group that would read it when not.
+- `mailing.preview`'s derived text decodes HTML entities (named, decimal and
+  hex, through `HTML::Entities`, `libhtml-parser-perl`): `&middot;` is `·`, a
+  `&nbsp;` is a space. It is still `text_derived_by: oom`.
+
+**`--json` and `--set`.** Every `--json` output of `oom-ops` and the tools is
+one strict JSON document in UTF-8 (`JSON::PP` with `utf8`; control characters
+escaped, `html` strings included), never a `Wide character` warning or a lone
+Latin-1 byte. One `--set` takes one `key=value`; give several parameters as
+several options. A second pair after one `--set` (`--set subject=... lists=...`)
+is refused `one --set takes one key=value; give --set lists=... as its own
+option` (usage, exit 2) before anything runs, for `run` and `skeleton`; a value
+may hold an equals sign. The other choice, several pairs after one `--set`, is
+not taken.
+
+Live: `t/85` and `t/83` each make a user with only the mass-mailing group
+through `core.user` under the stamp, a password credential config copy at
+`$ODOO_OOM_LIVE_MAILOP_CONF` (`live-proof.sh` sets it to the main checkout's
+`tmp/ops-mailop<series>.conf`; never committed, removed with the user) and run
+the reads and the tool as that user (`t/lib/Odoo/Test/MailOperator.pm`).
 
 Offline: `t/42-mailing.t` on `t/lib/Odoo/Test/MailingFixture.pm` (a fake
 mass_mailing that keeps the facts above). Live: `t/85-mailing-live.t`,

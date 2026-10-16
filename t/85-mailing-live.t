@@ -586,6 +586,82 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
     is_deeply( run_op( 'mailing.delete', list => "$stamp Nowhere" )->buckets, { 'unknown-list' => 1 }, 'an unknown list holds' );
 }
 
+# --- as a mailing operator (docs/specs/mailing-4.md; series 16, demo16) -----------------------------------------------------
+# The marketing filing of 2026-10-16 ran this pack as a user with the mass-mailing group and none of an administrator's,
+# an accountant's or an access-rights administrator's. The demo instances have only administrators, which is why nothing
+# showed: a user is made here through core.user under the stamp, signs in with a password, and reads what the stamp made.
+SKIP: {
+    my $opconf = $ENV{ODOO_OOM_LIVE_MAILOP_CONF} // '';
+    skip 'ODOO_OOM_LIVE_MAILOP_CONF is not set (./scripts/live-proof.sh sets it)', 22 if !length $opconf;
+    require Odoo::Test::MailOperator;
+    require Odoo::Ops::Core::Doctor;
+    my $op = Odoo::Test::MailOperator->make( cfg => $cfg, odoo => $odoo, stamp => $stamp, conf => $opconf );
+    my $groups = $op->groups;
+    ok( ( grep { $_ eq 'mass_mailing.group_mass_mailing_user' } @$groups ), 'the operator holds the mass-mailing group' );
+    is_deeply( [ grep { /^(?:base\.group_system|base\.group_erp_manager|account\.group_account_user|account\.group_account_invoice|account\.group_account_manager|sales_team\.group_sale_salesman)\z/ } @$groups ], [],
+        'and none of an administrator\'s, an accountant\'s or a salesman\'s' ) or diag "@$groups";
+    my $ocfg = $op->config;
+    my $octx = sub { Odoo::Ops::Context->new( config => $ocfg ) };
+    my $as_op = sub ($opn, %p) { $reg->class_for($opn)->new( ctx => $octx->(), params => \%p )->run };
+
+    my $oc = $op->client;
+    # the facts the filing rests on, on this instance: what this user may not read
+    my $denied = sub ($model) { eval { $oc->model($model)->search_read( [], ['id'], limit => 1 ); 1 } ? 0 : 1 };
+    ok( $denied->('ir.model.data'), 'the operator may not read ir.model.data' );
+    ok( $denied->('account.move') || !$odoo->model('ir.module.module')->search( [ [ 'name', '=', 'account' ], [ 'state', '=', 'installed' ] ] )->[0], 'nor account.move' );
+    my $sale = $odoo->model('ir.module.module')->search( [ [ 'name', '=', 'mass_mailing_sale' ], [ 'state', '=', 'installed' ] ] )->[0];
+    diag 'mass_mailing_sale is ' . ( $sale ? 'installed' : 'not installed' ) . ' on this instance; sale_invoiced_amount exists: ' . ( $odoo->model('mailing.mailing')->fields->{sale_invoiced_amount} ? 'yes' : 'no' );
+
+    # which models the pack's reads touch this user can read: recorded for MAPPER-SPEC section 9
+    diag 'operator, search_read: ' . join( '; ', map { $_ . ' ' . ( $denied->($_) ? 'refused' : 'readable' ) }
+        qw(mailing.mailing mailing.list mailing.contact mailing.trace mail.blacklist link.tracker mailing.mailing.test ir.mail_server ir.model.data ir.cron ir.cron.trigger ir.config_parameter mail.mail account.move) );
+
+    # what a read that names no fields does for this user on this instance (the filing's first fault): recorded, not assumed
+    my $blind = eval { $oc->model('mailing.mailing')->search_read( [], undef, limit => 1 ); 1 } ? 'answers' : 'faults: ' . ( split /\n/, "$@" )[0];
+    diag "a search_read of mailing.mailing with no field list, as the operator, $blind";
+    my $named = eval { $oc->model('mailing.mailing')->search_read( [], [qw(subject state sale_invoiced_amount crm_lead_count)], limit => 1 ); 1 } ? 'answers' : 'faults: ' . ( split /\n/, "$@" )[0];
+    diag "... naming sale_invoiced_amount and crm_lead_count: $named";
+
+    # 1 and 2: the reads
+    my $all = $as_op->('mailing.status');
+    ok( $all->{count} >= 1, 'mailing.status as the operator reads the mailings' ) or diag explain $all;
+    my $one = $as_op->( 'mailing.status', mailing => $mid, traces => 1, queue => 1 );
+    my $r1  = $one->{rows}[0];
+    is( $r1->{id}, $mid, 'mailing.status mailing=<id> as the operator' );
+    is_deeply( [ @$r1{qw(state sent expected)} ], [ 'done', 5, 5 ], 'with Odoo\'s own counters, the same as the administrator reads' );
+    is( scalar @{ $r1->{traces} }, 5, 'and the traces' );
+    ok( exists $one->{queue_due} && !defined $one->{queue_due}, 'queue_due is null for this user' );
+    like( $one->{queue_due_note}, qr/^queue_due not readable by this user \(ir\.model\.data needs Administration\/Access Rights\); the counters are Odoo's own\z/, 'with the note naming the model and the group' );
+    my $admin_row = status($mid)->{rows}[0];
+    ok( ref $admin_row && defined status($mid)->{queue_due}, 'the administrator still reads queue_due' );
+    is_deeply( [ @$admin_row{qw(state sent expected recipients)} ], [ @$r1{qw(state sent expected recipients)} ], 'and the same counters' );
+
+    # 3: the preview, and its JSON as a program reads it
+    my $pv = $as_op->( 'mailing.preview', mailing => $mid );
+    ok( length $pv->{text} && $pv->{subject}, 'mailing.preview as the operator' ) or diag explain $pv;
+    unlike( $pv->{text}, qr/&(?:#?\w+);|\x{fffd}/, 'its derived text holds no entity and no replacement character' );
+    ok( defined $pv->{sent_from} && length( $pv->{from_note} // '' ), 'sent_from is there, with a note whether or not the servers could be read' );
+    like( $pv->{from_note}, qr/not readable by this user \(ir\.mail_server needs Administration\/Settings\)/, 'and the note names the model and the group' )
+        if $denied->('ir.mail_server');
+    my $json = `$^X -Ilib bin/oom-ops run mailing.preview --check --conf \Q$opconf\E --set mailing=$mid --set html=inner --json 2>/dev/null`;
+    is( $? >> 8, 0, 'oom-ops run mailing.preview --json as the operator exits 0' ) or diag substr( $json, 0, 300 );
+    my $doc = eval { JSON::PP->new->utf8->decode($json) };
+    ok( $doc && $doc->{html}, 'its output is one strict JSON document with the html string' ) or diag substr( $json, 0, 300 );
+    unlike( $json, qr/Wide character|[\x00-\x08\x0b-\x1f]/, 'no Wide character and no raw control character' );
+
+    # the doctor's rights lines
+    my $dr = Odoo::Ops::Core::Doctor->examine($opconf);
+    my %chk = map { $_->{name} => $_ } @{ $dr->{checks} };
+    is( $chk{'probe.rights:ir.model.data'}{status}, 'info', 'doctor as the operator: probe.rights:ir.model.data is information' ) or diag explain [ map { "$_->{name}=$_->{status}" } @{ $dr->{checks} } ];
+    like( $chk{'probe.rights:ir.model.data'}{detail}, qr/Administration\/Access Rights would read it/, '... naming the group that would' );
+    is( ( grep { $_->{status} eq 'fail' } @{ $dr->{checks} } ) ? 'fail' : 'no fail', 'no fail', 'and no check fails' );
+
+    my $note = $op->remove;
+    diag "operator cleanup: $note" if $note;
+    ok( !-e $opconf, 'the operator\'s config copy is removed' );
+    is( scalar @{ $odoo->model('res.users')->search( [ [ 'login', '=', $op->login ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ] ) }, 0, 'and the user is gone' ) or diag 'it was archived or kept';
+}
+
 # --- clean up what the stamp made -------------------------------------------------------------------------------------
 END {
     return if !$odoo || !defined $stamp;

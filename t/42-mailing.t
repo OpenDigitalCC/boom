@@ -984,4 +984,79 @@ my ( $PM, $PN, @PC );
     is( $fake->record( 'mailing.mailing', $mid )->{state}, 'draft', 'and nothing was sent' );
 }
 
+# --- as a mailing operator (docs/specs/mailing-4.md, the marketing filing of 2026-10-16) ----------------------------
+# The fixture's fake refuses every field-less read (require_fields) and faults for sale_invoiced_amount, the
+# computed field mass_mailing_sale adds over account.move: all of this file ran under it already, and the
+# blocks below prove it bites and what each read does for a user without administration rights.
+{
+    my ( $f1, $fx1 ) = fresh( operator => 1 );
+    my $ll = $f1->insert( 'mailing.list', { name => 'Ops' } );
+    my $cc = $f1->insert( 'mailing.contact', { name => 'Ann', email => 'ann@example.com' } );
+    $f1->insert( 'mailing.contact.subscription', { contact_id => $cc, list_id => $ll, opt_out => 0 } );
+    my $q = $f1->insert( 'mailing.mailing', { subject => 'Queued', state => 'in_queue', mailing_model_id => 1, contact_list_ids => [$ll], write_date => stamp($T),
+        body_html => '<p>a &middot; b&nbsp;c &amp; d &#169; &#xe9; &lt;b&gt; &eacute;t&eacute;</p><p><a href="/unsubscribe_from_list">Unsubscribe</a></p>',
+        email_from => 'news@example.com', reply_to_mode => 'update' } );
+    my $d = $f1->insert( 'mailing.mailing', { subject => 'Draft', state => 'draft', mailing_model_id => 1, contact_list_ids => [$ll], write_date => stamp($T), body_html => '<p>x</p>' } );
+    my $mm1 = $f1->insert( 'mail.mail', { mailing_id => $q, state => 'outgoing', email_to => 'ann@example.com' } );
+    $f1->insert( 'mailing.trace', { mass_mailing_id => $q, email => 'ann@example.com', res_id => $cc, model => 'mailing.contact', mail_mail_id => $mm1, trace_status => 'outgoing' } );
+    Odoo::Test::MailingFixture::recompute($f1);
+
+    # the gate bites: a read with no fields faults, and so does the field that reads account.move
+    my $none = caught { $f1->call( 'object', 'execute_kw', 'd', 2, 'k', 'mailing.mailing', 'search_read', [ [] ], {} ) };
+    like( $none, qr/with no fields \(require_fields\)/, 'the strict fake refuses a read that names no fields' );
+    my $acct = caught { $f1->call( 'object', 'execute_kw', 'd', 2, 'k', 'mailing.mailing', 'search_read', [ [] ], { fields => [qw(subject sale_invoiced_amount)] } ) };
+    like( $acct, qr/You are not allowed to access 'Journal Entry' \(account\.move\) records/, 'and the computed field over account.move faults for this user' );
+
+    @{ $f1->fieldless } = ();    # the deliberate field-less call above is not the pack's
+
+    # 1: the first fault - status reads the mailing beside that field
+    my $all = run_op( $f1, 'mailing.status' );
+    is( scalar @{ $all->{rows} }, 2, 'mailing.status reads the mailings beside the field this user may not compute' );
+    my $one = run_op( $f1, 'mailing.status', mailing => $q, traces => 1, queue => 1 );
+    is( $one->{rows}[0]{subject}, 'Queued', 'and by id, with traces and queue' );
+    ok( ( run_op( $f1, 'mailing.lists' ) && run_op( $f1, 'mailing.contacts', list => 'Ops' ) && run_op( $f1, 'mailing.blacklisted' ) ), 'lists, contacts and blacklisted read as well' );
+    is_deeply( [ sort grep { /^mailing\./ } @{ $f1->fieldless } ], [], 'no read of the pack asked Odoo to choose the fields' );
+
+    # 2: the second - queue_due degrades to null and a note, the counters stay
+    ok( exists $one->{queue_due} && !defined $one->{queue_due}, 'queue_due is null when ir.model.data is refused' );
+    is( $one->{queue_due_note}, q(queue_due not readable by this user (ir.model.data needs Administration/Access Rights); the counters are Odoo's own), 'with the note saying which model needs which group' );
+    ok( exists $one->{rows}[0]{queue_due} && !defined $one->{rows}[0]{queue_due} && $one->{rows}[0]{queue_due_note}, 'the in_queue row carries queue_due null and the note too' );
+    # the queue= read is mail.mail, an administration model too: null and a note, the traces and counters stay
+    ok( exists $one->{rows}[0]{queue} && !defined $one->{rows}[0]{queue}, 'queue=1: the row\'s queue is null when mail.mail is refused' );
+    is( $one->{rows}[0]{queue_note}, q(queue not readable by this user (mail.mail needs Administration/Settings); scheduled, sent and failed above are Odoo's own counters), 'with the note naming the model and the group' );
+    is( $one->{queue_note}, $one->{rows}[0]{queue_note}, 'also at the top of the report' );
+    is( scalar @{ $one->{rows}[0]{traces} }, 1, 'and traces=1 beside it still reads' );
+    is( $one->{rows}[0]{recipients}, 1, 'and the mailing\'s own counters are there' );
+    ok( !exists $all->{rows}[1]{queue_due} || $all->{rows}[1]{state} ne 'draft', 'a draft row has no queue_due' );
+
+    # only ir.cron refused: the same degradation, naming the model that was refused
+    my ($f2) = fresh();
+    $f2->refuse_model( 'ir.cron', 'Scheduled Actions', 'Administration/Settings' );
+    my $ll2 = $f2->insert( 'mailing.list', { name => 'Ops' } );
+    my $q2 = $f2->insert( 'mailing.mailing', { subject => 'Queued', state => 'in_queue', mailing_model_id => 1, contact_list_ids => [$ll2], write_date => stamp($T) } );
+    Odoo::Test::MailingFixture::recompute($f2);
+    like( run_op( $f2, 'mailing.status', mailing => $q2 )->{queue_due_note}, qr/^queue_due not readable by this user \(ir\.cron needs Administration\/Settings\)/, 'a refused ir.cron is named as such' );
+
+    # a fault that is not an access refusal is still a fault
+    my ($f3) = fresh();
+    $f3->{fail}{'ir.model.data.search_read'} = Odoo::Error->new( kind => 'fault', message => 'boom', fault_class => 'odoo.exceptions.UserError' );
+    like( caught { run_op( $f3, 'mailing.status' ) }->message, qr/boom/, 'a fault that is not an access refusal is not swallowed' );
+
+    # the plan note of mailing.send drops the next call and says why
+    my $sp = run_op( $f1, 'mailing.send', mailing => $d );
+    ok( ( grep { /next scheduled call not readable by this user \(ir\.model\.data needs Administration\/Access Rights\)/ } @{ $sp->notes } ), 'mailing.send plans for an operator, its note saying the next call is not readable' ) or diag join "\n", @{ $sp->notes };
+
+    # the preview: sent_from is a note, not a fault; entities decode
+    my $pv = run_op( $f1, 'mailing.preview', mailing => $q );
+    like( $pv->{from_note}, qr/^the outgoing mail servers and the sender parameters not readable by this user \(ir\.mail_server needs Administration\/Settings\); the rewrite is not worked out/, 'preview: sent_from degrades with the group named' );
+    is( $pv->{sent_from}, 'news@example.com', 'and is the From as written' );
+    is( $pv->{tracking}{mail_id}, $mm1, 'preview: the trace\'s mail is named though mail.mail cannot be read' );
+    like( $pv->{tracking}{note}, qr/^whether the mail still exists not readable by this user \(mail\.mail needs Administration\/Settings\); mail_id is the trace's own record/, '... with a note that it is unchecked' );
+    # 3: the third - the derived text decodes entities
+    like( $pv->{text}, qr/^a \x{b7} b c & d \x{a9} \x{e9} <b> \x{e9}t\x{e9}$/m, 'preview: &middot; &nbsp; &amp; &#169; &#xe9; &lt; &eacute; read as their characters, a no-break space as a space' ) or diag $pv->{text};
+    unlike( $pv->{text}, qr/&(?:middot|nbsp|amp|eacute|#)/, 'no entity is left in the text' );
+    is( $pv->{text_derived_by}, 'oom', 'and the text is still said to be derived by oom' );
+}
+
+
 done_testing;

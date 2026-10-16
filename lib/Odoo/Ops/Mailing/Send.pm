@@ -149,9 +149,9 @@ sub plan ($self) {
         $plan->note('now: the mailing is sent and its mails handed to the mail server in this apply; a send cannot be taken back');
     }
     else {
-        my $due = $self->_next_call($p);
+        my ( $due, $why ) = Odoo::Ops::Mailing::Common::denied( sub { $self->_next_call($p) }, 'the next scheduled call' );
         $plan->note( 'the mailing is put in the queue. Odoo makes a one-off cron trigger for it at once (at its schedule date, if it has one), so a running cron worker sends it within seconds; '
-            . 'with no cron worker it waits for the mass-mailing queue cron' . ( $due ? " (next scheduled call $due UTC)" : '' ) . '. mailing.process pushes it from here' );
+            . 'with no cron worker it waits for the mass-mailing queue cron' . ( $due ? " (next scheduled call $due UTC)" : defined $why ? " ($why)" : '' ) . '. mailing.process pushes it from here' );
     }
     $plan->add(
         bucket => 'send', action => 'custom', handler => $self->op_name, kind => 'send',

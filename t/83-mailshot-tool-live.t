@@ -253,6 +253,60 @@ is( $t->watch( mailing => $mid3, until => 'done', timeout => 90, interval => 2 )
 like( $buf, qr/reached: done/, 'reached' );
 is( mailing($mid3)->{sent}, 5, 'five sent' );
 
+# --- as a mailing operator (docs/specs/mailing-4.md; series 16, demo16) ------------------------------------------------------------
+# The run-book through the tool as a user with the mass-mailing group and none of an administrator's rights: test, send
+# (queued), watch, status with traces and the queue, open-check, and the bin as the operator runs it with --json. The user is made
+# through core.user under the stamp and removed at the end of the block (Odoo::Test::MailOperator).
+my $extra_sent = 0;    # the operator's own mailing, sent in the block below, is kept by cleanup like the others
+SKIP: {
+    my $opconf = $ENV{ODOO_OOM_LIVE_MAILOP_CONF} // '';
+    skip 'ODOO_OOM_LIVE_MAILOP_CONF is not set (./scripts/live-proof.sh sets it)', 18 if !length $opconf;
+    require Odoo::Test::MailOperator;
+    my $op = Odoo::Test::MailOperator->make( cfg => $base_cfg, odoo => $odoo, stamp => $stamp, conf => $opconf );
+    my $ocfg = Odoo::Ops::Config->new( %{ $op->config }, approval => 'self', mailcatcher => $catcher, actor => 'live-test-operator' );
+    my $otool = sub (%o) { tool( config => $ocfg, conf => $opconf, %o ) };
+
+    my $osubject = "$stamp Operator news";
+    $t = tool();
+    $t->prepare( list => $lname, subject => $osubject, body => $html_file );
+    my $omid = $t->result->{ids}{mailing};
+    ok( $omid, 'the administrator made the draft' ) or diag $buf;
+
+    $t = $otool->();
+    is( $t->test( mailing => $omid, to => $test_to ), 0, 'oom-mailshot test as the operator exits 0 (it faulted on ir.model.data)' ) or diag $buf;
+    is( $t->result->{mail}{source}, 'catcher', 'and read the mail from the catcher' );
+    like( $buf, qr/subject: /, 'showing the mail' );
+
+    $t = $otool->();
+    is( $t->send( mailing => $omid ), 0, 'send as the operator queues the mailing' ) or diag $buf;
+    like( $buf, qr/then: oom-mailshot watch/, 'and points at watch' );
+    $t = $otool->();
+    is( $t->watch( mailing => $omid, until => 'done', timeout => 90, interval => 2 ), 0, "watch as the operator sees Odoo's cron worker send it" ) or diag $buf;
+    like( $buf, qr/reached: done/, 'reached' );
+    is( mailing($omid)->{sent}, 5, 'five sent' );
+    $extra_sent = 1;
+
+    $t = $otool->();
+    is( $t->status( mailing => $omid, traces => 1, queue => 1 ), 0, 'status with traces and the queue as the operator' ) or diag $buf;
+    like( $buf, qr/mailing $omid: done;/, 'the counters' );
+    is( scalar( () = $buf =~ /\bsent\s+20\d\d-\d\d-\d\d \d\d:\d\d:\d\d/g ), 5, 'five traces, each with its time' );
+    like( $buf, qr/mail queue: queue not readable by this user \(mail\.mail needs Administration\/Settings\)/, 'and the queue says why it is not shown' );
+
+    $t = $otool->();
+    is( $t->open_check( mailing => $omid, email => $addr{ann} ), 0, 'open-check as the operator moves the opened counter' ) or diag $buf;
+
+    # the bin as the operator runs it
+    my $out = `$^X -Ilib bin/oom-mailshot status --conf \Q$opconf\E --mailing $omid --json 2>/dev/null`;
+    is( $? >> 8, 0, 'bin/oom-mailshot status --json as the operator exits 0' ) or diag substr( $out, 0, 300 );
+    my $d = eval { JSON::PP->new->utf8->decode($out) };
+    is( $d && $d->{mailing}{sent}, 5, 'one JSON object with the counters' ) or diag substr( $out, 0, 300 );
+
+    my $note = $op->remove;
+    diag "operator cleanup: $note" if $note;
+    ok( !-e $opconf, 'the operator\'s config copy is removed' );
+    is( scalar @{ $odoo->model('res.users')->search( [ [ 'login', '=', $op->login ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ] ) }, 0, 'and the user is gone' ) or diag 'it was archived or kept';
+}
+
 # --- the bin, once, as a person or an agent runs it ---------------------------------------------------------------------------------
 {
     open my $oc, '<', $conf_path or die $!;
@@ -338,7 +392,7 @@ is( mailing($mid3)->{sent}, 5, 'five sent' );
     is( catcher_count($stamp), 0, 'none is left in the catcher' );
     is( $odoo->model('mailing.mailing')->count( [ [ 'id', '=', $draft ] ] ), 0, 'the draft is deleted' );
     my $kept = $odoo->model('mailing.mailing')->search_read( [ [ 'subject', 'like', $stamp ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ], [qw(subject active state)] );
-    is( scalar @$kept, 3, 'the three sent mailings are kept' );
+    is( scalar @$kept, 3 + $extra_sent, 'the sent mailings are kept' . ( $extra_sent ? ' (three, and the operator\'s)' : ' (three)' ) );
     ok( !( grep { $_->{active} } @$kept ), 'all archived' );
     is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid ] ] ), 5, 'with their traces' );
     is( $odoo->model('mailing.list')->count( [ [ 'name', 'like', $stamp ] ] ), 0, 'the stamped list is gone' );
