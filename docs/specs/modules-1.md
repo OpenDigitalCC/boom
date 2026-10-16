@@ -48,3 +48,7 @@ Declare `not-applicable` (t/99), and add it to the guide's section 5 table: that
 - `./scripts/run-tests.sh --summary`. `t/47` and `t/99` pass.
 
 Docs: OPS.md, MAPPER-SPEC, TEST-RESULTS, and a `debian/changelog` bullet under `0.24 UNRELEASED` (append). On hr18 never change or delete an existing record.
+
+# Also: the old "0 means empty" guards
+
+`Odoo::Client` now gives an empty value as `undef` (primitives-10). The CRM, Mailing, Documents and Comms packs still carry their own guards that read `'0'` as empty, and would read a real `"0"` the same way. Remove them, and let `undef` mean empty. Run `t/85`, `t/83`, `t/49` and the CRM live tests on 16 after.
