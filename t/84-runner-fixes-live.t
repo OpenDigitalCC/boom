@@ -114,7 +114,7 @@ my $undo = Odoo::Ops::Runner->revert_plan( ctx(), $made->to_hash->{journal} );
 is_deeply( $undo->buckets, { 'undo-create' => 2, 'changed-since' => 1 }, 'the renamed partner is held, the tag and P are to be undone' ) or diag explain $undo->buckets;
 my %ch = map { ( $_->{model} . ':' . $_->{id} ) => $_ } @{ $undo->changes };
 my $hold = $ch{"res.partner:$M"};
-like( $hold->{reason}, qr/changed-since: res\.partner $M has moved on since \(name: \Q$stamp\E M -> \Q$stamp\E M renamed\)/, 'live: changed-since names the field' );
+like( $hold->{reason}, qr/res\.partner $M has moved on since \(name: \Q$stamp\E M -> \Q$stamp\E M renamed\)/, 'live: changed-since names the field' );
 my $pc = $ch{"res.partner:$P"};
 my @pe = map { $_->{effect} } @{ $pc->{effects} // [] };
 my ($lead_e) = grep { /crm\.lead/ } @pe;

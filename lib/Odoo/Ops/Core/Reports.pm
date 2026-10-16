@@ -33,7 +33,11 @@ takes), C<report_type> (C<qweb-pdf>, C<qweb-html>, C<qweb-text>),
 C<model>, C<attachment> (the stored-copy expression as Odoo holds it, or
 empty: a report with one stores the rendered PDF on the record),
 C<attachment_use> (a later render reloads that copy), C<print_report_name>
-and C<binding> (the report is bound to its model's print menu). A read;
+and C<binding> (the report is bound to its model's print menu), C<stores_copy>
+(true when C<attachment> is set) and, on one row only, a C<note>: the
+bound report Odoo's Print menu offers first for the model. Odoo lists a
+model's bindings by action id and a report has no sequence, so that is the
+lowest id among the bound reports. A read;
 nothing is written.
 
 =cut
@@ -60,6 +64,8 @@ sub fields ($class) {
         { name => 'attachment_use',    meaning => 'A later render reloads the stored copy instead of rendering again' },
         { name => 'print_report_name', meaning => 'The expression Odoo names a printed file with' },
         { name => 'binding',           meaning => 'Bound to the model\'s print menu' },
+        { name => 'stores_copy',       meaning => 'The report has an attachment expression, so a render stores its PDF on the record and source=attachment can read it back' },
+        { name => 'note',              meaning => 'On the bound report Odoo\'s Print menu offers first for the model (the lowest action id among those bound, the order Odoo lists bindings in)' },
     ];
 }
 
@@ -84,8 +90,17 @@ sub report ($self) {
             attachment_use    => $r->{attachment_use} ? JSON::PP::true : JSON::PP::false,
             print_report_name => _text( $r->{print_report_name} ),
             binding           => ( _set( $r->{binding_model_id} ) ? JSON::PP::true : JSON::PP::false ),
+            stores_copy       => length _text( $r->{attachment} ) ? JSON::PP::true : JSON::PP::false,
         };
     } sort { lc( _text( $a->{model} ) ) cmp lc( _text( $b->{model} ) ) || lc( _text( $a->{name} ) ) cmp lc( _text( $b->{name} ) ) || $a->{id} <=> $b->{id} } @$rows;
+    # Odoo lists a model's bindings by action id (ir.actions.actions.get_bindings
+    # on 16, 18 and 19), and a report has no sequence of its own, so the first
+    # bound report by id is the one the Print menu offers first.
+    my %first;
+    for my $row ( sort { $a->{id} <=> $b->{id} } grep { $_->{binding} } @out ) {
+        $first{ $row->{model} } //= $row;
+    }
+    $_->{note} = "Odoo's Print menu offers this one first for $_->{model}" for values %first;
     my $text = sub ($s) { { portable_type => 'text', string => $s } };
     return {
         count  => scalar @out,

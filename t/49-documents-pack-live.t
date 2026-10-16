@@ -472,6 +472,20 @@ sub new_move () {
     my $undo = sub ($res) { Odoo::Ops::Runner->revert_plan( ctx(), $res->to_hash->{journal} ) };
     my $line_of = sub ($res) { my ($c) = grep { ( $_->{action} // '' ) eq 'create' } journal($res); return $c->{id} };
 
+    # the inbound-reference walk leaves transient and abstract models out (account.automatic.entry.wizard,
+    # stock.warn.insufficient.qty, hr.employee.base were reported unreadable for an administrator)
+    {
+        my $pr = $make->( 'res.partner', name => "$stamp inbound" );
+        ok( $pr->ok, 'a partner is made by a run' ) or diag explain [ failed($pr) ];
+        my $u = $undo->($pr);
+        my @notes = grep { /not counted/ } @{ $u->to_hash->{notes} };
+        diag 'inbound notes on ' . $odoo->server_series . ': ' . ( join( ' | ', @notes ) || 'none' );
+        unlike( join( ' ', @notes ), qr/account\.automatic\.entry\.wizard|stock\.warn\.insufficient\.qty|hr\.employee\.base|\bwizard\b/, 'no transient or abstract model is reported as unreadable' );
+        unlike( join( ' ', @notes ), qr/this user cannot read/, '... and the old wording is gone' );
+        my $ur = apply($u);
+        ok( $ur->ok, 'the partner is removed by the revert' ) or diag explain [ failed($ur) ];
+    }
+
     # sale.order.line: held while the order is confirmed, deleted once it is cancelled
     {
         my $so = new_so();

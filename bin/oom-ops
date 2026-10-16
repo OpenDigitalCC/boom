@@ -322,6 +322,20 @@ sub plan_header ($plan, $run_id) {
 
 sub bucket_list ($b) { join '  ', map { "$_: $b->{$_}" } sort keys %$b }
 
+# The text of every effect that stands (a planned change triggers it and the
+# context does not suppress it), once each, in model order.
+sub standing_effects ($plan) {
+    my ( %seen, @out );
+    my $e = $plan->effects;
+    for my $m ( sort keys %$e ) {
+        for my $l ( @{ $e->{$m} } ) {
+            next if $l->{changes} - $l->{suppressed} <= 0 || $seen{ $l->{effect} }++;
+            push @out, $l->{effect};
+        }
+    }
+    return @out;
+}
+
 sub print_plan_summary ($plan, %o) {
     my $s = $plan->summary;
     say plan_header( $plan, $o{run_id} );
@@ -333,7 +347,14 @@ sub print_plan_summary ($plan, %o) {
         if $s->{support} && defined $s->{input_count};
     if ( @{ $s->{notes} } ) {
         say 'notes:';
-        say "  $_" for @{ $s->{notes} };
+        for my $n ( @{ $s->{notes} } ) {
+            say "  $n";
+
+            # the standing effects, one line each, as show prints them; --json carries the same block
+            if ( $n =~ /^side effects: / ) {
+                say "  standing: $_" for standing_effects($plan);
+            }
+        }
     }
     if ( @{ $s->{lines} // [] } ) {
         say 'changes:';
@@ -402,6 +423,7 @@ sub cmd_run () {
         [ 'check',    'plan (or read) and print without recording a run: no folder, no plan.json, no report.json' ],
         [ 'json',     'a plan as one JSON object (will_write, skip, hold, buckets, by_group, notes, held, nothing_to_apply, plan, run_id)' ],
         [ 'schema',   'a read: also print its fields block (the descriptors of the rows)' ],
+        [ 'quiet',    'a read: leave the fields hint off stderr (--json never prints it)' ],
     );
     # an operation name that is a pair, or pairs after the name: one --set took only the first
     refuse_stray_pairs(@ARGV);
@@ -435,7 +457,7 @@ sub cmd_run () {
     my $show = ref $out eq 'HASH' ? { %$out } : $out;
     my $hidden = ref $show eq 'HASH' && exists $show->{fields} && !$schema ? delete $show->{fields} : undef;
     print ref $show eq 'HASH' ? ordered_json( $show, 'rows' ) : $PRETTY->encode($show);
-    say STDERR 'fields (what each row key means): oom-ops run ' . $name . ' --schema --conf ' . $opt->conf if $hidden;
+    say STDERR 'fields (what each row key means): oom-ops run ' . $name . ' --schema --conf ' . $opt->conf if $hidden && !$opt->quiet && !$opt->json;
     return 0;
 }
 

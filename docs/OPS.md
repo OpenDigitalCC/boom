@@ -96,8 +96,14 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   "others", and message, follower, activity, attachment and xml-id rows
   are left out (Odoo clears them itself). A `restrict` reference holds
   the row in bucket `referenced`, because Odoo would refuse. The plan note
-  totals the rows and names the models this user cannot read, which are
-  counted unknown. Cost: one `search_read` per referencing field for all
+  totals the rows and names the models it could not read, each with why
+  (`inbound references not counted: hr.x (access refused), y.z (UserError)`:
+  `access refused`, or the kind of fault Odoo gave). Transient models
+  (`ir.model` `transient`), abstract ones (the `abstract` flag where the
+  series has it, which 19 does; on 16 and 18 a model whose read is refused
+  and for which no `ir.model.access` rule exists at all) and models with no
+  table are not walked and never named: no stored row can point from them.
+  Cost: one `search_read` per referencing field for all
   the records of a model together.
 - An undo-create of a record whose model Odoo deletes only from certain
   states (the behaviour file's `unlink_requires`: a purchase order from
@@ -252,6 +258,11 @@ same lines are `lines` in `--json` and in the plan summary
 it printed verbatim, so any operation may add one. A plan may add support rows beyond its inputs (a tag made for
 the contacts that carry it): they are inside `will write` and shown on an
 `of which` line, so `will write + skip + hold = input rows + support`.
+The `side effects: N standing, M suppressed by context` note is followed by
+one `  standing: <text>` line for each effect that stands (the behaviour
+file's effect text, once each), so the person approving reads the consumed
+sequence number or the cancelled delivery without running `oom-ops show`;
+`--json` carries the same effects in the plan, and `show` prints them as it did.
 Held rows print their bucket, key and reason, ten at most and then `and
 N more (oom-ops show ...)`. When `will write` is 0 the summary says
 `nothing to apply`, prints neither command, exits 0 (a hold is not an
@@ -266,7 +277,9 @@ every read (default `1`: a read is registered like a write, and leaves its
 folder, unless `record_reads = 0` or `--check`; the folder is the registry's,
 not the reader's to open). A read prints one stderr line, once per
 invocation: `fields (what each row key means): oom-ops run <op> --schema
---conf <conf>`.
+--conf <conf>`. `oom-ops run <op> --quiet` drops that line (it was chosen over
+printing it once per run directory, which needs state kept between calls and
+still surprises the second reader); `--json` never prints it.
 
 Which stream carries what: `run` of a write, `revert` and `resume` print the
 plan summary (or, with `--json`, one object) on stdout; a read prints its
@@ -502,7 +515,13 @@ after it (a skipped check says which failure it waits on):
   `profiles/` validated against the server (missing fields by name,
   "using N" fallbacks as warnings), every behaviour file of the pack's
   models with its warnings, and the behaviour probes as `core.check`
-  runs them. Models without a behaviour file are named on one line. For
+  runs them. A pack whose operations the series refuses by name
+  (`refused/series`: today the mailing pack, whose profile is for 16 only)
+  is one `info` line, `profile.mailing not covered on 18: the mailing pack
+  has a profile for 16 only; its operations are refused by name`, with its
+  behaviour and rights lines left out, because nothing is broken: a healthy
+  18 exits 0 or 1, not 2. `profile.stock no stock profile for series 18;
+  using 17` stays a warning, because the confirms make stock moves. Models without a behaviour file are named on one line. For
   the mailing pack, `probe.rights:<model>` (`ir.model.data`, `ir.cron`,
   `ir.mail_server`, `ir.config_parameter`): `ok` when the acting user can
   read it, `info` naming the group that would (`Administration/Access
@@ -1189,8 +1208,19 @@ prints (`t/48-core-report-live.t`) are these. `C` is a config with
         --set model=purchase.order --set record=name=P00007 --set dir=out/
 
 `core.reports` shows which report the Print menu binds (`binding`) and whether
-it stores a copy (`attachment`): on 16 and 19 `account.report_invoice_with_payments`
-is bound, on 18 only `account.report_invoice` is (print that one there). Use
+it stores a copy (`stores_copy`, true when `attachment` is set). The bound
+report Odoo's Print menu offers first for the model carries a `note`; Odoo lists
+a model's bindings by action id (`ir.actions.actions.get_bindings`, 16, 18 and
+19) and a report has no sequence, so it is the lowest id among those bound
+(`t/48-core-report-live.t` read it on 16, 18 and 19 on 2026-10-16: for
+`account.move` it is `account.report_invoice_with_payments` on 16 and 19 and
+`account.report_original_vendor_bill` on 18, where `account.report_invoice`
+is also bound and `account.report_invoice_with_payments` is not; the Print
+menu's own offer is for the person at the screen, so choose the report by
+the document, here `account.report_invoice` for a customer invoice on 18).
+When `core.report` refuses `no-stored-copy` for a report that stores none, its
+fix also names the reports of the same model that do store one (on 18,
+`account.report_original_vendor_bill`, for vendor bills). Use
 `source=render` for all three (the default; an order or invoice that is still a
 draft prints as a quotation or a draft invoice, so confirm or post first: `sale.confirm`, `purchase.confirm`, `account.post`). The
 row says `source: render`, the `path`, `size`, `sha1`, `pages`, and the record's
