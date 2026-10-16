@@ -267,7 +267,8 @@ my ( $mid, $list_id );
     like( $$out, qr{unsubscribe link: https://odoo\.example/mailing/1/confirm_unsubscribe\?res_id=0&email=x&token=<signed>}, 'the unsubscribe link, with its token elided' );
     unlike( $$out, qr/SECRETTOKEN/, 'the token is not printed' );
     is( $t->result->{mail}{source}, 'catcher', 'source: catcher' );
-    like( $$out, qr{then: oom-mailshot send --conf /etc/ops.conf --mailing $mid --now}, 'the next command is the send' );
+    like( $$out, qr{^then: oom-mailshot send --conf /etc/ops\.conf --mailing $mid$}m, 'the next command is the send' );
+    like( $$out, qr/^send --now pushes the mails left in Odoo's queue, which reads mail\.mail; without --now Odoo's cron worker sends the mailing$/m, 'and the line says what --now reads' );
     is( $fx->{tested}[-1]{to}, 'me@example.com', 'the fake Odoo was asked to test to the address' );
     my $run = $t->{runs}->find( op => 'mailing.test', param => { mailing => $mid }, state => 'applied', ok => 1 );
     ok( $run, 'the registry holds the applied test run' );
@@ -976,8 +977,8 @@ fresh();
     my ( $t, $out ) = tool();
     is( $t->prepare( list => 'Held tags', contacts => $csv, subject => 'Tags news', body => $html ), 0, 'tags: a prepare whose tag cannot be made is held, not failed (exit 0)' ) or diag $$out;
     unlike( $$out, qr/FAILED/, 'no change failed' );
-    like( $$out, qr/^held: 2 tag-not-allowed \(alex\@example\.com, casey\@example\.com\): /m, 'the two rows that need the tag trade are held, with their addresses' );
-    like( $$out, qr/names the tag 'trade', which does not exist: this user may not create partner tags \(needs Extra Rights\/Contact Creation or Sales\/User\): make the tag with an administrator's config first, or leave the tags column empty/, 'with the reason a person acts on' );
+    like( $$out, qr/^held: 2 tag-not-allowed \(alex\@example\.com, casey\@example\.com\)$/m, 'the two rows that need the tag trade are held, with their addresses' );
+    like( $$out, qr/^  alex\@example\.com names the tag 'trade', which does not exist: this user may not create partner tags \(Odoo's access check says no\): make the tag with a config that may, or leave the tags column empty$/m, 'each with the reason the hold wrote' );
     is( scalar @{ $t->result->{ids}{contacts} }, 3, 'the three rows whose tag exists are subscribed' );
     is( scalar( grep { $_->{name} eq 'trade' } @{ rows('res.partner.category') } ), 0, 'and no tag was made' );
     ok( $t->result->{ids}{mailing}, 'the mailing was made' );
@@ -1003,11 +1004,8 @@ fresh();
     my ( $tt, $outt ) = tool();
     is( $tt->test( mailing => $id, to => 'me@example.com' ), 0, 'operator: test works (it reads the mailing\'s status, which no longer needs ir.model.data)' ) or diag $$outt;
     like( $$outt, qr/subject: caught/, 'and shows the mail' );
-    # item 1: the then: line after a test recommends --now only when this user can read mail.mail
-    like( $$outt, qr{^then: oom-mailshot send --conf /etc/ops\.conf --mailing $id$}m, 'operator: the test recommends send alone' );
-    unlike( $$outt, qr{^then: .*--now}m, 'and not --now' );
-    like( $$outt, qr/send without --now: this user may not read mail\.mail \(needs Administration\/Settings\)/, 'and says why' );
-    is( $tt->result->{send_now}, 0, '--json says so too' );
+    like( $$outt, qr{^then: oom-mailshot send --conf /etc/ops\.conf --mailing $id$}m, 'operator: the test names send' );
+    ok( !exists $tt->result->{send_now}, 'and --json carries no send_now' );
 
     my ( $ts, $outs ) = tool();
     is( $ts->send( mailing => $id ), 0, 'operator: send queues' ) or diag $$outs;
@@ -1074,7 +1072,7 @@ fresh();
     $fake->insert( 'mail.blacklist', { email => 't7-1016-c@example.com', active => 1 } );
     my ( $t, $out ) = tool();
     is( $t->prepare( list => 'T7 List', contacts => "$tmp/held.csv", subject => 'T7 news', body => $html ), 0, 'a held row is not a failure: prepare exits 0' );
-    like( $$out, qr/^held: 1 blacklisted \(t7-1016-c\@example\.com\): Odoo never mails it; mailing\.blacklist mode=remove first if it should be on the list$/m, 'prepare names the held kind, its count and address' );
+    like( $$out, qr/^held: 1 blacklisted \(t7-1016-c\@example\.com\)\n  t7-1016-c\@example\.com is on the blacklist: Odoo never mails it, so subscribing it would only look done; run mailing\.blacklist mode=remove first if that is wanted$/m, 'prepare names the held kind, its count and address, then the reason the hold wrote' );
     like( $$out, qr/^held: .*\n(?:.*\n)*?ids: list \d+, contacts \d+ \d+, mailing \d+$/m, 'before the ids line' );
     my $h = $t->result->{held};
     is_deeply( [ map { @$_{qw(kind count addresses)} } @$h ], [ 'blacklisted', 1, ['t7-1016-c@example.com'] ], '--json carries it as held' );
@@ -1104,7 +1102,7 @@ fresh();
     is( $tk->cleanup( stamp => $stamp, check => 1 ), 0, 'cleanup --check exits 0' );
     like( $$outk, qr/^  would revert \S+-mailing\.subscribe \(mailing\.subscribe\)$/m, 'it finds the run by the records it touched' );
     unlike( $$outk, qr/contact oomy9876-c\@example\.com/, 'and does not delete the contact the run made outright' );
-    like( $$outk, qr/^  would delete contact oomy9876-d\@example\.com outright \(no mailing\.subscribe run in this registry touched it\)$/m, 'a contact no run touched: the reason says so' );
+    like( $$outk, qr/^  would delete contact oomy9876-d\@example\.com outright \(no revert of this cleanup undoes it\)$/m, 'a contact no run touched: the reason says so' );
 
     my ( $tc, $outc ) = tool();
     is( $tc->cleanup( stamp => $stamp ), 0, 'cleanup exits 0' );
@@ -1166,36 +1164,35 @@ fresh();
 {
     my $stamp = 'OOMT8002';
     my $mk = sub (%v) { $fake->insert( 'mailing.mailing', { state => 'done', active => 1, mailing_model_id => 1, write_date => stamp($T), body_html => '<p>x</p>', %v } ) };
-    # a list no run made, named only by the stamp's own sent mailing: the stamp says it is a test's, Odoo drops the link
+    # two lists no run made, each named by a sent mailing the cleanup archives; one is also named by a mailing without the stamp
     my $lone = $fake->insert( 'mailing.list', { name => "$stamp Lone" } );
     my $m1 = $mk->( subject => "$stamp sent", contact_list_ids => [$lone] );
-    # a list a mailing without the stamp also names stays, and the check says so before it is tried
     my $shared = $fake->insert( 'mailing.list', { name => "$stamp Shared" } );
     my $m2 = $mk->( subject => "$stamp also sent", contact_list_ids => [$shared] );
     my $m3 = $mk->( subject => 'Somebody else\'s mailing', contact_list_ids => [$shared] );
     Odoo::Test::MailingFixture::recompute($fake);
 
     my ( $tk, $outk ) = tool( conf => { approval => 'required' } );
-    $tk->cleanup( stamp => $stamp, check => 1 );
-    like( $$outk, qr/^  would delete list $lone \(\Q$stamp\E Lone\) outright \(no mailing\.subscribe run in this registry touched it; named only by mailing $m1, stamped, which this cleanup archives or deletes: they lose the list and keep their traces\)$/m,
-        'check: a list named only by the stamp\'s own mailings is deleted outright, and says why' ) or diag $$outk;
-    like( $$outk, qr/^  would hold list $shared \(\Q$stamp\E Shared\): list $shared \('\Q$stamp\E Shared'\) is named by mailing $m3 \('Somebody else's mailing', done\); and by mailing $m2 \('\Q$stamp\E also sent', done\), which may lose it; /m,
-        'check: a list another mailing names is predicted as held, naming that mailing' ) or diag $$outk;
-    ok( ( grep { $_->{what} =~ /list $shared/ } @{ $tk->result->{would_hold} // [] } ), '--json carries it as would_hold' );
+    is( $tk->cleanup( stamp => $stamp, check => 1 ), 0, 'check exits 0' );
+    like( $$outk, qr/^  would delete list $lone \(\Q$stamp\E Lone\) outright \(no revert of this cleanup undoes it\)$/m, 'check: a list no run made is planned for deletion' ) or diag $$outk;
+    like( $$outk, qr/^  would delete list $shared \(\Q$stamp\E Shared\) outright \(no revert of this cleanup undoes it\)$/m, 'check: so is the other, with no prediction of Odoo\'s answer' );
+    unlike( $$outk, qr/would hold|in-use/, 'check: nothing is predicted held' );
+    ok( !exists $tk->result->{would_hold}, 'and --json has no would_hold' );
     ok( by( 'mailing.list', name => "$stamp Lone" ), 'check changed nothing' );
 
     my ( $tc, $outc ) = tool();
-    is( $tc->cleanup( stamp => $stamp ), 0, 'cleanup exits 0' );
-    ok( !by( 'mailing.list', name => "$stamp Lone" ), 'the list only the stamp\'s mailing named is deleted' );
-    is_deeply( $fake->record( 'mailing.mailing', $m1 )->{contact_list_ids}, [], 'the archived mailing lost the list and is kept' );
-    is( $fake->record( 'mailing.mailing', $m1 )->{active}, 0, 'archived' );
-    ok( by( 'mailing.list', name => "$stamp Shared" ), 'the list another mailing names stays' );
-    like( $$outc, qr/^stayed:\n(?:.*\n)*?  list $shared \(\Q$stamp\E Shared\): still there/m, 'and the report says so' ) or diag $$outc;
-    like( $$outc, qr/in-use: list $shared .* is named by mailing $m3 /m, 'with the hold Odoo\'s check gave' );
+    is( $tc->cleanup( stamp => $stamp ), 1, 'cleanup exits 1: mailing.delete held the lists' ) or diag $$outc;
+    is( $fake->record( 'mailing.mailing', $m1 )->{active}, 0, 'the sent mailing is archived, as the rest of the cleanup goes on' );
+    ok( by( 'mailing.list', name => "$stamp Lone" ), 'the list an archived mailing names stays' );
+    ok( by( 'mailing.list', name => "$stamp Shared" ), 'and so does the other' );
+    like( $$outc, qr/^stayed:\n(?:.*\n)*?  delete list $lone \(\Q$stamp\E Lone\) outright .*: in-use: list $lone .* is named by mailing $m1 /m, 'the report gives the hold mailing.delete gave' ) or diag $$outc;
+    like( $$outc, qr/in-use: list $shared .*mailing $m3 /m, 'naming the mailing without the stamp' );
+    like( $$outc, qr/in-use: list $shared .*mailing $m2 /m, 'and the stamped one' );
+    ok( ( grep { $_->{refused} } @{ $tc->result->{stayed} } ), '--json marks them refused' );
 }
 
-# The run an operator left is the operator's to revert (a journal is bound to the login that wrote it): an administrator's
-# cleanup says so, does not fail on it, and removes the stamped list outright when only its own mailings name it.
+# The run an operator left is the operator's to revert (a journal is bound to the login that wrote it). With a config that
+# is not an administrator's the runner refuses; cleanup prints the refusal and its fix, carries on, and exits 1.
 fresh();
 {
     my $stamp = 'OOMT8003';
@@ -1213,14 +1210,15 @@ fresh();
     my $mid = $top2->result->{ids}{mailing};
 
     my ( $tk, $outk ) = tool( conf => { approval => 'required' } );
-    is( $tk->cleanup( stamp => $stamp, check => 1 ), 0, 'cleanup --check as another login exits 0, not refused/instance' ) or diag $$outk;
-    like( $$outk, qr/^  would keep revert \S+-mailing\.subscribe: the run was made by operator\@oom\.example, and a journal is reverted only by the login that wrote it \(this config is tester\)/m, 'it says whose run it is' );
-    like( $$outk, qr/^  would delete list $lid \(\Q$stamp\E List\) outright \(made by run \S+-mailing\.subscribe of operator\@oom\.example, which this config cannot revert; named only by mailing $mid, /m, 'and removes the list outright, naming the mailing' ) or diag $$outk;
+    is( $tk->cleanup( stamp => $stamp, check => 1 ), 0, 'cleanup --check as another login exits 0' ) or diag $$outk;
+    like( $$outk, qr/^  would keep revert \S+-mailing\.subscribe: journal was written against a different instance than this config$/m, 'it gives the runner\'s refusal' );
+    like( $$outk, qr/^      fix: the run was made by operator\@oom\.example: revert it with operator\@oom\.example's config, or with an administrator's config/m, 'and its fix' );
+    like( $$outk, qr/^  would delete list $lid \(\Q$stamp\E List\) outright \(no revert of this cleanup undoes it\)$/m, 'and plans the list for deletion' ) or diag $$outk;
     my ( $tc, $outc ) = tool();
-    is( $tc->cleanup( stamp => $stamp ), 0, 'cleanup exits 0' ) or diag $$outc;
+    is( $tc->cleanup( stamp => $stamp ), 1, 'cleanup exits 1: the revert was refused' ) or diag $$outc;
     ok( !by( 'mailing.list', name => "$stamp List" ), 'the list is gone' );
     ok( !by( 'mailing.mailing', subject => "$stamp news" ), 'and the draft' );
-    like( $$outc, qr/^stayed:\n(?:.*\n)*?  revert \S+-mailing\.subscribe: the run was made by operator\@oom\.example/m, 'the report says the run stays' );
+    like( $$outc, qr/^stayed:\n(?:.*\n)*?  revert \S+-mailing\.subscribe: journal was written against a different instance than this config\n      fix: the run was made by operator\@oom\.example/m, 'the report says the run stays, with the fix' );
 }
 
 # docs/specs/runner-4.md: with an administrator's config the same run is reverted, not kept with its owner's name.

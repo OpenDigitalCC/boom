@@ -1657,3 +1657,18 @@ Findings:
 - A revert whose every change is held because the record is already gone leaves the original run `partly-applied` for good. Left open: whether "already gone" should count as undone.
 
 What stays: nothing on demo16 beyond the tests' own stamps; the leftover's records were already gone and none was touched.
+
+## 2026-10-16 - the mailing pack and oom-mailshot held to their purpose (mailing-8), live on 16
+
+From docs/specs/mailing-8.md. Series 16 (demo16) only; 17, 18 and 19 are not probed for it.
+
+Offline, `./scripts/run-tests.sh --summary`: 77 files, 5495 checks, all pass. `t/42-mailing.t` (499) pins the subscribe plan's `input_count` as the rows of the file with the new list a support change, the `tag-not-allowed` reason without group names, and a refused computed field as null on every row with Odoo's text on every row (`mailing.status`, `mailing.lists`). `t/46-mailshot-tool.t` (438) pins `test` always ending with `then: ... send` and no `send_now` in `--json`, `prepare`'s `held:` line with each reason as the hold wrote it, `cleanup --check` planning the deletion of a stamped list with no prediction, `cleanup` carrying on past `mailing.delete`'s `in-use` hold and the runner's `refused/instance` for a run of another login, printing each with its `fix:` and exiting 1.
+
+Live, `./scripts/live-proof.sh 16 t/85-mailing-live.t t/83-mailshot-tool-live.t`: both pass (440 checks: t/85 274, t/83 166). As a user with only the mass-mailing group the tests still send with `--now` (applied, not verified, with the note), hold the new tag as `tag-not-allowed` and read `mailing.status` with a null and a note; as an administrator `cleanup` reverts the operator's subscribe run and removes everything of the stamp.
+
+Findings:
+
+- Items 11 to 14 of the ninth try-out are facts the output already states correctly: a held row makes no contact (11), a send whose push is unread is `not verified 1` beside `applied` (12), a cancel trace carries `mail_id` (13), an unfiltered `mailing.status` reads every mailing (14). The guide sentences are guide-10's.
+- A run already reverted is not offered to `cleanup` again: its revert plan would hold every row `changed-since` (already gone), so the second cleanup stays quiet.
+
+What stays: nothing on demo16 beyond the tests' own stamps.

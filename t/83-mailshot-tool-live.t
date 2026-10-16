@@ -298,9 +298,8 @@ SKIP: {
         ok( $nmid, 'the administrator made a second draft for --now' ) or diag $buf;
         $t = $otool->();
         is( $t->test( mailing => $nmid, to => $test_to ), 0, 'the operator tests it' ) or diag $buf;
-        like( $buf, qr/^then: oom-mailshot send --conf \Q$opconf\E --mailing $nmid$/m, 'the test recommends send alone: this user may not read mail.mail' );
-        unlike( $buf, qr/^then: .*--now/m, 'not --now' );
-        is( $t->result->{send_now}, 0, '--json says so' );
+        like( $buf, qr/^then: oom-mailshot send --conf \Q$opconf\E --mailing $nmid$/m, 'the test names send' );
+        ok( !exists $t->result->{send_now}, 'and --json carries no send_now' );
         $t = $otool->();
         is( $t->send( mailing => $nmid, now => 1 ), 0, 'oom-mailshot send --now as the operator exits 0 (it was FAILED, exit 3)' ) or diag $buf;
         unlike( $buf, qr/FAILED/, 'and nothing is reported failed' );
@@ -324,7 +323,7 @@ SKIP: {
         $t = $otool->();
         is( $t->prepare( list => $lname, contacts => $tagfile, subject => "$stamp Operator tagging", body => $html_file ), 0, 'prepare with a new tag, as the operator, exits 0' ) or diag $buf;
         unlike( $buf, qr/FAILED/, 'no change fails' );
-        like( $buf, qr/^held: 1 tag-not-allowed \(\Q$stamp\E-optag\@example\.com\): .*this user may not create partner tags \(needs Extra Rights\/Contact Creation or Sales\/User\): make the tag with an administrator's config first, or leave the tags column empty$/mi, 'the row is held, with the reason' );
+        like( $buf, qr/^held: 1 tag-not-allowed \(\Q$stamp\E-optag\@example\.com\)\n  .*this user may not create partner tags \(Odoo's access check says no\): make the tag with a config that may, or leave the tags column empty$/mi, 'the row is held, with the reason' );
         is( $odoo->model('res.partner.category')->count( [ [ 'name', '=', "$stamp-newtag" ] ] ), 0, 'and no tag was made' );
         is( $odoo->model('mailing.contact')->count( [ [ 'email', 'ilike', "$stamp-optag" ] ] ), 0, 'nor a contact' );
         unlink $tagfile;
@@ -439,7 +438,7 @@ SKIP: {
     is( scalar( () = $buf =~ /^  would revert \S+-mailing\.subscribe /mg ), 2 + ( $opsub_list ? 1 : 0 ), 'the run that named its list by id is reverted too, and the operator\'s' );
     unlike( $buf, qr/would keep revert/, 'no run is kept with its owner\'s name: this config is an administrator\'s' );
     unlike( $buf, qr/would delete contact \Q$byid\E/, 'not deleted outright' );
-    like( $buf, qr/^  would delete contact \Qorphan.\E\L$stamp\E\@example\.com outright \(no mailing\.subscribe run in this registry touched it\)$/m, 'and a contact no run touched says so' );
+    like( $buf, qr/^  would delete contact \Qorphan.\E\L$stamp\E\@example\.com outright \(no revert of this cleanup undoes it\)$/m, 'and a contact no run touched says so' );
     like( $buf, qr/^  catcher at \S+: would remove $nmail mail\(s\) whose subject or recipient carries '\Q$stamp\E':$/m, 'the catcher\'s mails of the stamp, counted' );
     is( $odoo->model('mailing.mailing')->count( [ [ 'id', '=', $draft ] ] ), 1, 'nothing was deleted' );
     is( scalar( () = Odoo::Ops::Runs->new( dir => $runs_dir )->list ), $nrun, 'and no run was recorded' );

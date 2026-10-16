@@ -378,13 +378,9 @@ sub _newest_mailing_of ($self, $row) {
     return $hit;
 }
 
-# What the held rows of a step come to, one entry per kind: { kind, count, addresses, text, rows }.
-# The address is the first one the reason names, else the row's key.
-my %HELD_WAY = (
-    blacklisted => 'Odoo never mails it; mailing.blacklist mode=remove first if it should be on the list',
-    ambiguous   => 'more than one contact has the address; merge them in Odoo',
-    'tag-not-allowed' => 'this user may not create partner tags (needs Extra Rights/Contact Creation or Sales/User): make the tag with an administrator\'s config first, or leave the tags column empty',
-);
+# What the held rows of a step come to, one entry per kind: { kind, count, addresses, text, rows }. The text is the
+# kind with its count and addresses, then each reason as the hold wrote it. The address is the first one the reason
+# names, else the row's key.
 sub _held_groups ($held) {
     my ( %by, @order );
     for my $h (@$held) {
@@ -396,9 +392,10 @@ sub _held_groups ($held) {
         my $k    = $_;
         my @rows = @{ $by{$k} };
         my @addr = map { ( $_->{reason} // '' ) =~ /([^\s'";,]+@[^\s'";,]+)/ ? $1 : $_->{key} // '?' } @rows;
-        my $way  = $HELD_WAY{$k} // 'not subscribed; the reason is under held above';
+        my @shown = @rows[ 0 .. ( @rows > 10 ? 9 : $#rows ) ];
         +{ kind => $k, count => 0 + @rows, addresses => \@addr, rows => \@rows,
-           text => "held: " . @rows . " $k (" . join( ', ', @addr ) . "): $way" };
+           text => join "\n", "held: " . @rows . " $k (" . join( ', ', @addr ) . ')', ( map { "  $_->{reason}" } @shown ),
+               ( @rows > @shown ? '  and ' . ( @rows - @shown ) . ' more (--json lists them all)' : () ) };
     } @order ];
 }
 
@@ -441,13 +438,14 @@ subject and these lists has gone out) and the tool is to approve the step
 refuses C<refused/sent-before>, naming the mailing and the fix, so a script
 run twice does not make a draft each time. C<new_draft> (C<--new-draft>)
 is the deliberate second mailing. Without approval the plan is shown with
-the note, as before. The contacts and list steps are not affected.
+the note. The contacts and list steps are not affected.
 
 A row whose tags column names a tag that does not exist is held
 C<tag-not-allowed> at plan time when Odoo says this user may not create
-partner tags (a mailing operator may not): the list and the other rows are
-made, the held row is named before C<ids:>, and nothing fails after the list is
-made. A failed change in any step prints C<FAILED ...>, the C<fix:> line
+partner tags: the list and the other rows are made, the held row makes no
+contact, and nothing fails after the list is made. The C<held:> lines before
+C<ids:> give each kind with its count and addresses, then each reason as the
+hold wrote it. A failed change in any step prints C<FAILED ...>, the C<fix:> line
 C<oom-ops apply> prints, and a C<then: oom-ops resume --conf C --journal J> line.
 
 =cut
@@ -606,13 +604,8 @@ sub test ($self, %a) {
         $self->_p("     $_") for @{ $mail->{text_head} };
         $self->_p( '   unsubscribe link: ' . ( $mail->{unsubscribe_link} // 'NOT FOUND: the mail carries no way to opt out' ) );
     }
-    # --now pushes the mails left in Odoo's queue, which reads mail.mail (Administration/Settings): a user who
-    # may not read it is sent to the plain send, which the cron worker completes
-    my $queue_note = eval { $self->_mailing_row( $id, queue => 1 )->{queue_note} };
-    $res{send_now} = defined $queue_note ? 0 : 1;
-    $res{send_now_note} = $queue_note if defined $queue_note;
-    $res{then} = [ "oom-mailshot send --conf $self->{conf} --mailing $id" . ( $res{send_now} ? ' --now' : '' ) ];
-    $self->_p("send without --now: this user may not read mail.mail (needs Administration/Settings), which the --now push reads; Odoo's cron worker sends the mailing within seconds") if defined $queue_note;
+    $res{then} = [ "oom-mailshot send --conf $self->{conf} --mailing $id" ];
+    $self->_p('send --now pushes the mails left in Odoo\'s queue, which reads mail.mail; without --now Odoo\'s cron worker sends the mailing');
     return $self->_finish( 'test', \%res, 0 );
 }
 
@@ -683,12 +676,10 @@ written; C<force_untested> overrides and the approval note records that it
 did. C<mailing.send> then refuses C<over-max> and the rest by name. The
 plan's notes (the audience) are printed before anything is applied.
 
-C<now> pushes the mails Odoo left outgoing, which reads C<mail.mail>
-(Administration/Settings). For a mailing operator Odoo refuses that read; the
+C<now> pushes the mails Odoo left outgoing, which reads C<mail.mail>. For a user Odoo refuses that read, the
 change is then applied, not failed, with one line C<note: ...> naming
-C<mail.mail> and its group, and the run counts it not verified. C<test> says
-C<send --now> only when this user can read the mail queue, else C<send> alone
-(C<send_now> in C<--json>).
+C<mail.mail> and the groups Odoo's text lists, and the run counts it not
+verified. C<test> always names C<send>.
 
 =cut
 
@@ -976,19 +967,22 @@ sub click_check ($self, %a) {
 Removes what a stamp made: drafts (C<mailing.delete>), blacklist rows
 (C<mailing.blacklisted> finds them, with or without a contact, and
 C<mailing.blacklist> remove takes them off), the lists and contacts a
-C<mailing.subscribe> run of this registry made (C<revert> of the run; one
-another login made is reverted too when this config's user is an
-administrator, and kept with the owner's name when not),
-and then whatever still carries the stamp that no run of this registry
-made, deleted outright by C<mailing.delete> (contacts by address, lists by
-id; a list a mailing still names is held and stays, and the report says
-so). The report names what was deleted outright. A sent mailing is archived (C<mailing.archive>), or
-left live with C<keep_sent>; it is the record of what went out, and the
-report says what stayed and why. Needs a tool that may approve (C<--yes> or
-C<approval = self>), since it applies several plans, unless there is nothing to
-do: then it prints C<would do nothing>, offers no C<then:> line and exits 0.
+C<mailing.subscribe> run of this registry made (C<revert> of the run), and
+then whatever still carries the stamp that no run of this registry made,
+deleted outright by C<mailing.delete> (contacts by address, lists by id). The
+report names what was deleted outright. A sent mailing is archived
+(C<mailing.archive>), or left live with C<keep_sent>; it is the record of what
+went out, and the report says what stayed and why. Needs a tool that may
+approve (C<--yes> or C<approval = self>), since it applies several plans,
+unless there is nothing to do: then it prints C<would do nothing>, offers no
+C<then:> line and exits 0.
 
-C<check> (C<--check>) lists what a cleanup would do and records and changes
+Where the runner or an operation refuses a step (a revert of a run another
+login made, a list a mailing still names), cleanup prints the refusal with its
+C<fix:> line under C<stayed:>, carries on with the rest, and exits 1 when
+anything was refused. A change that failed part-way exits 3.
+
+C<check> (C<--check>) lists what a cleanup would plan and records and changes
 nothing: each draft deleted, each sent mailing archived, each blacklist row
 taken off, each revert with the records it would undo (the lists, contacts and
 tags of the run's journal, by id and name; one the run made that carries no
@@ -998,20 +992,9 @@ it that match the stamp (count and subjects). Without approval, C<cleanup> print
 that same listing and then stops with the C<needs-approval> refusal, so what is
 at stake is seen before C<--yes> is passed.
 
-A subscribe run is found by what it touched in any state that wrote something:
-C<applied>, and C<partly-applied> (a prepare that made the list and then
-stopped, as the eighth try-out's did on a tag the user may not make). A journal
-is bound to the login that wrote it, so a run made under another login (an
-operator's, cleaned up with an administrator's config) is not reverted: the
-report says whose it is and what undoes it, and what it made that still carries
-the stamp is removed outright below. A list so removed is checked first:
-C<mailing.delete> holds a list a mailing names (C<in-use>), and the tool passes
-it the stamped mailings it archives or deletes as C<force_for>, so the list a
-test made goes with them (Odoo's many2many row cascades; the mailing keeps its
-subject, body and traces) while a list another mailing names is held.
-C<--check> says which: C<would delete list N ... outright (... named only by
-mailing A, B, stamped ...)>, or C<would hold list N (...): list N (...) is named
-by mailing C (...)>, with C<would_hold> in C<--json>.
+A subscribe run is found by the run registry's record index: a run of
+C<mailing.subscribe> whose journal holds a stamped list or contact, in any state
+that wrote something, and a run that carries the stamp in its parameters.
 
 The applied run's C<removed:> block names the records of each revert the same
 way (C<list 59 "T3-1705 List">, C<contacts 172 173>, C<tags 46 "t3-1705" 47
@@ -1034,68 +1017,31 @@ sub _mailing_plan ($m, $keep_sent) {
     return ( \@steps, $why );
 }
 
-# the subscribe runs of this registry that made or changed what carries the stamp, newest first, with a journal to revert.
-# A run is found by the stamp in its parameters (the list named) and by the records it touched: a run that named
-# the list by id (list=171) carries no stamp, but its journal holds the stamped list or contact.
+# The subscribe runs of this registry that wrote something carrying the stamp, newest first, with a journal to revert:
+# the run registry's record index (a run that touched a stamped list or contact, whatever name it gave the list) and the
+# stamp in the run's parameters. A run that wrote nothing has nothing to revert; a reverted run is done.
 sub _subscribe_runs ($self, $stamp) {
     my ( $lists, $contacts ) = ( $self->_read( 'mailing.lists', name => $stamp, archived => 1 ), $self->_read( 'mailing.contacts', email => $stamp, limit => 5000 ) );
     my %mine = ( ( map { ( "mailing.list:$_->{id}" => 1 ) } @{ $lists->{rows} } ), ( map { ( "mailing.contact:$_->{id}" => 1 ) } @{ $contacts->{rows} } ) );
-    # applied, and partly-applied: a run that stopped part way wrote something (a list made, then a tag refused) and
-    # left it behind; its journal says what, and a revert undoes exactly that. A failed run that wrote nothing is no one's to revert.
-    my @found = grep {
+    return grep {
         my $r = $_;
         my @touched = $self->{runs}->touched($r);
-        $r->{state} =~ /^(?:applied|partly-applied|failed)\z/
-            && ( $r->{state} eq 'applied' || @touched )
+        @touched && $r->{state} ne 'reverted'
             && -e File::Spec->catfile( $self->{runs}->dir, $r->{id}, 'journal.jsonl' )
             && ( index( lc( $r->{params}{list} // '' ), lc $stamp ) >= 0 || grep { $mine{$_} } @touched )
     } $self->{runs}->list( op => 'mailing.subscribe' );
-    # A journal is bound to the login that wrote it, except that an administrator may revert another login's run on the
-    # same instance (Runner). A config without that right keeps such a run: it is marked, so the callers say so instead of failing on it.
-    my @marked = map { my $who = $self->_foreign_login($_); +{ %$_, ( $who ? ( foreign => $who ) : () ) } } @found;
-    return @marked if !grep { $_->{foreign} } @marked;
-    return $self->_is_admin ? @found : @marked;
 }
 
-# whether this config's user is an administrator (base.group_system, as Odoo answers), asked once
-sub _is_admin ($self) {
-    return $self->{is_admin} //= Odoo::Ops::Runner->is_admin( $self->_ctx, 'revert' ) ? 1 : 0;
-}
+# what a delete of a stamped list outright says it is
+sub _list_text ($l) { "delete list $l->{id} ($l->{name}) outright (no revert of this cleanup undoes it)" }
+sub _contacts_text ($addr) { 'delete ' . join( ', ', map { "contact $_" } @$addr ) . ' outright (no revert of this cleanup undoes ' . ( @$addr > 1 ? 'them' : 'it' ) . ')' }
 
-# the login that wrote a run's journal when it is not the config's own (same server), else undef
-sub _foreign_login ($self, $r) {
-    my ($header) = eval { Odoo::Ops::Journal->read( File::Spec->catfile( $self->{runs}->dir, $r->{id}, 'journal.jsonl' ) ) };
-    my $was = $header && $header->{instance} or return undef;
-    my $mine = $self->{config}->instance;
-    return undef if ( $was->{login} // '' ) eq ( $mine->{login} // '' );
-    return ( ( $was->{url} // '' ) eq $mine->{url} && ( $was->{db} // '' ) eq ( $mine->{db} // '' ) ) ? ( $was->{login} // 'another login' ) : undef;
-}
-
-sub _foreign_why ($self, $r) {
-    return "the run was made by $r->{foreign}, and a journal is reverted only by the login that wrote it (this config is "
-        . ( $self->{config}->instance->{login} // 'another login' ) . "): oom-ops revert with $r->{foreign}'s config undoes it, and so does an administrator's config; what it made and still carries the stamp is removed outright instead";
-}
-
-# The stamped mailings a cleanup leaves no longer naming a list as live records: the drafts it deletes, the sent ones it
-# archives or finds archived. A sent mailing kept live (--keep-sent) or still sending is not among them, so a list it names stays.
-sub _mailings_let_go ($self, $rows, $keep_sent) {
-    return [ map { $_->{id} } grep { my ($steps) = _mailing_plan( $_, $keep_sent ); @$steps || !$_->{active} && !$keep_sent } @$rows ];
-}
-
-# What deleting a stamped list outright comes to: the plan of mailing.delete for it, with the mailings this cleanup lets go
-# allowed to lose it. { hold, text }: hold is the in-use change when another mailing still names the list.
-sub _list_delete ($self, $l, $let_go, $foreign = {}) {
-    my $plan = $self->_read( 'mailing.delete', list => $l->{id}, ( @$let_go ? ( force_for => $let_go ) : () ) );
-    my ($hold) = grep { $_->{bucket} eq 'in-use' } @{ $plan->changes };
-    my ($del)  = grep { $_->{bucket} eq 'delete' } @{ $plan->changes };
-    my $fr   = $foreign->{"mailing.list:$l->{id}"};
-    my $made = $fr ? "made by run $fr->{id} of $fr->{foreign}, which this config cannot revert" : 'no mailing.subscribe run in this registry touched it';
-    my $text = "delete list $l->{id} ($l->{name}) outright ($made)";
-    if ( $del && $del->{named_by} && @{ $del->{named_by} } ) {
-        $text = "delete list $l->{id} ($l->{name}) outright ($made; named only by mailing "
-            . join( ', ', @{ $del->{named_by} } ) . ', stamped, which this cleanup archives or deletes: they lose the list and keep their traces)';
-    }
-    return { hold => $hold, text => $text };
+# a refusal the runner raised, as a "stayed" entry: its message and its fix, so the caller can act on them
+sub _refusal ($self, $what, $e) {
+    die $e if !( blessed($e) && $e->isa('Odoo::Error') && $e->is_refused );
+    my $fix = $e->fix;
+    $fix =~ s/<conf>/$self->{conf}/g if defined $fix;
+    return { what => $what, why => $e->message, ( defined $fix ? ( fix => $fix ) : () ), refused => 1 };
 }
 
 sub _revert_of ($self, $run) {
@@ -1196,16 +1142,11 @@ sub _cleanup_listing ($self, $stamp, %a) {
     }
     my $bl = $self->_read( 'mailing.blacklisted', contains => $stamp, limit => 5000 );
     push @would, { text => "unblacklist $_->{email}" } for @{ $bl->{rows} };
-    my %foreign;
     for my $r ( $self->_subscribe_runs($stamp) ) {
-        if ( $r->{foreign} ) {
-            push @kept, { what => "revert $r->{id}", why => $self->_foreign_why($r) };
-            $foreign{$_} = $r for $self->{runs}->touched($r);
-            next;
-        }
-        my ( undef, $plan ) = $self->_revert_of($r);
+        my ( undef, $plan ) = eval { $self->_revert_of($r) };
+        if ( !$plan ) { push @kept, $self->_refusal( "revert $r->{id}", $@ ); next }
         my $s = $plan->summary;
-        push @kept, { what => "revert $r->{id}", why => join '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } } if @{ $s->{held} };
+        push @kept, { what => "revert $r->{id}", why => join( '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } ), refused => 1 } if @{ $s->{held} };
         next if $s->{nothing_to_apply};
         my $recs = _revert_records( $plan, $stamp );
         $gone{ $_->{model} }{ $_->{id} } = 1 for @$recs;
@@ -1215,17 +1156,11 @@ sub _cleanup_listing ($self, $stamp, %a) {
     my @left_c = grep { !$gone{'mailing.contact'}{ $_->{id} } } @{ $own_c->{rows} };
     my @addr = map { $_->{email} } grep { length $_->{email} } @left_c;
     my @ids  = map { $_->{id} } grep { !length $_->{email} } @left_c;
-    push @would, { text => 'delete ' . join( ', ', map { "contact $_" } @addr ) . ' outright (no mailing.subscribe run in this registry touched ' . ( @addr > 1 ? 'them' : 'it' ) . ')' } if @addr;
+    push @would, { text => _contacts_text(\@addr) } if @addr;
     push @would, { text => 'delete contact ' . join( ', ', @ids ) . ' outright' } if @ids;
     my $own_l = $self->_read( 'mailing.lists', name => $stamp, archived => 1 );
-    my $let_go = $self->_mailings_let_go( [ grep { index( lc $_->{subject}, lc $stamp ) >= 0 } @{ $ms->{rows} } ], $a{keep_sent} );
-    my @hold;
-    for my $l ( grep { !$gone{'mailing.list'}{ $_->{id} } } @{ $own_l->{rows} } ) {
-        my $d = $self->_list_delete( $l, $let_go, \%foreign );
-        if ( $d->{hold} ) { push @hold, { what => "list $l->{id} ($l->{name})", why => $d->{hold}{reason} } }
-        else              { push @would, { text => $d->{text} } }
-    }
-    return { would => \@would, kept => \@kept, hold => \@hold, catcher => ( $self->_catcher ? $self->_catcher_mails($stamp) : undef ) };
+    push @would, { text => _list_text($_) } for grep { !$gone{'mailing.list'}{ $_->{id} } } @{ $own_l->{rows} };
+    return { would => \@would, kept => \@kept, catcher => ( $self->_catcher ? $self->_catcher_mails($stamp) : undef ) };
 }
 
 sub _print_listing ($self, $stamp, $l, $check) {
@@ -1234,10 +1169,11 @@ sub _print_listing ($self, $stamp, $l, $check) {
         $self->_p("  would $w->{text}");
         $self->_p("      $_") for @{ $w->{lines} // [] };
     }
-    $self->_p('  would do nothing') if !@{ $l->{would} } && !@{ $l->{hold} // [] };
-    $self->_p("  would keep $_->{what}: $_->{why}") for @{ $l->{kept} };
-    # a delete Odoo's own check would hold, said before it is tried
-    $self->_p("  would hold $_->{what}: $_->{why}") for @{ $l->{hold} // [] };
+    $self->_p('  would do nothing') if !@{ $l->{would} };
+    for ( @{ $l->{kept} } ) {
+        $self->_p("  would keep $_->{what}: $_->{why}");
+        $self->_p("      fix: $_->{fix}") if defined $_->{fix};
+    }
     if ( my $c = $l->{catcher} ) {
         if ( $c->{error} ) { $self->_p("  catcher: not read ($c->{error})") }
         else {
@@ -1262,7 +1198,7 @@ sub cleanup ($self, %a) {
         if ( $a{check} || $nothing ) {
             my %res = (
                 stamp => $stamp, check => ( $a{check} ? 1 : 0 ), would => [ map { +{ text => $_->{text}, ( $_->{records} ? ( records => $_->{records} ) : () ) } } @{ $l->{would} } ],
-                stayed => $l->{kept}, ( @{ $l->{hold} // [] } ? ( would_hold => $l->{hold} ) : () ), then => ( $nothing ? [] : [ "oom-mailshot cleanup --conf $self->{conf} --stamp " . _q($stamp) . ' --yes' ] ),
+                stayed => $l->{kept}, then => ( $nothing ? [] : [ "oom-mailshot cleanup --conf $self->{conf} --stamp " . _q($stamp) . ' --yes' ] ),
             );
             $res{catcher} = $l->{catcher}{error} ? { error => $l->{catcher}{error} } : { would_remove => scalar @{ $l->{catcher}{mails} }, subjects => _catcher_subjects( $l->{catcher}{mails} ) } if $l->{catcher};
             return $self->_finish( 'cleanup', \%res, 0 );
@@ -1276,7 +1212,7 @@ sub cleanup ($self, %a) {
         my $s = $self->_step( $what, $op, $params, note => "oom-mailshot cleanup --stamp $stamp: $what" );
         if ( $s->{applied} && !$s->{ok} ) { $failed = 1; push @kept, { what => $what, why => 'the apply failed: ' . join( '; ', @{ $s->{failures} // [] } ) }; return }
         push @removed, { what => $what } if $s->{applied};
-        push @kept, { what => $what, why => join '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } } if @{ $s->{held} };
+        push @kept, { what => $what, why => join( '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } ), refused => 1 } if @{ $s->{held} };
         return $s;
     };
 
@@ -1296,23 +1232,21 @@ sub cleanup ($self, %a) {
     }
 
     # the lists and contacts a subscribe run of this registry made, newest first
-    my %foreign;
     for my $r ( $self->_subscribe_runs($stamp) ) {
-        if ( $r->{foreign} ) {
-            $self->_p("== revert $r->{id} (mailing.subscribe)");
-            $self->_p( '   not reverted: ' . $self->_foreign_why($r) );
-            push @kept, { what => "revert $r->{id}", why => $self->_foreign_why($r) };
-            $foreign{$_} = $r for $self->{runs}->touched($r);
-            next;
-        }
-        my ( $ctx, $plan ) = $self->_revert_of($r);
         my $what = "revert $r->{id}";
         $self->_p("== $what (mailing.subscribe)");
+        my ( $ctx, $plan ) = eval { $self->_revert_of($r) };
+        if ( !$plan ) {
+            my $k = $self->_refusal( $what, $@ );
+            $self->_p( "   refused: $k->{why}", ( defined $k->{fix} ? "   fix: $k->{fix}" : () ) );
+            push @kept, $k;
+            next;
+        }
         my $s = $plan->summary;
         my %step = ( label => $what, op => 'revert', buckets => $s->{buckets}, held => $s->{held} );
         if ( $s->{nothing_to_apply} ) {
             $self->_print_summary( $plan, undef );
-            push @kept, { what => $what, why => join '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } };
+            push @kept, { what => $what, why => join( '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } ), refused => 1 };
             push @{ $self->{steps} }, \%step;
             next;
         }
@@ -1335,36 +1269,28 @@ sub cleanup ($self, %a) {
             . ( length $undone ? " ($undone)" : '' )
             . ( $h->{counts}{failed} ? ", FAILED $h->{counts}{failed}" : '' ) . ( $h->{counts}{not_attempted} ? ", not attempted $h->{counts}{not_attempted}" : '' ) );
         if ( $result->ok ) { push @removed, { what => $what, lines => _record_lines($recs), records => $recs } } else { $failed = 1; push @kept, { what => $what, why => 'the revert failed' } }
-        push @kept, { what => $what, why => join '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } } if @{ $s->{held} };
+        push @kept, { what => $what, why => join( '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } ), refused => 1 } if @{ $s->{held} };
     }
 
     # whatever still carries the stamp and no run of this registry made it is deleted outright, by what it
-    # is called: its address or its name. A list a mailing still names is held by mailing.delete (in-use)
-    # and stays, with the hold as the reason.
+    # is called: its address or its name. Where mailing.delete holds one (a list a mailing still names is in-use),
+    # the hold is reported and the rest goes on.
     my $own_c = $self->_read( 'mailing.contacts', email => $stamp, limit => 5000 );
     if ( @{ $own_c->{rows} } ) {
         my @addr = map { $_->{email} } grep { length $_->{email} } @{ $own_c->{rows} };
         my @ids = map { $_->{id} } grep { !length $_->{email} } @{ $own_c->{rows} };
-        $do->( 'delete ' . join( ', ', map { "contact $_" } @addr ) . ' outright (no mailing.subscribe run in this registry touched ' . ( @addr > 1 ? 'them' : 'it' ) . ')', 'mailing.delete', { email => join( ',', @addr ) } ) if @addr;
+        $do->( _contacts_text(\@addr), 'mailing.delete', { email => join( ',', @addr ) } ) if @addr;
         $do->( 'delete contact ' . join( ', ', @ids ) . ' outright', 'mailing.delete', { contact => join( ',', @ids ) } ) if @ids;
     }
     my $own_l = $self->_read( 'mailing.lists', name => $stamp, archived => 1 );
-    # the mailings are archived or deleted by now: the ones this cleanup let go may lose the list, any other still holds it
-    my $let_go = $self->_mailings_let_go( \@stamped, $a{keep_sent} );
-    for my $l ( @{ $own_l->{rows} } ) {
-        $do->( $self->_list_delete( $l, $let_go, \%foreign )->{text}, 'mailing.delete', { list => $l->{id}, ( @$let_go ? ( force_for => $let_go ) : () ) } );
-    }
-    my $left_l = $self->_read( 'mailing.lists', name => $stamp, archived => 1 );
-    push @kept, { what => "list $_->{id} ($_->{name})", why => 'still there: deleting it was held (mailing.delete says why above)' } for @{ $left_l->{rows} };
-    my $left_c = $self->_read( 'mailing.contacts', email => $stamp );
-    push @kept, { what => "contact $_->{id} ($_->{email})", why => 'still there: deleting it was held (mailing.delete says why above)' } for @{ $left_c->{rows} };
+    $do->( _list_text($_), 'mailing.delete', { list => $_->{id} } ) for @{ $own_l->{rows} };
 
     $self->_p( 'removed:', ( @removed ? ( map { ( "  $_->{what}", map { "    $_" } @{ $_->{lines} // [] } ) } @removed ) : '  nothing' ) );
-    $self->_p( 'stayed:',  ( @kept ? map { "  $_->{what}: $_->{why}" } @kept : '  nothing' ) );
+    $self->_p( 'stayed:',  ( @kept ? ( map { ( "  $_->{what}: $_->{why}", ( defined $_->{fix} ? "      fix: $_->{fix}" : () ) ) } @kept ) : '  nothing' ) );
     my $catcher = $self->_cleanup_catcher( $stamp, keep => $a{keep_mail}, failed => $failed );
     return $self->_finish( 'cleanup', { stamp => $stamp, removed => [ map { $_->{what} } @removed ],
         removed_records => [ map { +{ what => $_->{what}, records => $_->{records} } } grep { $_->{records} } @removed ],
-        stayed => \@kept, ( $catcher ? ( catcher => $catcher ) : () ), then => [] }, $failed ? 3 : 0 );
+        stayed => \@kept, ( $catcher ? ( catcher => $catcher ) : () ), then => [] }, $failed ? 3 : ( grep { $_->{refused} } @kept ) ? 1 : 0 );
 }
 
 1;

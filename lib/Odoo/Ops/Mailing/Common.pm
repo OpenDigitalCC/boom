@@ -253,22 +253,12 @@ through C<ir.model.data> and C<ir.cron>, the outgoing servers and the
 sender parameters, the C<mail.mail> rows of the queue) - and returns C<< ( $value, undef ) >>. When Odoo
 refuses it for want of rights (an access fault, whichever model it names)
 it returns C<< ( undef, $note ) >>, the note saying what is not
-readable, which model needs which group, and C<$tail> (what is still
-true). Any other failure is the caller's: a fault that is not an access
+readable, which model needs which groups (as Odoo's own refusal text names
+them), and C<$tail> (what is still true). Any other failure is the caller's: a fault that is not an access
 refusal, a transport error, a refusal of the pack, is thrown again.
 
 =cut
 
-# the group that opens each model a convenience read touches, for the note
-# (read from the 16.0 ir.model.access rows: all of them are administration)
-my %NEEDS = (
-    'ir.model.data'       => 'Administration/Access Rights',
-    'ir.cron'             => 'Administration/Settings',
-    'ir.cron.trigger'     => 'Administration/Settings',
-    'ir.config_parameter' => 'Administration/Settings',
-    'ir.mail_server'      => 'Administration/Settings',
-    'mail.mail'           => 'Administration/Settings',
-);
 
 sub denied ($code, $what, $tail = '') {
     my @v = eval { $code->() };
@@ -303,14 +293,14 @@ fields that are refused;
 
 =item 3.
 
-reads the rows again without them, then each refused field per row: a value
-where it reads, a null where it does not.
+reads the rows again without them. A refused field is null on every row.
 
 =back
 
-C<$info> is C<< { refused => [fields refused as a whole], unreadable => {
-id => { field => reason } } } >>; C<reason> is C<its compute reads
-account.move (needs Accounting/Billing or ...)>, composed with
+C<$info> is C<< { refused => [fields refused], unreadable => {
+id => { field => reason } } } >>, the reason set on every row for every
+refused field; C<reason> is C<its compute reads account.move (needs
+Accounting/Billing or ...)> from Odoo's text, composed with
 C<unreadable_note>. A fault that is not an access refusal, a refusal with no
 computed field behind it (the domain, a model the pack needs) and a refusal
 of a field named in C<< required => [...] >> (or C<id>) is thrown again
@@ -380,14 +370,7 @@ sub _diagnose ($m, $fields, $required, $ids_of) {
     }
     my %unreadable;
     for my $row (@$base) {
-        for my $f (@refused) {
-            my $one = eval { $m->read( [ $row->{id} ], [$f] )->[0] };
-            if ($one) { $row->{$f} = $one->{$f}; next }
-            my $e = $@;
-            die $e if !_is_access($e);
-            $row->{$f} = undef;
-            $unreadable{ $row->{id} }{$f} = access_reason($e);
-        }
+        $row->{$_} = undef, $unreadable{ $row->{id} }{$_} = $why{$_} for @refused;
     }
     return [ $base, { refused => [@refused], unreadable => \%unreadable, reasons => \%why } ];
 }
@@ -395,8 +378,7 @@ sub _diagnose ($m, $fields, $required, $ids_of) {
 =head2 access_reason($error)
 
 C<its compute reads account.move (needs Accounting/Billing or ...)> from
-Odoo's access text: the model it names and the groups it lists (the same
-administration groups C<denied> names for the models it knows).
+Odoo's access text: the model it names and the groups it lists.
 
 =cut
 
@@ -415,10 +397,9 @@ for a field it could not read.
 sub unreadable_note ($label, $reason) { "$label not readable by this user: $reason" }
 
 sub _needs ($err) {
-    my $model = $err->access_model // 'ir.model.data';
+    my $model = $err->access_model // 'a model it reads';
     my @g     = $err->access_groups;
-    my $group = $NEEDS{$model}
-        // ( @g ? join( ' or ', @g[ 0 .. ( $#g < 2 ? $#g : 2 ) ] ) . ( @g > 3 ? ' or others' : '' ) : 'a group with the right to read it' );
+    my $group = @g ? join( ' or ', @g[ 0 .. ( $#g < 2 ? $#g : 2 ) ] ) . ( @g > 3 ? ' or others' : '' ) : 'a group with the right to read it';
     return ( $model, $group );
 }
 
