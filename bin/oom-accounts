@@ -23,6 +23,7 @@ my %COMMAND = (
     probe     => \&cmd_probe,
     rotate    => \&cmd_rotate,
     handover  => \&cmd_handover,
+    'take-reset' => \&cmd_take_reset,
     list      => \&cmd_list,
 );
 
@@ -30,7 +31,7 @@ my $cmd = shift @ARGV // '';
 if ( $cmd eq '--version' ) { say "oom-accounts $Odoo::Tools::Accounts::VERSION"; exit 0 }
 my $impl = $COMMAND{$cmd};
 if ( !$impl ) {
-    print STDERR "usage: oom-accounts {provision|upgrade|probe|rotate|handover|list} --conf C --accounts F ...  (oom-accounts <command> --help)\n";
+    print STDERR "usage: oom-accounts {provision|upgrade|probe|rotate|handover|take-reset|list} --conf C --accounts F ...  (oom-accounts <command> --help)\n";
     exit( $cmd eq '--help' || $cmd eq 'help' ? 0 : 2 );
 }
 
@@ -92,6 +93,30 @@ sub cmd_rotate () {
         login => $opt->login, password => $opt->password, api_key => $opt->api_key, forget => $opt->forget );
 }
 
+sub cmd_take_reset () {
+    # the one command that needs neither an accounts file nor a config: the link carries the url and the database
+    my ( $opt, $usage ) = describe_options(
+        'oom-accounts take-reset %o',
+        [ 'link=s',          'the password-reset URL Odoo gave (https://host/web/reset_password?db=...&token=...)' ],
+        [ 'password-file=s', 'a 0600 file holding the password to set, or the path of one to make' ],
+        [ 'conf|c=s',        'an ops config to write, or to complete with the keys it lacks' ],
+        [ 'login|l=s',       'the login the form must name (held login-mismatch otherwise)' ],
+        [ 'ca-file=s',       'the CA file of the instance, when its certificate is private' ],
+        [ 'check',           'read the form and say what would be done; the link is not used up' ],
+        [ 'yes|y',           'apply without asking (the plan is still printed and recorded as approved)' ],
+        [], [ 'help|h', 'this help' ] );
+    if ( $opt->help ) { print $usage->text; exit 0 }
+    for my $need ( [ link => 'the reset URL Odoo gave' ], [ password_file => 'a 0600 file, or the path of one to make' ] ) {
+        next if defined $opt->${\ $need->[0]};
+        ( my $flag = $need->[0] ) =~ tr/_/-/;
+        print STDERR "oom-accounts: usage: take-reset needs --$flag ($need->[1])\n", $usage->text;
+        exit 2;
+    }
+    return Odoo::Tools::Accounts->take_reset(
+        link => $opt->link, password_file => $opt->password_file, conf => $opt->conf, login => $opt->login,
+        ca_file => $opt->ca_file, check => $opt->check, yes => $opt->yes );
+}
+
 sub cmd_handover () {
     my $opt = options(
         'handover %o',
@@ -114,6 +139,7 @@ oom-accounts - provision, prove, rotate and hand over the accounts an Odoo insta
   oom-accounts probe     --conf C --accounts F
   oom-accounts rotate    --conf C --accounts F --login L [--password] [--api-key] [--forget] [--yes]
   oom-accounts handover  --conf C --accounts F [--for NAME] [--out FILE]
+  oom-accounts take-reset --link URL --password-file FILE [--conf C] [--login L] [--ca-file CA] [--check] [--yes]
   oom-accounts list      --conf C --accounts F
 
 =head1 DESCRIPTION
@@ -233,6 +259,42 @@ Writes the hand-over sheet in house markdown: URL, database, CA file,
 each login with its rights from the last probe and the secret-file paths,
 then, for each role in use, its access table and record rules as the rights
 summary. Never a secret value.
+
+=head2 take-reset
+
+  oom-accounts take-reset --link 'https://office.example.com/web/reset_password?db=office&token=...' \
+      --password-file conf/odoo.password [--conf conf/odoo.conf] [--login automation] [--yes]
+
+The mirror of C<handover>. An administrator who makes a user for an
+integration hands over Odoo's password-reset link; this command takes it: it
+reads the reset form (C<core.user> C<reset-take>, planned first: the login,
+name, database, Odoo series, and what would hold it), makes the password (24
+characters) and writes it to C<--password-file> (mode 0600, the password
+alone on the first line; an existing owner-only file is used as it is),
+submits the form as a browser does, proves the password by signing in with
+it, and ends with a config that works. It needs no accounts file and, with
+C<--link> alone, no config: the url comes from the link, the database from
+its C<db>. The link is single use: Odoo consumes the token, so a second
+C<take-reset> of the same link is held C<invalid-token>, and
+C<--check> reads the form without using the link up.
+
+With C<--conf> the config is written (a new file is made mode 0600 with a
+comment naming this tool and the date) or completed: C<url>, C<db>,
+C<login>, C<credential = password>, C<password_file> (an absolute path, since
+a relative one is read from the process's directory) and, with C<--ca-file>,
+C<ssl_ca_file>; a value the config already holds that differs is refused as
+C<refused/conf-differs> before the link is used, and no other line is
+touched. Then C<oom-ops doctor> runs on it and its summary line is printed.
+Without C<--conf> the values are printed for the reader to place.
+Approval is the other commands': each step is shown and C<--yes>, or
+C<approval = self> in the config, applies it. A signup link
+(C</web/signup>) is held C<not-a-reset-form>: it makes a user, and this
+command only sets a password for one that exists. A log of the steps is the
+run folder of the config's C<runs_dir> (a throwaway folder without one). The
+password and the token are not printed; the token appears as its first six
+characters. Hand-over sheets that print a reset link for a person say, beside
+it: an agent takes this link with C<oom-accounts take-reset --link
+'E<lt>linkE<gt>' --password-file E<lt>fileE<gt>>.
 
 =head2 list
 

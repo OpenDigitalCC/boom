@@ -2,7 +2,13 @@ libodoo-oom-perl (0.18) UNRELEASED; urgency=medium
 
   * A password-reset link becomes a credential (docs/specs/take-reset.md,
     from the marketing filing of 2026-10-16): core.user action
-    reset-take and oom-accounts take-reset.
+    reset-take (the public /web/reset_password page read and posted as a
+    browser does, the password written to a 0600 file first and proved by
+    signing in; the link is consumed) and oom-accounts take-reset (reads
+    the form, refuses a config that says otherwise, completes the config,
+    runs the doctor; --check, --login, --ca-file). Live on 16, 18 and 19:
+    18 and 19 give the partner no signup_url field and 19's form names no
+    user, so there the link comes from the mail and --login is required.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 06:00:00 +0100
 

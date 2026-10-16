@@ -413,4 +413,66 @@ sub call ($self, $service, $method, @params) {
     return $self->{fake}->call( $service, $method, @params );
 }
 
+package Odoo::Test::FakeOdoo;
+
+# --- the public password-reset page (auth_signup's /web/reset_password) ---------------------------------
+# add_reset_token($token, login => , name => , db => [, expired => 1]): a link Odoo mailed. GET answers the
+# form (or the "Invalid signup token" alert for a token it does not hold or that was used), POST checks the
+# csrf token of the session's cookie, the two passwords and the token, sets the user's password and uses the
+# token up. 16 and 18 redirect (303 to /web) on success; 19 renders the success message.
+sub add_reset_token ($self, $token, %o) { $self->{reset}{$token} = { db => 'd', %o } }
+sub reset_posts ($self) { $self->{reset_posts} // [] }
+
+sub _reset_page ($self, $csrf, $token, $error, $info) {
+    my $esc = sub ($s) { $s =~ s/&/&amp;/gr =~ s/</&lt;/gr =~ s/"/&quot;/gr =~ s/'/&#39;/gr };
+    my $html = qq(<html><body><form class="oe_reset_password_form" role="form" method="post">\n)
+        . qq(<input type="hidden" name="csrf_token" value="$csrf"/>\n);
+    if ($info && $self->{series} >= 19) {
+        $html .= qq(<div class="mb-3 field-password pt-2"><input type="password" name="password" id="password" required="required"/></div>\n)
+            . qq(<div class="mb-3 field-confirm_password"><input type="password" name="confirm_password" id="confirm_password" required="required"/></div>\n);
+    }
+    elsif ($info) {
+        $html .= qq(<div class="mb-3 field-login"><label for="login">Your Email</label>\n)
+            . qq(<input type="text" name="login" value="@{[ $esc->($info->{login}) ]}" id="login" class="form-control form-control-sm" autofocus="autofocus" autocapitalize="off" required="required" readonly="readonly"/></div>\n)
+            . qq(<div class="mb-3 field-name"><input type="text" name="name" value="@{[ $esc->($info->{name} // '') ]}" id="name" required="required" readonly="readonly"/></div>\n)
+            . qq(<div class="mb-3 field-password pt-2"><input type="password" name="password" id="password" required="required"/></div>\n)
+            . qq(<div class="mb-3 field-confirm_password"><input type="password" name="confirm_password" id="confirm_password" required="required"/></div>\n);
+    }
+    $html .= qq(<p class="alert alert-danger" role="alert">\n    @{[ $esc->($error) ]}\n</p>\n) if defined $error;
+    $html .= qq(<input type="hidden" name="redirect" value=""/>\n<input type="hidden" name="token" value="@{[ $esc->($token) ]}"/>\n)
+        . qq(<button type="submit" class="btn btn-primary">Reset Password</button></form></body></html>\n);
+    return $html;
+}
+
+package Odoo::Test::FakeOdoo::Session;
+
+sub _csrf ($self) { $self->{csrf} //= 'csrf-' . ++$self->{fake}{csrf_n} }
+
+sub get ($self, $path, %opts) {
+    my $fake = $self->{fake};
+    my ( $route, $q ) = split /\?/, $path, 2;
+    return { status => 404, headers => {}, content => 'Not Found' } if $route ne '/web/reset_password';
+    my %q = map { my ( $k, $v ) = split /=/, $_, 2; ( $k => ( $v // '' ) =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ger ) } split /&/, $q // '';
+    my $info = $fake->{reset}{ $q{token} // '' };
+    return { status => 200, headers => {}, content => $fake->_reset_page( $self->_csrf, $q{token} // '', 'Invalid signup token', undef ) }
+        if !$info || $info->{used} || ( defined $q{db} && $q{db} ne $info->{db} );
+    return { status => 200, headers => {}, content => $fake->_reset_page( $self->_csrf, $q{token}, undef, $info ) };
+}
+
+sub post_form ($self, $path, $f, %opts) {
+    my $fake = $self->{fake};
+    push @{ $fake->{reset_posts} }, { path => $path, fields => { %$f, password => '<hidden>', confirm_password => '<hidden>' } };
+    return { status => 400, headers => {}, content => 'Session expired (invalid CSRF token)' } if ( $f->{csrf_token} // '' ) ne ( $self->{csrf} // '' );
+    my $info = $fake->{reset}{ $f->{token} // '' };
+    my $again = sub ($err) { { status => 200, headers => {}, content => $fake->_reset_page( $self->_csrf, $f->{token} // '', $err, $info ) } };
+    return $again->('Invalid signup token') if !$info || $info->{used};
+    return $again->('Passwords do not match; please retype them.') if ( $f->{password} // '' ) ne ( $f->{confirm_password} // '' );
+    return $again->("Signup token '$f->{token}' is no longer valid") if $info->{expired};
+    $fake->{pw}{ $info->{login} } = $f->{password};
+    $info->{used} = 1;
+    return { status => 200, headers => {}, content => '<html><p class="alert alert-success" role="status">Your password has been reset successfully.</p></html>' }
+        if $fake->{series} >= 19;
+    return { status => 303, headers => { location => '/web' }, content => '' };
+}
+
 1;

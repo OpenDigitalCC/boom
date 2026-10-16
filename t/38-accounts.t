@@ -418,4 +418,149 @@ sub spew ($path, $text) { open my $fh, '>', $path or die "$path: $!"; print {$fh
     }
 }
 
+# --- take-reset: a password-reset link becomes a password file and a config ----------------------------
+{
+    my $tmp  = tempdir( CLEANUP => 1 );
+    my $fake = make_instance(16);
+    $fake->insert( 'res.users', { id => 30, login => 'auto@oom.example', name => 'Automation', email => 'auto@oom.example', partner_id => 8, share => 0 } );
+    my $n = 0;
+    my $link = sub ($tok, %o) { "https://odoo.example/web/reset_password?db=" . ( $o{db} // 'd' ) . "&token=$tok" };
+    my ( $out, $err ) = ( '', '' );
+    my @doctor;
+    my $take = sub (%o) {
+        $out = $err = '';
+        open my $oh, '>', \$out or die;
+        open my $eh, '>', \$err or die;
+        return Odoo::Tools::Accounts->take_reset( out => $oh, err => $eh, yes => 1, now => sub { 1792000000 },
+            context => sub ($cfg) { Odoo::Ops::Context->new( config => $cfg, credential => { login => 'take-reset', api_key => 'none' }, transport => $fake, retries => [0] ) },
+            doctor  => sub ($conf) { push @doctor, $conf; return { summary => { text => 'all ok', exit => 0 }, checks => [], series => 16, uid => 30 } },
+            %o );
+    };
+    my $token = sub ($t) { $fake->add_reset_token( $t, login => 'auto@oom.example', name => 'Automation', db => 'd'); $t };
+    my $nothing = sub ($what, $tok, $pwfile) {
+        my $pw = defined $pwfile && -f $pwfile ? first_line($pwfile) : undef;
+        my $all = $out . $err;
+        ok( index( $all, $tok ) < 0, "$what: the token is not printed in full" );
+        ok( !defined $pw || index( $all, $pw ) < 0, "$what: the password is not printed" );
+    };
+
+    # a link alone: no config, no accounts file
+    my $t1 = $token->('TakeResetTokenOne-1111');
+    my $pf = "$tmp/auto.password";
+    is( $take->( link => $link->($t1), password_file => $pf ), 0, 'take-reset with a link alone exits 0' ) or diag "$out\n$err";
+    like( $out, qr/^take-reset: https:\/\/odoo\.example database d, token TakeRe\.\.\.$/m, 'it says what it was given, the token as a prefix' );
+    like( $out, qr/form: login auto\@oom\.example, name Automation, database d, Odoo 16/, 'it prints what the form says' );
+    like( $out, qr/== take-reset: reset-take 1/, 'the plan is shown' );
+    like( $out, qr/applied: done 1.*verified 1, not verified 0/, 'applied and proved' );
+    like( $out, qr/^      url = https:\/\/odoo\.example$/m, 'the four values a config needs: url' );
+    like( $out, qr/^      db = d$/m, 'db' );
+    like( $out, qr/^      login = auto\@oom\.example$/m, 'login' );
+    like( $out, qr/^      credential = password$/m, 'credential' );
+    like( $out, qr/^      password_file = \Q$pf\E$/m, 'and the password_file' );
+    like( $out, qr/^then: .*oom-ops doctor --conf <that config>/m, 'the then line names the doctor' );
+    is( mode($pf), '0600', 'the password file is 0600' );
+    like( slurp($pf), qr/\A[A-Za-z0-9_-]{24}\n\z/, 'holding the password alone' );
+    is( $fake->{pw}{'auto@oom.example'}, first_line($pf), 'which is the password Odoo holds' );
+    $nothing->( 'no config', $t1, $pf );
+
+    # the link is used up
+    is( $take->( link => $link->($t1), password_file => "$tmp/auto2.password" ), 1, 'the same link again exits 1' );
+    like( $out, qr/HELD invalid-token: Odoo says: Invalid signup token/, 'held invalid-token' );
+    ok( !-e "$tmp/auto2.password", 'and writes no file' );
+
+    # a new config
+    my $t2 = $token->('TakeResetTokenTwo-2222');
+    my $conf = "$tmp/new/odoo.conf";
+    mkdir "$tmp/new";
+    @doctor = ();
+    is( $take->( link => $link->($t2), password_file => "$tmp/new/odoo.password", conf => $conf ), 0, 'with a new --conf' ) or diag "$out\n$err";
+    is( mode($conf), '0600', 'the config is made 0600' );
+    my $ct = slurp($conf);
+    like( $ct, qr/\A# written by oom-accounts take-reset on 2026-10-\d\d\n/, 'with a comment naming the tool and the date' );
+    like( $ct, qr/^url = https:\/\/odoo\.example$/m, 'url' );
+    like( $ct, qr/^db = d$/m, 'db' );
+    like( $ct, qr/^login = auto\@oom\.example$/m, 'login' );
+    like( $ct, qr/^credential = password$/m, 'credential' );
+    like( $ct, qr/^password_file = \Q$tmp\E\/new\/odoo\.password$/m, 'password_file' );
+    ok( eval { Odoo::Ops::Config->load($conf) }, 'the config loads' ) or diag "$@";
+    is_deeply( \@doctor, [$conf], 'the doctor ran on it' );
+    like( $out, qr/doctor: summary: all ok/, 'its summary line is printed' );
+    like( $out, qr/^then: oom-ops doctor --conf \Q$conf\E$/m, 'and the then line names it' );
+    $nothing->( 'new config', $t2, "$tmp/new/odoo.password" );
+    my $newpw = first_line("$tmp/new/odoo.password");
+    ok( $ct !~ /^password = / && index( $ct, $newpw ) < 0, 'the config holds no password' );
+
+    # a config that exists: only what it lacks is added, nothing else touched
+    my $t3 = $token->('TakeResetTokenThree-333');
+    my $conf2 = "$tmp/exist.conf";
+    my $before = "# my own notes\nurl = https://odoo.example/\nallow_writes = 1\nruns_dir = $tmp/runs\nssl_ca_file = $tmp/ca.pem\nname = mine";
+    { open my $fh, '>', $conf2 or die; print {$fh} $before; close $fh; chmod 0640, $conf2 }
+    is( $take->( link => $link->($t3), password_file => "$tmp/exist.password", conf => $conf2 ), 0, 'with an existing --conf' ) or diag "$out\n$err";
+    my $after = slurp($conf2);
+    is( substr( $after, 0, length $before ), $before, 'every line it had is untouched' );
+    like( substr( $after, length $before ), qr/\A\ndb = d\nlogin = auto\@oom\.example\ncredential = password\npassword_file = \Q$tmp\E\/exist\.password\n\z/, 'and only the missing keys follow' );
+    is( mode($conf2), '0640', 'its mode is not changed' );
+    like( $out, qr/config completed: \Q$conf2\E \(db, login, credential, password_file added\)/, 'the screen says what was added' );
+
+    # a value that differs refuses before the link is used up
+    for my $case (
+        [ 'url',           "url = https://other.example\n",                         qr/refused\/conf-differs: url is https:\/\/other\.example and the link says https:\/\/odoo\.example/ ],
+        [ 'db',            "db = elsewhere\n",                                       qr/refused\/conf-differs: db is elsewhere and the link says d/ ],
+        [ 'login',         "login = someone\@oom.example\n",                        qr/refused\/conf-differs: login is someone\@oom\.example and the form says auto\@oom\.example/ ],
+        [ 'credential',    "credential = file\napi_key_file = /nowhere\n",          qr/refused\/conf-differs: credential is file and take-reset sets password/ ],
+        [ 'password_file', "password_file = $tmp/another.password\n",               qr/refused\/conf-differs: password_file is \S+another\.password and --password-file says/ ],
+    ) {
+        my ( $k, $text, $re ) = @$case;
+        my $tk = $token->("TakeResetDiff-$k");
+        my $cf = "$tmp/differs-$k.conf";
+        { open my $fh, '>', $cf or die; print {$fh} $text; close $fh }
+        my $e = caught { $take->( link => $link->($tk), password_file => "$tmp/differs.password", conf => $cf ) };
+        ok( ref $e && $e->kind eq 'refused' && $e->code eq 'conf-differs', "$k: refused/conf-differs" ) or diag "$e";
+        like( 'refused/' . $e->code . ': ' . $e->message, $re, "$k: names the value and the other side" );
+        ok( !$fake->{reset}{$tk}{used}, "$k: the link was not used up" );
+        is( slurp($cf), $text, "$k: the config is untouched" );
+        ok( !-e "$tmp/differs.password", "$k: no password file was made" );
+    }
+
+    # the other holds
+    my $t4 = $token->('TakeResetTokenFour-4444');
+    is( $take->( link => $link->($t4), password_file => "$tmp/h.password", login => 'someone@oom.example' ), 1, 'a wrong --login exits 1' );
+    like( $out, qr/HELD login-mismatch: the form names 'auto\@oom\.example' and the row says 'someone\@oom\.example'/, 'held login-mismatch' );
+    ok( !$fake->{reset}{$t4}{used}, 'and the link is not used up' );
+    is( $take->( link => 'https://odoo.example/web/signup?db=d&token=x', password_file => "$tmp/h.password" ), 1, 'a signup link exits 1' );
+    like( $out, qr{HELD not-a-reset-form: the link is /web/signup, not /web/reset_password: a signup link makes a user}, 'held not-a-reset-form, naming it' );
+    is( $take->( link => $link->($t4), password_file => "$tmp/h.password", check => 1 ), 0, '--check exits 0' );
+    like( $out, qr/form: login auto\@oom\.example.*\n.*password file: \Q$tmp\E\/h\.password \(to be made, mode 0600\)\n.*check: nothing was changed/s, '--check says what would be done' );
+    ok( !$fake->{reset}{$t4}{used} && !-e "$tmp/h.password", 'and uses nothing up' );
+    is( $take->( link => $link->($t4), password_file => "$tmp/h.password", yes => 0, confirm => sub { 0 } ), 1, 'declined: exit 1' );
+    like( $out, qr/not confirmed; nothing was written/, 'declined: says so' );
+    ok( !$fake->{reset}{$t4}{used} && !-e "$tmp/h.password", 'declined: nothing was used up or written' );
+    is( $take->( link => $link->($t4), password_file => "$tmp/h.password", yes => 0, confirm => sub { 1 } ), 0, 'asked and confirmed: exit 0' );
+    ok( $fake->{reset}{$t4}{used}, 'confirmed: the link is used' );
+
+    # approval = self in the config counts as yes
+    my $t5 = $token->('TakeResetTokenFive-5555');
+    { open my $fh, '>', "$tmp/self.conf" or die; print {$fh} "approval = self\n"; close $fh }
+    is( $take->( link => $link->($t5), password_file => "$tmp/s.password", conf => "$tmp/self.conf", yes => 0, confirm => sub { die 'asked' } ), 0, 'approval = self applies without asking' ) or diag "$out\n$err";
+
+    # usage
+    like( '' . caught { Odoo::Tools::Accounts->take_reset( password_file => "$tmp/x" ) }, qr/needs --link/, 'no link is a usage error' );
+    like( '' . caught { Odoo::Tools::Accounts->take_reset( link => $link->('x') ) }, qr/needs --password-file/, 'no password file is a usage error' );
+    like( '' . caught { Odoo::Tools::Accounts->take_reset( link => 'https://odoo.example/web/reset_password?token=x', password_file => "$tmp/x" ) }, qr/carries no db/, 'a link with no db is a usage error' );
+    like( '' . caught { Odoo::Tools::Accounts->take_reset( link => 'ftp://nope', password_file => "$tmp/x" ) }, qr/not an http\(s\) URL/, 'a non-URL is a usage error' );
+}
+
+# the command: help runs with no config, and the tool lists it
+{
+    my $help = qx($^X -Ilib bin/oom-accounts take-reset --help 2>&1);
+    is( $? >> 8, 0, 'take-reset --help exits 0 with no --conf' );
+    like( $help, qr/--link\b.*--password-file\b.*--conf\b.*--login\b.*--check\b.*--yes\b/s, 'and lists its options' );
+    unlike( $help, qr/Mandatory|missing/i, 'with no complaint about a missing option' );
+    my $top = qx($^X -Ilib bin/oom-accounts 2>&1);
+    like( $top, qr/\|take-reset\|/, 'the tool names take-reset' );
+    my $none = qx($^X -Ilib bin/oom-accounts take-reset 2>&1);
+    is( $? >> 8, 2, 'no options is a usage error (exit 2)' );
+    like( $none, qr/needs --link/, 'naming the option' );
+}
+
 done_testing;

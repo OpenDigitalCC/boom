@@ -277,4 +277,133 @@ like( caught { run_op( make_fake(), rows => "$tmp/u.jsonl", records => [] ) }, q
     ok( !$scope{'res.groups'} && !$scope{'ir.attachment'}, 'the apply scope names only the models core.user touches' ) or diag join ',', sort keys %scope;
 }
 
+# ---- reset-take: a password-reset link becomes a password, through the public reset page --------------
+{
+    my $tok  = 'ABCDEF0123456789tokenOne';
+    my $link = "https://odoo.example/web/reset_password?db=d&token=$tok";
+    my $f    = make_fake(16);
+    $f->add_reset_token( $tok, login => 'ana@acme.example', name => 'Ana', db => 'd' );
+    my $pwf = "$tmp/take-ana.pw";
+    my $p   = run_op( $f, records => [ { action => 'reset-take', link => $link, password_file => $pwf } ] );
+    is_deeply( $p->buckets, { "reset-take" => 1 }, "reset-take: one change in its bucket" ) or diag explain $p->changes;
+    my ($c) = grep { $_->{bucket} eq 'reset-take' } @{ $p->changes };
+    is( $c->{login}, 'ana@acme.example', 'the plan names the login the form carries' );
+    is( $c->{name}, 'Ana', 'and its name' );
+    is( $c->{db}, 'd', 'and the database' );
+    is( $c->{series}, 16, 'and the series' );
+    like( $c->{reason}, qr/ABCDEF\.\.\./, 'the reason says the first six characters of the token' );
+    unlike( $c->{reason} . $c->{key}, qr/\Q$tok\E/, 'and not the whole token' );
+    ok( !-e $pwf, 'planning writes nothing: the file is not made' );
+    is( scalar( grep { $_->[0] eq 'object' } @{ $f->{calls} } ), 0, 'planning made no authenticated call (the route is public)' );
+    is( scalar( @{ $f->reset_posts } ), 0, 'and posted nothing' );
+    like( join( ' ', @{ $p->to_hash->{notes} } ), qr/signup token is consumed/, 'the plan says the link is consumed' );
+
+    my $r = apply( $f, $p );
+    ok( $r->ok, 'applied' ) or diag explain [ grep { $_->{error} } @{ journal($r) } ];
+    ok( -f $pwf, 'the password file is made' );
+    is( sprintf( '%04o', ( stat $pwf )[2] & 07777 ), '0600', 'mode 0600' );
+    my $new = slurp($pwf);
+    like( $new, qr/\A[A-Za-z0-9_-]{24}\n\z/, 'the password alone on the first line: 24 characters of a safe alphabet' );
+    chomp $new;
+    is( $f->{pw}{'ana@acme.example'}, $new, 'Odoo holds that password' );
+    is( scalar( @{ $f->reset_posts } ), 1, 'the form was posted once' );
+    my ($j1) = grep { $_->{bucket} eq 'reset-take' } @{ journal($r) };
+    is_deeply( [ @{ $j1->{returned} }{qw(login db password_file token verified)} ], [ 'ana@acme.example', 'd', $pwf, 'ABCDEF...', 1 ], 'the journal carries login, database, file, token prefix and the proof' );
+    is( $j1->{id}, 10, 'and the uid read back by signing in' );
+    {
+        local $/;
+        open my $jh, '<', $r->to_hash->{journal} or die;
+        my $jt = <$jh>;
+        unlike( $jt, qr/\Q$new\E|\Q$tok\E/, 'neither the password nor the token is in the journal' );
+    }
+    is( ( grep { $_ eq 'ana@acme.example' } @{ $f->{sessions} // [] } ) > 0 ? 1 : 0, 1, 'the new password opened a session as the user' );
+
+    # the link is used up
+    $p = run_op( $f, records => [ { action => 'reset-take', link => $link, password_file => "$tmp/take-again.pw" } ] );
+    is_deeply( $p->buckets, { 'invalid-token' => 1 }, 'a second use of the link is held invalid-token' );
+    like( $p->changes->[0]{reason}, qr/Invalid signup token.*ABCDEF\.\.\./, 'with Odoo\'s own words and the token prefix' );
+
+    # holds
+    my $row = sub (%r) { run_op( $f, records => [ { action => 'reset-take', password_file => "$tmp/h.pw", %r } ] ) };
+    $f->add_reset_token( 'tokTwo-9999', login => 'bob@acme.example', name => 'Bob', db => 'd' );
+    my $two = 'https://odoo.example/web/reset_password?db=d&token=tokTwo-9999';
+    is_deeply( $row->( link => $two, login => 'someone@acme.example' )->buckets, { 'login-mismatch' => 1 }, 'a login the form does not name is held login-mismatch' );
+    like( $row->( link => $two, login => 'someone@acme.example' )->changes->[0]{reason}, qr/names 'bob\@acme\.example'/, 'naming both' );
+    is_deeply( $row->( link => $two, login => 'BOB@acme.example' )->buckets, { 'reset-take' => 1 }, 'the login matches without regard to case' );
+    is_deeply( $row->( link => 'https://odoo.example/web/reset_password?db=other&token=tokTwo-9999' )->buckets, { 'db-mismatch' => 1 }, 'another database is db-mismatch' );
+    is_deeply( $row->( link => 'https://elsewhere.example/web/reset_password?db=d&token=tokTwo-9999' )->buckets, { 'url-mismatch' => 1 }, 'another instance is url-mismatch' );
+    is_deeply( $row->( link => 'https://odoo.example:443/web/reset_password?db=d&token=tokTwo-9999' )->buckets, { 'reset-take' => 1 }, 'a default port is the same instance' );
+    my $su = $row->( link => 'https://odoo.example/web/signup?db=d&token=tokTwo-9999' );
+    is_deeply( $su->buckets, { 'not-a-reset-form' => 1 }, 'a signup link is not a reset form' );
+    like( $su->changes->[0]{reason}, qr{/web/signup.*makes a user}, 'and says what it is' );
+    is_deeply( $row->( link => 'https://odoo.example/web/login?db=d' )->buckets, { 'not-a-reset-form' => 1 }, 'a login URL is not a reset form' );
+    is_deeply( $row->( link => 'https://odoo.example/web/reset_password?db=d&token=nope' )->buckets, { 'invalid-token' => 1 }, 'an unknown token is invalid-token' );
+    is_deeply( $row->( token => 'tokTwo-9999' )->buckets, { 'reset-take' => 1 }, 'a bare token uses the config\'s instance and database' );
+    is_deeply( $row->( link => $two, token => 'x' )->buckets, { invalid => 1 }, 'link and token together are invalid' );
+    is_deeply( $row->()->buckets, { invalid => 1 }, 'neither is invalid' );
+    is_deeply( $row->( link => 'not a url' )->buckets, { invalid => 1 }, 'a string that is no URL is invalid' );
+    is_deeply( run_op( $f, records => [ { action => 'reset-take', link => $two } ] )->buckets, { invalid => 1 }, 'no password_file is invalid' );
+    is_deeply( $row->( link => $two, password_file => "$tmp/loose.pw" )->buckets, { 'password-file-missing' => 1 }, 'a group-readable password file is held, not read' );
+    is_deeply( $row->( link => $two, password_file => "$tmp/nodir/x.pw" )->buckets, { 'password-file-missing' => 1 }, 'a file whose directory cannot be written is held' );
+    is_deeply( $row->( link => $two, password => 'inline' )->buckets, { invalid => 1 }, 'a secret in the row is refused' );
+
+    # an existing owner-only file is the password; a token for another user
+    spew( "$tmp/own.pw", "chosen-by-the-owner-1\n" );
+    $f->add_reset_token( 'tokThree-777', login => 'bob@acme.example', name => 'Bob', db => 'd' );
+    $p = run_op( $f, records => [ { action => 'reset-take', link => 'https://odoo.example/web/reset_password?db=d&token=tokThree-777', password_file => "$tmp/own.pw" } ] );
+    ok( apply( $f, $p )->ok, 'applied with an existing file' );
+    is( $f->{pw}{'bob@acme.example'}, 'chosen-by-the-owner-1', 'the file\'s password is the one set' );
+    is( slurp("$tmp/own.pw"), "chosen-by-the-owner-1\n", 'and the file is untouched' );
+
+    # a token used between plan and apply fails the change and leaves the file, saying so
+    $f->add_reset_token( 'tokFour-4444', login => 'ana@acme.example', name => 'Ana', db => 'd' );
+    $p = run_op( $f, records => [ { action => 'reset-take', link => 'https://odoo.example/web/reset_password?db=d&token=tokFour-4444', password_file => "$tmp/race.pw" } ] );
+    $f->{reset}{'tokFour-4444'}{used} = 1;
+    my $rr = apply( $f, $p );
+    ok( !$rr->ok, 'a link used between plan and apply is a failed change' );
+    my ($rf) = grep { $_->{error} } @{ journal($rr) };
+    like( $rf->{error}{message}, qr/Invalid signup token.*tokFou\.\.\..*race\.pw/, 'with Odoo\'s words, the token prefix and the file left in place' );
+    unlike( $rf->{error}{message}, qr/tokFour-4444/, 'never the whole token' );
+    ok( -f "$tmp/race.pw", 'the file stays' );
+
+    # an expired token (16 shows the form and refuses at the post, quoting the token)
+    $f->add_reset_token( 'tokFive-5555', login => 'ana@acme.example', name => 'Ana', db => 'd', expired => 1 );
+    $p = run_op( $f, records => [ { action => 'reset-take', link => 'https://odoo.example/web/reset_password?db=d&token=tokFive-5555', password_file => "$tmp/exp.pw" } ] );
+    $rr = apply( $f, $p );
+    ok( !$rr->ok, 'an expired token fails the change' );
+    ($rf) = grep { $_->{error} } @{ journal($rr) };
+    like( $rf->{error}{message}, qr/no longer valid/, 'with the page\'s words' );
+    unlike( $rf->{error}{message}, qr/tokFive-5555/, 'and the token scrubbed' );
+
+    # a password that did not take is a failed change, not a dead file called success
+    my $dead = make_fake(16);
+    $dead->add_reset_token( 'tokSix-6666', login => 'ana@acme.example', name => 'Ana', db => 'd' );
+    {
+        no warnings 'redefine';
+        local *Odoo::Test::FakeOdoo::Session::post_form = sub { { status => 303, headers => { location => '/web' }, content => '' } };
+        $p = run_op( $dead, records => [ { action => 'reset-take', link => 'https://odoo.example/web/reset_password?db=d&token=tokSix-6666', password_file => "$tmp/dead.pw" } ] );
+        $rr = apply( $dead, $p );
+    }
+    ok( !$rr->ok, 'a post that changed nothing is not a success' );
+    ($rf) = grep { $_->{error} } @{ journal($rr) };
+    like( $rf->{error}{message}, qr/cannot sign in with the new password.*dead\.pw/, 'the change fails on the sign-in proof, naming the file' );
+
+    # 19 renders a success message instead of redirecting
+    my $f19 = make_fake(19);
+    $f19->add_reset_token( 'tok19-1919', login => 'ana@acme.example', name => 'Ana', db => 'd' );
+    # and its form asks for the passwords alone: it does not name the user, so the row must
+    $p = run_op( $f19, records => [ { action => 'reset-take', link => 'https://odoo.example/web/reset_password?db=d&token=tok19-1919', password_file => "$tmp/n19.pw" } ] );
+    is_deeply( $p->buckets, { 'needs-login' => 1 }, '19: a form that names no user is held needs-login without a login' );
+    $p = run_op( $f19, records => [ { action => 'reset-take', link => 'https://odoo.example/web/reset_password?db=d&token=tok19-1919', password_file => "$tmp/n19.pw", login => 'ana@acme.example' } ] );
+    is( $p->changes->[0]{series}, 19, 'the plan says 19' );
+    is( $p->changes->[0]{login_from_row}, 1, 'and that the login is the row\'s' );
+    ok( apply( $f19, $p )->ok, 'applied on 19' );
+    is( $f19->{pw}{'ana@acme.example'}, ( slurp("$tmp/n19.pw") =~ s/\n//r ), '19: the password is set' );
+
+    # mixed in a file with a user row, the user rows still plan
+    $f->add_reset_token( 'tokSeven-77', login => 'bob@acme.example', name => 'Bob', db => 'd' );
+    $p = run_op( $f, records => [ { action => 'reset-take', token => 'tokSeven-77', password_file => "$tmp/mix.pw" }, { action => 'deactivate', login => 'bob@acme.example' } ] );
+    is_deeply( $p->buckets, { 'reset-take' => 1, deactivate => 1 }, 'reset-take beside a user row' );
+}
+
 done_testing;

@@ -359,7 +359,7 @@ session (`is_no_session`). `oom-ops doctor` shows the file on
 | `crm.export` | read | leads as JSON lines under logical names (take one before writing) |
 | `crm.import` | write | a mapped source → create / update (fill-only) / hold, by exact email/phone match |
 | `core.skeleton` | read | a commented Source mapping for a model (`oom-ops mapping-skeleton`) |
-| `core.user` | write | users and portal users through Odoo's flows: create, password and API key from files, reset, activate, groups |
+| `core.user` | write | users and portal users through Odoo's flows: create, password and API key from files, reset, reset-take (a reset link becomes a password), activate, groups |
 | `core.access` | write | an app's groups, model access and record rules from its role file (see "Roles"), the stage 0 of `oom-accounts provision` |
 | `core.whoami` | read | the identity the connection acts as and the groups that user holds, by name (see "The groups a session holds") |
 | `core.attach` | write | files onto any record (path and checksum in the plan, never the bytes); `replace` swaps one of the same name |
@@ -614,7 +614,7 @@ items with `;` or `,`), the same shapes as `core.import`.
 Actions: `create` (`kind` internal or portal; internal takes `groups` as
 xml ids, `email`, `company`, `lang`, `tz`; portal takes `partner`
 - `ref=C001`, `email=a@b.example` or a bare value - or makes a partner
-from `name`), `password`, `reset`, `api-key`, `api-key-revoke`, `totp`,
+from `name`), `password`, `reset`, `api-key`, `api-key-revoke`, `totp`, `reset-take`,
 `deactivate`, `activate`, `groups` (`add` and `remove` lists of xml ids). Logins match
 case-insensitively. A portal user is made by Odoo's portal wizard
 (`portal.wizard` and `portal.wizard.user.action_grant_access`), so the
@@ -664,13 +664,51 @@ user over a web session (the model's access list refuses an
 administrator's unlink of another user's key); one key of that name is
 `unchanged`.
 
+`reset-take` takes a password-reset link, the artefact Odoo hands out when
+an administrator makes a user for an integration:
+
+    {"action":"reset-take","link":"https://office.example.com/web/reset_password?db=office&token=...","password_file":"conf/odoo.password"}
+
+It is what a person's "forgot password" page does, so it holds on every
+series (read in the sources of 16, 18 and 19 and live on all three): the
+form of `/web/reset_password` is read with a GET (a public route: the plan
+and the apply make no authenticated call, so any config that names the
+instance's `url` and CA will do, and `describe` says so), the password is
+made (24 characters of a 64-character alphabet) and written to
+`password_file` first (mode 0600, the password alone on the first line, read
+back), the form is posted as a browser posts it, and the password is proved
+by signing in with it from a fresh session; a post that changed nothing is a
+failed change, not a success with a dead file, and the file stays, named in
+the message, so a second attempt can read it. An existing owner-only
+`password_file` is the password to set instead. The row is `link` (the whole
+URL) or `token` (the instance and database are then the config's), and
+optionally `login`, which must be the one the form names. The plan says the
+form's `login`, `name`, the database and the series, and the first six
+characters of the token; the journal carries the login, the database, the
+file's path, the uid read back and that prefix, never the password or the
+token. The plan file does carry the link, because the apply needs it, so
+treat a runs directory as you do the password file. Odoo consumes the token
+(16 clears it; 18 and 19 clear the signup type, and a signed token also stops
+matching once the user signs in), so the change is irreversible (a
+`password` row with a new file is the way forward) and a second use of the
+link is held `invalid-token`. Odoo's page does not tell an unknown token
+from a used one (both read "Invalid signup token"); an expired one on 16
+opens the form and is refused at the post ("no longer valid"), on 18 and 19
+it reads as invalid at once. `res.users` has no behaviour file, so the
+effect is stated here and in the plan's note: the signup token is consumed
+and the link stops working. A signup link (`/web/signup`) makes a user and is
+held `not-a-reset-form`, as is any URL that is not the reset page. A link for
+another instance is held `url-mismatch`, one for another database
+`db-mismatch`. `oom-accounts take-reset` is the workflow around the row.
+
 Buckets: `create`, `password`, `reset`, `api-key`, `api-key-revoke`,
-`totp`, `deactivate`, `activate`, `groups`, `unchanged`, and holds named for the reason:
+`totp`, `reset-take`, `deactivate`, `activate`, `groups`, `unchanged`, and holds named for the reason:
 `unknown-user`, `exists`, `unknown-group`, `unknown-partner`,
 `ambiguous-partner`, `unknown-company`, `no-email`, `login-not-email`,
 `password-file-missing` (the reason says missing, unreadable or a file
 open to group or other), `not-internal`, `key-file-exists`, `no-totp`,
-`inactive-user`, `two-factor-on`, `invalid`, `held-flag`. A re-run is quiet: a password that already authenticates, a
+`inactive-user`, `two-factor-on`, `invalid-token`, `not-a-reset-form`,
+`url-mismatch`, `db-mismatch`, `login-mismatch`, `invalid`, `held-flag`. A re-run is quiet: a password that already authenticates, a
 key file whose key authenticates, a user already inactive and a group
 already held are `unchanged`. Rows are planned independently: a user
 created by this file is not yet there for another row of the same file,
@@ -740,6 +778,7 @@ account from the consumer's side.
     oom-accounts probe     --conf C --accounts F
     oom-accounts rotate    --conf C --accounts F --login L [--password] [--api-key] [--forget]
     oom-accounts handover  --conf C --accounts F [--for lazysite] [--out F]
+    oom-accounts take-reset --link URL --password-file F [--conf C] [--login L] [--ca-file CA] [--check] [--yes]
     oom-accounts list      --conf C --accounts F
 
 `--conf` is an ops config (`allow_writes = 1` for provision and rotate).
@@ -786,6 +825,32 @@ unlink, and a model the file does not grant - `res.users` and `ir.rule`
 as canaries, and the file's `models` - must refuse create; a
 disagreement is named (`MISMATCH: product.product create is allowed and
 role 'x' says refused`) and the exit code is 1.
+
+`take-reset` is the mirror of `handover`: where handover gives a person a
+reset link, take-reset lets an agent take one. It needs no accounts file
+and, with `--link` alone, no config (the url comes from the link, the
+database from its `db`):
+
+    oom-accounts take-reset --link 'https://office.example.com/web/reset_password?db=office&token=...' \
+        --password-file conf/odoo.password --conf conf/odoo.conf --yes
+
+Each step is a line on the screen: the form is read (the `reset-take` plan:
+login, name, database, series and the holds; `--check` stops there and uses
+nothing up), a config that already says otherwise is refused as
+`refused/conf-differs` before the link is used (`url is https://a and the
+link says https://b`; the keys checked are `url`, `db`, `login`,
+`credential`, `password_file` and, with `--ca-file`, `ssl_ca_file`), the
+plan is approved (`--yes`, or `approval = self` in the config) and applied,
+the config is written or completed, and `oom-ops doctor` runs on it and its
+summary line is printed above the `then:` line. A new config is made mode
+0600 with a comment naming the tool and the date; an existing one gets only
+the keys it lacks, appended, and no other line is touched. `password_file`
+is written as an absolute path: the credential reads a relative one from
+the process's directory, not the config's. Without `--conf` the values a
+config needs are printed. `--login` must be the login the form names
+(`login-mismatch` otherwise). The password and the token are not printed
+(the token as its first six characters). The runs go to the config's
+`runs_dir`, or a throwaway folder without one.
 
 `rotate` writes a new generated password to `<login>.password.new`, sets
 it through `core.user`, proves it, and moves the files (the old one

@@ -205,4 +205,22 @@ sub caught :prototype(&) ($code) { my $r = eval { $code->(); 1 }; return $r ? un
     ok( $err && $err->is_refused && $err->code eq 'oversize', 'get: an oversize answer is refused/oversize' ) or diag $err;
 }
 
+# --- post_form: a public page's form, with the cookies held -----------------------------------------------------
+{
+    package FormHTTP;
+    sub new { bless { seen => [] }, shift }
+    sub get ($s, $url, $o) { { success => 1, status => 200, headers => { 'set-cookie' => [ 'session_id=anon1; Path=/', 'lb=node7; Path=/' ] }, content => 'page' } }
+    sub post_form ($s, $url, $data, $o) { push @{ $s->{seen} }, { url => $url, data => $data, headers => $o->{headers} }; { success => 1, status => 303, headers => { location => '/web' }, content => '' } }
+}
+{
+    my $http = FormHTTP->new;
+    my $t = Odoo::Transport::Session->new( url => 'https://odoo.example/', http => $http );
+    $t->get('/web/reset_password?token=x');
+    my $res = $t->post_form( '/web/reset_password', { token => 'x', password => 'p' } );
+    is( $res->{status}, 303, 'post_form answers the raw response, a redirect is not followed' );
+    is( $http->{seen}[0]{url}, 'https://odoo.example/web/reset_password', 'to the route under the url' );
+    is( $http->{seen}[0]{headers}{cookie}, 'session_id=anon1; lb=node7', 'with every cookie the GET set' );
+    is( $http->{seen}[0]{data}{token}, 'x', 'and the fields as given' );
+}
+
 done_testing;
