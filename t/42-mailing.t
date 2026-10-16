@@ -231,6 +231,14 @@ my ( $fake, $fx ) = fresh();
     my ( undef, $res, $dir ) = go( $fake, 'mailing.blacklist', rows => "$tmp/bl.csv", reason => 'asked to stop' );
     ok( $res->ok, 'applied' );
     my $new = by( $fake, 'mail.blacklist', email => 'new@example.com' );
+    # item 13 of the seventh try-out: the row is under created (made) or written (brought back), not only in custom
+    {
+        my $h = $res->to_hash;
+        my $arch = by( $fake, 'mail.blacklist', email => 'archived@example.com' );
+        is_deeply( $h->{created}, { 'mail.blacklist' => [ $new->{id} ] }, 'an address Odoo made is under created' );
+        is_deeply( $h->{written}, { 'mail.blacklist' => [ $arch->{id} ] }, 'an archived row made active again is under written' );
+        is_deeply( [ map { $_->{returned} } @{ $h->{custom} } ], [ $new->{id}, $arch->{id} ], 'and the custom line stays' );
+    }
     ok( $new && $new->{active}, 'the address is on the blacklist' );
     ok( by( $fake, 'mail.blacklist', email => 'archived@example.com' )->{active}, 'an archived row is brought back' );
     my @msgs = grep { $_->{model} eq 'mail.blacklist' } @{ rows( $fake, 'mail.message' ) };
@@ -240,6 +248,7 @@ my ( $fake, $fx ) = fresh();
     is_deeply( buckets($rm), { remove => 1 }, 'removal' );
     my ( undef, $rmres, $rmdir ) = go( $fake, 'mailing.blacklist', email => 'new@example.com', mode => 'remove', reason => 'back' );
     ok( $rmres->ok && !by( $fake, 'mail.blacklist', email => 'new@example.com' )->{active}, 'a removal archives the row' );
+    is_deeply( $rmres->to_hash->{written}, { 'mail.blacklist' => [ by( $fake, 'mail.blacklist', email => 'new@example.com' )->{id} ] }, 'and names the row it archived under written' );
     like( ( grep { $_->{model} eq 'mail.blacklist' } @{ rows( $fake, 'mail.message' ) } )[-1]{body}, qr/^Unblacklisting Reason: back/, 'with the unblacklisting reason' );
     is_deeply( buckets( run_op( $fake, 'mailing.blacklist', email => 'new@example.com', mode => 'remove' ) ), { 'not-listed' => 1 }, 'removing it again is not-listed' );
     my ( undef, $back ) = revert_of( $fake, $rmdir );

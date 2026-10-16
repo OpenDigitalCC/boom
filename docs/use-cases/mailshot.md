@@ -154,6 +154,15 @@ mailing) and the reachable audience; run again with the same subject and list
 it finds the draft the `exists` hold names and updates it, saying so; after a
 send an approved `prepare` is refused `sent-before` (`--new-draft` makes the
 second mailing), and `ids:` names the contacts an earlier call applied.
+A row the contacts file named that was held (an address on the blacklist, two
+contacts with one address, a bad address) does not fail the call, which still
+exits 0, but the list is short by it: before `ids:` it prints one line per kind,
+with the count and the addresses (`held: 1 blacklisted (a@example.com): Odoo
+never mails it; mailing.blacklist mode=remove first if it should be on the
+list`), and `--json` carries the same as `held` (`kind`, `count`, `addresses`,
+`text`, and the plan's `rows`). A blacklist add reports its row under
+`created: mail.blacklist ID` (or `written:` when an archived row came back),
+and a removal names the row it archived under `written:`.
 `test` is `mailing.test` followed by the mail itself: the catcher's copy when
 the config names one (subject, sender, the first lines of the text part, the
 unsubscribe link with its token left out), else `mailing.preview`'s rendering,
@@ -176,9 +185,10 @@ marks). `status --archived` reads an archived mailing. `cleanup --check` lists
 what it would do, by id and name, and changes nothing; `cleanup` deletes what a stamp made (drafts deleted, a queued mailing
 cancelled and deleted, blacklist rows found with `mailing.blacklisted` and
 removed, whether or not a contact has the address, the lists and contacts of
-a `mailing.subscribe` run reverted) and then deletes outright, with
-`mailing.delete`, any stamped contact or list no run of this registry made,
-naming each in its report (a list a mailing still names is held and stays,
+a `mailing.subscribe` run reverted: found by the stamp in its parameters and by the
+records its journal touched, so a run that named its list by id is found too) and then deletes outright, with
+`mailing.delete`, any stamped contact or list no `mailing.subscribe` run in this
+registry touched, naming each in its report (a list a mailing still names is held and stays,
 with the hold as the reason). It archives a sent mailing, or leaves it live
 with `--keep-sent`; it reports what stayed and why: a sent mailing is the
 record of what went out. Its `removed:` block names the lists, contacts and

@@ -1747,6 +1747,12 @@ profile and a probe.
   row, as Odoo's unblacklisting does; an add brings an archived row back. The
   reason is posted on the row's own thread ("Blacklisting Reason: ...",
   "Unblacklisting Reason: ..."). A revert of one is the other.
+  The apply result names the row where ids are: `created: mail.blacklist ID`
+  when Odoo made it, `written: mail.blacklist ID` when an archived row was
+  made active again or a removal archived one (`custom:` still prints the
+  same id as `returned`). A `custom` change says which by returning
+  `reported` (`create` or `write`) from `apply_custom`; the runner files the
+  id under that block.
 
 **The mailshot**
 

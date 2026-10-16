@@ -328,6 +328,8 @@ is( lc $bl->{rows}[0]{email}, $addr{bob}, 'bob' );
 is_deeply( run_op( 'mailing.subscribe', list => $lname, records => [ { email => $addr{bob} } ] )->buckets, { blacklisted => 1 }, 'subscribing a blacklisted address is held' );
 my $blrow = $odoo->model('mail.blacklist')->search_read( [ [ 'email', '=', $addr{bob} ] ], [ 'id', 'message_ids' ] )->[0];
 ok( $blrow && @{ $blrow->{message_ids} }, 'the reason is on the blacklist row\'s thread' );
+# item 13 of the seventh try-out: the row Odoo made is under created, where the guide says ids are
+is_deeply( $bres->to_hash->{created}, { 'mail.blacklist' => [ $blrow->{id} ] }, 'the blacklist row is under created' );
 
 my $subj2 = "$stamp second";
 ( $plan, $res ) = go( 'mailing.create', subject => $subj2, lists => $lname, body_file => $html_file );
@@ -501,6 +503,13 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
     is_deeply( [ map { $_->{email} } @{ run_op( 'mailing.blacklisted', email => uc $solo )->{rows} } ], [$solo], 'email matches on the normalised address' );
     $res = apply( run_op( 'mailing.blacklist', email => $solo, mode => 'remove', reason => 'done (live)' ) );
     ok( $res->ok, 'taken off again' );
+    is_deeply( $res->to_hash->{written}, { 'mail.blacklist' => [ $srow->{id} ] }, 'the removal names the row it archived under written' );
+    {
+        my $back = apply( run_op( 'mailing.blacklist', email => $solo ) );
+        is_deeply( $back->to_hash->{written}, { 'mail.blacklist' => [ $srow->{id} ] }, 'an archived row made active again is under written, not created' );
+        is_deeply( $back->to_hash->{created}, {}, 'and nothing is created' );
+        apply( run_op( 'mailing.blacklist', email => $solo, mode => 'remove' ) );
+    }
     is( scalar( grep { $_->{email} eq $solo } @{ run_op( 'mailing.blacklisted', contains => $stamp )->{rows} } ), 0, 'out of the default read' );
     is( ( grep { $_->{email} eq $solo } @{ run_op( 'mailing.blacklisted', contains => $stamp, archived => 1 )->{rows} } )[0]{reason}, 'done (live)', 'and its last reason is the removal\'s' );
 

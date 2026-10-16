@@ -1558,3 +1558,13 @@ Findings:
 - The nouns in use are `move` and `order`; no file gave a noun that reads wrong.
 
 What stays: nothing on the demo instances beyond the tests' own stamps (removed by the tests).
+
+## 2026-10-16 - the seventh try-out's mailing items (0.21), live on 16
+
+From the seventh try-out (docs/specs/mailing-6.md, items 12, 13 and 14).
+
+Offline: `t/46-mailshot-tool.t` prepares a list whose contacts file holds a blacklisted address (exit 0, the `held:` line before `ids:`, `held` in `--json`, no line when nothing was held) and cleans up a stamp whose subscribe run named its list by id (the run is found by the records it touched and reverted, the contact it made is not deleted outright, a hand-made contact says `no mailing.subscribe run in this registry touched it`). `t/42-mailing.t` checks that an add reports the made row under `created` and an archived row made active again under `written`, and that a removal names its row under `written`.
+
+Live, `./scripts/live-proof.sh 16 t/85-mailing-live.t t/83-mailshot-tool-live.t`: both files pass (405 checks), including the blacklist row under `created` (add), `written` (re-add of an archived row, removal) and a stamp cleanup that reverts a by-id subscribe run. Series 17 not probed (the host's spare name is shared with 18); 18 and 19 refuse the mailing pack by name.
+
+Findings: the runner printed a `custom` change's id only under `custom:`; it now files it under `created` or `written` when the handler returns `reported`. Nothing on demo16 beyond the tests' own stamps.

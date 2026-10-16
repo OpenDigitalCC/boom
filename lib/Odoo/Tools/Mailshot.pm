@@ -357,6 +357,29 @@ sub _newest_mailing_of ($self, $row) {
     return $hit;
 }
 
+# What the held rows of a step come to, one entry per kind: { kind, count, addresses, text, rows }.
+# The address is the first one the reason names, else the row's key.
+my %HELD_WAY = (
+    blacklisted => 'Odoo never mails it; mailing.blacklist mode=remove first if it should be on the list',
+    ambiguous   => 'more than one contact has the address; merge them in Odoo',
+);
+sub _held_groups ($held) {
+    my ( %by, @order );
+    for my $h (@$held) {
+        my $k = $h->{bucket} // 'held';
+        push @order, $k if !$by{$k};
+        push @{ $by{$k} }, $h;
+    }
+    return [ map {
+        my $k    = $_;
+        my @rows = @{ $by{$k} };
+        my @addr = map { ( $_->{reason} // '' ) =~ /([^\s'";,]+@[^\s'";,]+)/ ? $1 : $_->{key} // '?' } @rows;
+        my $way  = $HELD_WAY{$k} // 'not subscribed; the reason is under held above';
+        +{ kind => $k, count => 0 + @rows, addresses => \@addr, rows => \@rows,
+           text => "held: " . @rows . " $k (" . join( ', ', @addr ) . "): $way" };
+    } @order ];
+}
+
 sub _q ($s) { $s =~ /^[\w.@-]+\z/ ? $s : q(') . ( $s =~ s/'/'\\''/gr ) . q(') }
 
 sub _list_row ($self, $ref) {
@@ -422,7 +445,7 @@ sub prepare ($self, %a) {
         push @{ $ids{contacts_already} }, sort { $a <=> $b } grep { !$fresh{$_} } @{ $s->{already_contacts} // [] };
         $ids{contacts} = [ sort { $a <=> $b } @{ $ids{contacts} }, @{ $ids{contacts_already} } ];
         $ids{list} = _created( $s, 'mailing.list' )->[0];
-        $res{held} = $s->{held} if @{ $s->{held} };
+        $res{held} = _held_groups( $s->{held} ) if @{ $s->{held} };
         if ( $s->{pending} ) {
             $res{pending} = 1;
             $res{then} = [ $s->{approve}, $s->{apply}, "oom-mailshot prepare ... again once it is applied: the mailing needs the list to exist" ];
@@ -453,7 +476,7 @@ sub prepare ($self, %a) {
             $self->_p("   mailing $id already reads as asked") if $s->{nothing_to_apply};
         }
         else {
-            $res{held} = [ @{ $res{held} // [] }, @{ $s->{held} } ];
+            $res{held} = [ @{ $res{held} // [] }, @{ _held_groups( $s->{held} ) } ];
             $self->_p('   the mailing was not made: see held above');
             return $self->_finish( 'prepare', \%res, 1 );
         }
@@ -474,6 +497,8 @@ sub prepare ($self, %a) {
     my %was = map { $_ => 1 } @{ $ids{contacts_already} };
     my @new = grep { !$was{$_} } @{ $ids{contacts} };
     my @contact_words = ( ( @new ? 'contacts ' . join( ' ', @new ) : () ), ( %was ? 'contacts ' . join( ' ', sort { $a <=> $b } keys %was ) . ' (already subscribed)' : () ) );
+    # a held row is not a failure (exit 0), but the list is short by it: say so before the ids
+    $self->_p( $_->{text} ) for @{ $res{held} // [] };
     $self->_p(
         'ids: list ' . $ids{list} . ( @contact_words ? ', ' . join( ', ', @contact_words ) : '' ) . ', mailing ' . ( $ids{mailing} // '(none)' ),
         "audience: $row->{reachable} reachable address(es) of $row->{contacts} subscription(s); $row->{opted_out} opted out, $row->{blacklisted} blacklisted",
@@ -948,10 +973,17 @@ sub _mailing_plan ($m, $keep_sent) {
     return ( \@steps, $why );
 }
 
-# the subscribe runs of this registry whose list carries the stamp, newest first, with a journal to revert
+# the subscribe runs of this registry that made or changed what carries the stamp, newest first, with a journal to revert.
+# A run is found by the stamp in its parameters (the list named) and by the records it touched: a run that named
+# the list by id (list=171) carries no stamp, but its journal holds the stamped list or contact.
 sub _subscribe_runs ($self, $stamp) {
-    return grep { index( lc( $_->{params}{list} // '' ), lc $stamp ) >= 0 && -e File::Spec->catfile( $self->{runs}->dir, $_->{id}, 'journal.jsonl' ) }
-        $self->{runs}->list( op => 'mailing.subscribe', state => 'applied' );
+    my ( $lists, $contacts ) = ( $self->_read( 'mailing.lists', name => $stamp, archived => 1 ), $self->_read( 'mailing.contacts', email => $stamp, limit => 5000 ) );
+    my %mine = ( ( map { ( "mailing.list:$_->{id}" => 1 ) } @{ $lists->{rows} } ), ( map { ( "mailing.contact:$_->{id}" => 1 ) } @{ $contacts->{rows} } ) );
+    return grep {
+        my $r = $_;
+        -e File::Spec->catfile( $self->{runs}->dir, $r->{id}, 'journal.jsonl' )
+            && ( index( lc( $r->{params}{list} // '' ), lc $stamp ) >= 0 || grep { $mine{$_} } $self->{runs}->touched($r) )
+    } $self->{runs}->list( op => 'mailing.subscribe', state => 'applied' );
 }
 
 sub _revert_of ($self, $run) {
@@ -1065,10 +1097,10 @@ sub _cleanup_listing ($self, $stamp, %a) {
     my @left_c = grep { !$gone{'mailing.contact'}{ $_->{id} } } @{ $own_c->{rows} };
     my @addr = map { $_->{email} } grep { length $_->{email} } @left_c;
     my @ids  = map { $_->{id} } grep { !length $_->{email} } @left_c;
-    push @would, { text => 'delete ' . join( ', ', map { "contact $_" } @addr ) . ' outright (no mailing.subscribe run of this registry made them)' } if @addr;
+    push @would, { text => 'delete ' . join( ', ', map { "contact $_" } @addr ) . ' outright (no mailing.subscribe run in this registry touched ' . ( @addr > 1 ? 'them' : 'it' ) . ')' } if @addr;
     push @would, { text => 'delete contact ' . join( ', ', @ids ) . ' outright' } if @ids;
     my $own_l = $self->_read( 'mailing.lists', name => $stamp, archived => 1 );
-    push @would, { text => "delete list $_->{id} ($_->{name}) outright (no mailing.subscribe run of this registry made it)" } for grep { !$gone{'mailing.list'}{ $_->{id} } } @{ $own_l->{rows} };
+    push @would, { text => "delete list $_->{id} ($_->{name}) outright (no mailing.subscribe run in this registry touched it)" } for grep { !$gone{'mailing.list'}{ $_->{id} } } @{ $own_l->{rows} };
     return { would => \@would, kept => \@kept, catcher => ( $self->_catcher ? $self->_catcher_mails($stamp) : undef ) };
 }
 
@@ -1178,12 +1210,12 @@ sub cleanup ($self, %a) {
     if ( @{ $own_c->{rows} } ) {
         my @addr = map { $_->{email} } grep { length $_->{email} } @{ $own_c->{rows} };
         my @ids = map { $_->{id} } grep { !length $_->{email} } @{ $own_c->{rows} };
-        $do->( 'delete ' . join( ', ', map { "contact $_" } @addr ) . ' outright (no mailing.subscribe run of this registry made them)', 'mailing.delete', { email => join( ',', @addr ) } ) if @addr;
+        $do->( 'delete ' . join( ', ', map { "contact $_" } @addr ) . ' outright (no mailing.subscribe run in this registry touched ' . ( @addr > 1 ? 'them' : 'it' ) . ')', 'mailing.delete', { email => join( ',', @addr ) } ) if @addr;
         $do->( 'delete contact ' . join( ', ', @ids ) . ' outright', 'mailing.delete', { contact => join( ',', @ids ) } ) if @ids;
     }
     my $own_l = $self->_read( 'mailing.lists', name => $stamp, archived => 1 );
     for my $l ( @{ $own_l->{rows} } ) {
-        $do->( "delete list $l->{id} ($l->{name}) outright (no mailing.subscribe run of this registry made it)", 'mailing.delete', { list => $l->{id} } );
+        $do->( "delete list $l->{id} ($l->{name}) outright (no mailing.subscribe run in this registry touched it)", 'mailing.delete', { list => $l->{id} } );
     }
     my $left_l = $self->_read( 'mailing.lists', name => $stamp, archived => 1 );
     push @kept, { what => "list $_->{id} ($_->{name})", why => 'still there: deleting it was held (mailing.delete says why above)' } for @{ $left_l->{rows} };

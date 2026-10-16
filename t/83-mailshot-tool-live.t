@@ -367,6 +367,10 @@ SKIP: {
     $odoo->model('mail.blacklist')->create( { email => $solo } );
     my $orphan_c = $odoo->model('mailing.contact')->create( { name => "Orphan $stamp", email => lc("orphan.$stamp") . '@example.com' } );
     my $orphan_l = $odoo->model('mailing.list')->create( { name => "$stamp Orphans" } );
+    # item 14 of the seventh try-out: a subscribe run that named its list by id carries no stamp in its parameters
+    my $byid_l = $odoo->model('mailing.list')->create( { name => "$stamp ById" } );
+    my $byid   = lc("byid.$stamp") . '@example.com';
+    tool()->_step( 'by id', 'mailing.subscribe', { list => $byid_l, email => $byid } );
 
     # --check lists it and changes nothing (items 4, 5, 15)
     my $nrun = scalar( () = Odoo::Ops::Runs->new( dir => $runs_dir )->list );
@@ -380,6 +384,9 @@ SKIP: {
     like( $buf, qr/^  would unblacklist \Q$solo\E$/m, 'a blacklist row with no contact' );
     like( $buf, qr/^  would revert \S+-mailing\.subscribe \(mailing\.subscribe\)\n      list \d+ "\Q$lname\E"\n      contacts \d+ \d+ \d+ \d+ \d+\n      tag \d+ "\Q$stamp\E-tag"$/m, 'the revert with the list, five contacts and the stamped tag, by id and name' );
     like( $buf, qr/^  would delete contact \Qorphan.\E\L$stamp\E\@example\.com outright/m, 'what is deleted outright' );
+    is( scalar( () = $buf =~ /^  would revert \S+-mailing\.subscribe /mg ), 2, 'the run that named its list by id is reverted too' );
+    unlike( $buf, qr/would delete contact \Q$byid\E/, 'not deleted outright' );
+    like( $buf, qr/^  would delete contact \Qorphan.\E\L$stamp\E\@example\.com outright \(no mailing\.subscribe run in this registry touched it\)$/m, 'and a contact no run touched says so' );
     like( $buf, qr/^  catcher at \S+: would remove $nmail mail\(s\) whose subject or recipient carries '\Q$stamp\E':$/m, 'the catcher\'s mails of the stamp, counted' );
     is( $odoo->model('mailing.mailing')->count( [ [ 'id', '=', $draft ] ] ), 1, 'nothing was deleted' );
     is( scalar( () = Odoo::Ops::Runs->new( dir => $runs_dir )->list ), $nrun, 'and no run was recorded' );

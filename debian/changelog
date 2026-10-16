@@ -2,6 +2,14 @@ libodoo-oom-perl (0.21) UNRELEASED; urgency=medium
 
   * The seventh try-out (0.20; the documents on 18, a mailshot on 16):
     docs/specs/primitives-7.md, mailing-6.md, guide-8.md.
+  * The seventh try-out's mailing items (docs/specs/mailing-6.md):
+    `oom-mailshot prepare` prints a `held:` line per kind of row held (count
+    and addresses) before `ids:`, and `--json` carries it as `held`, exit 0
+    kept; `mailing.blacklist` reports the row under `created:` (made) or
+    `written:` (brought back, or archived by a removal) through a custom
+    change's `reported`; `cleanup` finds a `mailing.subscribe` run by the
+    records it touched as well as by the stamp, and words the outright
+    delete `no mailing.subscribe run in this registry touched it`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 15:30:00 +0100
 
