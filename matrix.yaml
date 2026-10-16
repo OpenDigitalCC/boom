@@ -17,6 +17,13 @@ rows:
     18: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: 62/62 on 16, 62/62 on 18, 65/65 on 19" }
     19: { grade: live, evidence: "t/86-roles-live.t 2026-10-14: 62/62 on 16, 62/62 on 18, 65/65 on 19" }
     20: { grade: not-probed }
+  - name: core.action
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/97-hr-actions-live.t 2026-10-16: 96/96 on hr18 (an Odoo 18 with the HR modules: leave, allocation, expense report, payslip, appraisal, timesheet sheet and applicant methods called and read back, Odoo's refusals reported in its words, revert by the file's undo) and 4/4 on the plain 18 (a listed method of a module that is not installed is refused module-not-installed); behaviour files are for 18 only" }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
   - name: core.archive
     kind: operation
     16: { grade: live, evidence: "t/50-core-archive-read-live.t 2026-10-16: 27/27 on 16, 27/27 on 18, 27/27 on 19 (a stamped partner archived through action_archive, read back with archived=1, held already and unknown-record, reverted through action_unarchive)" }
@@ -120,6 +127,13 @@ rows:
     16: { grade: live, evidence: "t/54-empty-values-live.t 2026-10-16: 41 of 41 on 16 (uid, login and the groups the user holds)" }
     17: { grade: not-probed }
     18: { grade: live, evidence: "t/54-empty-values-live.t 2026-10-16: 36 of 36 on 18 and 59 of 59 on hr18 (as 16)" }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
+  - name: core.wizard
+    kind: operation
+    16: { grade: not-probed }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/97-hr-actions-live.t 2026-10-16: 96/96 on hr18 (the refuse wizards of the expense report and the application, the payslip batch wizard, and the leave cancel wizard, which Odoo refuses for a leave whose employee is not the acting user); behaviour files are for 18 only" }
     19: { grade: not-probed }
     20: { grade: not-probed }
   - name: comms.render

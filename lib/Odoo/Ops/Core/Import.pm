@@ -356,10 +356,10 @@ sub _row_key ($self, $f, $keys, $vals) {
 # through its own actions is held: a state is changed by the action, never
 # written. The reason names the operations that do it.
 sub _state_field_hold ($self, $model, $vals) {
-    my $rule = $self->ctx->behaviour($model)->state_rule or return undef;
-    my $sf   = $rule->{field};
-    my $v    = $vals->{$sf};
-    return undef if !defined $v || ref $v || $v !~ /\S/;
+    my $beh  = $self->ctx->behaviour($model);
+    my $rule = $beh->state_rule or return undef;
+    my ($sf) = grep { my $v = $vals->{$_}; defined $v && !ref $v && $v =~ /\S/ } $beh->state_fields;
+    return undef if !defined $sf;
     my @ops = @{ $rule->{operations} // [] };
     return "$model $sf is changed through Odoo's own action, never written"
         . ( @ops ? ': ' . join( ', ', map { "oom-ops run $_" } @ops ) : '' ) . "; take $sf out of the row";

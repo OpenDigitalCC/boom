@@ -471,6 +471,8 @@ session (`is_no_session`). `oom-ops doctor` shows the file on
 | `core.skeleton` | read | a commented Source mapping for a model (`oom-ops skeleton`), as text or written to a file |
 | `core.archive` | write | records of any model archived through Odoo's own `action_archive` (see "Archiving and reading back"); `mailing.archive` is the mailing's own |
 | `core.unarchive` | write | the mirror: archived records brought back through `action_unarchive` |
+| `core.action` | write | one of Odoo's own methods (a button's action) called on records of any model, as the model's behaviour file lists it; the state before and after and Odoo's answer reported (see "Odoo's own actions") |
+| `core.wizard` | write | what a button's wizard does: the transient record created with values and the button's context, its method called, the target records read back |
 | `core.read` | read | records of any model read back (`search_read`), a many2one as id and label; the plain read, which an import's `--check` is not |
 | `core.user` | write | users and portal users through Odoo's flows: create, password and API key from files, reset, reset-take (a reset link becomes a password), activate, groups |
 | `core.access` | write | an app's groups, model access and record rules from its role file (see "Roles"), the stage 0 of `oom-accounts provision` |
@@ -1512,6 +1514,139 @@ model's `search_read` and `fields_get`, nothing else.
 Series: probed live on 16, 18 and 19 (`t/50-core-archive-read-live.t`,
 2026-10-16); 17 not probed.
 
+## Odoo's own actions (`core.action`, `core.wizard`)
+
+Odoo changes a state by the method behind a button, not by a write. OOM makes
+those methods available through two general operations, and the behaviour file
+of each model lists which methods and wizards it has. There is no operation per
+action: the calling program decides which to call and when.
+
+    oom-ops run core.action --conf C --set model=hr.leave --set record=101 --set method=action_approve
+    oom-ops run core.action --conf C --set model=hr.payslip --set records=4,5 --set method=compute_sheet
+    oom-ops run core.wizard --conf C --set model=hr.holidays.cancel.leave --set for=hr.leave \
+        --set records=101 --set 'values={"reason":"booked in error"}' --set method=action_cancel_leave
+    oom-ops describe core.action --set model=hr.leave [--conf C]
+    oom-ops describe core.wizard --set for=hr.leave [--conf C]
+
+`core.action` takes `model`, `method` and the records: `record` (an id, or
+`field=value` such as `name=X`; a value that matches more than one record is
+refused with the ids named) or `records` (comma-separated ids), exactly one of
+them. `context` is a JSON object merged over the connection's, `args` the
+arguments after the ids (a JSON list, or an object for keywords). One change per
+record, in bucket `call`, a `custom` change. The plan line is the record, the
+method and the state as read now:
+
+    hr.leave 101 (Name): action_approve; state confirm
+
+The plan does not say what the method will do. `from` and `to` in the behaviour
+file are for `describe` and the reader; Odoo decides what a state allows, and a
+refusal comes back in its words. Apply calls the method on the record, reads it
+back and reports the state before and after as a fact, with what Odoo answered:
+
+    hr.leave 101 (Name): action_approve; state confirm -> validate; Odoo answered with true
+
+An answer is `nothing`, `true` or `false` (a server boolean arrives as 1 or 0, so
+those two numbers read as the words), `Odoo answered with a window: <res_model>
+(<view_mode>)`, `Odoo answered with an action: <type>`, or the value. A window
+means Odoo wants a wizard or shows a record; OOM does not follow it. When the
+behaviour file names the wizard for the method, the line goes on `; it is a
+wizard: use core.wizard --set model=... --set for=... --set method=...`. The
+apply result's `custom` entry for the change carries `says`, `state_before`,
+`state_after` and `window`. If Odoo refuses, the change fails with Odoo's
+words and `resume` works as for any failed change.
+
+`core.wizard` does what the button does. `model` is the transient model, `for`
+the model it acts on, `records` its records (ids, or `field=value`), `values` the
+wizard's fields as a JSON object, `method` its method. It creates the transient
+record with the values and the context the button gives (`active_model`,
+`active_id`, `active_ids`, any keys the behaviour file names for that wizard,
+then `context`) and calls the method on it. One change, bucket `wizard`; the
+plan shows the values, the context and the records with their state. Apply
+reports what the method returned as `core.action` does, and the state of the
+target records before and after.
+
+Both hold one thing, `unknown-record`, and refuse by name before any record is
+read:
+
+- `refused/unlisted-action`: the method is private (starts with `_`) or the
+  model's behaviour file does not list it. The fix names the file to add it to
+  and the `describe` command that lists what is there;
+- `refused/unlisted-wizard`: the wizard model and method are not listed for the
+  target model;
+- `refused/module-not-installed`: the entry is listed and the module that adds it is
+  not installed on this server (`not applicable here: module X is not
+  installed`). A server that does not let the user read the module table is
+  not asked: the call is planned.
+
+`describe` prints the behaviour file's state block and each entry with its
+`from`, `to`, `undo`, `wizard`, `note` and `evidence`. With `--conf` the server's
+series picks the file and an entry whose module is not installed carries `here:
+not applicable here: module X is not installed`; without it the newest file is
+read and nothing is said about a server.
+
+A revert follows the file. When the entry names an `undo` (another listed
+action of the model: `action_approve` has `action_refuse`), the revert plans
+that action on the record, as bucket `undo-action`, compared against the state
+the run left. An entry with none is held `irreversible`, naming the method; OOM
+does not guess an inverse. A wizard's `undo` is an action of the target model
+and is planned for a wizard that acted on one record.
+
+### The behaviour file's keys
+
+```yaml
+model: hr.leave
+series: 18
+module: hr_holidays            # the module that provides the model
+state:
+  field: state
+  also: []                     # fields Odoo computes from it, read beside it
+  written_by: actions          # actions: Odoo changes it by its methods; write: a status bar
+  operations:
+  - core.action
+actions:
+- method: action_approve
+  module: hr_holidays          # only when another module adds the method
+  from: [confirm]
+  to: [validate1, validate]
+  undo: action_refuse
+  wizard: hr.holidays.cancel.leave   # the wizard a window answer means
+  note: needs the acting user to be an employee   # printed on the plan
+  evidence: source 18.0 ...; live <date> <test>
+wizards:
+- model: hr.holidays.cancel.leave
+  method: action_cancel_leave
+  button: action_cancel
+  values: [reason]
+  context_from_record: [default_leave_id]   # keys the button sets to the record's id
+  context: {}                  # keys the button always sets
+  undo: action_reset_confirm
+  evidence: ...
+```
+
+`state.written_by: actions` makes `core.import` hold a row that sets any of the
+state fields (`state-field`, naming `core.action`). `written_by: write` records a
+state that is a plain write (a contract's status bar, an attendance's overtime
+status): it is known to `core.action`'s plan line and not held. A method is
+listed once per model, never starts with `_`, and every entry has its evidence.
+`perldoc Odoo::Ops::Core::Action`, `Odoo::Ops::Core::Wizard` and
+`Odoo::Ops::Behaviour` have the rest.
+
+### HR on Odoo 18
+
+The files for Odoo 18 are `hr.leave`, `hr.leave.allocation`, `hr.expense`,
+`hr.expense.sheet`, `hr.applicant`, `hr.candidate`, `hr.appraisal` (OCA),
+`hr_timesheet.sheet` (OCA), `hr.payslip` and `hr.payslip.run` (OCA payroll),
+`hr.contract`, `hr.attendance`, `hr.employee`, `hr.work.entry`,
+`hr.course.schedule`, `hr.shift.planning`, `document.page.history`,
+`gamification.challenge`, `gamification.badge`, `slide.channel` and
+`survey.survey`. `docs/MAPPER-SPEC.md` section 9 has a row for each with its
+evidence. A method that sends mail says so in its note. Some actions need more
+than the call: Odoo approves with the acting user's employee, cancels a leave
+only for the acting user's own employee (`can_cancel`), reviews a timesheet
+sheet with the reviewer's rights, and posts an expense report's journal entry
+for good (a reset reverses it and Odoo keeps both entries). The payslip
+`compute_sheet` takes a number from the sequence that stays taken.
+
 ## Stock (`stock.inspect`, `stock.net`)
 
 The stock pack repairs a stock record from what the quants say,
@@ -1622,6 +1757,10 @@ says what changed (on 19 a sender with no email address stops
 neither a note nor an assignment; from 17 the "package in two places"
 refusal ignores negative quants; on 19 a vat written on a contact
 travels up to its company).
+
+Behaviour files also list a model's actions and wizards for `core.action` and
+`core.wizard`, name its module and say how its state changes (see "Odoo's own
+actions"). The HR models have files for 18, with the gamification, course, eLearning, survey and shift-planning models beside them.
 
 ### Invariants
 
