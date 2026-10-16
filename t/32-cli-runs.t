@@ -90,4 +90,55 @@ like( $out, qr{refused/fingerprint}, 'an edited plan is refused at approve' );
 ( $out, $rc ) = oom("show nonesuch --conf $conf");
 is( $rc, 2, 'show of an unknown run is a usage error' );
 
+# --- several withdrawals, and a run with nothing to apply (runner-3 item 8) ---------------------------
+{
+    my $mk = sub {
+        my ( $stamp, $by, $name, %o ) = @_;
+        my $pl = Odoo::Ops::Plan->new( op => 'test.many', instance => $inst, input_count => 1, created => Odoo::Ops::iso_time( time - 30 ), actor => $by, params => { n => $name } );
+        if ( $o{nothing} ) { $pl->add( bucket => 'held-rule', action => 'hold', key => 'k', reason => 'a person decides' ) }
+        else               { $pl->add( bucket => 'create', action => 'create', model => 'x.item', vals => { name => $name } ) }
+        $pl->set_scope( { 'x.item' => [qw(create read)] } );
+        $pl->finalize;
+        my $d = "$runs/$stamp-test.many";
+        mkdir $d;
+        $pl->save("$d/plan.json");
+        Odoo::Ops::Runs->index_plan( $d, $pl, by => $by );
+        return ( "$stamp-test.many", $d );
+    };
+    my ($ia) = $mk->( '20261016100001', 'bob',   'a' );
+    my ($ib) = $mk->( '20261016100002', 'bob',   'b' );
+    my ($ic) = $mk->( '20261016100003', 'carol', 'c' );
+    my ($ie) = $mk->( '20261016100004', 'dave',  'e' );
+    my ( $in, $dn ) = $mk->( '20261016100005', 'bob', 'n', nothing => 1 );
+
+    ( $out, $rc ) = oom("runs --conf $conf");
+    unlike( $out, qr/\Q$in\E/, 'runs leaves a nothing run out by default' );
+    ( $out, $rc ) = oom("runs --conf $conf --all");
+    like( $out, qr/\Q$in\E\s+test\.many\s+nothing\s/, 'runs --all lists it' );
+    ( $out, $rc ) = oom("runs --conf $conf --state nothing");
+    like( $out, qr/\Q$in\E/, 'runs --state nothing lists it' );
+
+    ( $out, $rc ) = oom("approve --conf $conf --plan $dn/plan.json");
+    is( $rc, 0, 'approve of a nothing run exits 0' );
+    like( $out, qr/has nothing to apply/, '... and says so' );
+    ( $out, $rc ) = oom("apply --conf $conf --plan $dn/plan.json");
+    is( $rc, 0, 'apply of a nothing run exits 0' );
+    like( $out, qr/has nothing to apply/, '... and says so' );
+    ok( !-e "$dn/journal.jsonl", '... and writes nothing' );
+
+    ( $out, $rc ) = oom("withdraw --conf $conf --run $ia --run $ie");
+    is( $rc, 0, 'withdraw takes several --run' ) or diag $out;
+    like( $out, qr/^withdrawn \Q$ia\E /m, 'one line for the first' );
+    like( $out, qr/^withdrawn \Q$ie\E /m, 'one line for the second' );
+    ( $out, $rc ) = oom("withdraw --conf $conf --planned-by bob --since 2000-01-01");
+    like( $out, qr/^withdrawn \Q$ib\E /m, '--planned-by withdraws the actor\'s planned runs' );
+    unlike( $out, qr/\Q$ic\E/, '... not another actor\'s' );
+    unlike( $out, qr/\Q$in\E/, '... nor a closed one' );
+    ( $out, $rc ) = oom("runs --conf $conf --state planned --planned-by bob");
+    unlike( $out, qr/test\.many/, 'none of bob\'s is still planned' );
+    ( $out, $rc ) = oom("withdraw --conf $conf");
+    is( $rc, 2, 'withdraw with neither --run nor --planned-by is a usage error' );
+}
+
+
 done_testing;

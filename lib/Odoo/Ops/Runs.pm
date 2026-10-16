@@ -41,8 +41,13 @@ A record:
     result{ok,counts,stopped_by,journal} expires reverts reverted
     withdrawn{by,at,note} nothing_to_apply
 
-States: C<planned>, C<approved>, C<applied> (C<result.ok> false with
-C<stopped_by> is a failed run), C<reverted>, C<partly-reverted> (a
+States: C<planned>, C<approved>, C<applied> (every change applied, held or
+skipped; C<result.ok> is false only when an invariant broke), C<failed>
+(the apply ended with a change failed or not attempted and none applied),
+C<partly-applied> (some applied, then one failed or was not attempted;
+C<resume> is the way forward), C<nothing> (a plan with nothing to apply,
+closed when it was planned: not live, not listed unless asked for),
+C<reverted>, C<partly-reverted> (a
 revert of it applied some of its changes and held or lost others: the
 held ones are on the revert run), C<withdrawn> (a planned or approved
 run somebody closed without applying it: C<withdrawn> in the record
@@ -78,7 +83,7 @@ Records, newest first. Filters: C<op>, C<state>, C<instance> (the url
 or the db), C<since> (a date or ISO time; planned at or after), C<actor>
 (who planned or approved it), C<planned_by>, C<approved_by> and C<applied_by>
 (one role each) and C<record> (C<model:id>: the run touched that record, see
-C<touched>). The applier is recorded as the operating-system user that ran the
+C<touched>). Runs in state C<nothing> (closed at planning) are left out unless C<state> is C<nothing> or C<all> is true. The applier is recorded as the operating-system user that ran the
 apply and says nothing about who decided it, so C<actor> leaves it out; ask for
 it with C<applied_by>.
 
@@ -90,6 +95,7 @@ sub list ($self, %f) {
     for my $r (@all) {
         next if defined $f{op}    && $r->{op} ne $f{op};
         next if defined $f{state} && $r->{state} ne $f{state};
+        next if !$f{all} && !defined $f{state} && $r->{state} eq 'nothing';
         next if defined $f{instance}
             && $r->{instance}{url} ne $f{instance} && ( $r->{instance}{db} // '' ) ne $f{instance};
         next if defined $f{since} && $r->{planned}{at} lt $f{since};
@@ -157,7 +163,7 @@ sub withdraw ($self, $id, %o) {
     $idx or Odoo::Error->throw( kind => 'usage', message => "no run '$id' in " . $self->{dir},
         fix => 'oom-ops runs --conf <conf> lists the runs' );
     Odoo::Error->throw( kind => 'refused', code => 'state',
-        message => "run $id is $idx->{state}; only a planned or approved run can be withdrawn",
+        message => "run $id is $idx->{state}; only a planned or approved run can be withdrawn" . ( $idx->{state} eq 'nothing' ? ' (a run with nothing to apply is closed already)' : '' ),
         fix => $idx->{state} eq 'applied' ? "to undo it, plan the undo: oom-ops revert --conf <conf> --journal $d/journal.jsonl" : 'nothing to do' )
         if $idx->{state} !~ /^(planned|approved)\z/;
     $idx->{state}     = 'withdrawn';
@@ -215,6 +221,19 @@ sub _when ($t) {
     my @p = $t =~ /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)Z?\z/
         or Odoo::Error->throw( kind => 'usage', message => "runs: not a time: $t (epoch seconds, YYYY-MM-DD HH:MM:SS or ISO)" );
     return timegm( $p[5], $p[4], $p[3], $p[2], $p[1] - 1, $p[0] );
+}
+
+=head2 peek($id)
+
+The run.json of C<$id> as it is stored (no expiry or supersession worked out,
+no scan of the other runs), or undef: what a command that must not read the
+whole registry asks first.
+
+=cut
+
+sub peek ($self, $id) {
+    my $d = File::Spec->catdir( $self->{dir}, $id );
+    return -d $d ? $self->_load_dir($d) : undef;
 }
 
 =head2 get($id)
@@ -314,14 +333,18 @@ sub index_plan ($class, $dir, $plan, %o) {
         fingerprint => $h->{fingerprint},
         buckets     => $h->{buckets},
         changes     => scalar @{ $h->{changes} },
-        state       => 'planned',
+        state       => $plan->summary->{nothing_to_apply} ? 'nothing' : 'planned',
         nothing_to_apply => $plan->summary->{nothing_to_apply},
         approval    => undef,
         applied     => undef,
         result      => undef,
         expires     => Odoo::Ops::iso_time( _epoch($at) + $ttl ),
     );
+    # a revert plan names the journal it undoes and a resume plan the one it carries on: the registry follows both
+    my $p = $h->{params} // {};
+    $r{reverts} = basename( dirname( $p->{reverts} ) ) if $h->{op} eq 'revert' && defined $p->{reverts} && !ref $p->{reverts};
     $r{reverts} = $o{reverts} if defined $o{reverts};
+    $r{resumes} = basename( dirname( $p->{resumes} ) ) if defined $p->{resumes} && !ref $p->{resumes};
     _write( $dir, \%r ) if !$o{nowrite};
     return \%r;
 }
@@ -346,13 +369,14 @@ sub approve_plan ($class, $dir, $plan, %o) {
         kind => 'refused', code => 'state',
         message => "run $idx->{id} is $idx->{state}; only a planned or approved run can be approved",
         fix => 'plan again with oom-ops run ' . $idx->{op} . ' ...',
-    ) if $idx->{state} !~ /^(planned|approved)\z/;
+    ) if $idx->{state} !~ /^(planned|approved|nothing)\z/;
     Odoo::Error->throw(
         kind => 'refused', code => 'expired',
         message => "run $idx->{id} expired at $idx->{expires}; plan it again",
         fix => 'plan again with oom-ops run ' . $idx->{op} . ' ...',
-    ) if $idx->{expires} && $now > _epoch( $idx->{expires} );
-    $idx->{state}    = 'approved';
+    ) if $idx->{state} ne 'nothing' && $idx->{expires} && $now > _epoch( $idx->{expires} );
+    # a run with nothing to apply stays closed; a program that approves and applies its own plan still can
+    $idx->{state}    = 'approved' if $idx->{state} ne 'nothing';
     $idx->{approval} = {
         at          => Odoo::Ops::iso_time($now),
         by          => $o{by} // $ENV{USER} // 'unknown',
@@ -434,30 +458,60 @@ sub record_applied ($class, $dir, $result, %o) {
         // ( $o{plan} ? $class->index_plan( $dir, $o{plan}, now => $o{now} ) : undef )
         or return undef;
     my $ok = !$h->{counts}{failed} && !$h->{counts}{not_attempted} && !$h->{invariants_failed} ? 1 : 0;
-    $idx->{state}   = 'applied';
+    $idx->{state}   = _apply_state( $h->{counts} );
     $idx->{applied} = { at => $h->{finished} // Odoo::Ops::iso_time( $o{now} // time ), by => $o{by} // $ENV{USER} // 'unknown' };
     $idx->{result}  = {
         ok => $ok ? JSON::PP::true() : JSON::PP::false(), counts => $h->{counts},
         stopped_by => $h->{stopped_by}, journal => $h->{journal},
     };
-    my $outcome;
+    my ( $outcome, $prev );
+    my $root = dirname($dir);
     if ( defined $idx->{reverts} ) {
         my $c = $h->{counts} // {};
-        my ( $did, $held ) = ( $c->{done} // 0, $c->{held} // 0 );
+        # a revert that resumes another carries on from it: what the earlier run did and held counts here too
+        $prev = $idx->{resumes} ? eval { $class->_load_dir( File::Spec->catdir( $root, $idx->{resumes} ) ) } : undef;
+        my @prior = $prev && ref $prev->{held} eq 'ARRAY' ? @{ $prev->{held} } : ();
+        my $before_done = $prev ? ( $prev->{done_total} // $prev->{result}{counts}{done} // 0 ) : 0;
+        my $did  = ( $c->{done} // 0 ) + $before_done;
+        my $held = ( $c->{held} // 0 ) + @prior;
         my $lost = ( $c->{failed} // 0 ) + ( $c->{not_attempted} // 0 );
         $outcome = $did ? ( $ok && !$held ? 'reverted' : 'partly-reverted' )
             : $lost ? 'failed'
             : $held ? 'held'
             :         'nothing';
-        $idx->{outcome} = $outcome;
-        my @why = $held ? _held_reasons( $dir, $o{plan} ) : ();
+        $idx->{outcome}    = $outcome;
+        $idx->{done_total} = $did;
+        my @why = ( @prior, ( $c->{held} ? _held_reasons( $dir, $o{plan} ) : () ) );
         $idx->{held} = \@why if @why;
     }
     _write( $dir, $idx );
     if ( $outcome && $outcome =~ /^(reverted|partly-reverted)\z/ ) {
-        eval { $class->new( dir => dirname($dir) )->mark_reverted( $idx->{reverts}, $idx->{id}, state => $outcome ) };
+        eval { $class->new( dir => $root )->mark_reverted( $idx->{reverts}, $idx->{resumes} // $idx->{id}, state => $outcome ) };
+    }
+    # a resume that left nothing failed finishes the revert run it carried on: that run ends applied
+    if ( $prev && $idx->{state} eq 'applied' ) {
+        my $at = $idx->{resumes};
+        while ( defined $at ) {
+            my $d = File::Spec->catdir( $root, $at );
+            my $r = eval { $class->_load_dir($d) } or last;
+            last if $r->{state} !~ /^(failed|partly-applied)\z/;
+            $r->{state}      = 'applied';
+            $r->{resumed_by} = $idx->{id};
+            _write( $d, $r );
+            $at = $r->{resumes};
+        }
     }
     return $idx;
+}
+
+# the state an apply leaves: applied when no change failed or was left
+# unattempted; failed when one did and none was applied; partly-applied
+# when some were applied before it stopped
+sub _apply_state ($counts) {
+    my $c    = $counts // {};
+    my $lost = ( $c->{failed} // 0 ) + ( $c->{not_attempted} // 0 );
+    return 'applied' if !$lost;
+    return ( $c->{done} // 0 ) ? 'partly-applied' : 'failed';
 }
 
 # what each held change of a plan says a person must do, from the plan in
@@ -503,8 +557,11 @@ sub _load_dir ($self, $dir) {
         open my $fh, '<', $idx or Odoo::Error->throw( kind => 'config', message => "cannot read $idx: $!" );
         my $raw = do { local $/; <$fh> };
         close $fh;
-        return eval { Odoo::Ops::json()->decode($raw) }
+        my $rec = eval { Odoo::Ops::json()->decode($raw) }
             // Odoo::Error->throw( kind => 'config', message => "$idx is not valid JSON; delete it and it is rebuilt" );
+        # a record written before failed and partly-applied existed: say what the counts say
+        $rec->{state} = _apply_state( $rec->{result}{counts} ) if ( $rec->{state} // "" ) eq "applied" && !$rec->{resumed_by} && ref $rec->{result} eq 'HASH';
+        return $rec;
     }
     my $pf = File::Spec->catfile( $dir, 'plan.json' );
     return undef if !-e $pf;

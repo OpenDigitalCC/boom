@@ -9,6 +9,18 @@ libodoo-oom-perl (0.18) UNRELEASED; urgency=medium
     archived end state), the run states failed, partly-applied and nothing,
     core.read, the transition line, the skeleton file, stored_name, and
     seven corrected sentences.
+  * The runner and the registry after the fifth try-out
+    (docs/specs/runner-3.md, items 1, 2, 3, 4, 8): the revert of a created
+    sale, purchase or invoice line holds `state` while its parent is
+    confirmed or posted, naming the parent and the operation that gets it
+    out (behaviour files for the three line models on 16, 18 and 19, with
+    `unlink_requires: { parent: ... }`); a run that stopped reads `failed`
+    or `partly-applied`, not `applied`; a `resume` that finishes a revert
+    marks the original `reverted`; `volatile` fields in a behaviour file
+    (a partner's ranks and message bookkeeping) are left out of the
+    changed-since comparison; a plan with nothing to apply is recorded
+    `nothing` (closed; `runs --all`), `withdraw` takes several runs and
+    `--planned-by X --since T`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 06:00:00 +0100
 

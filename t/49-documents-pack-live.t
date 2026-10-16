@@ -460,6 +460,114 @@ sub new_move () {
     @moves = grep { $_ != $dm } @moves;
 }
 
+# === a line's revert holds on its parent; a counter Odoo bumps is not a change (runner-3 items 1 and 4) ==================
+{
+    use Odoo::Ops::Plan;
+    my $make = sub ( $model, %vals ) {
+        my $pl = Odoo::Ops::Plan->new( op => 't.line', instance => ctx()->instance, input_count => 1, scope => { $model => [qw(create read)] } );
+        $pl->add( bucket => 'create', action => 'create', model => $model, key => 'line', vals => {%vals} );
+        $pl->finalize;
+        return apply($pl);
+    };
+    my $undo = sub ($res) { Odoo::Ops::Runner->revert_plan( ctx(), $res->to_hash->{journal} ) };
+    my $line_of = sub ($res) { my ($c) = grep { ( $_->{action} // '' ) eq 'create' } journal($res); return $c->{id} };
+
+    # sale.order.line: held while the order is confirmed, deleted once it is cancelled
+    {
+        my $so = new_so();
+        my $lr = $make->( 'sale.order.line', order_id => $so, product_id => $svc, name => "$stamp added line", product_uom_qty => 1, price_unit => 3.0 );
+        ok( $lr->ok, 'a sale order line is made by a run' ) or diag explain [ failed($lr) ];
+        my $lid = $line_of->($lr);
+        go( 'sale.confirm', order => $so );
+        my $u = $undo->($lr);
+        my ($h) = grep { $_->{action} eq 'hold' } @{ $u->changes };
+        ok( $h && $h->{bucket} eq 'state', 'sale.order.line: the revert holds state while the order is confirmed' ) or diag explain $u->buckets;
+        like( $h->{reason}, qr/^sale\.order\.line $lid: its order \S+ \($so\) is in state sale; Odoo deletes a line only from draft or sent or cancel: oom-ops run sale\.cancel --set order=$so\z/, '... with the reason a person acts on' ) or diag $h->{reason};
+        my $e = refused { $odoo->model('sale.order.line')->unlink( [$lid] ) };
+        ok( $e, 'Odoo refuses the delete of that line' );
+        fact( 'sale.order.line unlink (order confirmed)', $e ? ( split /\n/, $e->message )[0] : 'allowed' );
+        go( 'sale.cancel', order => $so );
+        my ( $up, $ur ) = ( $undo->($lr) );
+        $ur = apply($up);
+        ok( $ur->ok && gone( 'sale.order.line', $lid ), 'sale.order.line: after sale.cancel the revert deletes the line' ) or diag explain [ failed($ur) ], $up->buckets;
+        fact( 'sale.order.line unlink', 'refused while the order is sale, deleted once it is cancel (draft and sent also delete)' );
+    }
+
+    # purchase.order.line
+    {
+        my $po = new_po();
+        my $lr = $make->( 'purchase.order.line', order_id => $po, product_id => $prod, name => "$stamp added purchase line", product_qty => 1, price_unit => 2.0, date_planned => '2030-01-01 09:00:00' );
+        ok( $lr->ok, 'a purchase order line is made by a run' ) or diag explain [ failed($lr) ];
+        my $lid = $line_of->($lr);
+        go( 'purchase.confirm', order => $po );
+        my $u = $undo->($lr);
+        my ($h) = grep { $_->{action} eq 'hold' } @{ $u->changes };
+        ok( $h && $h->{bucket} eq 'state', 'purchase.order.line: the revert holds state while the order is confirmed' ) or diag explain $u->buckets;
+        like( $h->{reason}, qr/^purchase\.order\.line $lid: its order \S+ \($po\) is in state purchase; Odoo deletes a line only from draft or sent or to approve or cancel: oom-ops run purchase\.cancel --set order=$po\z/, '... with the reason a person acts on' ) or diag $h->{reason};
+        my $e = refused { $odoo->model('purchase.order.line')->unlink( [$lid] ) };
+        ok( $e, 'Odoo refuses the delete of that line' );
+        fact( 'purchase.order.line unlink (order confirmed)', $e ? ( split /\n/, $e->message )[0] : 'allowed' );
+        go( 'purchase.cancel', order => $po );
+        my $up = $undo->($lr);
+        my $ur = apply($up);
+        ok( $ur->ok && gone( 'purchase.order.line', $lid ), 'purchase.order.line: after purchase.cancel the revert deletes the line' ) or diag explain [ failed($ur) ], $up->buckets;
+    }
+
+    # account.move.line
+    {
+        my $mv = new_move();
+        my $lr = $make->( 'account.move.line', move_id => $mv, name => "$stamp added invoice line", quantity => 1, price_unit => 7.0 );
+        ok( $lr->ok, 'an invoice line is made by a run' ) or diag explain [ failed($lr) ];
+        my $lid = $line_of->($lr);
+        go( 'account.post', move => $mv );
+        my $num = read1( 'account.move', $mv, 'name' )->{name};
+        my $u = $undo->($lr);
+        my ($h) = grep { $_->{action} eq 'hold' } @{ $u->changes };
+        ok( $h && $h->{bucket} eq 'state', 'account.move.line: the revert holds state while the move is posted' ) or diag explain $u->buckets;
+        is( $h->{reason}, "account.move.line $lid: its move $num ($mv) is posted; Odoo deletes a line only from draft or cancel: oom-ops run account.draft --set move=$mv", '... with the reason a person acts on' );
+        my $e = refused { $odoo->model('account.move.line')->unlink( [$lid] ) };
+        ok( $e, 'Odoo refuses the delete of that line' );
+        fact( 'account.move.line unlink (move posted)', $e ? ( split /\n/, $e->message )[0] : 'allowed' );
+        go( 'account.draft', move => $mv );
+        my $up = $undo->($lr);
+        my $ur = apply($up);
+        ok( $ur->ok && gone( 'account.move.line', $lid ), 'account.move.line: after account.draft the revert deletes the line' ) or diag explain [ failed($ur) ], $up->buckets;
+    }
+
+    # the partner whose rank an invoice bumped is still undone
+    {
+        my $pr = $make->( 'res.partner', name => "OOM rank $stamp", customer_rank => 0 );
+        ok( $pr->ok, 'a partner is made by a run' );
+        my $pid = $line_of->($pr);
+        my $j = $odoo->model('account.journal')->search( [ [ 'type', '=', 'sale' ] ], limit => 1 )->[0];
+        my $mv = $odoo->model('account.move')->create( { move_type => 'out_invoice', partner_id => $pid, ( $j ? ( journal_id => $j ) : () ),
+            invoice_line_ids => [ [ 0, 0, { name => "$stamp rank line", quantity => 1, price_unit => 5.0 } ] ] } );
+        push @moves, $mv;
+        $odoo->execute_kw( 'account.move', 'action_post', [ [$mv] ] );
+        my $rank = read1( 'res.partner', $pid, 'customer_rank' )->{customer_rank};
+        fact( 'res.partner customer_rank', "after an invoice was posted to it: $rank (0 when made)" );
+        $odoo->execute_kw( 'account.move', 'button_draft', [ [$mv] ] );
+        $odoo->execute_kw( 'account.move', 'button_cancel', [ [$mv] ] );
+        my $u = $undo->($pr);
+        ok( !( grep { $_->{bucket} eq 'changed-since' } @{ $u->changes } ), 'the partner revert is not held changed-since on customer_rank' ) or diag explain [ map { $_->{reason} } grep { $_->{action} eq 'hold' } @{ $u->changes } ];
+        # the cancelled invoice still points at it; remove the invoice, then the partner goes
+        eval { $odoo->model('account.move')->unlink( [$mv] ) };
+        if ( gone( 'account.move', $mv ) ) {
+            @moves = grep { $_ != $mv } @moves;
+            my $up = $undo->($pr);
+            is_deeply( $up->buckets, { 'undo-create' => 1 }, '... it plans the delete' ) or diag explain $up->buckets;
+            my $ur = apply($up);
+            ok( $ur->ok && gone( 'res.partner', $pid ), '... and the partner is deleted' ) or diag explain [ failed($ur) ];
+        }
+        else {
+            my $ref = ( grep { $_->{bucket} eq 'referenced' } @{ $u->changes } ) ? 'referenced' : 'no hold';
+            ok( $ref eq 'referenced', 'the cancelled invoice that Odoo keeps makes the hold referenced, not changed-since' );
+            eval { $odoo->model('res.partner')->write( [$pid], { active => $F } ) };
+            push @left, "res.partner $pid (archived: a cancelled invoice keeps it)";
+        }
+    }
+}
+
 $cleanup->();
 diag 'LEFT ' . $series . ': ' . ( join( '; ', @left ) || 'nothing' );
 done_testing;

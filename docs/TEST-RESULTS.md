@@ -1420,3 +1420,25 @@ describes is built by `runner-3` and `primitives-5` and proved by their own file
   duplicate product, the state operations as live on 16, 18 and 19, doctor's `tls.chain` on an internal CA.
 - `t/47`: the line cap rose to 880; the rows `hold/unknown-record`, `hold/no-active-field` and `refused/exists` are
   tabled on the other specs' names (taken on trust until the merge); eleven sentences of the new text are asserted.
+## 2026-10-16 - after the fifth try-out: the runner and the registry (0.18), live on 16, 18 and 19
+
+Spec: `docs/specs/runner-3.md` (items 1, 2, 3, 4, 8). Offline: `t/50-runner-3.t` (44 checks: the parent hold on the three line models, the volatile counters, `failed` and `partly-applied`, the resume marking the original, the `nothing` state), `t/31`, `t/32` (several withdrawals, `--all`, approve and apply of a nothing run), `t/44`; the whole suite green. Live: `t/49-documents-pack-live.t` gained the line reverts and the partner revert, run by `./scripts/live-proof.sh <S> t/49-documents-pack-live.t`.
+
+```datatable
+columns: Series | Checks | Result | Left on the instance
+widths: 1.5cm | 2cm | 2cm | X
+bold: 1
+---
+16 | 127 | pass | nothing
+17 | - | not probed (unreachable) | -
+18 | 129 | pass | nothing
+19 | 130 | pass | nothing
+```
+
+What the live run showed, on each series:
+
+- A line a run created on an order or move: the revert holds `state` while the parent is confirmed or posted, with `<model> <id>: its <noun> <name> (<parent id>) is <state>; Odoo deletes a line only from ...: oom-ops run <op> --set <noun>=<parent id>`; Odoo itself refuses the raw delete (16: "You can not remove an order line once the sales order is confirmed", "Cannot delete a purchase order line which is in state 'Purchase Order'", "You cannot delete an item linked to a posted entry."; 18 and 19: "Once a sales order is confirmed, you can't remove one of its lines ...", the same purchase text, "You can't delete a posted journal item ..."). After `sale.cancel`, `purchase.cancel` or `account.draft` the revert plans the delete and it applies.
+- A partner an invoice was posted to has `customer_rank` 1 (0 when made); its revert is no longer held `changed-since` on it, and with the cancelled invoice deleted the revert deletes the partner.
+- A probe on a stamped partner (not a test file) read every stored scalar field of the partner and of a goods product before and after a sale confirm, a purchase confirm, an invoice creation and an invoice post: the only change on the partner was `customer_rank` 0 to 1 at the post (plus `write_date` on 19); the product changed only in `write_date` after a purchase confirm. The fifth try-out put the rank bump on `sale.confirm`; the source (`account_move._post` -> `_increase_rank`) and the probe put it on posting.
+
+What stays: nothing on any series (`LEFT <series>: nothing`). The probe's goods products on 16, 18 and 19 first stayed because their cancelled pickings held them (`stock_move_product_id_fkey`); they were deleted with those pickings by a cleanup script, and the probe partners were deleted.
