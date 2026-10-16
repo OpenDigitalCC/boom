@@ -200,6 +200,7 @@ sub _audit ($self, $service, $model, $method, $outcome, $cat, $ms, $asked = unde
     my %rec = (
         actor   => $self->{actor},
         login   => $self->{login},
+        ( defined $self->{for_login} ? ( for_login => $self->{for_login} ) : () ),
         service => $service,
         model   => $model,
         method  => $method,

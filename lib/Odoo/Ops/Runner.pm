@@ -68,6 +68,13 @@ on past failures until then); C<< only => [KEY, ...] >> applies just
 the changes with those keys, the rest C<not_attempted> and not checked
 for staleness - how a big plan is worked in parts and one row retried.
 
+A journal is bound to its url, db and login. An administrator (a member of
+C<base.group_system>, as Odoo answers C<has_group> at plan time) may revert
+another login's run on the same url and db, and resume a revert another
+login began; the plan says whose run it was (C<reverted_for>), and each
+write's audit line names both logins. A resume of an ordinary apply stays
+bound to its login, and another url or db is always refused.
+
 C<revert_plan> reads a journal and returns a new plan (not applied)
 that undoes its creates (unlink) and writes (write the before-image
 back). It first reads the live records: a create is undone only while
@@ -134,6 +141,9 @@ sub apply ($class, $ctx, $plan, %opts) {
     my $client  = $ctx->client;
     my $started = $ctx->now;
 
+    # an administrator's revert of another login's run: each audit line of the writes names both logins
+    my $guard = $ctx->guard;
+    local $guard->{for_login} = $plan->{params}{reverted_for};
     return $ctx->guard->with_scope( $plan->scope, $plan->op, sub {
         # a plan worked in parts (only) is checked for the rows it will touch
         my $only = $opts{only} ? { map { $_ => 1 } @{ $opts{only} } } : undef;
@@ -623,6 +633,47 @@ sub _norm ($v) {
     return "$v";
 }
 
+# A journal is bound to its instance: url, db and login. The one exception is an administrator undoing
+# another login's run on the same url and db (owner ruling, 2026-10-16): returns that login, or undef when the
+# journal is this config's own. never => 1 keeps the binding whole (a resume of an ordinary apply).
+sub _journal_owner ($class, $ctx, $header, $verb, %o) {
+    my $was  = $header->{instance} // {};
+    my $mine = $ctx->instance;
+    my $json = Odoo::Ops::json();
+    return undef if $json->encode($was) eq $json->encode($mine);
+    my $same_server = ( $was->{url} // '' ) eq ( $mine->{url} // '' ) && ( $was->{db} // '' ) eq ( $mine->{db} // '' );
+    return ( $was->{login} // 'another login' ) if $same_server && !$o{never} && $class->is_admin( $ctx, $verb );
+    my $who = $was->{login} // 'another login';
+    Odoo::Error->throw(
+        kind    => 'refused',
+        code    => 'instance',
+        message => 'journal was written against a different instance than this config',
+        fix     => !$same_server ? 'use the config of the instance the run was made against'
+            : $o{never} ? "the run was made by $who: resume it with $who\'s config (finishing another user's write is not an administrator's to do)"
+            :             "the run was made by $who: revert it with $who\'s config, or with an administrator's config (a member of base.group_system)",
+    );
+}
+
+=head2 is_admin($ctx, $op)
+
+True when Odoo says the config's user is a member of C<base.group_system>
+(C<has_group>, asked at plan time). It is a model method on 16 and a
+record method on later series, as L<Odoo::Ops::Core::Doctor> asks it. An
+answer that cannot be had is no.
+
+=cut
+
+sub is_admin ($class, $ctx, $op = 'revert') {
+    my $client = $ctx->client;
+    return $ctx->guard->with_scope( { 'res.users' => ['has_group'] }, $op, sub {
+        for my $args ( [ ['base.group_system'] ], [ [ [ $client->uid ], 'base.group_system' ] ] ) {
+            my $r = eval { $client->execute_kw( 'res.users', 'has_group', $args->[0] ) };
+            return $r ? 1 : 0 if defined $r && !$@;
+        }
+        return 0;
+    } );
+}
+
 =head2 revert_plan($ctx, $journal_path)
 
 A new, unapplied plan undoing the journal's done changes, newest
@@ -632,17 +683,13 @@ first.
 
 sub revert_plan ($class, $ctx, $journal_path) {
     my ( $header, $changes ) = Odoo::Ops::Journal->read($journal_path);
-    Odoo::Error->throw(
-        kind    => 'refused',
-        code    => 'instance',
-        message => 'journal was written against a different instance than this config',
-        fix     => 'use the config of the instance the run was made against',
-    ) if Odoo::Ops::json()->encode( $header->{instance} ) ne Odoo::Ops::json()->encode( $ctx->instance );
+    my $other = $class->_journal_owner( $ctx, $header, 'revert' );
 
     my @done = reverse grep { $_->{outcome} eq 'done' } @$changes;
     my $plan = Odoo::Ops::Plan->new(
         op          => 'revert',
-        params      => { journal => $journal_path, reverts => $journal_path, of => $header->{plan_fingerprint}, of_op => $header->{op} },
+        params      => { journal => $journal_path, reverts => $journal_path, of => $header->{plan_fingerprint}, of_op => $header->{op},
+            ( defined $other ? ( reverted_for => $other ) : () ) },
         instance    => $ctx->instance,
         input_count => scalar @done,
         created     => Odoo::Ops::iso_time( $ctx->now ),
@@ -757,6 +804,7 @@ sub revert_plan ($class, $ctx, $journal_path) {
     my $ps = { map { $_ => [ sort keys %{ $scope{$_} } ] } keys %scope };
     Odoo::Ops::Invariant->add_scope( $ps, Odoo::Ops::Invariant->for_models( $ctx, keys %scope ), Odoo::Ops::Invariant->for_plan( $ctx, $plan ) );
     $plan->note("reverts $journal_path");
+    $plan->note( "this run was applied by $other; you revert it as an administrator (" . $ctx->instance->{login} . ')' ) if defined $other;
     $plan->note( 'compared before undoing: the fields the journal image holds (a create) or the write set (a write), '
             . 'not ' . join( ', ', grep { $_ ne 'id' } sort keys %MOVES_ALONE ) )
         if grep { $_->{action} eq 'create' || $_->{action} eq 'write' } @done;
@@ -1041,12 +1089,8 @@ resumes.
 
 sub resume_plan ($class, $ctx, $journal_path) {
     my ( $header, $entries ) = Odoo::Ops::Journal->read($journal_path);
-    Odoo::Error->throw(
-        kind    => 'refused',
-        code    => 'instance',
-        message => 'journal was written against a different instance than this config',
-        fix     => 'use the config of the instance the run was made against',
-    ) if Odoo::Ops::json()->encode( $header->{instance} ) ne Odoo::Ops::json()->encode( $ctx->instance );
+    # an administrator may finish another login's revert (undoing is theirs to do); another login's apply stays that login's
+    my $other = $class->_journal_owner( $ctx, $header, 'resume', never => ( ( $header->{op} // '' ) ne 'revert' ) );
     my ( $vol, $dirs ) = File::Spec->splitpath($journal_path);
     my $plan_path = File::Spec->catpath( $vol, $dirs, 'plan.json' );
     my $orig = Odoo::Ops::Plan->load($plan_path);
@@ -1106,6 +1150,7 @@ sub resume_plan ($class, $ctx, $journal_path) {
         $copy{resumes} = $c->{seq};
         $plan->add(%copy);
     }
+    $plan->note( "this run was applied by $other; you resume it as an administrator (" . $ctx->instance->{login} . ')' ) if defined $other;
     $plan->note( "resumes $journal_path: " . scalar(@carry) . ' changes failed or were not attempted' );
     $plan->set_scope($scope);
     return $plan->finalize;

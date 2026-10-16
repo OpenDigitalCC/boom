@@ -257,14 +257,17 @@ is( mailing($mid3)->{sent}, 5, 'five sent' );
 # The run-book through the tool as a user with the mass-mailing group and none of an administrator's rights: test, send
 # (queued), watch, status with traces and the queue, open-check, and the bin as the operator runs it with --json. The user is made
 # through core.user under the stamp and removed at the end of the block (Odoo::Test::MailOperator).
+my $op_login;    # the mailing operator's login, for the cleanup below (docs/specs/runner-4.md)
+my $opsub_list;
 my $extra_sent = 0;    # the operator's own mailing, sent in the block below, is kept by cleanup like the others
 SKIP: {
     my $opconf = $ENV{ODOO_OOM_LIVE_MAILOP_CONF} // '';
-    skip 'ODOO_OOM_LIVE_MAILOP_CONF is not set (./scripts/live-proof.sh sets it)', 36 if !length $opconf;
+    skip 'ODOO_OOM_LIVE_MAILOP_CONF is not set (./scripts/live-proof.sh sets it)', 37 if !length $opconf;
     require Odoo::Test::MailOperator;
     my $op = Odoo::Test::MailOperator->make( cfg => $base_cfg, odoo => $odoo, stamp => $stamp, conf => $opconf );
     my $ocfg = Odoo::Ops::Config->new( %{ $op->config }, approval => 'self', mailcatcher => $catcher, actor => 'live-test-operator' );
     my $otool = sub (%o) { tool( config => $ocfg, conf => $opconf, %o ) };
+    $op_login = $op->login;
 
     my $osubject = "$stamp Operator news";
     $t = tool();
@@ -325,6 +328,14 @@ SKIP: {
         is( $odoo->model('res.partner.category')->count( [ [ 'name', '=', "$stamp-newtag" ] ] ), 0, 'and no tag was made' );
         is( $odoo->model('mailing.contact')->count( [ [ 'email', 'ilike', "$stamp-optag" ] ] ), 0, 'nor a contact' );
         unlink $tagfile;
+    }
+
+    # docs/specs/runner-4.md: a subscribe run the operator makes under the stamp; the administrator's cleanup below reverts it
+    {
+        $opsub_list = "$stamp OpSub";
+        $t = $otool->();
+        $t->_step( 'operator subscribe', 'mailing.subscribe', { list => $opsub_list, email => lc("opsub.$stamp") . '@example.com' } );
+        is( $odoo->model('mailing.list')->count( [ [ 'name', '=', $opsub_list ] ] ), 1, 'the operator made a stamped list through a subscribe run' ) or diag $buf;
     }
 
     $t = $otool->();
@@ -425,7 +436,8 @@ SKIP: {
     like( $buf, qr/^  would unblacklist \Q$solo\E$/m, 'a blacklist row with no contact' );
     like( $buf, qr/^  would revert \S+-mailing\.subscribe \(mailing\.subscribe\)\n      list \d+ "\Q$lname\E"\n      contacts \d+ \d+ \d+ \d+ \d+\n      tag \d+ "\Q$stamp\E-tag"$/m, 'the revert with the list, five contacts and the stamped tag, by id and name' );
     like( $buf, qr/^  would delete contact \Qorphan.\E\L$stamp\E\@example\.com outright/m, 'what is deleted outright' );
-    is( scalar( () = $buf =~ /^  would revert \S+-mailing\.subscribe /mg ), 2, 'the run that named its list by id is reverted too' );
+    is( scalar( () = $buf =~ /^  would revert \S+-mailing\.subscribe /mg ), 2 + ( $opsub_list ? 1 : 0 ), 'the run that named its list by id is reverted too, and the operator\'s' );
+    unlike( $buf, qr/would keep revert/, 'no run is kept with its owner\'s name: this config is an administrator\'s' );
     unlike( $buf, qr/would delete contact \Q$byid\E/, 'not deleted outright' );
     like( $buf, qr/^  would delete contact \Qorphan.\E\L$stamp\E\@example\.com outright \(no mailing\.subscribe run in this registry touched it\)$/m, 'and a contact no run touched says so' );
     like( $buf, qr/^  catcher at \S+: would remove $nmail mail\(s\) whose subject or recipient carries '\Q$stamp\E':$/m, 'the catcher\'s mails of the stamp, counted' );
@@ -438,6 +450,10 @@ SKIP: {
     like( $buf, qr/^removed:\n(?:  .*\n|    .*\n)*  revert \S+-mailing\.subscribe\n    list \d+ "\Q$lname\E"\n    contacts \d+ \d+ \d+ \d+ \d+\n    tag \d+ "\Q$stamp\E-tag"\n/m, 'removed: names the lists, contacts and tags of the revert' );
     like( $buf, qr/^catcher: removed $nmail$/m, 'and the catcher\'s mails of the stamp' );
     is( catcher_count($stamp), 0, 'none is left in the catcher' );
+    if ($opsub_list) {
+        like( $buf, qr/this run was applied by \Q$op_login\E; you revert it as an administrator \(/, 'the cleanup says whose run it reverted (the operator\'s)' );
+        is( $odoo->model('mailing.list')->count( [ [ 'name', '=', $opsub_list ] ] ), 0, 'the operator\'s stamped list is gone' );
+    }
     is( $odoo->model('mailing.mailing')->count( [ [ 'id', '=', $draft ] ] ), 0, 'the draft is deleted' );
     my $kept = $odoo->model('mailing.mailing')->search_read( [ [ 'subject', 'like', $stamp ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ], [qw(subject active state)] );
     is( scalar @$kept, 3 + $extra_sent, 'the sent mailings are kept' . ( $extra_sent ? ' (three, and the operator\'s)' : ' (three)' ) );

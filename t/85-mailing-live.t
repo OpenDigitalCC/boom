@@ -602,7 +602,7 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
 # showed: a user is made here through core.user under the stamp, signs in with a password, and reads what the stamp made.
 SKIP: {
     my $opconf = $ENV{ODOO_OOM_LIVE_MAILOP_CONF} // '';
-    skip 'ODOO_OOM_LIVE_MAILOP_CONF is not set (./scripts/live-proof.sh sets it)', 34 if !length $opconf;
+    skip 'ODOO_OOM_LIVE_MAILOP_CONF is not set (./scripts/live-proof.sh sets it)', 42 if !length $opconf;
     require Odoo::Test::MailOperator;
     require Odoo::Ops::Core::Doctor;
     my $op = Odoo::Test::MailOperator->make( cfg => $cfg, odoo => $odoo, stamp => $stamp, conf => $opconf );
@@ -709,6 +709,32 @@ SKIP: {
         is( counters($nmid)->{sent}, $nplan->changes->[0]{vals}{reachable}, 'and sent to everyone the plan counted' );
         my ($run) = grep { $_->{id} eq File::Basename::basename($ndir) } Odoo::Ops::Runs->new( dir => $runs )->list( op => 'mailing.send' );
         is( $run && $run->{state}, 'applied', 'the run reads applied' );
+    }
+
+    # docs/specs/runner-4.md: the operator's subscribe run is the operator's, and the administrator's config may undo it
+    {
+        my $oname = "$stamp OpList";
+        my $splan = $as_op->( 'mailing.subscribe', list => $oname, records => [ { name => "Op $stamp", email => lc("op.$stamp") . '@example.com' } ] );
+        my $sdir  = tempdir( 'mailing-opsub-XXXX', DIR => $runs );
+        Odoo::Ops::Runs->approve_plan( $sdir, $splan, by => 'live-test-operator' );
+        my $sres = Odoo::Ops::Runner->apply( $octx->(), $splan, dir => $sdir );
+        ok( $sres->ok, 'the operator makes a subscribe run under the stamp' ) or diag explain $sres->to_hash->{failed_changes};
+        my $reg_runs = Odoo::Ops::Runs->new( dir => $runs );
+        is( $reg_runs->get( File::Basename::basename($sdir) )->{state}, 'applied', 'it reads applied' );
+        my $own = refused { Odoo::Ops::Runner->revert_plan( ctx(), "$sdir/journal.jsonl" ) };
+        ok( !$own, 'the administrator config plans its revert' ) or diag $own;
+        my $rplan = Odoo::Ops::Runner->revert_plan( ctx(), "$sdir/journal.jsonl" );
+        my ($note) = grep { /^this run was applied by / } @{ $rplan->notes };
+        is( $note, 'this run was applied by ' . $op->login . '; you revert it as an administrator (' . $cfg->get('login') . ')', 'the plan says whose run it was' );
+        my $rdir = tempdir( 'mailing-oprev-XXXX', DIR => $runs );
+        $rplan->save("$rdir/plan.json");
+        Odoo::Ops::Runs->index_plan( $rdir, $rplan, reverts => File::Basename::basename($sdir) );
+        Odoo::Ops::Runs->approve_plan( $rdir, $rplan, by => 'live-test' );
+        my $rres = Odoo::Ops::Runner->apply( ctx(), $rplan, dir => $rdir );
+        ok( $rres->ok, 'and applies it' ) or diag explain $rres->to_hash->{failed_changes};
+        is( $reg_runs->get( File::Basename::basename($sdir) )->{state}, 'reverted', 'the operator\'s run reads reverted' );
+        is( $reg_runs->get( File::Basename::basename($rdir) )->{reverted_for}, $op->login, 'the revert\'s run record carries reverted_for' );
+        is( scalar @{ $odoo->model('mailing.list')->search( [ [ 'name', '=', $oname ] ] ) }, 0, 'and the list is gone' );
     }
 
     # the doctor's rights lines

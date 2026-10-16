@@ -1223,6 +1223,39 @@ fresh();
     like( $$outc, qr/^stayed:\n(?:.*\n)*?  revert \S+-mailing\.subscribe: the run was made by operator\@oom\.example/m, 'the report says the run stays' );
 }
 
+# docs/specs/runner-4.md: with an administrator's config the same run is reverted, not kept with its owner's name.
+fresh();
+{
+    my $stamp = 'OOMT8004';
+    open my $cf, '>', "$tmp/t84.csv" or die;
+    print {$cf} "name,email,tags\nPat,oomt8004-a\@example.com,$stamp\n";
+    close $cf;
+    $fake->{fail}{'res.partner.category.create'} = Odoo::Error->new( kind => 'fault', fault_class => 'odoo.exceptions.AccessError',
+        message => "You are not allowed to create 'Partner Tags' (res.partner.category) records." );
+    my ($top) = tool( conf => { login => 'operator@oom.example' } );
+    is( $top->prepare( list => "$stamp List", contacts => "$tmp/t84.csv", subject => "$stamp news", body => $html ), 3, 'the operator\'s prepare fails on the tag' );
+    delete $fake->{fail}{'res.partner.category.create'};
+    my $lid = by( 'mailing.list', name => "$stamp List" )->{id};
+    my ($op_run) = grep { $_->{state} eq 'partly-applied' } Odoo::Ops::Runs->new( dir => $runs )->list( op => 'mailing.subscribe' );
+    ok( $op_run, 'the operator left a partly-applied run' );
+
+    $fake->{methods}{'res.users.has_group'} = sub ( $fk, $args, $kw ) { ( ref $args->[0] eq '' && $args->[0] eq 'base.group_system' ) ? JSON::PP::true : JSON::PP::false };
+    my ( $tk, $outk ) = tool( conf => { approval => 'required' } );
+    is( $tk->cleanup( stamp => $stamp, check => 1 ), 0, 'cleanup --check as an administrator exits 0' ) or diag $$outk;
+    like( $$outk, qr/^  would revert \Q$op_run->{id}\E \(mailing\.subscribe\)$/m, 'it would revert the operator\'s run' ) or diag $$outk;
+    unlike( $$outk, qr/would keep revert/, 'and does not keep it with the owner\'s name' );
+    unlike( $$outk, qr/delete list $lid/, 'the list is not deleted outright' );
+    my ( $tc, $outc ) = tool();
+    is( $tc->cleanup( stamp => $stamp ), 0, 'cleanup exits 0' ) or diag $$outc;
+    ok( !by( 'mailing.list', name => "$stamp List" ), 'the list is gone' );
+    like( $$outc, qr/this run was applied by operator\@oom\.example; you revert it as an administrator \(tester\)/, 'the plan says whose run it was' ) or diag $$outc;
+    unlike( $$outc, qr/^stayed:\n(?:.*\n)*?  revert /m, 'and nothing says the run stays' );
+    is( Odoo::Ops::Runs->new( dir => $runs )->get( $op_run->{id} )->{state}, 'reverted', 'the operator\'s run reads reverted' );
+    my ($rv) = grep { ( $_->{reverts} // '' ) eq $op_run->{id} } Odoo::Ops::Runs->new( dir => $runs )->list( op => 'revert' );
+    is( $rv && $rv->{reverted_for}, 'operator@oom.example', 'the revert\'s run record carries reverted_for' );
+    delete $fake->{methods}{'res.users.has_group'};
+}
+
 # --- the old name still loads, once warned --------------------------------------------------------------------------------------------------------
 {
     my @w;
