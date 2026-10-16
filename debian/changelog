@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.18) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.18) trixie; urgency=medium
 
   * A password-reset link becomes a credential (docs/specs/take-reset.md,
     from the marketing filing of 2026-10-16): core.user action
