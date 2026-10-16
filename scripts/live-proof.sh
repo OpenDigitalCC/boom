@@ -4,6 +4,8 @@
 # cluster's mail catcher). Usage: live-proof.sh [series] [test files...]
 # Default series 16, default tests t/83 and t/85. Every live gate the
 # mailing and runner tests look for is set here, so the caller sets none.
+# ODOO_OOM_LIVE_MAILOP_CONF names where the mailing tests write the config
+# of the mailing-operator user they make (see below).
 set -euo pipefail
 
 repo=$(dirname -- "$(readlink -f -- "$0")")/..
@@ -41,6 +43,12 @@ if [[ -f $session ]]; then
     export ODOO_OOM_LIVE_REPORT=1
     export ODOO_OOM_LIVE_REPORT_CONF=$session
 fi
+
+# the mailing tests make a user with the mass-mailing group only and write a
+# password-credential config copy for it at this path (the main checkout's
+# tmp/, beside the ops config; never committed, removed by the test)
+export ODOO_OOM_LIVE_MAILOP_CONF
+ODOO_OOM_LIVE_MAILOP_CONF=$(dirname -- "$conf")/ops-mailop$series.conf
 
 log=$repo/tmp/live-proof-$series.log
 echo "== live proof on $series: $*"

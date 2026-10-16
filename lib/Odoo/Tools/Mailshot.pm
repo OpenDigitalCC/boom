@@ -752,7 +752,7 @@ sub status ($self, %a) {
         $self->_p( '  ' . $r->{traces_note} ) if $r->{traces_note};
     }
     if ( $a{queue} ) {
-        $self->_p( @{ $r->{queue} } ? ( '  mail queue: ' . join( '; ', map { "$_->{state} $_->{count}" . ( $_->{failure_reason} ? " ($_->{failure_reason})" : '' ) } @{ $r->{queue} } ) ) : '  mail queue: empty' );
+        $self->_p( defined $r->{queue_note} ? "  mail queue: $r->{queue_note}" : @{ $r->{queue} } ? ( '  mail queue: ' . join( '; ', map { "$_->{state} $_->{count}" . ( $_->{failure_reason} ? " ($_->{failure_reason})" : '' ) } @{ $r->{queue} } ) ) : '  mail queue: empty' );
     }
     if    ( $r->{state} eq 'draft' )    { $res{then} = [ "oom-mailshot test --conf $self->{conf} --mailing $id --to <your address>" ] }
     elsif ( $r->{state} eq 'in_queue' ) { $res{then} = [ "oom-mailshot watch --conf $self->{conf} --mailing $id --until done" ] }

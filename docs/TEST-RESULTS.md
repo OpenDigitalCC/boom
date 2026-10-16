@@ -1481,3 +1481,27 @@ Findings:
 - `handover` prints no reset link, so the sentence the specification asked for in its output is in `perldoc oom-accounts` (take-reset) and the guide; no output of `handover` changed.
 
 What stays: nothing (users and partners deleted, the test mail server removed, the caught mails deleted).
+## 2026-10-16 - mailing as a mailing operator: named reads, a queue lookup that degrades, strict UTF-8 JSON, one pair per --set (0.19), live on 16
+
+Offline: the whole suite is green, 4961 checks in 75 files. New or extended: `t/51-reads-name-fields.t` (2: the source of the operation layer, the tools and `bin/oom-ops` has 276 model calls and none without a field list; it fails when `Status` is made to pass `undef`), `t/42-mailing.t` (446: the fixture's fake refuses a field-less read and faults for `sale_invoiced_amount`; `mailing.status` reads beside it, by id, with traces and queue; `queue_due`, `queue` and `sent_from` degrade with the group named; the entities decode), `t/46-mailshot-tool.t` (351: prepare, test, send, watch, status, open-check as a user refused `ir.model.data`, `ir.cron`, `ir.cron.trigger`, `ir.mail_server`, `ir.config_parameter` and `mail.mail`), `t/44-cli-ergonomics.t` (313: a body with a middle dot, an e acute, a no-break space, a tab, a form feed, an em dash and an astral character round-trips through `--json`; the second pair after one `--set`), `t/37-doctor.t` (166: `probe.rights:<model>`). Sabotage runs: `Status` reading with no field list fails t/51 and t/42; `ordered_json` without `utf8` fails t/44 (Wide character); the `queue_due` call without its degradation fails t/46.
+
+Live, `./scripts/live-proof.sh 16 t/85-mailing-live.t t/83-mailshot-tool-live.t` on demo16 (`mass_mailing`, `mass_mailing_sale` and `mass_mailing_crm` installed, Mailpit catcher), under fresh stamps:
+
+```datatable
+columns: Series | Result | Evidence
+widths: 1.5cm | 3cm | X
+bold: 1
+---
+16 | 391 of 391 | t/85 249 and t/83 142, including the operator blocks: a user made through `core.user` with `mass_mailing.group_mass_mailing_user` only, signed in by password, ran `mailing.status`, `mailing.status mailing=`, `mailing.preview`, `oom-ops run mailing.preview --json`, `core.doctor` and `oom-mailshot` test, send (queued), watch, status with traces and queue, open-check and the bin with `--json`; the user, its partner and the config copy were removed
+17 | not probed | the host's spare name is shared with 18
+18 | not run | the mailing pack has a profile for 16 only
+19 | not run | the mailing pack has a profile for 16 only
+```
+
+Findings:
+
+- The first run of the operator block faulted on `mail.mail` (`Administration/Settings`): `mailing.status queue=1` and the preview's check that the delivered mail still exists read it. Both now degrade like `queue_due` (a null and a note); the run then passed. A mailing operator reads `mailing.mailing`, `mailing.list`, `mailing.contact`, `mailing.trace`, `mail.blacklist`, `link.tracker`, `mailing.mailing.test` and `ir.mail_server`, and is refused `ir.model.data`, `ir.cron`, `ir.cron.trigger`, `ir.config_parameter`, `mail.mail` and `account.move`.
+- The filing's first fault was not reproduced on demo16: a `search_read` of `mailing.mailing` with no field list, and one naming `sale_invoiced_amount` and `crm_lead_count`, both answered for the operator, because the computes of `mass_mailing_sale` and `mass_mailing_crm` run their reads as sudo in that build (source read in the container). The fault the marketing session saw is on 16.0-20250909 at office.example.com, which the build does not touch; the change is the one the filing asked for (named fields), tested offline against a fake that does fault there.
+- The preview's `�` is the printer's: the rendered HTML carries U+00B7 and U+00A0, and `ordered_json` printed them with no UTF-8 layer. Fixed with `utf8` on the encoder; the entity decoding in the derived text is a second, separate gap: the old derivation decoded five entities by hand and left `&middot;` as written.
+
+What stays: nothing on demo16 (the operator user and its partner deleted, the stamped records removed by the tests' own cleanup, the config copy and the password file removed).

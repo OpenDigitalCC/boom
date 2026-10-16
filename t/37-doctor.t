@@ -43,6 +43,8 @@ my %fields = (
     'ir.config_parameter' => { key => { type => 'char', store => 1 }, value => { type => 'char', store => 1 } },
     'ir.mail_server'     => { name => { type => 'char', store => 1 } },
     'ir.actions.report'  => { name => { type => 'char', store => 1 } },
+    'ir.model.data'      => { name => { type => 'char', store => 1 } },
+    'ir.cron'            => { name => { type => 'char', store => 1 } },
 );
 for my $pack (qw(crm stock mailing sale purchase account)) {
     my $p = Odoo::Ops::Profile->load( pack => $pack, series => 16 );
@@ -72,6 +74,8 @@ sub fake (%o) {
             'res.users.has_group'  => sub ( $f, $a, $k ) { $a->[0] eq 'base.group_portal' ? 0 : 1 },
             'res.company.search_count' => sub ( $f, $a, $k ) { 1 },
             'ir.mail_server.search_count' => sub ( $f, $a, $k ) { $o{mail_servers} // 1 },
+            'ir.model.data.search_count'  => sub ( $f, $a, $k ) { 1 },
+            'ir.cron.search_count'        => sub ( $f, $a, $k ) { 1 },
             ( $o{no_wk_state} ? () : ( 'ir.actions.report.get_wkhtmltopdf_state' => sub ( $f, $a, $k ) { $o{wk} // 'ok' } ) ),
         },
     );
@@ -155,6 +159,24 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     ok( !( grep { join( ',', sort keys %$_ ) ne 'detail,name,status' } @{ $r->{checks} } ), 'each check is { name, status, detail }' );
     ok( !( grep { $_->{status} !~ /^(?:ok|warn|fail|skipped|info)\z/ } @{ $r->{checks} } ), 'statuses are ok, warn, fail, skipped, info' );
     is_deeply( [ sort keys %{ $r->{summary} } ], [qw(exit fail info ok skipped text warn)], 'summary keys' );
+}
+
+# --- what a mailing operator may not read: info lines naming the group (mailing-4) ---------------------
+{
+    my $ok = examine( conf() );
+    is( status( $ok, "probe.rights:$_" ), 'ok', "probe.rights:$_ is ok for a user who may read it" ) for qw(ir.model.data ir.cron ir.mail_server ir.config_parameter);
+
+    my $fake = fake();
+    $fake->refuse_model( 'ir.model.data', 'Model Data', 'Administration/Access Rights' );
+    $fake->refuse_model( 'ir.cron', 'Scheduled Actions', 'Administration/Settings' );
+    delete $fake->{methods}{"$_.search_count"} for qw(ir.model.data ir.cron);
+    my $r = examine( conf(), fake => $fake );
+    is( status( $r, 'probe.rights:ir.model.data' ), 'info', 'ir.model.data refused is information, not a warning' );
+    like( by_name($r)->{'probe.rights:ir.model.data'}{detail}, qr/not readable by this user.*queue_due as null.*Administration\/Access Rights would read it/, '... naming the group that would' );
+    like( by_name($r)->{'probe.rights:ir.cron'}{detail}, qr/Administration\/Settings would read it/, 'and the cron' );
+    is( status( $r, 'probe.rights:ir.mail_server' ), 'ok', 'a model still readable stays ok' );
+    is( nonok($r), $have_ssl ? '' : 'tls.ca=fail', 'and nothing else turns into a warning or a failure' );
+    is( $r->{summary}{exit}, $have_ssl ? 0 : 2, 'the exit code is unchanged' );
 }
 
 # --- the mail catcher key: three outcomes ------------------------------------

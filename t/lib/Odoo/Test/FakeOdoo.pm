@@ -43,6 +43,13 @@ sub new ($class, %args) {
         pw          => { %{ $args{secrets} // {} } },
         keys        => {},
         strict_auth => $args{secrets} ? 1 : 0,
+        # what the test user may not read (see refuse_model, unreadable_field), and
+        # require_fields: a search_read or read with no field list is a fault of
+        # the test, as it would be a call that lets Odoo choose the fields
+        refused        => {},
+        unreadable     => {},
+        require_fields => $args{require_fields} ? 1 : 0,
+        fieldless      => [],
     }, $class;
     for my $m ( keys %{ $args{records} // {} } ) {
         $self->insert( $m, $_ ) for @{ $args{records}{$m} };
@@ -69,6 +76,29 @@ sub insert ($self, $model, $vals) {
     }
     return $id;
 }
+
+# A model the test user has no rights on: every read of it faults the way Odoo
+# words it (fields_get stays open, as on a real server).
+sub refuse_model ($self, $model, $label, @groups) {
+    $self->{refused}{$model} = { label => $label, groups => [@groups] };
+    return $self;
+}
+sub allow_model ($self, $model) { delete $self->{refused}{$model}; return $self }
+
+# A computed field whose compute reads a model the test user may not: reading
+# the field (named, or by a read that names none) faults; any other field reads.
+sub unreadable_field ($self, $model, $field, $label, $relation, @groups) {
+    $self->{unreadable}{$model}{$field} = { label => $label, relation => $relation, groups => [@groups] };
+    return $self;
+}
+
+sub _access_fault ($self, $label, $relation, $groups) {
+    _fault( 'AccessError', "You are not allowed to access '$label' ($relation) records.\n"
+        . ( @$groups ? "This operation is allowed for the following groups:\n" . join( '', map { "\t- $_\n" } @$groups ) : '' ) );
+}
+
+# the read calls that named no fields, as "model.method"
+sub fieldless ($self) { $self->{fieldless} }
 
 sub record ($self, $model, $id) { $self->{data}{$model}{$id} }
 sub all_ids ($self, $model) { [ sort { $a <=> $b } keys %{ $self->{data}{$model} // {} } ] }
@@ -110,6 +140,22 @@ sub call ($self, $service, $method, @args) {
     local $self->{caller_uid} = $uid;
     $margs //= [];
     $kw    //= {};
+    if ( my $r = $self->{refused}{ $model // '' } ) {
+        $self->_access_fault( $r->{label}, $model, $r->{groups} ) if $m ne 'fields_get';
+    }
+    if ( $m eq 'search_read' || $m eq 'read' ) {
+        my $named = $kw->{fields} && @{ $kw->{fields} };
+        if ( !$named ) {
+            push @{ $self->{fieldless} }, "$model.$m";
+            _fault( 'UserError', "fake: $model.$m with no fields (require_fields): the read lets Odoo choose them" ) if $self->{require_fields};
+        }
+        if ( my $u = $self->{unreadable}{$model} ) {
+            my @want = $named ? @{ $kw->{fields} } : keys %{ $self->{fields}{$model} // {} };
+            for my $f ( sort grep { $u->{$_} } @want ) {
+                $self->_access_fault( $u->{$f}{label}, $u->{$f}{relation}, $u->{$f}{groups} );
+            }
+        }
+    }
     if ( my $e = $self->{fail}{"$model.$m"} ) { die $e }
     if ( my $impl = $self->{methods}{"$model.$m"} ) { return $impl->( $self, $margs, $kw ) }
     # The configured user reads itself; other users are read from the

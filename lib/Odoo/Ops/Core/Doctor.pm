@@ -83,7 +83,11 @@ Checks, in order, and what a failure in each one skips:
     profile.*, behaviour.*, probe.*
                    every profile pack validated against the server,
                    every behaviour file of its models, the behaviour
-                   probes as core.check runs them.
+                   probes as core.check runs them. With the mailing pack,
+                   probe.rights:<model> for the convenience reads a mailing
+                   operator may not make (ir.model.data, ir.cron,
+                   ir.mail_server, ir.config_parameter): ok when readable,
+                   info naming the group that would read it when not.
     modules        installed state of crm sale_management account
                    stock hr_expense portal product_expiry base_vat
                    mail (informational).
@@ -112,8 +116,10 @@ sub read_scope ($class) {
         'res.users'          => [qw(read has_group)],
         'res.company'        => ['search_count'],
         'ir.module.module'   => ['search_read'],
-        'ir.config_parameter' => ['search_read'],
+        'ir.config_parameter' => [qw(search_read search_count)],
         'ir.mail_server'     => ['search_count'],
+        'ir.model.data'      => ['search_count'],
+        'ir.cron'            => ['search_count'],
         'ir.actions.report'  => ['get_wkhtmltopdf_state'],
     };
 }
@@ -720,6 +726,35 @@ sub _pack_checks ($self, $config) {
             else {
                 push @c, _check( "probe.$name", 'warn', $val );
             }
+        }
+    }
+    push @c, $self->_rights_checks if $packs{mailing};
+    return @c;
+}
+
+# What the acting user may not read among the convenience reads the mailing pack makes (the queue's cron
+# records through ir.model.data and ir.cron, the outgoing servers and the sender parameters): each is a
+# null and a note in the operation, never a fault, and here it is a line naming the group that would read it.
+# info, because a mailing operator is not meant to have them; warn only when the read failed for another reason.
+sub _rights_checks ($self) {
+    my @asks = (
+        [ 'ir.model.data',       'Administration/Access Rights', 'mailing.status reports queue_due as null' ],
+        [ 'ir.cron',             'Administration/Settings',      'mailing.status reports queue_due as null' ],
+        [ 'ir.mail_server',      'Administration/Settings',      'mailing.preview does not work out sent_from' ],
+        [ 'ir.config_parameter', 'Administration/Settings',      'mailing.preview does not work out sent_from' ],
+    );
+    my @c;
+    for my $a (@asks) {
+        my ( $model, $group, $effect ) = @$a;
+        my $n = eval { $self->client->execute_kw( $model, 'search_count', [ [] ] ) };
+        if ( defined $n ) {
+            push @c, _check( "probe.rights:$model", 'ok', "$model is readable by this user" );
+        }
+        elsif ( blessed($@) && $@->isa('Odoo::Error') && $@->is_access_denied ) {
+            push @c, _check( "probe.rights:$model", 'info', "$model is not readable by this user: $effect; $group would read it (a mailing operator needs neither)" );
+        }
+        else {
+            push @c, _check( "probe.rights:$model", 'warn', "$model could not be probed: " . _strip( _msg($@) ) );
         }
     }
     return @c;

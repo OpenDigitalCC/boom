@@ -550,4 +550,55 @@ like( $err, qr/--conf is required/, 'naming the option' );
     like( $e2, qr/--series 19 and --conf's series 16 differ/, '... naming both' );
 }
 
+# --- strict JSON, UTF-8 on the way out (docs/specs/mailing-4.md) ----------------------------------
+# A read that returns text with a middle dot, an e acute, a no-break space, a tab, a form feed, an em dash and a
+# character outside the BMP prints one JSON document: bytes (never "Wide character", never a lone Latin-1 byte
+# that is not UTF-8), control characters escaped, the html string included.
+{
+    my ( $out, $rc, $err ) = oom( 'run', 'test.echo', '--conf', $conf, '--set', 'wide=1', '--json' );
+    is( $rc, 0, 'a read with wide text exits 0' ) or diag $err;
+    unlike( $err, qr/Wide character/, 'no Wide character warning' );
+    ok( utf8::decode( my $chars = $out ), 'stdout is valid UTF-8' );
+    unlike( $out, qr/[\x00-\x08\x0b-\x1f]/, 'no raw control character in the document (the tab and form feed are escaped; the newlines are the layout)' );
+    unlike( $out, qr/\t|\f/, 'neither a raw tab nor a raw form feed' );
+    my $doc = eval { JSON::PP->new->utf8->decode($out) };
+    ok( $doc, 'it decodes as strict JSON (JSON::PP->decode, no relaxed)' ) or diag $@;
+    is( $doc->{rows}[0]{n}, "caf\x{e9} \x{b7} tab\t ff\f", 'a row string round-trips: middle dot, e acute, a tab and a form feed' );
+    is( $doc->{html}, "<p>caf\x{e9}\x{a0}\x{b7}\tx\fy \x{2014} \x{1F600}</p>\n", 'and the html string, with a no-break space, an em dash and an astral character' );
+    like( $out, qr/\\t/, 'the tab is the escape \t' );
+    like( $out, qr/\\f/, 'the form feed is the escape \f' );
+    # the same document without --json is the same bytes
+    my ($plain) = oom( 'run', 'test.echo', '--conf', $conf, '--set', 'wide=1' );
+    is( $plain, $out, 'run prints the same document with or without --json' );
+    # the report.json a run keeps is valid too
+    my ($dir) = reverse run_dirs();
+    ok( eval { JSON::PP->new->utf8->decode( do { open my $fh, '<', "$runs/$dir/report.json" or die $!; local $/; <$fh> } ) }, 'and the report.json kept in the run folder' ) or diag $@;
+}
+
+# --- one --set takes one pair (docs/specs/mailing-4.md) --------------------------------------------
+{
+    my ( $out, $rc, $err ) = oom( 'run', 'test.echo', '--conf', $conf, '--set', 'wide=1', 'subject=Xi', 'lists=News' );
+    is( $rc, 2, 'a second pair after one --set is a usage error' );
+    like( $err, qr/^oom-ops: usage: one --set takes one key=value; give --set subject=\.\.\. as its own option$/m, 'named: one --set takes one key=value, and which pair was left over' );
+    like( $err, qr/^fix: repeat --set for each pair: --set a=1 --set subject=\.\.\.$/m, 'with the fix' );
+    unlike( $err, qr/give a body|Unknown option|missing/, 'and not a message about something else' );
+    ( $out, $rc ) = oom( 'run', 'test.echo', '--conf', $conf, '--set', 'wide=1', 'subject=Xi', '--json' );
+    is( json($out)->{error}{kind}, 'usage', 'the same as JSON: kind usage' );
+    like( json($out)->{error}{message}, qr/^one --set takes one key=value; give --set subject=\.\.\. as its own option\z/, '... and the same words' );
+    ( undef, $rc, $err ) = oom( 'run', '--conf', $conf, 'subject=Xi', 'test.echo' );
+    is( $rc, 2, 'a pair where the operation name should be is refused the same way' );
+    like( $err, qr/one --set takes one key=value/, '... by the same message' );
+    ( undef, $rc, $err ) = oom( 'skeleton', '--conf', $conf, '--set', 'model=res.partner', 'pack=crm' );
+    is( $rc, 2, 'skeleton takes --set the same way' );
+    like( $err, qr/one --set takes one key=value; give --set pack=\.\.\. as its own option/, '... and says so' );
+    # a value that itself holds an equals sign is one pair, and several --set are the way to give several
+    ( $out, $rc ) = oom( 'run', 'test.echo', '--conf', $conf, '--set', 'wide=1', '--set', 'fields=1' );
+    is( $rc, 0, 'one --set per pair works' );
+    ( undef, $rc ) = oom( 'run', 'test.echo', '--conf', $conf, '--set', "'fields=a=b c=d'" );
+    is( $rc, 0, 'and a value with an equals sign inside one --set is that one pair' );
+    ( $out ) = oom( 'run', '--help' );
+    like( $out, qr/One --set takes one name=value; give several parameters as several options/, 'run --help says so' );
+    like( $out, qr/--set subject=\.\.\. --set lists=\.\.\./, '... with the example' );
+}
+
 done_testing;

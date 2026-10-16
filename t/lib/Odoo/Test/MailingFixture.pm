@@ -27,6 +27,14 @@ use Odoo::Test::FakeOdoo;
 #   $fx->{mail_server_down} = 1;               # mails stay outgoing
 #   $fx->{test_fail} = { 'bad@example.com' => 'Connection refused' };
 #   $fx->{log}                                 # the order Odoo's methods ran in
+#
+# The fake runs as a mailing operator would: a read that names no fields is a
+# fault of the test (require_fields), and sale_invoiced_amount, the computed field
+# mass_mailing_sale adds over account.move, faults for whoever reads it (its
+# compute is not run as sudo here, as a user without accounting rights meets it).
+# fake( operator => 1 ) also refuses the administration models the convenience
+# reads touch: ir.model.data, ir.cron, ir.cron.trigger, ir.mail_server,
+# ir.config_parameter and mail.mail.
 
 my $c   = sub { { type => 'char', store => 1 } };
 my $bool = sub { { type => 'boolean', store => 1 } };
@@ -43,6 +51,9 @@ sub fields () {
             contact_list_ids => $m2m->('mailing.list'), schedule_type => $c->(), schedule_date => $dt->(), sent_date => $dt->(),
             write_date => $dt->(), create_date => $dt->(), active => $bool->(),
             ( map { $_ => $i->() } qw(total expected scheduled canceled sent delivered opened clicked replied bounced failed received_ratio opened_ratio) ),
+            # what mass_mailing_sale and mass_mailing_crm add (computed, not stored): the first reads account.move
+            sale_quotation_count => { type => 'integer', store => 0 }, sale_invoiced_amount => { type => 'integer', store => 0 },
+            crm_lead_count => { type => 'integer', store => 0 },
         },
         'mailing.list' => { name => $c->(), active => $bool->(), contact_count => $i->(), contact_count_opt_out => $i->(),
             contact_count_blacklisted => $i->(), contact_count_email => $i->(), mailing_count => $i->(),
@@ -209,6 +220,14 @@ sub fake ($class, %o) {
         },
     );
     $fake->{mailing_fx} = $fx;
+    $fake->{require_fields} = 1;
+    $fake->unreadable_field( 'mailing.mailing', 'sale_invoiced_amount', 'Journal Entry', 'account.move',
+        'Purchase/User', 'User types/Portal', 'Accounting/Accountant' );
+    if ( $o{operator} ) {
+        $fake->refuse_model( 'ir.model.data', 'Model Data', 'Administration/Access Rights' );
+        $fake->refuse_model( $_->[0], $_->[1], 'Administration/Settings' )
+            for [ 'ir.cron', 'Scheduled Actions' ], [ 'ir.cron.trigger', 'Triggered actions' ], [ 'ir.mail_server', 'Outgoing Mail Servers' ], [ 'ir.config_parameter', 'System Parameter' ], [ 'mail.mail', 'Outgoing Mails' ];
+    }
     my $m = $fake->{methods};
     my $log = sub ($what) { push @{ $fx->{log} }, $what };
 
