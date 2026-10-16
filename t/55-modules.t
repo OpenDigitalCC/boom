@@ -285,7 +285,7 @@ sub not_applicable ( $e, $re, $what ) {
     Odoo::Ops::Modules->missing( $ctx, 'fleet' );
     is( $n->(), 1, 'asked four times, read once' );
     my ($q) = grep { ( $_->[6] // '' ) eq 'search_read' && ( $_->[5] // '' ) eq 'ir.module.module' } @{ $f->calls };
-    is_deeply( $q->[7][0], [ [ 'state', '=', 'installed' ] ], 'it asks for state = installed' );
+    is_deeply( $q->[7][0], [ [ 'state', 'in', [ 'installed', 'to upgrade', 'to remove' ] ] ], 'it counts installed, to upgrade and to remove as on the server' );
     is( Odoo::Ops::Modules->missing( $ctx, 'fleet' ), 'module fleet is not installed', 'a module that is not there' );
     is( Odoo::Ops::Modules->missing( $ctx, 'crm' ), undef, 'a module that is' );
     is( Odoo::Ops::Modules->missing( $ctx, undef ), undef, 'no module named: nothing to say' );

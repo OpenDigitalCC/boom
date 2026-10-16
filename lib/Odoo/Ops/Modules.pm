@@ -28,7 +28,7 @@ here>, a stated fact and never a failure, and everything else works. This
 module holds the one fact and the sentences built on it.
 
 The installed modules are read once per context, from C<ir.module.module>
-with C<state = installed>, and only when a decision needs them (a profile
+with C<state> installed, to upgrade or to remove (the module is on the server in all three), and only when a decision needs them (a profile
 with nothing missing never asks). A user who may not read the table, or a
 server whose answer is empty (every server has C<base>), gives C<undef>:
 nothing is then claimed about any module, and the caller goes on as if every
@@ -50,7 +50,7 @@ sub installed ( $class, $ctx ) {
     my $guard = $ctx->guard;
     my $rows  = eval {
         $guard->with_scope( { 'ir.module.module' => ['search_read'] }, $guard->op // 'modules',
-            sub { $ctx->client->model('ir.module.module')->search_read( [ [ 'state', '=', 'installed' ] ], ['name'] ) } );
+            sub { $ctx->client->model('ir.module.module')->search_read( [ [ 'state', 'in', [ 'installed', 'to upgrade', 'to remove' ] ] ], ['name'] ) } );
     };
     my $err = $@;
     my %set = map { $_->{name} => 1 } grep { ref $_ eq 'HASH' && defined $_->{name} } @{ $rows // [] };

@@ -599,7 +599,7 @@ after it (a skipped check says which failure it waits on):
 - `module.<name>`: one line for each module the behaviour files and profiles
   name (a model's `module:`, an action's or wizard's `module:`, a `module:X`
   probe, a profile's pack, model and field `module:`), read once from
-  `ir.module.module` (`state = installed`): `ok` when it is installed, `info`
+  `ir.module.module` (state installed, to upgrade or to remove): `ok` when it is installed, `info`
   when it is not, saying what names it (`module fleet: not installed; not
   applicable here: fleet.vehicle`). There is no list in `doctor`: a module
   appears because a file names it. A user who may not read `ir.module.module`
@@ -1539,7 +1539,7 @@ the server has still works. The one code for it is `refused/not-applicable`
 installed`.
 
 The installed modules are read once per run, from `ir.module.module` with
-`state = installed`, and only when a decision needs them (a profile with no
+state installed, to upgrade or to remove, and only when a decision needs them (a profile with no
 field missing never asks). A user who may not read that table, or a server
 that answers it empty, gives no claim: no module is called missing, the
 operations run as if every module were present and Odoo's own answer decides,
