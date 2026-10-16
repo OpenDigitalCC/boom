@@ -1,8 +1,8 @@
-libodoo-oom-perl (0.20) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.20) trixie; urgency=medium
 
-  * A read refused on a field's compute names the field (docs/specs/mailing-5.md,
-    from the marketing filing of 2026-10-16, mailing.status still
-    faulting on account.move with 0.19).
+  * A read refused on a field's compute names the field
+    (docs/specs/mailing-5.md, from the marketing filing of
+    2026-10-16, mailing.status still faulting on account.move with 0.19):
     mailing.status reads the rows, and when Odoo refuses a computed field
     (total of a mailing on partners filtered by invoices reaches
     account.move) names it, reads the rest and reads the field per row:
@@ -17,7 +17,6 @@ libodoo-oom-perl (0.20) UNRELEASED; urgency=medium
     byte-stable, what a revert deletes and what stays archived, `draft=1`
     returns a cancelled order to draft, the queue's `cancel` row, the `-2`
     run-id suffix, and the send note.
-
   * A hold reads as English and the stored copy's row says what it is
     (docs/specs/primitives-6.md, sixth try-out items 9 and 3). The state
     hold chooses its article from the noun ("a move", "an order"; it read
@@ -27,6 +26,9 @@ libodoo-oom-perl (0.20) UNRELEASED; urgency=medium
     with source=attachment returns `stored` and `stored_name` as a render
     row does, and its note says the report names its file with an
     expression OOM does not evaluate, so the newest PDF was taken.
+  * t/46 no longer fails with the calendar: the tool's run registry and
+    mailing.send's take the context's clock. mailing.status's queue text
+    names the cancel row an opted-out recipient leaves.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 11:00:00 +0100
 
