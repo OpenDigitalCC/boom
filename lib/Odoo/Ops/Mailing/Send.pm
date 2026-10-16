@@ -66,6 +66,16 @@ C<< Odoo::Ops::Runs->find( op => 'mailing.test', param => { mailing => $id },
 since => $write_date, state => 'applied', ok => 1 ) >>, where C<$write_date>
 is the mailing's C<write_date> as C<mailing.status> or a read gives it.
 
+The push of the leftover mails reads C<mail.mail>, which only
+Administration/Settings opens. For a user with the mass-mailing group alone
+(a mailing operator) Odoo refuses that read with its access text. That does
+not fail the change: the send was made. The refused push is dropped, the
+change is applied but B<not verified>, and what it returns carries C<note>
+(C<mail.mail needs Administration/Settings> and that Odoo's cron sends what
+was left). The change fails only when Odoo refuses the send itself
+(C<action_send_mail>, or C<action_put_in_queue> without C<now>); any other
+fault of the push is also the change's.
+
 A send cannot be taken back (a mail that left is gone), so a revert
 holds it.
 
@@ -189,6 +199,7 @@ sub apply_custom ($class, $client, $c) {
     Odoo::Error->throw( kind => 'usage', message => "mailing.send cannot apply kind '" . ( $c->{kind} // '' ) . "'" ) if ( $c->{kind} // '' ) ne 'send';
     my $v  = $c->{vals};
     my $mm = $client->model( $c->{model} );
+    my $push_note;
     if ( $v->{now} ) {
         # Not put in the queue first, as one would expect: action_put_in_queue makes a cron trigger due at
         # once, and a running cron worker then sends the same mailing in its own transaction while this one
@@ -197,9 +208,16 @@ sub apply_custom ($class, $client, $c) {
         $mm->call( $v->{send_mail}, [ [ $c->{id} ] ] );
         # action_send_mail hands the mails to the mail server itself; this takes what it left outgoing
         # (a server that was down), this mailing's own mails and not every one on the instance
+        # A mailing operator may not read mail.mail (Administration/Settings): the send above was theirs to make
+        # and has been made, so a refused push is not a failed change. It degrades to a note, as a send without
+        # now does, and the cron worker takes whatever was left outgoing. Only an access refusal is let through
+        # as such; any other fault of the push is still the change's.
         my $mail = $client->model( $v->{mail_model} );
-        my $ids  = [ map { $_->{id} } @{ $mail->search_read( [ [ $v->{mail_mailing}, '=', $c->{id} ], [ $v->{mail_state}, '=', 'outgoing' ] ], ['id'] ) } ];
-        $mail->call( $v->{mail_queue}, [$ids] ) if @$ids;
+        ( undef, $push_note ) = Odoo::Ops::Mailing::Common::denied( sub {
+            my $ids = [ map { $_->{id} } @{ $mail->search_read( [ [ $v->{mail_mailing}, '=', $c->{id} ], [ $v->{mail_state}, '=', 'outgoing' ] ], ['id'] ) } ];
+            $mail->call( $v->{mail_queue}, [$ids] ) if @$ids;
+            return 1;
+        }, 'the push of the mails left outgoing', q(the mailing was sent; queued mails are sent by Odoo's cron) );
     }
     else {
         $mm->call( $v->{put_in_queue}, [ [ $c->{id} ] ] );
@@ -208,7 +226,9 @@ sub apply_custom ($class, $client, $c) {
     my %after = map { $_ => $row->{ $v->{after_fields}{$_} } } keys %{ $v->{after_fields} };
     # queued, Odoo's cron worker may already have it (sending) or have sent it (done)
     my $ok = $v->{now} ? $after{state} eq 'done' : $after{state} =~ /^(?:in_queue|sending|done)\z/;
-    return { returned => { %after }, after => $ok ? { %after } : undef };
+    # not verified, with the reason: whether every mail left cannot be said without reading mail.mail
+    $ok = 0 if defined $push_note;
+    return { returned => { %after, ( defined $push_note ? ( note => $push_note ) : () ) }, after => $ok ? { %after } : undef };
 }
 
 sub undo_custom ($class, $entry) {

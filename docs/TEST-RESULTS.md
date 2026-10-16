@@ -1594,3 +1594,21 @@ Findings:
 - `t/84-runner-fixes-live.t` check 11 expected `changed-since:` ahead of the hold's reason; the reason text has not carried that prefix since the hold wording changed, and the expectation is now the text itself. Not part of this item.
 
 What stays: nothing on the demo instances beyond the tests' own stamps (removed by the tests; the live runs print `LEFT <S>: nothing`).
+
+## 2026-10-16 - the eighth try-out's mailing items (0.22), live on 16
+
+From docs/specs/mailing-7.md, items 1 to 5. Series 16 (demo16) only; 17, 18 and 19 are not probed for the mailing pack.
+
+Offline, `./scripts/run-tests.sh --summary`: 75 files, 5193 checks, all pass. `t/42-mailing.t` (498) runs `mailing.send` with `now=1` against the fake that refuses `mail.mail` to the operator: applied, not failed, not verified, the note names `mail.mail` and `Administration/Settings`, the after-image is still read; the same send for a user who may read it is verified with no note; a send Odoo refuses (`action_send_mail`) still fails the change; `mailing.subscribe` holds the row that needs a new tag `tag-not-allowed` for the operator and plans `tag-create` for a user who may. `t/46-mailshot-tool.t` (423) covers `test` ending in `send` alone for the operator, `send --now` as the operator (exit 0, `note:` line, run `applied`), the FAILED apply's `fix:` and `then: oom-ops resume` lines, a prepare whose tags column is held, the `standing:` lines under `side effects:`, cleanup finding a `partly-applied` subscribe run, `--check` predicting `would hold list` and `would delete list ... named only by mailing ...`, and the run of another login kept with its owner named.
+
+Live, `./scripts/live-proof.sh 16 t/85-mailing-live.t t/83-mailshot-tool-live.t`: both pass (429 checks: t/85 266, t/83 163). As a user with only the mass-mailing group, `mailing.send now=1` and `oom-mailshot send --now` are applied with exit 0 (verified 0, not verified 1, `note:` naming `mail.mail needs Administration/Settings`), the mailing is `done` with every reachable address sent, the run reads `applied`; `oom-mailshot test` ends in `send` without `--now`; `prepare` with a new tag in the tags column is held `tag-not-allowed`, exit 0, no tag and no contact made.
+
+The try-out's leftovers (stamp `t8-1016`, the admin config, `oom-mailshot cleanup --stamp t8-1016 --check`, then `--yes`): the check no longer says list 186 is untouched; it names the `partly-applied` run `20261016170511-mailing.subscribe` as made by `t8-1016-op@example.com`, whose journal an administrator's config cannot revert, and says `would delete list 186 (t8-1016 List) outright (... named only by mailing 429, 430, stamped ...)`. `--yes` deleted list 186 (`mailing.delete`, `force_for` 429 430: applied, verified 1); mailings 429 and 430 stayed archived and lost the list; the run stays `partly-applied`. Nothing else of the stamp was left to remove.
+
+Findings:
+
+- `send --now` read `mail.mail` in `Odoo::Ops::Mailing::Send::apply_custom`, in the `search_read` of the mailing's outgoing mails that precedes `process_email_queue`, not in the read-back (the read-back reads `mailing.mailing`). The push is wrapped in the pack's `denied` helper, so only an access refusal is dropped.
+- A journal is bound to the login that wrote it (`Runner::revert_plan` compares url, db and login), so an administrator's cleanup cannot revert an operator's run. The tool says so and removes the stamped list outright instead; reverting the run itself needs the operator's login, or a decision that a revert may cross logins on one server (left open).
+- Odoo 16's `contact_list_ids` is a plain many2many (`mail_mass_mailing_list_rel`), whose rows cascade, and `mailing.list` has no `unlink` guard (source 16.0): deleting a list a mailing names is allowed and the mailing keeps its subject, body and traces.
+
+What stays: nothing on demo16 beyond the tests' own stamps and the archived mailings 429 and 430 of `t8-1016`.

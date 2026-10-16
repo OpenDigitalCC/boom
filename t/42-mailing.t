@@ -1055,6 +1055,52 @@ my ( $PM, $PN, @PC );
     my $sp = run_op( $f1, 'mailing.send', mailing => $d );
     ok( ( grep { /next scheduled call not readable by this user \(ir\.model\.data needs Administration\/Access Rights\)/ } @{ $sp->notes } ), 'mailing.send plans for an operator, its note saying the next call is not readable' ) or diag join "\n", @{ $sp->notes };
 
+    # a tags column (docs/specs/mailing-7.md item 2): a tag that would have to be made is held for a user who may not make it
+    {
+        $f1->insert( 'res.partner.category', { name => 'known' } );
+        my $sub = run_op( $f1, 'mailing.subscribe', list => 'Ops', records => [
+            { name => 'Bo', email => 'bo@example.com', tags => 'known' },
+            { name => 'Cy', email => 'cy@example.com', tags => 'known;fresh' },
+            { name => 'Di', email => 'di@example.com' } ] );
+        my $s = $sub->summary;
+        is_deeply( $s->{by_group}{hold}, { 'tag-not-allowed' => 1 }, 'operator: the row that needs a new tag is held tag-not-allowed' ) or diag explain $s->{by_group};
+        is( $s->{will_write}, 2, 'and the others are planned' );
+        like( $s->{held}[0]{reason}, qr/^cy\@example\.com names the tag 'fresh', which does not exist: this user may not create partner tags \(needs Extra Rights\/Contact Creation or Sales\/User\): make the tag with an administrator's config first, or leave the tags column empty$/, 'with the reason a person acts on' );
+        ok( !( grep { ( $_->{bucket} // '' ) eq 'tag-create' } @{ $sub->changes } ), 'and no tag is planned' );
+        my ($f5) = fresh();
+        $f5->insert( 'mailing.list', { name => 'Ops' } );
+        my $ok = run_op( $f5, 'mailing.subscribe', list => 'Ops', records => [ { name => 'Cy', email => 'cy@example.com', tags => 'fresh' } ] );
+        is_deeply( $ok->summary->{by_group}{will_write}, { 'contact-create' => 1, 'tag-create' => 1 }, 'a user who may make the tag plans it as before' ) or diag explain $ok->summary->{by_group};
+    }
+
+    # send --now as the operator (docs/specs/mailing-7.md item 1): the push of leftover mails reads mail.mail and is refused;
+    # the send was made, so the change is applied, not failed, and says so
+    {
+        my ( undef, $nres, $ndir ) = go( $f1, 'mailing.send', mailing => $d, now => 1 );
+        ok( $nres->ok, 'operator: send --now is applied, not failed' ) or diag explain $nres->to_hash->{failed_changes};
+        is( $f1->record( 'mailing.mailing', $d )->{state}, 'done', 'and the mailing was sent' );
+        is_deeply( [ $nres->to_hash->{verified}, $nres->to_hash->{not_verified} ], [ 0, 1 ], 'the change is not verified' );
+        like( $nres->to_hash->{custom}[0]{returned}{note}, qr/^the push of the mails left outgoing not readable by this user \(mail\.mail needs Administration\/Settings\); the mailing was sent/, 'with a note naming mail.mail and its group' );
+        is( $nres->to_hash->{custom}[0]{returned}{state}, 'done', 'the after-image is still read' );
+        is_deeply( [ grep { /^send_mail/ } map { s/ .*//r } @{ $fx1->{log} } ], ['send_mail'], 'the send itself was made' );
+        # Odoo refusing the send itself is still the change's failure
+        my $d2 = $f1->insert( 'mailing.mailing', { subject => 'Draft 2', state => 'draft', mailing_model_id => 1, contact_list_ids => [$ll], write_date => stamp($T), body_html => '<p>x</p>' } );
+        $f1->{fail}{'mailing.mailing.action_send_mail'} = Odoo::Error->new( kind => 'fault', message => "You are not allowed to access 'Mass Mailing' (mailing.mailing) records.", fault_class => 'odoo.exceptions.AccessError' );
+        my ( undef, $fres ) = go( $f1, 'mailing.send', mailing => $d2, now => 1 );
+        ok( !$fres->ok && $fres->to_hash->{counts}{failed} == 1, 'a send Odoo refuses fails the change' );
+        delete $f1->{fail}{'mailing.mailing.action_send_mail'};
+        # an administrator's --now still pushes and is verified
+        my ($f4) = fresh();
+        my $l4 = $f4->insert( 'mailing.list', { name => 'Ops' } );
+        my $c4 = $f4->insert( 'mailing.contact', { name => 'Ann', email => 'ann@example.com' } );
+        $f4->insert( 'mailing.contact.subscription', { contact_id => $c4, list_id => $l4, opt_out => 0 } );
+        my $d4 = $f4->insert( 'mailing.mailing', { subject => 'Draft', state => 'draft', mailing_model_id => 1, contact_list_ids => [$l4], write_date => stamp($T), body_html => '<p>x</p>' } );
+        Odoo::Test::MailingFixture::recompute($f4);
+        my ( undef, $ares ) = go( $f4, 'mailing.send', mailing => $d4, now => 1 );
+        is_deeply( [ $ares->to_hash->{verified}, $ares->to_hash->{not_verified} ], [ 1, 0 ], 'a user who may read mail.mail gets a verified send' );
+        ok( !defined $ares->to_hash->{custom}[0]{returned}{note}, 'and no note' );
+    }
+
     # the preview: sent_from is a note, not a fault; entities decode
     my $pv = run_op( $f1, 'mailing.preview', mailing => $q );
     like( $pv->{from_note}, qr/^the outgoing mail servers and the sender parameters not readable by this user \(ir\.mail_server needs Administration\/Settings\); the rewrite is not worked out/, 'preview: sent_from degrades with the group named' );

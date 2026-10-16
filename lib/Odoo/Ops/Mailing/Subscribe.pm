@@ -75,6 +75,9 @@ Every row lands in exactly one bucket:
     duplicate-in-input   held: an earlier row carries the same address
     ambiguous            held: more than one contact has the address and the file cannot
                          say which; merge them in Odoo
+    tag-not-allowed      held: the row names a tag that does not exist and Odoo says this
+                         user may not create partner tags (check_access_rights); the
+                         rows whose tags all exist are planned as usual
     held-*, invalid-row  held by the source or the caller / a row the source could not map
 
 A row that needs a subscription change and also differs in name, company
@@ -120,6 +123,7 @@ sub holds ($class) {
         { name => 'invalid-row', meaning => 'the source could not map the row, or it has no values' },
         { name => 'duplicate-in-input', meaning => 'an earlier row carries the same address' },
         { name => 'ambiguous', meaning => 'more than one contact has the address and the file cannot say which; merge them in Odoo' },
+        { name => 'tag-not-allowed', meaning => 'subscribe: the row names a tag that does not exist and this user may not create partner tags (needs Extra Rights/Contact Creation or Sales/User); an administrator makes the tag first, or the tags column is left empty' },
         { name => 'held-<kind>', meaning => 'the source or the caller held the row, with the reason' },
     ];
 }
@@ -138,7 +142,7 @@ sub read_scope ($class) {
         contact      => ['search_read'],
         subscription => ['search_read'],
         blacklist    => ['search_read'],
-        tag          => ['search_read'],
+        tag          => [qw(search_read check_access_rights)],
     };
 }
 sub write_scope ($class) {
@@ -202,11 +206,20 @@ sub plan ($self) {
     my $tm = $self->model('tag');
     $tags{ lc $_->{ $f->( tag => 'name' ) } } //= $_->{id} for @{ $tm->all( [], [ $f->( tag => 'name' ) ] ) };
 
+    # whether this user may make a tag, asked of Odoo once and only when a row names a tag that does not exist
+    my $may_tag;
+    my $tag_ok = sub {
+        $may_tag //= do {
+            my $ok = eval { $tm->call( 'check_access_rights', [], operation => 'create', raise_exception => JSON::PP::false ) };
+            # a server that cannot be asked is not taken for a refusal: the apply then says what Odoo says
+            $@ ? 1 : ( $ok ? 1 : 0 );
+        };
+    };
     my ( @decisions, %seen, %need_tag, %named_from_address );
     my $i = 0;
     for my $row (@$rows) {
         $i++;
-        push @decisions, $self->_decide( $p, $mode, $row, $i, $lid, $make, \%contacts, \%subs, \%black, \%tags, \%seen, \%need_tag, \%named_from_address );
+        push @decisions, $self->_decide( $p, $mode, $row, $i, $lid, $make, \%contacts, \%subs, \%black, \%tags, \%seen, \%need_tag, \%named_from_address, $tag_ok );
     }
 
     my $plan = $self->new_plan( input_count => scalar(@$rows) + $make );
@@ -232,7 +245,7 @@ sub plan ($self) {
     return $plan;
 }
 
-sub _decide ($self, $p, $mode, $row, $n, $lid, $make, $contacts, $subs, $black, $tags, $seen, $need_tag, $named_from_address) {
+sub _decide ($self, $p, $mode, $row, $n, $lid, $make, $contacts, $subs, $black, $tags, $seen, $need_tag, $named_from_address, $tag_ok) {
     my $f   = sub ( $lm, $lf ) { $p->field( $lm => $lf ) };
     my $key = "row:$row->{key}";
     my $hold = sub ($bucket, $reason) { +{ main => { bucket => $bucket, action => 'hold', key => $key, reason => $reason } } };
@@ -290,7 +303,11 @@ sub _decide ($self, $p, $mode, $row, $n, $lid, $make, $contacts, $subs, $black, 
     return $hold->( 'blacklisted', "$e is on the blacklist: Odoo never mails it, so subscribing it would only look done; run mailing.blacklist mode=remove first if that is wanted" )
         if $black->{$e};
 
-    # tags by name; unknown names become support creates
+    # tags by name; unknown names become support creates, unless this user may not make a tag: then the row is held
+    my @missing = grep { !$tags->{ lc $_ } } @tagnames;
+    return $hold->( 'tag-not-allowed', "$e names " . ( @missing == 1 ? "the tag '$missing[0]'" : 'the tags ' . join( ', ', map { "'$_'" } @missing ) ) . ', which does not exist: '
+        . 'this user may not create partner tags (needs Extra Rights/Contact Creation or Sales/User): make the tag with an administrator\'s config first, or leave the tags column empty' )
+        if @missing && !$tag_ok->();
     my @tag_ids;
     for my $t (@tagnames) {
         my $k = lc $t;

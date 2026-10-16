@@ -196,6 +196,31 @@ tags of each revert by id and name, and with a catcher in the config it removes
 the catcher's mails of the stamp (`catcher: removed N`; `--keep-mail` leaves
 them).
 
+From 0.22 the tool answers the eighth try-out's five findings (a user with only the
+mass-mailing group, on 16). `send --now` as that user is applied: the
+push of the mails Odoo left outgoing reads `mail.mail`, which the user may not,
+and Odoo's refusal is a note (`note: ... mail.mail needs Administration/Settings`)
+and a send that is not verified, not a failed change; the run reads `applied`.
+`test` ends with `then: oom-mailshot send --conf C --mailing ID` and the line
+`send without --now: this user may not read mail.mail ...` for such a user, and
+`... --now` only for one who can read the mail queue (`send_now` in `--json`).
+A contacts file whose tags column names a tag that does not exist is held
+`tag-not-allowed` for a user who may not create partner tags (the `held:` line
+names the addresses; the other rows and the mailing are made, nothing fails
+after the list is made); an administrator makes the tag first, or the column is
+left empty. When a change fails part-way, `prepare`, `send` and `cleanup` print
+the same `fix:` line as `oom-ops apply` and end with `then: oom-ops resume
+--conf C --journal J`. `cleanup` finds a `mailing.subscribe` run in any state
+that wrote something, `partly-applied` too, and reverts it; a run an operator
+made is reverted only under that operator's login (a journal is bound to the
+login that wrote it), so an administrator's cleanup says whose run it is, keeps
+it, and removes the stamped list outright when only stamped mailings name it
+(`would delete list 186 ... named only by mailing 429, 430`; the mailings are
+archived and keep their traces, and lose the list), or predicts the hold
+(`would hold list N (...): ... named by mailing M`) when another mailing names it.
+`prepare` and `mailing.archive` print the `standing:` lines under
+`side effects: N standing`, as `oom-ops run` does.
+
 # What the orchestrator needs from OOM
 
 Filled in by a try-out on 2026-10-15 (token `tryout-1015`: a list of five `@example.com` contacts, mailing 24, one test, a send with `now=1`, one open, one unsubscribe, the reverts), driven by an agent that had `oom-ops`, its help, this note, `docs/OPS.md`, `docs/USAGE.md` and the example files, and nothing else. Each item is the command, what was seen, and the ask.

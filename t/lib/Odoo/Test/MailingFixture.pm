@@ -231,6 +231,9 @@ sub fake ($class, %o) {
     }
     my $m = $fake->{methods};
     my $log = sub ($what) { push @{ $fx->{log} }, $what };
+    # Odoo answers check_access_rights with a boolean; a mailing operator may not create partner tags
+    # (fx no_tag_create turns it on for any user, the operator flag for the operator)
+    $m->{'res.partner.category.check_access_rights'} = sub ( $fk, $args, $kw ) { ( $fx->{no_tag_create} || $o{operator} ) ? JSON::PP::false : JSON::PP::true };
 
     # create / write / unlink on every model with something computed, so the computed fields follow
     for my $model (qw(mailing.mailing mailing.list mailing.contact mailing.contact.subscription mailing.trace mail.blacklist mail.mail)) {

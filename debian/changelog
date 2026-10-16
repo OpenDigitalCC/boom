@@ -3,6 +3,21 @@ libodoo-oom-perl (0.22) UNRELEASED; urgency=medium
   * The eighth try-out (0.21; the documents on 19, a mailshot as a
     mailing operator):
     docs/specs/mailing-7.md, primitives-8.md, guide-9.md.
+  * The eighth try-out's mailing items (docs/specs/mailing-7.md):
+    `mailing.send` with `now` as a mailing operator is applied, not failed,
+    when Odoo refuses the push of the leftover mails (it reads `mail.mail`):
+    not verified, with a note naming the model and group, and `oom-mailshot
+    test` recommends `send --now` only to a user who can read the mail
+    queue; `mailing.subscribe` holds a row whose tag does not exist as
+    `tag-not-allowed` for a user who may not create partner tags, instead of
+    failing on `tag-create` after the list is made; `prepare`, `send` and
+    `cleanup` print `oom-ops apply`'s `fix:` line and a `then: oom-ops
+    resume` line when a change fails; `cleanup` finds a subscribe run in any
+    state that wrote something (`partly-applied` too), says whose run a
+    journal of another login is, predicts an `in-use` hold in `--check`, and
+    deletes a list only stamped mailings name (`mailing.delete` gains
+    `force_for`); `oom-mailshot` plans print their `standing:` lines through
+    the printer shared with `oom-ops` (`Odoo::Ops::PlanPrint`).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 19:00:00 +0100
 

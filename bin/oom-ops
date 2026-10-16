@@ -19,6 +19,7 @@ use Odoo::Ops;
 use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Plan;
+use Odoo::Ops::PlanPrint;
 use Odoo::Ops::Registry;
 use Odoo::Ops::Runner;
 use Odoo::Ops::Runs;
@@ -324,17 +325,7 @@ sub bucket_list ($b) { join '  ', map { "$_: $b->{$_}" } sort keys %$b }
 
 # The text of every effect that stands (a planned change triggers it and the
 # context does not suppress it), once each, in model order.
-sub standing_effects ($plan) {
-    my ( %seen, @out );
-    my $e = $plan->effects;
-    for my $m ( sort keys %$e ) {
-        for my $l ( @{ $e->{$m} } ) {
-            next if $l->{changes} - $l->{suppressed} <= 0 || $seen{ $l->{effect} }++;
-            push @out, $l->{effect};
-        }
-    }
-    return @out;
-}
+sub standing_effects ($plan) { Odoo::Ops::PlanPrint::standing_effects($plan) }
 
 sub print_plan_summary ($plan, %o) {
     my $s = $plan->summary;
@@ -576,16 +567,7 @@ sub cmd_doctor () {
 
 # one line per failed change, then what to do about it
 sub print_failed_changes ($h, $conf) {
-    my @f = @{ $h->{failed_changes} // [] };
-    return if !@f;
-    for my $x (@f) {
-        my ($first) = split /\n/, $x->{message} // '', 2;
-        my $what = join ' ', grep { defined && length } $x->{model} // $x->{action}, $x->{id} // $x->{key};
-        say "failed: $what: ", $first // 'no message';
-    }
-    say 'fix: remove the cause, then plan the rest: oom-ops resume --journal ', $h->{journal}, ' --conf ', $conf;
-    say '     (Odoo will not delete a record until its state allows it: the record must be cancelled first)'
-        if grep { ( $_->{message} // '' ) =~ /\b(?:delete|unlink)\b.*\bcancel/is } @f;
+    say $_ for Odoo::Ops::PlanPrint::failed_lines( $h, $conf );
     return;
 }
 

@@ -21,6 +21,7 @@ use_ok($_) for qw(
     Odoo::Ops::Journal
     Odoo::Ops::Operation
     Odoo::Ops::Plan
+    Odoo::Ops::PlanPrint
     Odoo::Ops::Profile
     Odoo::Ops::Registry
     Odoo::Ops::Matrix

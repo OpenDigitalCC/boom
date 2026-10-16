@@ -5,6 +5,7 @@ no warnings 'experimental::signatures';
 use Test::More;
 use File::Temp qw(tempdir);
 use File::Spec;
+use File::Basename ();
 use JSON::PP ();
 use HTTP::Tiny;
 
@@ -601,7 +602,7 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
 # showed: a user is made here through core.user under the stamp, signs in with a password, and reads what the stamp made.
 SKIP: {
     my $opconf = $ENV{ODOO_OOM_LIVE_MAILOP_CONF} // '';
-    skip 'ODOO_OOM_LIVE_MAILOP_CONF is not set (./scripts/live-proof.sh sets it)', 28 if !length $opconf;
+    skip 'ODOO_OOM_LIVE_MAILOP_CONF is not set (./scripts/live-proof.sh sets it)', 34 if !length $opconf;
     require Odoo::Test::MailOperator;
     require Odoo::Ops::Core::Doctor;
     my $op = Odoo::Test::MailOperator->make( cfg => $cfg, odoo => $odoo, stamp => $stamp, conf => $opconf );
@@ -689,6 +690,26 @@ SKIP: {
     my $doc = eval { JSON::PP->new->utf8->decode($json) };
     ok( $doc && $doc->{html}, 'its output is one strict JSON document with the html string' ) or diag substr( $json, 0, 300 );
     unlike( $json, qr/Wide character|[\x00-\x08\x0b-\x1f]/, 'no Wide character and no raw control character' );
+
+    # docs/specs/mailing-7.md item 1: send --now as the operator. The push of the leftover mails reads mail.mail, which this
+    # user may not; the send itself is theirs. 0.21 recorded the run as failed though the mail had gone.
+    {
+        my ( undef, $cres ) = go( 'mailing.create', subject => "$stamp operator now", lists => $lname, body_file => $html_file );
+        my $nmid = ( grep { ( $_->{bucket} // '' ) eq 'mailing-create' } journal($cres) )[0]{id};
+        push @mailings, $nmid;
+        my $nplan = $as_op->( 'mailing.send', mailing => $nmid, now => 1 );
+        my $ndir = tempdir( 'mailing-op-XXXX', DIR => $runs );
+        Odoo::Ops::Runs->approve_plan( $ndir, $nplan, by => 'live-test-operator' );
+        my $nres = Odoo::Ops::Runner->apply( $octx->(), $nplan, dir => $ndir );
+        ok( $nres->ok && !@{ $nres->to_hash->{failed_changes} // [] }, 'mailing.send now=1 as the operator is applied, not failed' ) or diag explain $nres->to_hash->{failed_changes};
+        my $nh = $nres->to_hash;
+        is_deeply( [ @$nh{qw(verified not_verified)} ], [ 0, 1 ], 'the change is not verified' ) or diag explain $nh;
+        like( $nh->{custom}[0]{returned}{note} // '', qr/mail\.mail needs Administration\/Settings\)/, 'with a note naming mail.mail and its group' );
+        is( $nh->{custom}[0]{returned}{state}, 'done', 'the mailing reads done' );
+        is( counters($nmid)->{sent}, $nplan->changes->[0]{vals}{reachable}, 'and sent to everyone the plan counted' );
+        my ($run) = grep { $_->{id} eq File::Basename::basename($ndir) } Odoo::Ops::Runs->new( dir => $runs )->list( op => 'mailing.send' );
+        is( $run && $run->{state}, 'applied', 'the run reads applied' );
+    }
 
     # the doctor's rights lines
     my $dr = Odoo::Ops::Core::Doctor->examine($opconf);
