@@ -260,7 +260,7 @@ is( mailing($mid3)->{sent}, 5, 'five sent' );
 my $extra_sent = 0;    # the operator's own mailing, sent in the block below, is kept by cleanup like the others
 SKIP: {
     my $opconf = $ENV{ODOO_OOM_LIVE_MAILOP_CONF} // '';
-    skip 'ODOO_OOM_LIVE_MAILOP_CONF is not set (./scripts/live-proof.sh sets it)', 18 if !length $opconf;
+    skip 'ODOO_OOM_LIVE_MAILOP_CONF is not set (./scripts/live-proof.sh sets it)', 36 if !length $opconf;
     require Odoo::Test::MailOperator;
     my $op = Odoo::Test::MailOperator->make( cfg => $base_cfg, odoo => $odoo, stamp => $stamp, conf => $opconf );
     my $ocfg = Odoo::Ops::Config->new( %{ $op->config }, approval => 'self', mailcatcher => $catcher, actor => 'live-test-operator' );
@@ -285,6 +285,47 @@ SKIP: {
     like( $buf, qr/reached: done/, 'reached' );
     is( mailing($omid)->{sent}, 5, 'five sent' );
     $extra_sent = 1;
+
+    # docs/specs/mailing-7.md item 1: send --now as the operator. The 0.21 try-out read mail.mail in the --now push, was refused,
+    # and recorded the send as failed though the mail had gone. The send is applied now; the push is not verified, with a note.
+    {
+        $t = tool();
+        $t->prepare( list => $lname, subject => "$stamp Operator immediate", body => $html_file );
+        my $nmid = $t->result->{ids}{mailing};
+        ok( $nmid, 'the administrator made a second draft for --now' ) or diag $buf;
+        $t = $otool->();
+        is( $t->test( mailing => $nmid, to => $test_to ), 0, 'the operator tests it' ) or diag $buf;
+        like( $buf, qr/^then: oom-mailshot send --conf \Q$opconf\E --mailing $nmid$/m, 'the test recommends send alone: this user may not read mail.mail' );
+        unlike( $buf, qr/^then: .*--now/m, 'not --now' );
+        is( $t->result->{send_now}, 0, '--json says so' );
+        $t = $otool->();
+        is( $t->send( mailing => $nmid, now => 1 ), 0, 'oom-mailshot send --now as the operator exits 0 (it was FAILED, exit 3)' ) or diag $buf;
+        unlike( $buf, qr/FAILED/, 'and nothing is reported failed' );
+        like( $buf, qr/^applied \S+mailing\.send\S*: done 1, verified 0, not verified 1$/m, 'the change is done, not verified' );
+        like( $buf, qr/^   note: .*mail\.mail needs Administration\/Settings\)/m, 'with a note naming mail.mail and its group' );
+        is( mailing($nmid)->{state}, 'done', 'the mailing is done' );
+        is( mailing($nmid)->{sent}, 5, 'five sent' );
+        my ($run) = grep { ( $_->{params}{mailing} // 0 ) == $nmid } $t->{runs}->list( op => 'mailing.send' );
+        is( $run && $run->{state}, 'applied', 'the run reads applied' );
+        my ($tc) = grep { $_->{id} eq ( $run->{id} // '' ) } $t->{runs}->list( op => 'mailing.send', state => 'applied' );
+        ok( $tc && $tc->{result}{ok}, 'and ok' );
+        $extra_sent++;
+    }
+
+    # docs/specs/mailing-7.md item 2: a tags column that names a tag this user may not make is held, not failed after the list is made
+    {
+        my $tagfile = File::Spec->catfile( $tmp, "operator-tags-$$.csv" );
+        open my $fh, '>', $tagfile or die $!;
+        print {$fh} "name,email,tags\nOperator Tagged,\L$stamp\E-optag\@example.com,$stamp-newtag\n";
+        close $fh;
+        $t = $otool->();
+        is( $t->prepare( list => $lname, contacts => $tagfile, subject => "$stamp Operator tagging", body => $html_file ), 0, 'prepare with a new tag, as the operator, exits 0' ) or diag $buf;
+        unlike( $buf, qr/FAILED/, 'no change fails' );
+        like( $buf, qr/^held: 1 tag-not-allowed \(\Q$stamp\E-optag\@example\.com\): .*this user may not create partner tags \(needs Extra Rights\/Contact Creation or Sales\/User\): make the tag with an administrator's config first, or leave the tags column empty$/mi, 'the row is held, with the reason' );
+        is( $odoo->model('res.partner.category')->count( [ [ 'name', '=', "$stamp-newtag" ] ] ), 0, 'and no tag was made' );
+        is( $odoo->model('mailing.contact')->count( [ [ 'email', 'ilike', "$stamp-optag" ] ] ), 0, 'nor a contact' );
+        unlink $tagfile;
+    }
 
     $t = $otool->();
     is( $t->status( mailing => $omid, traces => 1, queue => 1 ), 0, 'status with traces and the queue as the operator' ) or diag $buf;

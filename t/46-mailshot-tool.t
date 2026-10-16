@@ -964,6 +964,25 @@ fresh();
     is( $tz->click_check( mailing => $id, email => 'emery@example.com' ), 0, 'click-check works with no catcher in the config' );
 }
 
+# --- a tags column for a user who may not create tags (docs/specs/mailing-7.md item 2) --------------------------------------------
+# The eighth try-out: prepare failed on tag-create after the list was made. Now the rows that need a new tag are held at
+# plan time, the others are linked to the tags that exist, and nothing fails.
+{
+    $runs = sprintf q(%s/runs%d), $tmp, ++$n;
+    mkdir $runs;
+    ( $fake, $fx ) = Odoo::Test::MailingFixture->fake( operator => 1 );
+    $fx->{now} = stamp($T);
+    $fake->insert( 'res.partner.category', { name => 'newsletter' } );
+    my ( $t, $out ) = tool();
+    is( $t->prepare( list => 'Held tags', contacts => $csv, subject => 'Tags news', body => $html ), 0, 'tags: a prepare whose tag cannot be made is held, not failed (exit 0)' ) or diag $$out;
+    unlike( $$out, qr/FAILED/, 'no change failed' );
+    like( $$out, qr/^held: 2 tag-not-allowed \(alex\@example\.com, casey\@example\.com\): /m, 'the two rows that need the tag trade are held, with their addresses' );
+    like( $$out, qr/names the tag 'trade', which does not exist: this user may not create partner tags \(needs Extra Rights\/Contact Creation or Sales\/User\): make the tag with an administrator's config first, or leave the tags column empty/, 'with the reason a person acts on' );
+    is( scalar @{ $t->result->{ids}{contacts} }, 3, 'the three rows whose tag exists are subscribed' );
+    is( scalar( grep { $_->{name} eq 'trade' } @{ rows('res.partner.category') } ), 0, 'and no tag was made' );
+    ok( $t->result->{ids}{mailing}, 'the mailing was made' );
+}
+
 # --- as a mailing operator: no ir.model.data, ir.cron or outgoing-server rights (docs/specs/mailing-4.md) ----------------------------
 # The marketing filing: for a user who is not an access-rights administrator, status by id and test faulted on the
 # queue_due lookup. The fake refuses those models (and the field over account.move) to this user; the tool runs.
@@ -972,13 +991,23 @@ fresh();
     mkdir $runs;
     ( $fake, $fx ) = Odoo::Test::MailingFixture->fake( operator => 1 );
     $fx->{now} = stamp($T);
+    # the file the guide's example uses, without its tags column: an operator may not make a tag (docs/specs/mailing-7.md item 2)
+    open my $nt, '>', "$tmp/notags.csv" or die;
+    print {$nt} "name,email,company\nAlex Example,alex\@example.com,Example Garden Centre\nBlake Example,blake\@example.com,Example Nurseries\nCasey Example,casey\@example.com,\nDrew Example,drew\@example.com,Example Landscapes\nEmery Example,emery\@example.com,\n";
+    close $nt;
+    my @oargs = ( list => 'Autumn', contacts => "$tmp/notags.csv", subject => 'Autumn news', body => $html );
     my ($t) = tool();
-    is( $t->prepare(@args), 0, 'operator: prepare works' );
+    is( $t->prepare(@oargs), 0, 'operator: prepare works' );
     my $id = $t->result->{ids}{mailing};
 
     my ( $tt, $outt ) = tool();
     is( $tt->test( mailing => $id, to => 'me@example.com' ), 0, 'operator: test works (it reads the mailing\'s status, which no longer needs ir.model.data)' ) or diag $$outt;
     like( $$outt, qr/subject: caught/, 'and shows the mail' );
+    # item 1: the then: line after a test recommends --now only when this user can read mail.mail
+    like( $$outt, qr{^then: oom-mailshot send --conf /etc/ops\.conf --mailing $id$}m, 'operator: the test recommends send alone' );
+    unlike( $$outt, qr{^then: .*--now}m, 'and not --now' );
+    like( $$outt, qr/send without --now: this user may not read mail\.mail \(needs Administration\/Settings\)/, 'and says why' );
+    is( $tt->result->{send_now}, 0, '--json says so too' );
 
     my ( $ts, $outs ) = tool();
     is( $ts->send( mailing => $id ), 0, 'operator: send queues' ) or diag $$outs;
@@ -1001,6 +1030,38 @@ fresh();
     my $to = ( map { $_->{email_normalized} } grep { $_->{email_normalized} } @{ rows('mailing.contact') } )[0];
     my ( $to2, $outo ) = tool();
     is( $to2->open_check( mailing => $id, email => $to ), 0, 'operator: open-check works' ) or diag $$outo;
+    # item 1: send --now as the operator. The send is made; the push reads mail.mail, which Odoo refuses, and that is not a failure.
+    {
+        my ($t2) = tool();
+        $t2->prepare( @oargs[ 0 .. 3 ], subject => 'Second news', body => $html );
+        my $id2 = $t2->result->{ids}{mailing};
+        tl()->test( mailing => $id2, to => 'me@example.com' );
+        my ( $tn, $outn ) = tool();
+        is( $tn->send( mailing => $id2, now => 1 ), 0, 'operator: send --now is applied, exit 0' ) or diag $$outn;
+        is( $fake->record( 'mailing.mailing', $id2 )->{state}, 'done', 'the mailing was sent' );
+        unlike( $$outn, qr/FAILED/, 'and nothing is reported as failed' );
+        like( $$outn, qr/^applied \S+mailing\.send\S*: done 1, verified 0, not verified 1$/m, 'the change is done but not verified' );
+        like( $$outn, qr/^   note: the push of the mails left outgoing not readable by this user \(mail\.mail needs Administration\/Settings\)/m, 'with a note naming mail.mail and its group' );
+        my ($run) = grep { $_->{op} eq 'mailing.send' && ( $_->{params}{mailing} // 0 ) == $id2 } $tn->{runs}->list;
+        is( $run && $run->{state}, 'applied', 'the run reads applied' );
+        is( $run && $run->{result}{counts}{failed}, 0, 'with no failed change' ) or diag explain $run;
+        # Odoo refusing the send itself is the change's failure
+        my $id3;
+        {
+            my ($t3) = tool();
+            $t3->prepare( @oargs[ 0 .. 3 ], subject => 'Third news', body => $html );
+            $id3 = $t3->result->{ids}{mailing};
+            tl()->test( mailing => $id3, to => 'me@example.com' );
+        }
+        $fake->{fail}{'mailing.mailing.action_send_mail'} = Odoo::Error->new( kind => 'fault', message => "You are not allowed to access 'Mass Mailing' (mailing.mailing) records.", fault_class => 'odoo.exceptions.AccessError' );
+        my ( $tf, $outf ) = tool();
+        is( $tf->send( mailing => $id3, now => 1 ), 3, 'a send Odoo refuses is the change failed, exit 3' );
+        like( $$outf, qr/^   FAILED send send:mailing $id3: /m, 'and says FAILED' );
+        like( $$outf, qr/^   fix: remove the cause, then plan the rest: oom-ops resume --journal \S+ --conf \/etc\/ops\.conf$/m, 'with the fix line oom-ops apply prints' );
+        like( $$outf, qr/^then: oom-ops resume --conf \/etc\/ops\.conf --journal \S+$/m, 'and the way on as a then: line' );
+        delete $fake->{fail}{'mailing.mailing.action_send_mail'};
+    }
+
     is_deeply( [ grep { /^mailing\./ } @{ $fake->fieldless } ], [], 'and no read of the pack let Odoo choose its fields' );
 }
 
@@ -1050,6 +1111,116 @@ fresh();
     like( $$outc, qr/^removed:\n(?:.*\n)*?  revert \S+-mailing\.subscribe\n/m, 'the run is reverted like the others' );
     ok( !by( 'mailing.contact', email => 'oomy9876-c@example.com' ), 'the contact it made is gone' );
     ok( !by( 'mailing.contact', email => 'oomy9876-d@example.com' ), 'and the one by hand' );
+}
+
+# --- the eighth try-out, items 3, 4 and 8: a failed apply says what to do; cleanup after a failed prepare -------------------------------------
+fresh();
+{
+    my $stamp = 'OOMT8001';
+    open my $cf, '>', "$tmp/t8.csv" or die;
+    print {$cf} "name,email,tags\nPat,oomt8001-a\@example.com,$stamp\nQuin,oomt8001-b\@example.com,$stamp\n";
+    close $cf;
+    open my $cn, '>', "$tmp/t8-notags.csv" or die;
+    print {$cn} "name,email\nPat,oomt8001-a\@example.com\nQuin,oomt8001-b\@example.com\n";
+    close $cn;
+    # the try-out's first prepare: the tag is refused after the list was made
+    $fake->{fail}{'res.partner.category.create'} = Odoo::Error->new( kind => 'fault', fault_class => 'odoo.exceptions.AccessError',
+        message => "You are not allowed to create 'Partner Tags' (res.partner.category) records." );
+    my ( $tp, $outp ) = tool();
+    is( $tp->prepare( list => "$stamp List", contacts => "$tmp/t8.csv", subject => "$stamp news", body => $html ), 3, 'a prepare whose tag is refused exits 3' );
+    like( $$outp, qr/^   FAILED tag-create tag:/m, 'it says FAILED' );
+    like( $$outp, qr{^   fix: remove the cause, then plan the rest: oom-ops resume --journal \S+/journal\.jsonl --conf /etc/ops\.conf$}m, 'with the fix line oom-ops apply prints (item 3)' );
+    like( $$outp, qr{^then: oom-ops resume --conf /etc/ops\.conf --journal \S+/journal\.jsonl$}m, 'and the way on' );
+    is_deeply( [ map { $_->{op} } grep { $_->{state} eq 'partly-applied' } $tp->{runs}->list ], ['mailing.subscribe'], 'the run reads partly-applied' );
+    my $lid = by( 'mailing.list', name => "$stamp List" )->{id};
+    ok( $lid, 'and the list it made is there' );
+    delete $fake->{fail}{'res.partner.category.create'};
+
+    # the try-out's way on: the same prepare with an empty tags column, two mailings, both sent
+    my ($t2) = tool();
+    $t2->prepare( list => "$stamp List", contacts => "$tmp/t8-notags.csv", subject => "$stamp news", body => $html );
+    my $m1 = $t2->result->{ids}{mailing};
+    tl()->test( mailing => $m1, to => 'me@example.com' );
+    tl()->send( mailing => $m1, now => 1 );
+    my ($t3) = tool();
+    $t3->prepare( list => "$stamp List", contacts => "$tmp/t8-notags.csv", subject => "$stamp news", body => $html, new_draft => 1 );
+    my $m2 = $t3->result->{ids}{mailing};
+    tl()->test( mailing => $m2, to => 'me@example.com' );
+    tl()->send( mailing => $m2 );
+
+    my ( $tk, $outk ) = tool( conf => { approval => 'required' } );
+    is( $tk->cleanup( stamp => $stamp, check => 1 ), 0, 'cleanup --check exits 0' );
+    like( $$outk, qr/^  would revert \S+-mailing\.subscribe \(mailing\.subscribe\)$/m, 'it finds the partly-applied run by what it touched' );
+    like( $$outk, qr/^      list $lid "\Q$stamp\E List"$/m, 'and the list it made' );
+    unlike( $$outk, qr/delete list $lid/, 'the list is not announced as deleted outright' );
+    unlike( $$outk, qr/would hold list/, 'and nothing is held' );
+
+    my ( $tc, $outc ) = tool();
+    is( $tc->cleanup( stamp => $stamp ), 0, 'cleanup exits 0' ) or diag $$outc;
+    ok( !by( 'mailing.list', name => "$stamp List" ), 'the list is gone' ) or diag $$outc;
+    unlike( $$outc, qr/^stayed:\n  list/m, 'and nothing says it stayed' );
+    is( $fake->record( 'mailing.mailing', $m1 )->{active}, 0, 'the sent mailing is archived, kept' );
+}
+
+fresh();
+{
+    my $stamp = 'OOMT8002';
+    my $mk = sub (%v) { $fake->insert( 'mailing.mailing', { state => 'done', active => 1, mailing_model_id => 1, write_date => stamp($T), body_html => '<p>x</p>', %v } ) };
+    # a list no run made, named only by the stamp's own sent mailing: the stamp says it is a test's, Odoo drops the link
+    my $lone = $fake->insert( 'mailing.list', { name => "$stamp Lone" } );
+    my $m1 = $mk->( subject => "$stamp sent", contact_list_ids => [$lone] );
+    # a list a mailing without the stamp also names stays, and the check says so before it is tried
+    my $shared = $fake->insert( 'mailing.list', { name => "$stamp Shared" } );
+    my $m2 = $mk->( subject => "$stamp also sent", contact_list_ids => [$shared] );
+    my $m3 = $mk->( subject => 'Somebody else\'s mailing', contact_list_ids => [$shared] );
+    Odoo::Test::MailingFixture::recompute($fake);
+
+    my ( $tk, $outk ) = tool( conf => { approval => 'required' } );
+    $tk->cleanup( stamp => $stamp, check => 1 );
+    like( $$outk, qr/^  would delete list $lone \(\Q$stamp\E Lone\) outright \(no mailing\.subscribe run in this registry touched it; named only by mailing $m1, stamped, which this cleanup archives or deletes: they lose the list and keep their traces\)$/m,
+        'check: a list named only by the stamp\'s own mailings is deleted outright, and says why' ) or diag $$outk;
+    like( $$outk, qr/^  would hold list $shared \(\Q$stamp\E Shared\): list $shared \('\Q$stamp\E Shared'\) is named by mailing $m3 \('Somebody else's mailing', done\); and by mailing $m2 \('\Q$stamp\E also sent', done\), which may lose it; /m,
+        'check: a list another mailing names is predicted as held, naming that mailing' ) or diag $$outk;
+    ok( ( grep { $_->{what} =~ /list $shared/ } @{ $tk->result->{would_hold} // [] } ), '--json carries it as would_hold' );
+    ok( by( 'mailing.list', name => "$stamp Lone" ), 'check changed nothing' );
+
+    my ( $tc, $outc ) = tool();
+    is( $tc->cleanup( stamp => $stamp ), 0, 'cleanup exits 0' );
+    ok( !by( 'mailing.list', name => "$stamp Lone" ), 'the list only the stamp\'s mailing named is deleted' );
+    is_deeply( $fake->record( 'mailing.mailing', $m1 )->{contact_list_ids}, [], 'the archived mailing lost the list and is kept' );
+    is( $fake->record( 'mailing.mailing', $m1 )->{active}, 0, 'archived' );
+    ok( by( 'mailing.list', name => "$stamp Shared" ), 'the list another mailing names stays' );
+    like( $$outc, qr/^stayed:\n(?:.*\n)*?  list $shared \(\Q$stamp\E Shared\): still there/m, 'and the report says so' ) or diag $$outc;
+    like( $$outc, qr/in-use: list $shared .* is named by mailing $m3 /m, 'with the hold Odoo\'s check gave' );
+}
+
+# The run an operator left is the operator's to revert (a journal is bound to the login that wrote it): an administrator's
+# cleanup says so, does not fail on it, and removes the stamped list outright when only its own mailings name it.
+fresh();
+{
+    my $stamp = 'OOMT8003';
+    open my $cf, '>', "$tmp/t83.csv" or die;
+    print {$cf} "name,email,tags\nPat,oomt8003-a\@example.com,$stamp\n";
+    close $cf;
+    $fake->{fail}{'res.partner.category.create'} = Odoo::Error->new( kind => 'fault', fault_class => 'odoo.exceptions.AccessError',
+        message => "You are not allowed to create 'Partner Tags' (res.partner.category) records." );
+    my ($top) = tool( conf => { login => 'operator@oom.example' } );
+    is( $top->prepare( list => "$stamp List", contacts => "$tmp/t83.csv", subject => "$stamp news", body => $html ), 3, 'the operator\'s prepare fails on the tag' );
+    delete $fake->{fail}{'res.partner.category.create'};
+    my $lid = by( 'mailing.list', name => "$stamp List" )->{id};
+    my ($top2) = tool( conf => { login => 'operator@oom.example' } );
+    $top2->prepare( list => "$stamp List", subject => "$stamp news", body => $html );
+    my $mid = $top2->result->{ids}{mailing};
+
+    my ( $tk, $outk ) = tool( conf => { approval => 'required' } );
+    is( $tk->cleanup( stamp => $stamp, check => 1 ), 0, 'cleanup --check as another login exits 0, not refused/instance' ) or diag $$outk;
+    like( $$outk, qr/^  would keep revert \S+-mailing\.subscribe: the run was made by operator\@oom\.example, and a journal is reverted only by the login that wrote it \(this config is tester\)/m, 'it says whose run it is' );
+    like( $$outk, qr/^  would delete list $lid \(\Q$stamp\E List\) outright \(made by run \S+-mailing\.subscribe of operator\@oom\.example, which this config cannot revert; named only by mailing $mid, /m, 'and removes the list outright, naming the mailing' ) or diag $$outk;
+    my ( $tc, $outc ) = tool();
+    is( $tc->cleanup( stamp => $stamp ), 0, 'cleanup exits 0' ) or diag $$outc;
+    ok( !by( 'mailing.list', name => "$stamp List" ), 'the list is gone' );
+    ok( !by( 'mailing.mailing', subject => "$stamp news" ), 'and the draft' );
+    like( $$outc, qr/^stayed:\n(?:.*\n)*?  revert \S+-mailing\.subscribe: the run was made by operator\@oom\.example/m, 'the report says the run stays' );
 }
 
 # --- the old name still loads, once warned --------------------------------------------------------------------------------------------------------

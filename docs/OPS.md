@@ -837,6 +837,10 @@ shows it.
 - `oom-accounts` (`Odoo::Tools::Accounts`): see "Accounts" below. The old
   module name `Odoo::Accounts` loads the new one and warns once; it is kept for
   one release.
+- The plan printer's two shared pieces (0.22) are `Odoo::Ops::PlanPrint`:
+  `standing_effects` (the lines `oom-ops run` and `oom-mailshot` print under
+  `side effects: N standing`) and `failed_lines` / `fix_lines` (what an apply
+  that failed prints). `oom-ops` and `oom-mailshot` call the same code.
 - `oom-mailshot` (`Odoo::Tools::Mailshot`): a mailing from contacts to
   progress (`audience`, `prepare`, `test`, `send`, `watch`, `status`,
   `open-check`, `cleanup`), in the order and with the rules of
@@ -2041,6 +2045,39 @@ administrator's rights. Three rules make it so.
   Own Documents Only); the call was mailing.mailing.search_read fields
   subject,state,total,...; ask the administrator for the group, or narrow the
   call to records and fields that do not reach it`.
+- `mailing.send` with `now=1` as a mailing operator (0.22). The push of the
+  mails `action_send_mail` left outgoing reads `mail.mail`, which only
+  Administration/Settings opens; 0.21 let Odoo's refusal fail the change
+  though the mail had gone (the run read `failed`, TOUCHED `-`, exit 3).
+  Now a refused push or read is dropped: the change is applied, not
+  verified, and what it returns carries `note` (`the push of the mails left
+  outgoing not readable by this user (mail.mail needs
+  Administration/Settings); the mailing was sent; queued mails are sent by
+  Odoo's cron`). The change still fails when Odoo refuses the send itself
+  (`action_send_mail`, or `action_put_in_queue` without `now`), and any
+  other fault of the push is the change's. `oom-mailshot test` says
+  `send --now` only for a user who can read the mail queue and `send` alone
+  for one who cannot; `oom-mailshot send` prints the note under its
+  `applied` line. The `oom-ops apply` print shows it in `custom:`.
+- `mailing.subscribe`, a tags column for a user who may not create tags
+  (0.22). When a row names a tag that does not exist, the plan asks Odoo
+  once (`check_access_rights('create', raise_exception=False)` on
+  `res.partner.category`, read scope `tag`). If this user may not, the row
+  is held `tag-not-allowed` with `<address> names the tag 'x', which does
+  not exist: this user may not create partner tags (needs Extra
+  Rights/Contact Creation or Sales/User): make the tag with an
+  administrator's config first, or leave the tags column empty`; a row
+  whose tags all exist is planned as usual (existing tags are linked), and
+  no `tag-create` is planned. 0.21 made the list and then failed on
+  `tag-create`, leaving an empty list and a `partly-applied` run. A server
+  that cannot be asked is not taken for a refusal.
+- `mailing.delete`, `list` with `force_for` (0.22): mailing ids that may
+  lose the list, `force=1` for those mailings only. A list named by them
+  alone is deleted (Odoo's many2many row `mail_mass_mailing_list_rel`
+  cascades, source 16.0; the mailing keeps its subject, body and traces); a
+  mailing outside them still holds it `in-use`, and the hold names it and
+  the covered ones. The change carries `named_by` (the mailing ids). A
+  cleanup passes the stamped mailings it archives or deletes.
 - `mailing.preview`'s derived text decodes HTML entities (named, decimal and
   hex, through `HTML::Entities`, `libhtml-parser-perl`): `&middot;` is `·`, a
   `&nbsp;` is a space. It is still `text_derived_by: oom`.

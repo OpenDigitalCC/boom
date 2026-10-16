@@ -56,7 +56,12 @@ subscription rows go with it (ondelete cascade); the contacts stay. A
 list that a mailing still names in C<contact_list_ids> (archived mailings
 included) is held C<in-use>, naming the mailings, unless C<force=1>: then
 the change says each mailing will lose the list (Odoo drops the link; the
-mailing stays). A name or id that names no list is held (C<unknown-list>),
+mailing stays). C<force_for> (mailing ids) is C<force> for those mailings
+only: a list named by them alone is deleted and they lose it; a mailing not
+among them still holds it C<in-use>. A cleanup passes the stamped mailings it
+archives or deletes, so the list a test made goes with them while a list
+another mailing uses stays. The change carries C<named_by>, the ids of the
+mailings that name the list, so a caller can say which. A name or id that names no list is held (C<unknown-list>),
 and a name shared by two lists is held C<ambiguous-list> so that the
 person gives the id.
 
@@ -87,6 +92,7 @@ sub params ($class) {
         email   => { type => 'list', help => 'mailing contacts to delete, by address (comma-separated, normalised match)' },
         list    => { type => 'list', help => 'mailing lists to delete, by name or id (comma-separated)' },
         force   => { type => 'bool', default => 0, help => 'with list: delete a list a mailing still names; the mailing loses it' },
+        force_for => { type => 'list', help => 'with list: mailing ids that may lose the list (force=1 for these mailings only); a list another mailing names is still held in-use' },
     };
 }
 sub buckets ($class) {
@@ -127,6 +133,11 @@ sub plan ($self) {
         if @given != 1;
     Odoo::Error->throw( kind => 'usage', message => 'mailing.delete: force applies to list only (a list a mailing still names)' )
         if $self->param('force') && $given[0] ne 'list';
+    Odoo::Error->throw( kind => 'usage', message => 'mailing.delete: force_for applies to list only (the mailings that may lose a list)' )
+        if defined $self->param('force_for') && $given[0] ne 'list';
+    for my $m ( @{ $self->param('force_for') // [] } ) {
+        Odoo::Error->throw( kind => 'usage', message => "mailing.delete: force_for takes mailing ids, not '$m'" ) if $m !~ /^\d+\z/;
+    }
     return $self->_plan_contacts($p) if $given[0] eq 'contact' || $given[0] eq 'email';
     return $self->_plan_lists($p)    if $given[0] eq 'list';
     return $self->_plan_mailing($p);
@@ -276,6 +287,7 @@ sub _plan_contacts ($self, $p) {
 sub _plan_lists ($self, $p) {
     my $f = sub ( $lm, $lf ) { $p->field( $lm => $lf ) };
     my ( @changes, %done );
+    my %may = map { $_ => 1 } @{ $self->param('force_for') // [] };
     for my $ref ( @{ $self->param('list') } ) {
         my $found = Odoo::Ops::Mailing::Common::lists_by( $self, $ref, archived => 1 );
         if ( !@$found ) { push @changes, { hold => 'unknown-list', key => "list:$ref", reason => "no mailing list '$ref'; mailing.lists shows them" }; next }
@@ -309,10 +321,16 @@ sub _plan_lists ($self, $p) {
         my $name = $l->{ $f->( list => 'name' ) };
         my @subs = @{ $subs{$id} // [] };
         my @ms   = @{ $mailings{$id} // [] };
-        my $who  = join '; ', map { "mailing $_->{id} ('" . $_->{ $f->( mailing => 'subject' ) } . "', $_->{ $f->( mailing => 'state' ) })" } @ms;
-        if ( @ms && !$self->param('force') ) {
-            $plan->add( bucket => 'in-use', action => 'hold', key => $ch->{key}, id => $id,
-                reason => "list $id ('$name') is named by $who; delete or re-point those mailings first, or force=1 deletes the list and the mailing loses it" );
+        my $text = sub { join '; ', map { "mailing $_->{id} ('" . $_->{ $f->( mailing => 'subject' ) } . "', $_->{ $f->( mailing => 'state' ) })" } @_ };
+        my $who  = $text->(@ms);
+        # force_for: the mailings the caller says may lose the list (a cleanup's own, archived or deleted by it);
+        # any other mailing that names the list still holds it
+        my @other = grep { !$may{ $_->{id} } } @ms;
+        if ( @other && !$self->param('force') ) {
+            my @covered = grep { $may{ $_->{id} } } @ms;
+            $plan->add( bucket => 'in-use', action => 'hold', key => $ch->{key}, id => $id, named_by => [ map { $_->{id} } @ms ],
+                reason => "list $id ('$name') is named by " . $text->(@other) . ( @covered ? "; and by " . $text->(@covered) . ', which may lose it' : '' )
+                    . '; delete or re-point those mailings first, or force=1 deletes the list and the mailing loses it' );
             next;
         }
         my @effects = (
@@ -328,12 +346,12 @@ sub _plan_lists ($self, $p) {
         );
         $plan->add(
             bucket => 'delete', action => 'custom', handler => $self->op_name, kind => 'delete-list',
-            model => $p->model_name('list'), id => $id, key => $ch->{key},
+            model => $p->model_name('list'), id => $id, key => $ch->{key}, ( @ms ? ( named_by => [ map { $_->{id} } @ms ] ) : () ),
             before => { $f->( list => 'name' ) => $name, $f->( list => 'subscriptions' ) => [ map { $_->{id} } @subs ] },
             vals   => { recreate => \%recreate },
             effects => \@effects,
             reason => "list $id ('$name') is deleted; its " . scalar(@subs) . ' subscription(s) go with it and the contacts stay'
-                . ( @ms ? "; force=1: $who will lose the list" : '' ),
+                . ( @ms ? ( $self->param('force') ? "; force=1: $who will lose the list" : "; force_for: $who will lose the list" ) : '' ),
         );
     }
     return $plan;
