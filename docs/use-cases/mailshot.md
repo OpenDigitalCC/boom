@@ -186,7 +186,7 @@ what it would do, by id and name, and changes nothing; `cleanup` deletes what a 
 cancelled and deleted, blacklist rows found with `mailing.blacklisted` and
 removed, whether or not a contact has the address, the lists and contacts of
 a `mailing.subscribe` run reverted: found by the stamp in its parameters and by the
-records its journal touched, so a run that named its list by id is found too) and then deletes outright, with
+records its journal touched, so a run that named its list by id is found too; from 0.22 a run in any state that wrote something is found, a partly-applied one included, and `--check` says `would hold` for a list a mailing still names) and then deletes outright, with
 `mailing.delete`, any stamped contact or list no `mailing.subscribe` run in this
 registry touched, naming each in its report (a list a mailing still names is held and stays,
 with the hold as the reason). It archives a sent mailing, or leaves it live
