@@ -482,6 +482,8 @@ Run on 2026-10-16 (stamp `t5-0510`) by an agent that had `oom-ops guide` (the 0.
 
 5. `revert` of the products held `referenced: 3 stock.move row(s) point at product.product 100 ... ondelete restrict`; the fix "remove or repoint them first" names nothing OOM can do; the guide says "archive it or leave it" and names no operation. The agent found `core.import on_match=overwrite` with `active=0`. Ask: name that route or add an archive operation; say in section 4 that confirming an order makes products undeletable.
 
+   Done in 0.18: the guide (section 6) walks lines, headers, then product and partner archived with `core.archive`, and says the archived partner and products, cancelled moves and pickings and consumed numbers are the expected end of a trial that confirmed anything; section 4 says confirming makes products undeletable (the operation is docs/specs/primitives-5.md).
+
 6. `core.skeleton` prints one JSON object whose `mapping` is an escaped string; nothing is written; `--help` also lists `mapping-skeleton`. Ask: write the file or print plain text; one name.
 
 7. `sale.confirm` planned `will write 1 transition: 1` and `side effects: 2 standing`; neither the summary nor `show` prints the state before and after, and the order number appears only in the apply line. Ask: `sale.order 135 (S00134): draft -> sale` in the plan.
@@ -490,15 +492,23 @@ Run on 2026-10-16 (stamp `t5-0510`) by an agent that had `oom-ops guide` (the 0.
 
 9. `core.import --check` is the only way to read an order, invoice or line back (`unresolved: unknown order_id ...`). Ask: a plain `core.read`, or say the import's `--check` is the read.
 
+   Done in 0.18: the guide (section 4) names `core.read` as the plain read and says an import's `--check` is not one.
+
 10. `stored` is `270`, an id; the guide says it "names the copy" and the use case names `INV_2026_00005.pdf`. Ask: print the name, or word it as an id.
 
 11. `matrix --conf C --series 16` refused `--series and --conf both name a series; give one`; the matrix lists the seven state operations after `behaviours` and `portal-user`, and the two report reads before `core.check`. Ask: accept both when they agree; order by pack.
 
 12. `doctor` on both configs exits 1: `warn tls.chain verifies; expires 2026-10-16T16:01:48Z (0 days)`. The proxy leaf expires today. Ask: renew it (an operator item, not OOM's).
 
+   Done in 0.18: the guide (section 3) says a short `tls.chain` expiry on a development cluster whose proxy uses an internal CA is expected and renews itself, that `doctor` exits 1 on the warning and the agent carries on, and that on a real instance a short expiry is the operator's to look at.
+
 13. The re-run of the invoice-line import reported `existing records considered: 4` for two lines: Odoo added the receivable and tax lines. Correct, but section 4 says it "counts only the lines of the orders in your file". Ask: one clause.
 
+   Done in 0.18: the guide (section 4) says `existing records considered` counts the lines Odoo added too (receivable and tax lines).
+
 14. The same product on both lines of a document is held `duplicate-in-source` under the composite key; the agent made a second product. Ask: say so beside the example.
+
+   Done in 0.18: the guide (section 4) says the same product twice on one document is held `duplicate-in-source`, so a trial uses two products.
 
 15. The reprint refusal (`cannot write ...: it exists; overwrite=1 replaces it`) exits 2 as `usage` though the call was right. Ask: a refusal.
 

@@ -20,7 +20,8 @@ my @lines = split /\n/, $text, -1;
 # click-check, cleanup --check and the archived read each have the output a live run printed
 # 860 since the fourth try-out (docs/specs/guide-5.md): the documents walk from nothing to three PDFs, the state operations,
 # the usage/config kinds, the hold rows and the revert order
-cmp_ok( scalar(@lines), '<', 860, 'under 860 lines' );
+# 880 since the fifth try-out (docs/specs/guide-6.md): the run states, core.read, the archive end state and three rows
+cmp_ok( scalar(@lines), '<', 880, 'under 880 lines' );
 like( $text, qr/\A---\ntitle: ".+"\nsubtitle: ".+"\nbrand: plain\n---\n/, 'the house front matter' );
 unlike( $text, qr/\x{2014}/, 'no em-dashes' );
 
@@ -147,6 +148,11 @@ for my $c (@cmds) {
     for my $c (qw(already state state-field ambiguous posted unknown-sale.order unknown-purchase.order unknown-account.move)) {
         like( $table, qr/^hold\/\Q$c\E[ \t]/m, "hold/$c is a row" );
     }
+    # rows taken on trust from docs/specs/primitives-5.md until the merge
+    for my $c (qw(unknown-record no-active-field)) {
+        like( $table, qr/^hold\/\Q$c\E[ \t]/m, "hold/$c is a row" );
+    }
+    like( $table, qr/^refused\/exists[ \t]/m, 'refused/exists is a row' );
     for my $c (qw(state needs-approval untested no-mail not-recipient sent-before unknown-mailing archived no-tracking-image no-tracked-link)) {
         like( $table, qr/^refused\/\Q$c\E[ \t]/m, "refused/$c is a row" );
     }
@@ -190,6 +196,18 @@ like( $text, qr/actor = t4-2017/, 'the actor may carry the stamp' );
 like( $text, qr/the lines, then the headers.*then the product, then the partner/s, 'the revert order for imported data' );
 like( $text, qr/No stamp cleanup for imported data exists yet/, 'and the absence of a cleanup is said' );
 like( $text, qr/names the credential files|credential files \(the key file/, 'doctor names the credential files by path' );
+# the fifth try-out's corrected sentences (docs/specs/guide-6.md)
+like( $text, qr/draft -> sale/, 'the transition line is shown' );
+like( $text, qr/`stored_name`/, 'stored is an id and stored_name the name' );
+unlike( $text, qr/written to their specification/, 'the state operations are no longer said to be unproved' );
+like( $text, qr/`account\.draft`.*`sale\.cancel`.*`purchase\.cancel`/s, 'the line hold names the operations' );
+like( $text, qr/expected end of a trial that confirmed anything/, 'the archived end state is said' );
+like( $text, qr/`core\.archive`/, 'core.archive is named' );
+like( $text, qr/`core\.read`/, 'core.read is named' );
+like( $text, qr/`partly-applied`/, 'the run states are named' );
+like( $text, qr/never make a record `changed-since`/, 'counters do not make a record stale' );
+like( $text, qr/short expiry there is expected/, 'the tls.chain warning is explained' );
+like( $text, qr/`duplicate-in-source`/, 'the same product twice is said' );
 my $usage = join "\n", ( split /\n/, do { open my $fh, '<', 'docs/USAGE.md' or die $!; local $/; <$fh> } )[ 0 .. 9 ];
 like( $usage, qr/AGENT-GUIDE\.md/, 'docs/USAGE.md points at it in its first ten lines' );
 my $readme = do { open my $fh, '<', 'README.md' or die $!; local $/; <$fh> };
