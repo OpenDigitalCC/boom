@@ -159,7 +159,7 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
 {
     my $d = $reg->class_for('core.action')->describe_model( $ctx, 'hr.leave' );
     is_deeply( [ sort map { $_->{method} } @{ $d->{actions} } ], [qw(action_approve action_cancel action_refuse action_reset_confirm action_validate)], 'describe lists the five listed methods of hr.leave' );
-    ok( !( grep { exists $_->{here} } @{ $d->{actions} } ), '... all applicable here' );
+    ok( !( grep { ( $_->{here} // 'applies' ) ne 'applies' } @{ $d->{actions} } ), '... all applicable here' );
     my $w = $reg->class_for('core.wizard')->describe_model( $ctx, 'hr.leave' );
     is( $w->{wizards}[0]{model}, 'hr.holidays.cancel.leave', 'describe lists the cancel wizard' );
 
@@ -278,19 +278,28 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
     my ( undef, $s2 ) = act( 'hr.expense.sheet', $sheet, 'action_approve_expense_sheets' );
     ok( $s2->ok, 'action_approve_expense_sheets applied' ) or diag failmsg($s2);
     is( st( 'hr.expense.sheet', $sheet ), 'approve', '... the report reads approve' );
-    my ( undef, $s3 ) = act( 'hr.expense.sheet', $sheet, 'action_sheet_move_post' );
-    ok( $s3->ok, 'action_sheet_move_post applied' ) or diag failmsg($s3);
-    is( st( 'hr.expense.sheet', $sheet ), 'post', '... the report reads post' );
-    fact( 'hr.expense.sheet submit, approve, post', join( ' | ', map { says($_) } $s1, $s2, $s3 ) );
-    my $moves = rd( 'hr.expense.sheet', $sheet, 'account_move_ids' )->{account_move_ids};
-    ok( scalar(@$moves), 'Odoo made and posted the journal entry (' . join( ',', @$moves ) . ')' );
-    fact( 'hr.expense.sheet account.move', join( ', ', map { my $m = rd( 'account.move', $_, 'name', 'state' ); "$m->{name} $m->{state}" } @$moves ) );
-
-    # the revert of the post: action_reset_expense_sheets is its named undo
-    my ( $rp, $rr ) = revert($s3);
-    ok( $rr->ok, 'the revert of action_sheet_move_post applies' ) or diag failmsg($rr);
-    is( st( 'hr.expense.sheet', $sheet ), 'draft', '... the report reads draft (action_reset_expense_sheets ran)' );
-    fact( 'hr.expense.sheet revert of the post', says($rr) );
+    # posting makes journal entries Odoo never deletes (a posted entry and its reversal stay), so on a
+    # shared demo it runs only when asked: ODOO_OOM_LIVE_POSTS=1
+    if ( $ENV{ODOO_OOM_LIVE_POSTS} ) {
+        my ( undef, $s3 ) = act( 'hr.expense.sheet', $sheet, 'action_sheet_move_post' );
+        ok( $s3->ok, 'action_sheet_move_post applied' ) or diag failmsg($s3);
+        is( st( 'hr.expense.sheet', $sheet ), 'post', '... the report reads post' );
+        fact( 'hr.expense.sheet submit, approve, post', join( ' | ', map { says($_) } $s1, $s2, $s3 ) );
+        my $moves = rd( 'hr.expense.sheet', $sheet, 'account_move_ids' )->{account_move_ids};
+        ok( scalar(@$moves), 'Odoo made and posted the journal entry (' . join( ',', @$moves ) . ')' );
+        fact( 'hr.expense.sheet account.move', join( ', ', map { my $m = rd( 'account.move', $_, 'name', 'state' ); "$m->{name} $m->{state}" } @$moves ) );
+    
+        # the revert of the post: action_reset_expense_sheets is its named undo
+        my ( $rp, $rr ) = revert($s3);
+        ok( $rr->ok, 'the revert of action_sheet_move_post applies' ) or diag failmsg($rr);
+        is( st( 'hr.expense.sheet', $sheet ), 'draft', '... the report reads draft (action_reset_expense_sheets ran)' );
+        fact( 'hr.expense.sheet revert of the post', says($rr) );
+    }
+    else {
+        my ( undef, $rs ) = act( 'hr.expense.sheet', $sheet, 'action_reset_expense_sheets' );
+        ok( $rs->ok, 'action_reset_expense_sheets applied (the post is left out: ODOO_OOM_LIVE_POSTS is not set)' ) or diag failmsg($rs);
+        is( st( 'hr.expense.sheet', $sheet ), 'draft', '... the report reads draft' );
+    }
 
     # the refuse wizard
     act( 'hr.expense.sheet', $sheet, 'action_submit_sheet' );

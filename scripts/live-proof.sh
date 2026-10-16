@@ -63,7 +63,7 @@ export ODOO_OOM_LIVE_MAILOP_CONF
 ODOO_OOM_LIVE_MAILOP_CONF=$(dirname -- "$conf")/ops-mailop$series.conf
 
 log=$repo/tmp/live-proof-${conf_name:-$series}.log
-echo "== live proof on $series: $*"
+echo "== live proof on ${conf_name:-$series}: $*"
 if prove -Ilib -It/lib "$@" > "$log" 2>&1; then
     tail -4 -- "$log"
 else
