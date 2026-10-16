@@ -196,6 +196,8 @@ my %o = ( dir => $dir, overwrite => 1 );
     my $s = report( $ctx, %a, source => 'auto' );
     is( $s->{rows}[0]{source}, "attachment $row->{stored}", 'auto now reads the stored copy' );
     is( $s->{rows}[0]{checksum_ok}, 1, 'and Odoo\'s checksum equals the SHA-1 of what was written' );
+    is( $s->{rows}[0]{stored}, $row->{stored}, 'the attachment row names the copy: stored' );
+    is( $s->{rows}[0]{stored_name}, "OOM-$stamp.pdf", '... and stored_name' );
     ok( !exists $s->{rows}[0]{note}, 'a plain expression chose it by name: nothing to caveat' );
 
     # the same copy over the API-key config: no session needed
@@ -214,7 +216,9 @@ my %o = ( dir => $dir, overwrite => 1 );
     my $rb = report( $ctx, %b, source => 'render' );
     ok( $rb->{rows}[0]{stored}, 'the second report stores too' );
     my $sb = report( $ctx, %b, source => 'attachment' );
-    like( $sb->{rows}[0]{note}, qr/newest PDF on the record: the report's attachment expression is not a plain string/, 'an expression that is not plain: the note' );
+    like( $sb->{rows}[0]{note}, qr/expression OOM does not evaluate, so OOM took the newest PDF attached to the record; stored_name is the file it took/, 'an expression that is not plain: the note' );
+    is( $sb->{rows}[0]{stored}, $rb->{rows}[0]{stored}, '... stored is the id the render named' );
+    is( $sb->{rows}[0]{stored_name}, $rb->{rows}[0]{stored_name}, '... and stored_name the file it took' );
     is( $sb->{rows}[0]{checksum_ok}, 1, '... and the checksum still agrees' );
 }
 
@@ -305,6 +309,8 @@ sub document ( $label, $report, $model, $id, %opt ) {
         my $s = report( $ctx, %a, source => 'attachment', overwrite => 1 );
         is( $s->{rows}[0]{source}, "attachment $row->{stored}", "$label: source=attachment fetches that copy" );
         is( $s->{rows}[0]{checksum_ok}, 1, "$label: and Odoo's checksum equals the SHA-1 of what was written" );
+        is( $s->{rows}[0]{stored}, $row->{stored}, "$label: the attachment row carries stored, the id the render row named" );
+        is( $s->{rows}[0]{stored_name}, $row->{stored_name}, "$label: and stored_name, the file's name" );
         like( slurp( $s->{rows}[0]{path} ), qr/\A%PDF-/, "$label: a PDF" );
         my $au = report( $ctx, %a, source => 'auto', overwrite => 1 );
         is( $au->{rows}[0]{source}, "attachment $row->{stored}", "$label: auto now reads the copy" );

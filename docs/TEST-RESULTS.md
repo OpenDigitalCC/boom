@@ -1532,3 +1532,29 @@ Findings:
 - The audit line of the refused read is held until the helper has found which fields were refused, so it is written after the retry lines; its `ts` is the time of the read.
 
 What stays: nothing on demo16.
+
+## 2026-10-16 - a hold reads as English, the stored copy's row names its file (0.20), live on 16, 18 and 19
+
+From the sixth try-out (docs/specs/primitives-6.md, items 9 and 3).
+
+Offline: the state hold chose "an" for every noun and read "an move"; it now takes the article from the noun (`_with_article`). `t/50-runner-3.t` renders the hold of every behaviour file with an `unlink_requires` (header and line text, all series) and checks no `an` before a consonant and no `a` before a vowel, and that the noun is named. `t/48-core-report.t` checks `stored` and `stored_name` on the attachment row (a plain expression, a Python expression, the invoice) and the reworded note. Suite: 4858 checks in 75 files run; `t/46-mailshot-tool.t` check 101 fails on main as well (a plan made under that test's fixed clock of 2026-10-15 passes the 24-hour expiry of the real clock), unrelated to this change; every other file passes.
+
+Live, `./scripts/live-proof.sh <S> t/48-core-report-live.t t/49-documents-pack-live.t`:
+
+```datatable
+columns: Series | Result | Evidence
+widths: 1.5cm | 3cm | X
+bold: 1
+---
+16 | 276 of 276 | t/48 report live and t/49: the attachment row carries `stored` and `stored_name` equal to the render row's, on the plain-name report, the expression report and the invoice
+17 | not probed | the host's spare name is shared with 18
+18 | 279 of 279 | the same
+19 | 264 of 264 | the same
+```
+
+Findings:
+
+- The unlink states in the behaviour files match the source of 16, 18 and 19; none changed. The sale header's "draft or cancel" and its lines' "draft or sent or cancel" are both right, because the two rules differ (MAPPER-SPEC section 9).
+- The nouns in use are `move` and `order`; no file gave a noun that reads wrong.
+
+What stays: nothing on the demo instances beyond the tests' own stamps (removed by the tests).

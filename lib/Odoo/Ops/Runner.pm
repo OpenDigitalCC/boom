@@ -797,6 +797,12 @@ sub _states_of ($class, $ctx, $undo_ids) {
     return \%out;
 }
 
+# "a move", "an order": the article follows the noun's first sound. The nouns
+# in the behaviour files are plain English words, so the vowel letters decide.
+sub _with_article ($noun) {
+    return ( $noun =~ /^[aeiou]/i ? 'an ' : 'a ' ) . $noun;
+}
+
 # The reason a created record cannot be deleted yet, or undef: its state is
 # not one its model's behaviour says Odoo deletes from. It names the state
 # and the operation that gets there; the state is changed by Odoo's action,
@@ -817,7 +823,7 @@ sub _state_hold ($ctx, $c, $states) {
     }
     return undef if grep { $_ eq $state } @{ $u->{state} };
     my $via = ( $u->{via} // '' ) =~ s/\{id\}/$c->{id}/gr;
-    return "$c->{model} $c->{id} is in state $state; Odoo deletes " . ( $u->{noun} ? "an $u->{noun}" : 'a record of this model' )
+    return "$c->{model} $c->{id} is in state $state; Odoo deletes " . ( $u->{noun} ? _with_article( $u->{noun} ) : 'a record of this model' )
         . ' only from ' . join( ' or ', @{ $u->{state} } ) . ( length $via ? ": oom-ops run $via" : '' );
 }
 

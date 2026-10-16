@@ -1119,8 +1119,12 @@ render is audited as a `web` call (`report.render`) with its outcome.
   format's mimetype, read as `core.fetch` reads one, with Odoo's checksum
   compared (`checksum_ok`). Odoo looks a stored copy up by the name its report's
   `attachment` expression gives; when that expression is a plain quoted string
-  the copy of that name is chosen, otherwise the newest PDF on the record is,
-  and the row's `note` says so. A report with no `attachment` expression stores
+  the copy of that name is chosen. Otherwise the report names its stored file
+  with an expression OOM does not evaluate, so OOM takes the newest PDF
+  attached to the record, and the row's `note` says so: `stored_name` is the
+  file it took. The row carries `stored` (the attachment id) and `stored_name`
+  (its file name) as a render row does, beside `source` (`attachment N`),
+  `stored_at` and `checksum_ok`. A report with no `attachment` expression stores
   nothing, and a record without a copy is `refused/no-stored-copy`. No session
   is needed.
 - `auto`: the stored copy when the report stores one and the record holds one,

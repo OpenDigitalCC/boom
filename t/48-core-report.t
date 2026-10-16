@@ -391,7 +391,10 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     is( $r->{rows}[0]{source}, "attachment $first", 'auto reads the stored copy' );
     is( scalar @{ $web->{gets} }, 1, 'without a request' );
     is( $r->{rows}[0]{checksum_ok}, 1, 'checksum equals Odoo\'s' );
-    like( $r->{rows}[0]{note}, qr/newest PDF on the record: the report's attachment expression is not a plain string/, 'the row says how it was chosen' );
+    like( $r->{rows}[0]{note}, qr/expression OOM does not evaluate, so OOM took the newest PDF attached to the record; stored_name is the file it took/, 'the row says how it was chosen' );
+    is( $r->{rows}[0]{stored}, $first, 'the attachment row carries stored, the id as the render row does' );
+    is( $r->{rows}[0]{stored_name}, 'Stored-1.pdf', 'and stored_name, the file it read' );
+    is( $r->{rows}[0]{source}, "attachment $r->{rows}[0]{stored}", 'source is kept and agrees with stored' );
     is( slurp( $r->{rows}[0]{path} ), "$PDF%stored-1\n", 'bytes of the copy' );
 
     # the newest one wins; a corrupt checksum is said
@@ -413,6 +416,7 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     like( $r->{rows}[0]{source}, qr/^attachment \d+\z/, 'a stored copy' );
     is( slurp( $r->{rows}[0]{path} ), "%PDF-1.4\nnamed\n", 'with a plain attachment expression the attachment of that name is chosen, not just the newest' );
     ok( !exists $r->{rows}[0]{note}, 'and there is nothing to caveat' );
+    is( $r->{rows}[0]{stored_name}, 'Quote.pdf', 'stored_name is that file' );
 
     # a render on a report with attachment_use reports the one it reloaded
     my %ro = ( report => 'base.report_reload', model => 'res.partner', dir => $d, record => 2 );
@@ -457,7 +461,9 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     my $s = run_op( $ctx, 'core.report', %o, source => 'attachment', overwrite => 1 );
     is( $s->{rows}[0]{source}, "attachment $row->{stored}", 'source=attachment fetches that copy' );
     is( $s->{rows}[0]{checksum_ok}, 1, 'Odoo\'s checksum agrees' );
-    like( $s->{rows}[0]{note}, qr/newest PDF on the record/, 'the expression is not a plain string: the newest PDF, said so' );
+    like( $s->{rows}[0]{note}, qr/newest PDF attached to the record/, 'the expression is not a plain string: the newest PDF, said so' );
+    is( $s->{rows}[0]{stored}, $row->{stored}, 'the attachment row has the same stored id as the render row' );
+    is( $s->{rows}[0]{stored_name}, $row->{stored_name}, 'and the same stored_name' );
     is( run_op( $ctx, 'core.report', %o, source => 'auto', overwrite => 1 )->{rows}[0]{source}, "attachment $row->{stored}", 'auto now reads the stored copy' );
 }
 
