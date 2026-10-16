@@ -21,7 +21,9 @@ my @lines = split /\n/, $text, -1;
 # 860 since the fourth try-out (docs/specs/guide-5.md): the documents walk from nothing to three PDFs, the state operations,
 # the usage/config kinds, the hold rows and the revert order
 # 880 since the fifth try-out (docs/specs/guide-6.md): the run states, core.read, the archive end state and three rows
-cmp_ok( scalar(@lines), '<', 880, 'under 880 lines' );
+# 920 since the seventh try-out (docs/specs/guide-8.md): the report names by series, the stored copy by series, the line holds,
+# doctor on a series a pack does not cover, the blacklisted row in prepare
+cmp_ok( scalar(@lines), '<', 920, 'under 920 lines' );
 like( $text, qr/\A---\ntitle: ".+"\nsubtitle: ".+"\nbrand: plain\n---\n/, 'the house front matter' );
 unlike( $text, qr/\x{2014}/, 'no em-dashes' );
 
@@ -208,6 +210,15 @@ like( $text, qr/`partly-applied`/, 'the run states are named' );
 like( $text, qr/never make a record `changed-since`/, 'counters do not make a record stale' );
 like( $text, qr/short expiry there is expected/, 'the tls.chain warning is explained' );
 like( $text, qr/`duplicate-in-source`/, 'the same product twice is said' );
+# the seventh try-out's wording (docs/specs/guide-8.md)
+like( $text, qr/account\.report_invoice_with_payments.*account\.report_invoice\b.*not bound/s, 'the invoice report names by series are said' );
+like( $text, qr/invoice reports store none/, 'the 18 and 19 invoice stores no copy' );
+like( $text, qr/differ by model, so the hold names them/, 'the line hold states differ by model' );
+like( $text, qr/profile\.mailing.*16 only/s, 'doctor on a series the mailing pack does not cover' );
+like( $text, qr/subscribe it first and blacklist it after/, 'the blacklisted address order is said' );
+like( $text, qr/`--actor` leaves out the closed `nothing` runs/, 'runs --actor leaves out nothing runs' );
+like( $text, qr/it is not a run id/, 'the fingerprint is not a run id' );
+like( $text, qr/group_mass_mailing_user/, 'a mailing operator config is made through core.user' );
 my $usage = join "\n", ( split /\n/, do { open my $fh, '<', 'docs/USAGE.md' or die $!; local $/; <$fh> } )[ 0 .. 9 ];
 like( $usage, qr/AGENT-GUIDE\.md/, 'docs/USAGE.md points at it in its first ten lines' );
 my $readme = do { open my $fh, '<', 'README.md' or die $!; local $/; <$fh> };
