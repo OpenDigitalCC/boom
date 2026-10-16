@@ -30,4 +30,4 @@ override_dh_auto_clean:
 # grep, oom-ops guide prints the guide's path; the guide points at the use
 # case's); the other documents are compressed as usual.
 override_dh_compress:
-	dh_compress -X AGENT-GUIDE.md -X use-cases/documents.md
+	dh_compress -X AGENT-GUIDE.md -X use-cases/documents.md -X PURPOSE.md

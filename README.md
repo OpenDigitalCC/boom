@@ -6,6 +6,11 @@ OpenERP-OOM (assessment: `ANALYSIS.md`; the inherited source is under
 `inbox/archive/`). No code generation: the schema comes from the
 server at runtime via `fields_get`.
 
+OOM is a layer that exposes Odoo's workings outside Odoo, with some
+helpers to orchestrate; the calling program is responsible for its
+workflows and the management of their execution. `docs/PURPOSE.md`
+says where OOM's work stops; read it before writing a spec.
+
 An AI agent driving `oom-ops` or the tools reads `docs/AGENT-GUIDE.md` first
 (installed in `/usr/share/doc/libodoo-oom-perl/`; `oom-ops guide` prints its
 path).

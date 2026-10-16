@@ -4,6 +4,10 @@ subtitle: "Owner ruling, 2026-10-16: option 2. From the eighth try-out's leftove
 brand: plain
 ---
 
+# Withdrawn 2026-10-16
+
+Withdrawn before it was built, under the owner's purpose ruling (`docs/PURPOSE.md`): counting a gone record as undone is OOM deciding for the caller. The plan already says the record is gone. What replaces it is a plain way for the caller to close a run with a reason (`runs close`), in the next spec. The text below is kept for the record.
+
 # Where this comes from
 
 The eighth try-out's mailing operator ran `prepare`. It made list 186 and failed part way, so its run `20261016170511-mailing.subscribe` reads `partly-applied`. A later `cleanup` deleted list 186 outright. When an administrator reverted the run (0.22, runner-4), its one undo, "delete list 186", was held `changed-since: mailing.list 186 is already gone`. The revert closed as `nothing`, and the original still reads `partly-applied`. Nothing can close it: a revert finds nothing to do, and `withdraw` is only for runs that were never applied.

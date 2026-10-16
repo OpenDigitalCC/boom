@@ -8,6 +8,7 @@ How to read this guide. Every command below was run on Odoo 16 (the disposable i
 
 # 1. What OOM is, and what you do and do not do
 
+- OOM is a layer that exposes Odoo's workings outside Odoo, with some helpers to orchestrate. You, the calling program, are responsible for the workflow and for managing its execution: what to do, in what order, when to stop and how to recover. OOM does what Odoo was asked, says exactly what is now true, refuses what is unsafe, and leaves the decisions to you. `/usr/share/doc/libodoo-oom-perl/PURPOSE.md` says where its work stops.
 - OOM is a mapper for Odoo (`libodoo-oom-perl`) and a set of operations over it, run with `oom-ops`. An operation is one named primitive on a model (`mailing.create`, `crm.tag`, `core.user`); `oom-ops list` names them.
 - A read operation prints rows. A write operation plans: it prints what it would change and writes nothing. A person or a tool approves the plan; `apply` then writes it once, through a journal, reads each write back and reports `verified` or `not_verified`.
 - A tool composes primitives into a workflow and carries the rules around it: `oom-mailshot` (a mailing from contacts to progress) and `oom-accounts` (accounts and roles for an external application) are in the package `odoo-oom-tools`. Every write a tool makes is still a plan in the run registry, with a journal; `oom-ops runs` shows it.

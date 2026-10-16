@@ -190,6 +190,9 @@ my $inst = do { open my $fh, '<', 'debian/libodoo-oom-perl.install' or die $!; l
 like( $inst, qr{^docs/use-cases/documents\.md\s+usr/share/doc/libodoo-oom-perl/use-cases/?$}m, 'debian/libodoo-oom-perl.install ships the documents use case under use-cases/' );
 my $rules = do { open my $fh, '<', 'debian/rules' or die $!; local $/; <$fh> };
 like( $rules, qr/dh_compress -X AGENT-GUIDE\.md -X use-cases\/documents\.md/, 'debian/rules leaves both uncompressed' );
+like( $docs, qr{^docs/PURPOSE\.md$}m, 'the purpose ships beside the guide' );
+like( $rules, qr/-X PURPOSE\.md/, 'uncompressed' );
+like( $text, qr{/usr/share/doc/libodoo-oom-perl/PURPOSE\.md}, 'section 1 points at the purpose' );
 like( $text, qr{/usr/share/doc/libodoo-oom-perl/use-cases/documents\.md}, 'the guide points at the shipped path of the use case' );
 unlike( $text, qr{`docs/use-cases/documents\.md`}, 'and not at the repository path' );
 # the sections of the documents story

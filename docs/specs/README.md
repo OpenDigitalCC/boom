@@ -8,6 +8,8 @@ brand: plain
 
 Each file beside this one specifies one piece of work filed against OOM and accepted into `docs/PLAN.md`. This file holds what every piece shares: the conventions, the test harness, the live instances, the documentation that must change with the code, and the finish condition. Read it in full before starting a specification. Where a specification and the code disagree, the code is the truth and the specification says what to change; where a specification is silent, follow the nearest existing operation.
 
+Read `docs/PURPOSE.md` before this file. OOM is a layer that exposes Odoo outside Odoo, with thin helpers; the calling program runs the workflow. A spec that would make OOM decide for the caller, predict what Odoo will refuse, or guess about the server is out of scope: fix the missing or wrong fact instead, or say in the guide how the caller does it. When a spec asks for a decision like that, build the fact and report the rest. Do not build the decision.
+
 # The repository
 
 `/srv/projects/odoo/oom`, branch `main`, Perl 5.36. Rules that bind every change:
