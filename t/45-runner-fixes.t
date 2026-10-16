@@ -166,13 +166,9 @@ sub partner_add ($plan, $key, %v) { $plan->add( bucket => 'create', action => 'c
     $fake->{fields}{'x.wizard'}  = { name => char, partner_id => m2o('res.partner') };
     $fake->{fields}{'x.broken'}  = { name => char, partner_id => m2o('res.partner') };
     $fake->{methods}{'x.broken.search_read'} = sub { Odoo::Error->throw( kind => 'fault', message => 'boom', fault_class => 'odoo.exceptions.UserError' ) };
-    # an abstract model (no rule grants anyone, no table) and a real one a group is missing for (a rule exists)
-    $fake->{fields}{'ir.model.access'} = { model_id => m2o('ir.model'), name => char };
+    # two models this user may not read
     $fake->{fields}{$_} = { name => char, partner_id => m2o('res.partner') } for qw(x.abstract x.locked);
     $fake->refuse_model( $_, $_, 'base.group_system' ) for qw(x.abstract x.locked);
-    my $locked = $fake->insert( 'ir.model', { model => 'x.locked', transient => JSON::PP::false } );
-    $fake->insert( 'ir.model', { model => 'x.abstract', transient => JSON::PP::false } );
-    $fake->insert( 'ir.model.access', { model_id => $locked, name => 'x.locked.user' } );
     $fake->insert( 'ir.model.fields', { model => $_, name => 'partner_id', ttype => 'many2one', relation => 'res.partner', on_delete => 'set null', store => $T } ) for qw(x.abstract x.locked);
     $fake->insert( 'ir.model', { model => 'x.wizard', transient => $T } );
     $fake->insert( 'ir.model', { model => 'crm.lead',  transient => JSON::PP::false } );
@@ -204,15 +200,14 @@ sub partner_add ($plan, $key, %v) { $plan->add( bucket => 'create', action => 'c
     like( join( "\n", @e ), qr/^2 crm\.lead rows point here \(partner_id\), ondelete set null: they will keep their other values and lose this link$/m, 'the lead rows, with what set null does' );
     like( join( "\n", @e ), qr/^1 x\.trace row point here \(res_id, with model = this model\)/m, 'the trace: the model name is part of the match' );
     my $cat = $c{tag};
-    like( join( "\n", map { $_->{effect} } @{ $cat->{effects} } ), qr/^1 res\.partner row link to it through category_id \(many2many\)/m, 'the tag: only the contact the run did not make' );
+    like( join( "\n", map { $_->{effect} } @{ $cat->{effects} } ), qr/^res\.partner $other names this record through category_id \(many2many\): the links are removed with it$/m, 'the tag: the contact the run did not make is named by id' );
     is_deeply( [ map { $_->{effect} } @{ $c{"p$id{c3}"}{effects} // [] } ], [], 'a message about a record is not counted (Odoo clears them itself)' );
     my $c2 = $c{"p$id{c2}"};
     is( $c2->{action}, 'unlink', 'a cascade reference is still planned' );
     like( $c2->{effects}[0]{effect}, qr/ondelete cascade: they will be deleted with it/, 'and says what cascades' );
     my $notes = join "\n", @{ $undo->to_hash->{notes} };
     like( $notes, qr/inbound references: \d+ row\(s\) point at 3 record\(s\)/, 'the plan note totals them' );
-    like( $notes, qr/inbound references not counted: x\.broken \(UserError\), x\.locked \(access refused\), x\.secret \(access refused\)$/m, 'and names the models that could not be counted, with why' );
-    unlike( $notes, qr/x\.abstract/, 'a model no rule grants anyone (abstract, no table) is left out too' );
+    like( $notes, qr/inbound references not counted: x\.abstract \(access refused\), x\.broken \(UserError\), x\.locked \(access refused\), x\.secret \(access refused\)$/m, 'and names the models that could not be counted, with why' );
     unlike( $notes, qr/x\.wizard/, 'a transient model is left out of the walk, not reported as unreadable' );
     # absence is read back: verified, not "verify yourself"
     my ($ur) = apply( $fake, $undo );

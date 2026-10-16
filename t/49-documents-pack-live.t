@@ -42,10 +42,12 @@ sub run_op ( $op, %params ) { $reg->class_for($op)->new( ctx => ctx(), params =>
 sub apply ($plan) {
     my $dir = tempdir( 'documents-XXXX', DIR => $runs );
     Odoo::Ops::Runs->approve_plan( $dir, $plan, by => 'live-test' );
+    $plan->save("$dir/plan.json");
     return Odoo::Ops::Runner->apply( ctx(), $plan, dir => $dir );
 }
 sub go ( $op, %params ) { my $plan = run_op( $op, %params ); return ( $plan, apply($plan) ) }
 sub revert ($res) { my $p = Odoo::Ops::Runner->revert_plan( ctx(), $res->to_hash->{journal} ); return ( $p, apply($p) ) }
+sub resume ($res) { my $p = Odoo::Ops::Runner->resume_plan( ctx(), $res->to_hash->{journal} ); return ( $p, apply($p) ) }
 sub refused :prototype(&) ($c) { local $@; return eval { $c->(); 1 } ? undef : $@ }
 sub journal ($res) { my ( undef, $ch ) = Odoo::Ops::Journal->read( $res->to_hash->{journal} ); return @$ch }
 sub failed ($res) { return grep { ( $_->{outcome} // '' ) eq 'failed' } journal($res) }
@@ -340,7 +342,7 @@ sub new_move () {
     @pos = grep { $_ != $po } @pos;
 }
 
-# === the revert hold: an order a run created, confirmed afterwards ====================================================
+# === the revert of an order a run created, confirmed afterwards ====================================================
 {
     my $ref = "$stamp-hold";
     my ( $ip, $ires ) = go( 'core.import', model => 'purchase.order', key => ['partner_ref'], lookup => { partner_id => 'id' },
@@ -351,15 +353,18 @@ sub new_move () {
     $odoo->model('purchase.order.line')->create( { order_id => $po, product_id => $prod, name => "$stamp hold line", product_qty => 1, price_unit => 1.0, date_planned => '2030-01-01 09:00:00' } );
     go( 'purchase.confirm', order => $po );
     my $rev = Odoo::Ops::Runner->revert_plan( ctx(), $ires->to_hash->{journal} );
-    my $h = hold( $rev, 'state' );
-    ok( $h, 'the revert of the create holds state' ) or diag explain $rev->buckets;
-    like( $h->{reason}, qr/^purchase\.order $po is in state purchase; Odoo deletes an order only from cancel: oom-ops run purchase\.cancel --set order=$po\z/, '... the reason names the state and purchase.cancel' ) or diag $h->{reason};
-    ok( !( grep { $_->{action} eq 'unlink' } @{ $rev->changes } ), '... and plans no delete' );
+    ok( !hold( $rev, 'state' ) && ( grep { $_->{action} eq 'unlink' } @{ $rev->changes } ), 'the revert of a confirmed order plans the delete' ) or diag explain $rev->buckets;
+    like( join( "\n", @{ $rev->to_hash->{notes} } ), qr/^purchase\.order $po is in state purchase; Odoo deletes an order only from cancel; state operations for purchase\.order: purchase\.confirm, purchase\.cancel$/m, '... and the plan states its state and the state operations the pack has' );
+    my $rr0 = apply($rev);
+    ok( !$rr0->ok, 'Odoo refuses the delete at apply' );
+    my $why = $rr0->to_hash->{failed_changes}[0]{message};
+    fact( 'purchase.order unlink (order confirmed)', $why // 'none' );
+    like( $why, qr/./, '... with its own words in the failed change' );
     go( 'purchase.cancel', order => $po );
     my $pname = read1( 'purchase.order', $po, 'name' )->{name};
-    my ( $rp, $rres ) = revert($ires);
-    ok( $rres->ok, 'after purchase.cancel the revert deletes the order' ) or diag explain [ failed($rres) ], $rp->summary;
-    ok( gone( 'purchase.order', $po ), '... it is gone' );
+    my ( $rp, $rres ) = do { my $p = Odoo::Ops::Runner->resume_plan( ctx(), $rr0->to_hash->{journal} ); ( $p, apply($p) ) };
+    ok( $rres->ok, 'after purchase.cancel, resume finishes the revert' ) or diag explain [ failed($rres) ], $rp->summary;
+    ok( gone( 'purchase.order', $po ), '... the order is gone' );
     # its receipt stays, cancelled, with the order's name as origin (and holds the product); the test removes it
     my $rest = $stock ? pickings_of($pname) : [];
     fact( 'purchase.order delete', 'receipts left after the order was deleted: ' . join( ',', map { $_->{state} } @$rest ) );
@@ -460,7 +465,7 @@ sub new_move () {
     @moves = grep { $_ != $dm } @moves;
 }
 
-# === a line's revert holds on its parent; a counter Odoo bumps is not a change (runner-3 items 1 and 4) ==================
+# === a line's revert states its parent's state and Odoo decides; a counter Odoo bumps is not a change (runner-3 items 1 and 4) ==================
 {
     use Odoo::Ops::Plan;
     my $make = sub ( $model, %vals ) {
@@ -480,8 +485,8 @@ sub new_move () {
         my $u = $undo->($pr);
         my @notes = grep { /not counted/ } @{ $u->to_hash->{notes} };
         diag 'inbound notes on ' . $odoo->server_series . ': ' . ( join( ' | ', @notes ) || 'none' );
-        unlike( join( ' ', @notes ), qr/account\.automatic\.entry\.wizard|stock\.warn\.insufficient\.qty|hr\.employee\.base|\bwizard\b/, 'no transient or abstract model is reported as unreadable' );
-        unlike( join( ' ', @notes ), qr/this user cannot read/, '... and the old wording is gone' );
+        unlike( join( ' ', @notes ), qr/account\.automatic\.entry\.wizard|stock\.warn\.insufficient\.qty|\bwizard\b/, 'no transient or abstract model is reported as unreadable' );
+        ok( !@notes || $notes[0] =~ /: \S+ \((?:access refused|\w+)\)/, 'a model that cannot be read is named with the reason Odoo gave' );
         my $ur = apply($u);
         ok( $ur->ok, 'the partner is removed by the revert' ) or diag explain [ failed($ur) ];
     }
@@ -494,16 +499,16 @@ sub new_move () {
         my $lid = $line_of->($lr);
         go( 'sale.confirm', order => $so );
         my $u = $undo->($lr);
-        my ($h) = grep { $_->{action} eq 'hold' } @{ $u->changes };
-        ok( $h && $h->{bucket} eq 'state', 'sale.order.line: the revert holds state while the order is confirmed' ) or diag explain $u->buckets;
-        like( $h->{reason}, qr/^sale\.order\.line $lid: its order \S+ \($so\) is in state sale; Odoo deletes a line only from draft or sent or cancel: oom-ops run sale\.cancel --set order=$so\z/, '... with the reason a person acts on' ) or diag $h->{reason};
+        is_deeply( $u->buckets, { 'undo-create' => 1 }, 'sale.order.line: the revert plans the delete while the order is confirmed' ) or diag explain $u->buckets;
+        like( join( "\n", @{ $u->to_hash->{notes} } ), qr/^sale\.order\.line $lid: its order \S+ \($so\) is in state sale; Odoo deletes a line only from draft or sent or cancel; state operations for sale.order: sale.confirm, sale.cancel$/m, '... and the plan states the order\'s state' );
         my $e = refused { $odoo->model('sale.order.line')->unlink( [$lid] ) };
         ok( $e, 'Odoo refuses the delete of that line' );
         fact( 'sale.order.line unlink (order confirmed)', $e ? ( split /\n/, $e->message )[0] : 'allowed' );
+        my $ur = apply($u);
+        ok( !$ur->ok, 'sale.order.line: Odoo refuses the planned delete at apply' );
         go( 'sale.cancel', order => $so );
-        my ( $up, $ur ) = ( $undo->($lr) );
-        $ur = apply($up);
-        ok( $ur->ok && gone( 'sale.order.line', $lid ), 'sale.order.line: after sale.cancel the revert deletes the line' ) or diag explain [ failed($ur) ], $up->buckets;
+        my ( $xp, $xr ) = resume($ur);
+        ok( $xr->ok && gone( 'sale.order.line', $lid ), 'sale.order.line: after sale.cancel, resume deletes the line' ) or diag explain [ failed($xr) ], $xp->buckets;
         fact( 'sale.order.line unlink', 'refused while the order is sale, deleted once it is cancel (draft and sent also delete)' );
     }
 
@@ -515,16 +520,16 @@ sub new_move () {
         my $lid = $line_of->($lr);
         go( 'purchase.confirm', order => $po );
         my $u = $undo->($lr);
-        my ($h) = grep { $_->{action} eq 'hold' } @{ $u->changes };
-        ok( $h && $h->{bucket} eq 'state', 'purchase.order.line: the revert holds state while the order is confirmed' ) or diag explain $u->buckets;
-        like( $h->{reason}, qr/^purchase\.order\.line $lid: its order \S+ \($po\) is in state purchase; Odoo deletes a line only from draft or sent or to approve or cancel: oom-ops run purchase\.cancel --set order=$po\z/, '... with the reason a person acts on' ) or diag $h->{reason};
+        is_deeply( $u->buckets, { 'undo-create' => 1 }, 'purchase.order.line: the revert plans the delete while the order is confirmed' ) or diag explain $u->buckets;
+        like( join( "\n", @{ $u->to_hash->{notes} } ), qr/^purchase\.order\.line $lid: its order \S+ \($po\) is in state purchase; Odoo deletes a line only from draft or sent or to approve or cancel; state operations for purchase.order: purchase.confirm, purchase.cancel$/m, '... and the plan states the order\'s state' );
         my $e = refused { $odoo->model('purchase.order.line')->unlink( [$lid] ) };
         ok( $e, 'Odoo refuses the delete of that line' );
         fact( 'purchase.order.line unlink (order confirmed)', $e ? ( split /\n/, $e->message )[0] : 'allowed' );
+        my $ur = apply($u);
+        ok( !$ur->ok, 'purchase.order.line: Odoo refuses the planned delete at apply' );
         go( 'purchase.cancel', order => $po );
-        my $up = $undo->($lr);
-        my $ur = apply($up);
-        ok( $ur->ok && gone( 'purchase.order.line', $lid ), 'purchase.order.line: after purchase.cancel the revert deletes the line' ) or diag explain [ failed($ur) ], $up->buckets;
+        my ( $xp, $xr ) = resume($ur);
+        ok( $xr->ok && gone( 'purchase.order.line', $lid ), 'purchase.order.line: after purchase.cancel, resume deletes the line' ) or diag explain [ failed($xr) ], $xp->buckets;
     }
 
     # account.move.line
@@ -536,16 +541,17 @@ sub new_move () {
         go( 'account.post', move => $mv );
         my $num = read1( 'account.move', $mv, 'name' )->{name};
         my $u = $undo->($lr);
-        my ($h) = grep { $_->{action} eq 'hold' } @{ $u->changes };
-        ok( $h && $h->{bucket} eq 'state', 'account.move.line: the revert holds state while the move is posted' ) or diag explain $u->buckets;
-        is( $h->{reason}, "account.move.line $lid: its move $num ($mv) is posted; Odoo deletes a line only from draft or cancel: oom-ops run account.draft --set move=$mv", '... with the reason a person acts on' );
+        is_deeply( $u->buckets, { 'undo-create' => 1 }, 'account.move.line: the revert plans the delete while the move is posted' ) or diag explain $u->buckets;
+        is( ( grep { /^account\.move\.line $lid: / } @{ $u->to_hash->{notes} } )[0], "account.move.line $lid: its move $num ($mv) is posted; Odoo deletes a line only from draft or cancel; state operations for account.move: account.post, account.cancel, account.draft", '... and the plan states the move\'s state' );
         my $e = refused { $odoo->model('account.move.line')->unlink( [$lid] ) };
         ok( $e, 'Odoo refuses the delete of that line' );
         fact( 'account.move.line unlink (move posted)', $e ? ( split /\n/, $e->message )[0] : 'allowed' );
+        my $ur = apply($u);
+        ok( !$ur->ok, 'account.move.line: Odoo refuses the planned delete at apply' );
+        fact( 'account.move.line revert (move posted)', $ur->to_hash->{failed_changes}[0]{message} // 'none' );
         go( 'account.draft', move => $mv );
-        my $up = $undo->($lr);
-        my $ur = apply($up);
-        ok( $ur->ok && gone( 'account.move.line', $lid ), 'account.move.line: after account.draft the revert deletes the line' ) or diag explain [ failed($ur) ], $up->buckets;
+        my ( $xp, $xr ) = resume($ur);
+        ok( $xr->ok && gone( 'account.move.line', $lid ), 'account.move.line: after account.draft, resume deletes the line' ) or diag explain [ failed($xr) ], $xp->buckets;
     }
 
     # the partner whose rank an invoice bumped is still undone

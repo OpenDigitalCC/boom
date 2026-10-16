@@ -46,16 +46,21 @@ session, one request per record (Odoo renders in the answer; the private
 render method cannot be called over RPC), so the connection needs a web
 session: a config whose credential is C<password>. C<attachment>: the
 newest stored C<ir.attachment> of the record, with no render, for a report
-that stores a copy (C<attachment> set); its checksum is compared with Odoo's.
-C<auto>: the stored copy when the report stores one and the record holds
-one, else render.
+with an C<attachment> expression; its checksum is compared with Odoo's.
+Where the report has no such expression, or the record holds no attachment
+of the format asked, the refusal C<no-stored-copy> says which. C<auto>: the
+stored copy when the report has an attachment expression and the record
+holds one, else render.
 
 The answer is accepted only when it is the format asked for (status 200,
 C<application/pdf> and C<%PDF-> for a pdf). A login redirect or an HTML page
 where a pdf was expected is a lost session: the session is opened once more
 (a C<password> credential can) and the request retried once, then the
 operation is refused C<transport/session-lost>. An RPC transport holds no
-web session: C<render> is refused C<refused/needs-session>.
+web session: C<render> is refused C<refused/needs-session>. An HTTP error
+whose page carries Odoo's own message is a C<fault> with that message as
+Odoo worded it; no answer, a TLS failure or an error page without Odoo's
+message is C<transport>.
 
 A read operation; the report carries the report, its ids and one row per
 document with the path, size and SHA-1 of what was written. Nothing of the
@@ -172,8 +177,8 @@ sub report ($self) {
         my $source = $p{source};
         if ( $source eq 'attachment' && !$stores ) {
             Odoo::Error->throw( kind => 'refused', code => 'no-stored-copy',
-                message => "core.report: report $rep->{report_name} stores no copy (its attachment expression is empty), so source=attachment has nothing to read",
-                fix => 'use source=render (it needs a web session: a config whose credential is password)' . $self->_others_that_store( $rep ) );
+                message => "core.report: report $rep->{report_name} has no attachment expression, so source=attachment has nothing to read",
+                fix => 'use source=render (it needs a web session: a config whose credential is password)' );
         }
         if ( $source eq 'attachment' || ( $source eq 'auto' && $stores ) ) {
             my $att = $self->_stored_copy( $model, $id, $fmt, $plain );
@@ -188,8 +193,8 @@ sub report ($self) {
             }
             elsif ( $source eq 'attachment' ) {
                 Odoo::Error->throw( kind => 'refused', code => 'no-stored-copy',
-                    message => "core.report: $model $id holds no stored $fmt copy of report $rep->{report_name}",
-                    fix => 'render it once (source=render stores a copy on a report that has attachment set), or use source=auto' );
+                    message => "core.report: no attachment on $model $id for report $rep->{report_name}",
+                    fix => 'use source=render (it needs a web session: a config whose credential is password)' );
             }
         }
         if ( !defined $bytes ) {
@@ -242,16 +247,6 @@ sub report ($self) {
 # --- the report -------------------------------------------------------------
 
 my @REPORT_FIELDS = qw(name report_name report_type model attachment attachment_use print_report_name);
-
-# The other reports of the same model that do store a copy, named in the fix of
-# a no-stored-copy refusal so a reader need not guess which one to ask for.
-sub _others_that_store ($self, $rep) {
-    my $rows = $self->model('ir.actions.report')->search_read( [ [ 'model', '=', $rep->{model} ] ], [ 'name', 'report_name', 'attachment' ] );
-    my @names = map { $_->{report_name} . ' (' . _text( $_->{name} ) . ')' }
-        grep { _text( $_->{attachment} ) ne '' && _text( $_->{report_name} ) ne $rep->{report_name} } @$rows;
-    return '' if !@names;
-    return '; ' . join( ', ', @names ) . ( @names > 1 ? ' store' : ' stores' ) . " a copy for $rep->{model}";
-}
 
 sub _resolve_report ($self, $ref, $model) {
     my $m = $self->model('ir.actions.report');
@@ -373,6 +368,11 @@ sub _render ($self, $rep, $fmt, $id, $timeout) {
                 message => "core.report: the web session was lost fetching $what ($why)" . ( $try == 2 ? ' and opening it again did not help' : ' and this connection cannot open it again' ),
                 fix => 'where Odoo runs several workers or hosts, give the server a sticky session cookie or a shared session directory, so a session one host opened is known to the next' );
         }
+        if ( $verdict eq 'odoo' ) {
+            # Odoo answered with its own error: that is its refusal, not a broken connection
+            $ctx->guard->audit_web( 'report.render', 'fault', $ms );
+            Odoo::Error->throw( kind => 'fault', message => "core.report: $what: $why" );
+        }
         $ctx->guard->audit_web( 'report.render', 'transport', $ms );
         my $m = "core.report: $what: $why";
         $m .= '; the render runs inside one worker under the server\'s time limit, so a slow report may need a longer timeout than the server allows' if $verdict eq 'timeout';
@@ -381,7 +381,7 @@ sub _render ($self, $rep, $fmt, $id, $timeout) {
     return undef;    # not reached: the second try either returns or throws
 }
 
-# ok | lost | timeout | failed, with the reason in a few words
+# ok | lost | timeout | odoo | failed, with the reason in a few words
 sub _judge ($res, $fmt) {
     my $status = $res->{status} // 0;
     my $ct = lc( $res->{headers}{'content-type'} // '' );
@@ -393,7 +393,8 @@ sub _judge ($res, $fmt) {
     return ( 'lost', "HTTP $status" ) if $status == 401;
     if ( $status != 200 ) {
         my $why = _odoo_message($body);
-        return ( 'failed', "HTTP $status $res->{reason}" . ( length $why ? ": $why" : '' ) );
+        return ( 'odoo', "HTTP $status $res->{reason}: $why" ) if length $why;
+        return ( 'failed', "HTTP $status $res->{reason}" );
     }
     if ( $fmt eq 'pdf' ) {
         return ( 'ok', '' ) if $ct =~ m{^application/pdf} && $body =~ /\A%PDF-/;
@@ -411,15 +412,14 @@ sub _judge ($res, $fmt) {
 }
 
 # Odoo's error page carries the message of the exception ("Error message:" then
-# a pre): the reason a person acts on, such as a report template that cannot
-# be stored as an attachment
+# a pre): the reason a person acts on, as Odoo worded it, on one line
 sub _odoo_message ($body) {
     my ($m) = $body =~ m{<strong>Error message:</strong>\s*<pre>(.*?)</pre>}s or return '';
     my %ent = ( amp => '&', lt => '<', gt => '>', quot => '"', '#39' => "'" );
     $m =~ s/&(amp|lt|gt|quot|#39);/$ent{$1}/g;
     $m =~ s/\s+/ /g;
     $m =~ s/^ | \z//g;
-    return length $m > 300 ? substr( $m, 0, 297 ) . '...' : $m;
+    return $m;
 }
 
 # page objects, counted in the bytes: approximate

@@ -247,4 +247,18 @@ sub apply_custom ($class, $client, $c) {
         after => ( $ok ? $row : undef ) };
 }
 
+=head2 undo_custom($class, $entry)
+
+None: the revert holds the row. OOM defines no inverse for an attachment, and
+Odoo deletes an attachment with the record it is on, so the hold says that.
+
+=cut
+
+sub undo_custom ($class, $entry) {
+    my $v  = $entry->{vals} // {};
+    my $on = defined $v->{res_model} && defined $v->{res_id} ? " on $v->{res_model} $v->{res_id}" : '';
+    my $id = defined $entry->{id} ? " $entry->{id}" : '';
+    return ( undef, "attachment$id$on is not undone by OOM: core.attach defines no inverse for it; Odoo deletes an attachment with the record it is on, so it goes when that record is deleted" );
+}
+
 1;

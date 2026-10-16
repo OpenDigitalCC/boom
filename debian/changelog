@@ -16,6 +16,27 @@ libodoo-oom-perl (0.23) UNRELEASED; urgency=medium
     "not readable" note come from Odoo's own text; `tag-not-allowed` names no
     groups; the subscribe plan's `outside the N input row(s)` counts the rows
     of the file, the list made being a support change.
+  * Core held to its purpose (docs/specs/primitives-9.md): a revert plans
+    the delete of a record or line whose state Odoo refuses and states the
+    state in a note, naming the state operations the pack has, instead of
+    holding (`unlink_requires` keeps its state lists as data; the `via` text
+    is gone); `core.reports` rows carry `binding`, `attachment` and
+    `attachment_use` only, and `core.report`'s `no-stored-copy` says what was
+    found and names `source=render`; the inbound-reference walk names a model
+    it may not read with Odoo's reason and no longer guesses at abstract
+    ones; `doctor` asks each pack's `Common::ready` whether it covers the
+    series, carries Odoo's refusal text on every unreadable probe, and has
+    one `probe.rights:<model>` line for each model it reads; `withdraw` takes
+    several `--run` ids and no `--planned-by` or `--since`.
+  * `oom-ops runs close --run ID [--run ID ...] --reason TEXT` ends a
+    `failed`, `partly-applied` or `partly-reverted` run with a reason (state
+    `closed`; nothing goes to Odoo); `apply`, `resume` and `revert` refuse it
+    as `closed`, and `runs` lists it with `--state closed` or `--all`.
+  * The ninth try-out's core facts: an HTTP error from the report route
+    that carries Odoo's message is a `fault` with that message, not
+    `transport`; the revert hold of a `core.attach` attachment says it goes
+    with its record; a revert plan names the records that hold a many2many
+    link to a record it deletes.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 21:00:00 +0100
 

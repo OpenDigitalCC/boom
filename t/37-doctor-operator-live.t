@@ -7,8 +7,8 @@ use File::Spec;
 use JSON::PP ();
 
 # primitives-8 item 1, live: doctor run as a user with the mass-mailing group and nothing else prints no
-# warning but tls.chain (the module probes, modules and write.base_url are information naming the model and
-# the group that would read it), and exits 0 or, for a real warning such as tls.chain, 1. The user is made under
+# warning but tls.chain (the module probes, modules and write.base_url are information carrying Odoo's
+# refusal text), and exits 0 or, for a real warning such as tls.chain, 1. The user is made under
 # this test's own stamp with t/lib/Odoo/Test/MailOperator.pm, its config copy sits beside the ops config under a
 # name of its own, and both are removed at the end. Gated like t/85: an ops config with allow_writes = 1 and
 # ODOO_OOM_LIVE_MAILING=1.
@@ -54,8 +54,13 @@ for my $n ( grep { /^probe\.module:/ } sort keys %chk ) {
 }
 for my $n (qw(modules write.base_url)) {
     is( $chk{$n}{status}, 'info', "$n is information for a user who may not read it" );
-    like( $chk{$n}{detail}, qr/not readable by this user.*Administration\/Settings would read it/, '... naming the model and the group' );
+    like( $chk{$n}{detail}, qr/not readable by this user: .*You are not allowed to access.*Administration\/Settings/, '... carrying the text Odoo gave: the model and the groups it lists' );
 }
+for my $n ( grep { /^probe\.rights:/ } sort keys %chk ) {
+    like( $chk{$n}{status}, qr/^(?:ok|info)\z/, "$n is ok or information" );
+    like( $chk{$n}{detail}, qr/You are not allowed to access/, '... with the text Odoo gave' ) if $chk{$n}{status} eq 'info';
+}
+is( scalar( grep { /^probe\.rights:/ } keys %chk ), 4, 'one probe.rights line for each of the four models' );
 cmp_ok( $r->{summary}{exit}, '<=', 1, 'exit 0, or 1 for a real warning only' );
 is( $r->{summary}{exit}, scalar( grep { $_ eq 'tls.chain' } @warn ) ? 1 : 0, 'and 1 only if tls.chain warns' );
 

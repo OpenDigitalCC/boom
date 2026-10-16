@@ -83,11 +83,13 @@ Checks, in order, and what a failure in each one skips:
     profile.*, behaviour.*, probe.*
                    every profile pack validated against the server,
                    every behaviour file of its models, the behaviour
-                   probes as core.check runs them. With the mailing pack,
-                   probe.rights:<model> for the convenience reads a mailing
-                   operator may not make (ir.model.data, ir.cron,
-                   ir.mail_server, ir.config_parameter): ok when readable,
-                   info naming the group that would read it when not.
+                   probes as core.check runs them. A pack whose own
+                   C<Common::ready> refuses the series (C<refused/series>) is
+                   C<info>.
+                   probe.rights:<model> for each model doctor reads beyond
+                   the login (ir.model.data, ir.cron, ir.mail_server,
+                   ir.config_parameter): ok when readable, info with Odoo's
+                   own refusal text when not.
     modules        installed state of crm sale_management account
                    stock hr_expense portal product_expiry base_vat
                    mail (informational).
@@ -276,6 +278,7 @@ sub report ($self) {
     else {
         push @c, $self->_db_served($config);
         push @c, $self->_pack_checks($config);
+        push @c, $self->_rights_checks;
         push @c, $self->_module_check;
         push @c, $self->_wkhtmltopdf_check( $series );
         push @c, $self->_write_checks($config) if $config->allow_writes;
@@ -656,10 +659,26 @@ sub _has_group ($self, $client, $group) {
 
 # --- profiles, behaviours, probes -------------------------------------------
 
-# Packs whose operations accept only the series their profile was probed on:
-# the test is the one Odoo::Ops::Mailing::Common::ready makes (profile series
-# against the server's), so the two must agree.
-my %EXACT_SERIES = ( mailing => 1 );
+# Whether a pack answers on the server's series is asked of the pack: a pack whose
+# operations refuse a series by name (refused/series) does it in its own Common::ready,
+# and that same function is asked here, so the two cannot disagree. A pack with no
+# ready, or one that refuses for another reason (the profile does not match), is
+# taken to cover the series: the profile and behaviour lines report the rest.
+sub _covers ($self, $pack, $profile) {
+    my $class = 'Odoo::Ops::' . ucfirst($pack) . '::Common';
+    ( my $file = "$class.pm" ) =~ s{::}{/}g;
+    return 1 if !eval { require $file; 1 };
+    my $ready = $class->can('ready') or return 1;
+    my $ask = bless { client => $self->client, profile => $profile }, 'Odoo::Ops::Core::Doctor::Ask';
+    return eval { $ready->($ask); 1 } || !( blessed($@) && $@->isa('Odoo::Error') && ( $@->code // '' ) eq 'series' ) ? 1 : 0;
+}
+
+# what Common::ready reads of an operation: the client, the pack's profile and a name
+package Odoo::Ops::Core::Doctor::Ask {
+    sub client  { $_[0]{client} }
+    sub profile { $_[0]{profile} }
+    sub op_name { 'core.doctor' }
+}
 
 sub _pack_checks ($self, $config) {
     my @c;
@@ -672,7 +691,7 @@ sub _pack_checks ($self, $config) {
     }
     return _check( 'profile', 'warn', 'no profile packs found under ' . join( ', ', sort keys %roots ) ) if !%packs;
 
-    my ( %probes, %seen, @unfiled, %refused );
+    my ( %probes, %seen, @unfiled );
     for my $pack ( sort keys %packs ) {
         my $p = eval { $self->ctx->profile($pack) };
         if ( !$p ) {
@@ -681,8 +700,7 @@ sub _pack_checks ($self, $config) {
         }
         # A pack its operations refuse by name on this series (refused/series) is not
         # broken here, so it is a fact and its behaviour lines are left out.
-        if ( $EXACT_SERIES{$pack} && $p->series != $self->client->server_series ) {
-            $refused{$pack} = 1;
+        if ( !$self->_covers( $pack, $p ) ) {
             push @c, _check( "profile.$pack", 'info', "not covered on " . $self->client->server_series
                     . ": the $pack pack has a profile for " . $p->series . " only; its operations are refused by name" );
             next;
@@ -741,47 +759,34 @@ sub _pack_checks ($self, $config) {
             }
         }
     }
-    push @c, $self->_rights_checks if $packs{mailing} && !$refused{mailing};
     return @c;
 }
 
-# What the acting user may not read among the convenience reads the mailing pack makes (the queue's cron
-# records through ir.model.data and ir.cron, the outgoing servers and the sender parameters): each is a
-# null and a note in the operation, never a fault, and here it is a line naming the group that would read it.
-# info, because a mailing operator is not meant to have them; warn only when the read failed for another reason.
+# One read probe per model doctor reads beyond the login. The line carries what Odoo
+# answered: a refusal is a fact about this user (info), any other failure a warning.
+my @PROBED = qw(ir.model.data ir.cron ir.mail_server ir.config_parameter);
+
 sub _rights_checks ($self) {
-    my @asks = (
-        [ 'ir.model.data',       'Administration/Access Rights', 'mailing.status reports queue_due as null' ],
-        [ 'ir.cron',             'Administration/Settings',      'mailing.status reports queue_due as null' ],
-        [ 'ir.mail_server',      'Administration/Settings',      'mailing.preview does not work out sent_from' ],
-        [ 'ir.config_parameter', 'Administration/Settings',      'mailing.preview does not work out sent_from' ],
-    );
     my @c;
-    for my $a (@asks) {
-        my ( $model, $group, $effect ) = @$a;
-        my $n = eval { $self->client->execute_kw( $model, 'search_count', [ [] ] ) };
-        if ( defined $n ) {
-            push @c, _check( "probe.rights:$model", 'ok', "$model is readable by this user" );
-        }
-        elsif ( blessed($@) && $@->isa('Odoo::Error') && $@->is_access_denied ) {
-            push @c, _check( "probe.rights:$model", 'info', "$model is not readable by this user: $effect; $group would read it (a mailing operator needs neither)" );
-        }
-        else {
-            push @c, _check( "probe.rights:$model", 'warn', "$model could not be probed: " . _strip( _msg($@) ) );
-        }
+    for my $model (@PROBED) {
+        my $n   = eval { $self->client->execute_kw( $model, 'search_count', [ [] ] ) };
+        my $err = $@;
+        push @c, defined $n  ? _check( "probe.rights:$model", 'ok',   "$model is readable by this user" )
+            : _denied($err) ? _check( "probe.rights:$model", 'info', "$model is not readable by this user: " . _strip( _msg($err) ) )
+            :                 _check( "probe.rights:$model", 'warn', "$model could not be probed: " . _strip( _msg($err) ) );
     }
     return @c;
 }
 
 # --- modules, write readiness, runs -----------------------------------------
 
-# A refused read is a fact about this user, so it is an info line naming the group that would read it;
+# A refused read is a fact about this user, so it is an info line carrying Odoo's refusal;
 # a read that failed for another reason stays a warning.
 sub _denied ($err) { return blessed($err) && $err->isa('Odoo::Error') && $err->is_access_denied }
 
 sub _module_probe_line ($self, $name, $module, $val, $err) {
     return _check( "probe.$name", 'ok', "module $module: $val (a behaviour effect depends on it)" ) if $val ne 'unreadable';
-    return _check( "probe.$name", 'info', "ir.module.module is not readable by this user: module $module is not probed; Administration/Settings would read it (a behaviour effect depends on it)" )
+    return _check( "probe.$name", 'info', "ir.module.module is not readable by this user: module $module is not probed (a behaviour effect depends on it): " . _strip( _msg($err) ) )
         if _denied($err);
     return _check( "probe.$name", 'warn', "module $module: unreadable (a behaviour effect depends on it)" );
 }
@@ -789,7 +794,7 @@ sub _module_probe_line ($self, $name, $module, $val, $err) {
 sub _module_check ($self) {
     my $rows = eval { $self->client->model('ir.module.module')->search_read( [ [ 'name', 'in', \@MODULES ] ], [ 'name', 'state' ] ) };
     my $err  = $@;
-    return _check( 'modules', 'info', 'ir.module.module is not readable by this user: the installed modules are not listed; Administration/Settings would read it' ) if !$rows && _denied($err);
+    return _check( 'modules', 'info', 'ir.module.module is not readable by this user: the installed modules are not listed: ' . _strip( _msg($err) ) ) if !$rows && _denied($err);
     return _check( 'modules', 'warn', 'ir.module.module could not be read: ' . _strip( _msg($err) ) ) if !$rows;
     my %state = map { $_->{name} => $_->{state} } @$rows;
     return _check( 'modules', 'ok', join( '; ', map { "$_ " . ( $state{$_} // 'absent' ) } @MODULES ) );
@@ -802,7 +807,7 @@ sub _write_checks ($self, $config) {
     };
     if ( !$rows ) {
         push @c, _denied($@)
-            ? _check( 'write.base_url', 'info', 'ir.config_parameter is not readable by this user: web.base.url is not checked; Administration/Settings would read it' )
+            ? _check( 'write.base_url', 'info', 'ir.config_parameter is not readable by this user: web.base.url is not checked: ' . _strip( _msg($@) ) )
             : _check( 'write.base_url', 'warn', 'ir.config_parameter could not be read: ' . _strip( _msg($@) ) );
         push @c, _check( 'write.catchall', 'skipped', 'ir.config_parameter is not readable' );
     }
@@ -826,7 +831,7 @@ sub _write_checks ($self, $config) {
     }
     my $n = eval { $self->client->execute_kw( q(ir.mail_server), q(search_count), [ [] ] ) };
     my $ms_err = $@;
-    push @c, !defined $n && _denied($ms_err) ? _check( 'write.mail_server', 'info', 'ir.mail_server is not readable by this user: outgoing servers are not counted; Administration/Settings would read it' )
+    push @c, !defined $n && _denied($ms_err) ? _check( 'write.mail_server', 'info', 'ir.mail_server is not readable by this user: outgoing servers are not counted: ' . _strip( _msg($ms_err) ) )
         : !defined $n ? _check( 'write.mail_server', 'warn', 'ir.mail_server could not be read: ' . _strip( _msg($ms_err) ) )
         : $n ? _check( 'write.mail_server', 'ok', "$n outgoing mail server(s)" )
         :      _check( 'write.mail_server', 'warn', 'no outgoing mail server: a message the apply queues is not sent' );

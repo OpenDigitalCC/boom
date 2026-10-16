@@ -146,14 +146,13 @@ ID                              OP              STATE      BUCKETS           PLA
 - `runs` filters: `--state` (`planned approved applied failed partly-applied nothing reverted partly-reverted withdrawn expired superseded`), `--op`, `--since`, `--actor`, `--planned-by`, `--approved-by`, `--applied-by`, `--record model:id`; `--json` gives full records. Newest first.
 - `--actor X` matches the runs X planned or approved. The applier is the OS user the tool ran as, the same name for everyone on a host, so it does not count under `--actor` (`--applied-by` finds it); `--actor` leaves out the closed `nothing` runs (every hold and refused-by-state probe), which `--state nothing` or `--all` shows; `--planned-by` and `--approved-by` match one role each. `--actor` separates nobody when every config on the host says `actor = claude`: `runs` lists everyone's runs, and other agents' ids have other shapes. Three ways to narrow it. `--record model:id` is the surest filter: it finds the runs that touched that record whoever made them. `--since` (a timestamp) narrows a shared registry to your own session. And `actor` in a copy of your config may carry the stamp (`actor = t4-2017`), the same kind of one-line addition as `mailcatcher`: copy the file, append the line on its own line, use the copy; then `--actor t4-2017` finds your runs and no one else's, and the approvals record the stamp.
 - `show <run-id>` prints the record, the plan's notes, the effects (what Odoo does beside the values, once per model) and the held rows. `show` is the way to read a plan before approving it.
-- `withdraw --run <id> [--note T]` closes a planned or approved run you will not apply: state `withdrawn`, and `apply` refuses it by name. It takes several runs, `--run A --run B` or a comma list, and `--planned-by X --since T` withdraws every live planned run of an actor since a time, one line each. `run --check` and `revert --check` plan and print without recording a run at all.
+- `withdraw --run <id> [--note T]` closes a planned or approved run you will not apply: state `withdrawn`, and `apply` refuses it by name. It takes several runs, `--run A --run B` or a comma list, one line each. `run --check` and `revert --check` plan and print without recording a run at all.
 - A run that stopped says so: `failed` when its apply ended with a failed change and no applied one, `partly-applied` when some changes applied and one failed (`applied` only when every change applied or was skipped); TOUCHED lists what was applied, and `resume` is the way forward. A plan with nothing to apply (every row held or skipped) is `nothing`: closed, not live, listed only by `--state nothing` or `--all`; `approve` and `apply` of it say so and exit 0 without a write, so it needs no `withdraw`.
 - `superseded` means a later plan of the same operation and parameters exists; `expired` means past its time. Both can still be applied if they are not stale, but a newer plan is the one to use.
 
 ```bash
 oom-ops withdraw --conf $C --run 20261015123213-mailing.create --note "stale, replanning"
 oom-ops withdraw --conf $C --run 20261016050901-core.import --run 20261016050903-core.import --note "trial over"
-oom-ops withdraw --conf $C --planned-by t5-0510 --since 2026-10-16T05:00:00Z
 oom-ops runs --conf $C --state nothing
 oom-ops apply --conf $C --plan $P
 ```
@@ -344,6 +343,7 @@ refused/unapproved  no approval is recorded                         read the pla
 refused/approval-stale  not the plan that was approved              approve the plan you mean to apply
 refused/expired     past its time (24 hours, or plan_ttl)          plan again
 refused/withdrawn   closed with withdraw                            plan again if the change is still wanted
+refused/closed      closed with runs close                         plan again if the change is still wanted
 refused/fingerprint the plan file was edited after planning         plan again; never edit a plan
 refused/read-only   the config lacks allow_writes = 1               ask for a config that permits writes
 refused/series      the profile is for another series              none: not probed there (mailing is 16 only)

@@ -12,7 +12,6 @@ unlink_requires:
   - draft
   - cancel
   noun: order
-  via: sale.cancel --set order={id}
 effects:
 - 'on': call
   method: action_confirm

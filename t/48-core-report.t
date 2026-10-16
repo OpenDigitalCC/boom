@@ -91,6 +91,10 @@ package FakeWeb {
             if $s->{mode}{timeout};
         return { success => 0, status => 500, reason => 'Internal Server Error', headers => { 'content-type' => 'text/html' }, content => "<html><strong>Error message:</strong>\n<pre>The report&#39;s template &#39;X&#39; is wrong &amp; broken.\n\nCan not separate file.</pre></html>" }
             if $s->{mode}{error};
+        return { success => 0, status => 400, reason => 'Bad Request', headers => { 'content-type' => 'text/html' }, content => "<html><strong>Error message:</strong>\n<pre>No attachment found for this bill</pre></html>" }
+            if $s->{mode}{error400};
+        return { success => 0, status => 502, reason => "Bad Gateway", headers => { "content-type" => "text/html" }, content => "<html>nginx</html>" }
+            if $s->{mode}{bare502};
         my ( $fmt, $name, $id ) = $path =~ m{^/report/(pdf|html|text)/([^/]+)/(\d+)\z} or return { success => 0, status => 404, reason => 'Not Found', headers => {}, content => '' };
         my $rep = ( grep { $_->{report_name} eq $name } map { $s->{fake}->record( 'ir.actions.report', $_ ) } @{ $s->{fake}->all_ids('ir.actions.report') } )[0];
         if ( $fmt eq 'pdf' && $rep && $rep->{attachment} ) {
@@ -202,7 +206,7 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     is( $by{'base.report_statement'}{binding}, JSON::PP::true, 'bound to the print menu' );
     is( $by{'base.report_quote'}{binding}, JSON::PP::false, 'not bound' );
     is( $by{'base.report_quote'}{attachment}, "'Stored-%d.pdf' % object.id", 'the stored-copy expression as Odoo holds it' );
-    is( $by{'base.report_statement'}{attachment}, '', 'empty when there is none' );
+    is( $by{'base.report_statement'}{attachment}, undef, 'null when there is none' );
     is( $by{'base.report_reload'}{attachment_use}, JSON::PP::true, 'attachment_use' );
     is( $by{'base.report_quote'}{print_report_name}, "'Quote - %s' % object.name", 'print_report_name' );
     ok( $r->{fields}{report_name}, 'the descriptors name each key' );
@@ -211,19 +215,10 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     is( run_op( $ctx, 'core.reports', model => 'no.such' )->{count}, 0, 'an unknown model lists nothing' );
     like( caught { run_op( $ctx, 'core.reports' ) }, qr/give model, or name/, 'neither is a usage error' );
 
-    # stores_copy, and the note on the bound report the Print menu offers first
-    is( $by{'base.report_quote'}{stores_copy}, JSON::PP::true, 'stores_copy is true when attachment is set' );
-    is( $by{'base.report_statement'}{stores_copy}, JSON::PP::false, '... false when it is empty' );
-    is_deeply( [ sort map { $_->{report_name} } grep { defined $_->{note} } @{ $r->{rows} } ], ['base.report_statement'], 'one note, on the only bound report' );
-    like( $by{'base.report_statement'}{note}, qr/Print menu offers this one first for res\.partner/, '... saying what it is' );
-    ok( $r->{fields}{stores_copy} && $r->{fields}{note}, 'the descriptors name the new keys' );
-
-    my ( $c2, $f2 ) = setup();
-    $f2->insert( 'ir.actions.report', { id => 20, name => 'Vendor copy', report_name => 'base.report_vendor', report_type => 'qweb-pdf', model => 'res.partner', attachment => "'Vendor.pdf'", attachment_use => 0, print_report_name => '', binding_model_id => 1 } );
-    my $r2 = run_op( $c2, 'core.reports', model => 'res.partner' );
-    my %b2 = map { $_->{report_name} => $_ } @{ $r2->{rows} };
-    is( $b2{'base.report_vendor'}{note}, undef, 'with two bound, the higher id has no note' );
-    like( $b2{'base.report_statement'}{note}, qr/offers this one first/, '... the lowest id has it' );
+    # what the server holds and nothing inferred from it
+    ok( !exists $by{'base.report_quote'}{stores_copy}, 'no stores_copy' );
+    is( scalar( grep { exists $_->{note} } @{ $r->{rows} } ), 0, 'no note on any row' );
+    ok( !$r->{fields}{stores_copy} && !$r->{fields}{note}, 'and the descriptors name neither' );
 }
 
 # --- render: one record -----------------------------------------------------------------
@@ -327,9 +322,19 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     my %o = ( report => 'base.report_statement', ids => 1, dir => $d, overwrite => 1 );
     $web->{mode}{error} = 1;
     my $e = caught { run_op( $ctx, 'core.report', %o ) };
-    ok( $e->is_transport, 'a 500 is a transport error' );
+    ok( $e->is_fault && !$e->is_transport, 'a 500 with Odoo\'s message is Odoo\'s fault, not transport' );
     like( $e->message, qr/report base\.report_statement for res\.partner 1: HTTP 500 Internal Server Error: The report's template 'X' is wrong & broken\. Can not separate file\.\z/, 'which names the report and the record, and carries Odoo\'s own message' );
+    ok( !defined $e->fix, '... and has no fix about the url or the CA file' );
     delete $web->{mode}{error};
+    $web->{mode}{error400} = 1;
+    $e = caught { run_op( $ctx, 'core.report', %o ) };
+    ok( $e->is_fault, 'a 400 with Odoo\'s message is Odoo\'s fault too' );
+    like( $e->message, qr/HTTP 400 Bad Request: No attachment found for this bill\z/, '... with the message as Odoo worded it' );
+    delete $web->{mode}{error400};
+    $web->{mode}{bare502} = 1;
+    $e = caught { run_op( $ctx, 'core.report', %o ) };
+    ok( $e->is_transport, 'a 502 with no Odoo message stays transport' );
+    delete $web->{mode}{bare502};
     $web->{mode}{timeout} = 1;
     $e = caught { run_op( $ctx, 'core.report', %o ) };
     ok( $e->is_transport, 'a timeout is a transport error' );
@@ -337,7 +342,7 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     like( $e->message, qr/inside one worker under the server's time limit/, 'and the worker limit' );
     delete $web->{mode}{timeout};
     my @audit = grep { ( $_->{service} // '' ) eq 'web' } @{ $ctx->audit->records };
-    is_deeply( [ map { $_->{outcome} } @audit ], [qw(transport transport)], 'both failures audited' );
+    is_deeply( [ map { $_->{outcome} } @audit ], [qw(fault fault transport transport)], 'every failure audited' );
 }
 {
     # 200 with the wrong bytes under a pdf type
@@ -384,13 +389,13 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     $mk->( report => 'base.report_statement' );
     $mk->( report => 'base.report_quote' );
     my $e = caught { $mk->( report => 'base.report_statement', source => 'attachment' ) };
-    ok( $e && $e->is_refused && $e->code eq 'no-stored-copy' && $e->message =~ /stores no copy/, 'a report that stores none: no-stored-copy, though the file is there' ) or diag $e;
+    ok( $e && $e->is_refused && $e->code eq 'no-stored-copy' && $e->message =~ /has no attachment expression/, 'a report that has none: no-stored-copy, though the file is there' ) or diag $e;
     {
         # the same file name on an instance whose record holds no copy
         my ( $ctx2 ) = setup();
         run_op( $ctx, 'core.report', model => 'res.partner', record => 2, dir => $d, report => 'base.report_quote' );
         $e = caught { run_op( $ctx2, 'core.report', model => 'res.partner', record => 2, dir => $d, report => 'base.report_quote', source => 'attachment' ) };
-        ok( $e && $e->is_refused && $e->code eq 'no-stored-copy' && $e->message =~ /holds no stored/, 'a record with no copy: no-stored-copy, though the file is there' ) or diag $e;
+        ok( $e && $e->is_refused && $e->code eq 'no-stored-copy' && $e->message =~ /^core\.report: no attachment on res\.partner 2 for report base\.report_quote\z/, 'a record with no copy: no-stored-copy, though the file is there' ) or diag $e;
     }
     $e = caught { $mk->( report => 'base.report_quote' ) };
     ok( $e && $e->is_refused && $e->code eq 'exists', 'a render into a file that is there is still refused/exists' ) or diag $e;
@@ -412,10 +417,11 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
 
     my $e = caught { run_op( $ctx, 'core.report', %o, record => 1, source => 'attachment' ) };
     ok( $e->is_refused && $e->code eq 'no-stored-copy', 'no copy on the record: refused/no-stored-copy' );
-    like( $e->message, qr/res\.partner 1 holds no stored pdf copy of report base\.report_quote/, 'naming the record and report' );
+    like( $e->message, qr/^core\.report: no attachment on res\.partner 1 for report base\.report_quote\z/, 'naming the record and report' );
     $e = caught { run_op( $ctx, 'core.report', report => 'base.report_statement', record => 1, model => 'res.partner', dir => $d, source => 'attachment' ) };
-    ok( $e->is_refused && $e->code eq 'no-stored-copy' && $e->message =~ /stores no copy/, 'a report that stores none says so' );
-    like( $e->fix, qr/base\.report_quote \(Quote\), base\.report_reload \(Reload\) store a copy for res\.partner/, 'its fix names the reports of the model that do store one' );
+    ok( $e->is_refused && $e->code eq 'no-stored-copy' && $e->message =~ /has no attachment expression/, 'a report that has none says so' );
+    like( $e->fix, qr/^use source=render /, 'its fix names source=render' );
+    unlike( $e->fix, qr/base\.report_quote/, '... and no other report' );
     is( scalar @{ $web->{gets} }, 0, 'neither rendered' );
 
     # auto with nothing stored renders, and Odoo stores the copy: the row says so

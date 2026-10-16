@@ -7,7 +7,6 @@ unlink_requires:
   - draft
   - cancel
   noun: move
-  via: account.draft --set move={parent}
 effects:
 - 'on': call
   method: unlink

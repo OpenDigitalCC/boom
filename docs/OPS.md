@@ -15,6 +15,7 @@ oom-ops approve --conf C --plan P           records who approved this plan
 oom-ops apply --conf C --plan P             writes; journal.jsonl + result.json
 oom-ops revert --conf C --journal J         plans the undo (approve and apply it like any plan)
 oom-ops withdraw --conf C --run ID          closes a planned or approved run that will not be applied
+oom-ops runs close --conf C --run ID --reason T  records that a failed run is ended; nothing goes to Odoo
 oom-ops runs --conf C [--state S] [--op O] [--since D] [--actor A] [--planned-by A] [--approved-by A] [--applied-by U] [--record M:ID] [--json]
 oom-ops show <run-id> --conf C              the record, its files, the plan's notes, effects and held rows
 oom-ops resume --conf C --journal J         plans the rest of a run that failed or stopped
@@ -108,8 +109,10 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   fields in its message and gives a `fix` line.
 - An undo-create of a record that other records point at is still
   planned, with `effects` naming them: `5 mailing.trace rows point here
-  (res_id), ...`, `2 res.partner rows link to it through category_id
-  (many2many)`. They are found through `ir.model.fields` (stored
+  (res_id), ...`; a many2many link names the records that hold it,
+  `mailing.mailing 521 names this record through contact_list_ids
+  (many2many): the links are removed with it` (five ids at most, then `and N
+  more`). No hold follows from it: the delete is Odoo's to refuse. They are found through `ir.model.fields` (stored
   many2one and many2many fields whose `relation` is the model, and the
   `many2one_reference` pairs, matched on the model name beside `res_id`),
   with the field's `ondelete`: set null (they lose the link), cascade
@@ -126,36 +129,39 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   (`inbound references not counted: hr.x (access refused), y.z (UserError)`:
   `access refused`, or the kind of fault Odoo gave). Transient models
   (`ir.model` `transient`), abstract ones (the `abstract` flag where the
-  series has it, which 19 does; on 16 and 18 a model whose read is refused
-  and for which no `ir.model.access` rule exists at all) and models with no
-  table are not walked and never named: no stored row can point from them.
+  series has it, which 19 does) and models with no table are not walked and
+  never named: no stored row can point from them. A model this user may not
+  read is named in the note with Odoo's reason (`access refused`).
   Cost: one `search_read` per referencing field for all
   the records of a model together.
 - An undo-create of a record whose model Odoo deletes only from certain
   states (the behaviour file's `unlink_requires`: a purchase order from
   `cancel`, a sale order from `draft` or `cancel`, an account move from
-  `draft` or `cancel`) reads the record's state at plan time and holds the
-  row in bucket `state` when it is in another. The reason names the state
-  and the operation that gets there: `purchase.order 3 is in state
-  purchase; Odoo deletes an order only from cancel: oom-ops run
-  purchase.cancel --set order=3`. Run that, plan the revert again, and the
-  delete is planned. The state is never written to get out (see "Confirming,
+  `draft` or `cancel`) reads the record's state at plan time. When it is in
+  another state the plan carries a note stating the fact and naming the state
+  operations the pack has for the model (the behaviour file's `state`
+  block): `purchase.order 3 is in state purchase; Odoo deletes an order only
+  from cancel; state operations for purchase.order: purchase.confirm,
+  purchase.cancel`. The delete is planned, and Odoo refuses it at apply if it
+  must: the run reads `failed` or `partly-applied` with Odoo's words, and
+  `resume` finishes it once the cause is removed (`purchase.cancel`, for
+  instance, then `resume`). The state is never written (see "Confirming,
   cancelling and posting"). One `read` of the state field per such model.
 - A line has no state of its own: Odoo deletes `sale.order.line`,
   `purchase.order.line` and `account.move.line` by the state of the parent.
   Their behaviour files say `unlink_requires: { parent: order_id, state: [...] }`
   (`move_id` on a move line), and the revert reads the parent's state and
   name at plan time (one `read` of the lines for the parent field, one of
-  the parents) and holds the row in bucket `state` with the reason `account.move.line
-  150: its move INV/2026/00005 (54) is posted; Odoo deletes a line only
-  from draft or cancel: oom-ops run account.draft --set move=54`. The
-  rules, from the source: a sale line is refused while its order is `sale`
-  (and `done` on 16), a purchase line while its order is `purchase` (and
-  `done` on 16 and 18), a move line while its move is `posted`; the hold
-  also covers the cases Odoo lets through (a section or note line, a zero
-  line of a posted move on 18 and 19), so a person never gets a clean plan
-  that fails. `core.import` deletes nothing, so it makes no such look;
-  `mailing.delete` has no parent rule and is unchanged.
+  the parents) and states it in a note: `account.move.line 150: its move
+  INV/2026/00005 (54) is posted; Odoo deletes a line only from draft or
+  cancel; state operations for account.move: account.post, account.cancel,
+  account.draft`. The delete is planned. The rules, from the source: a sale
+  line is refused while its order is `sale` (and `done` on 16), a purchase
+  line while its order is `purchase` (and `done` on 16 and 18), a move line
+  while its move is `posted`; the note also appears for the cases Odoo
+  lets through (a section or note line, a zero line of a posted move on 18
+  and 19). `core.import` deletes nothing, so it makes no such look;
+  `mailing.delete` has no parent rule.
 - A revert's unlink is read back as absence and counts `verified`; an
   undo-write compares what it read back with the values it meant to
   restore, and a field that did not take is named (`unrestored` in the
@@ -195,6 +201,9 @@ not attempted: `resume` again), `nothing` (the plan had nothing to apply,
 every row held or skipped: the run is closed when it is planned, so it is
 not live and `runs` leaves it out unless asked with `--all` or `--state
 nothing`; `approve` and `apply` of it say so and exit 0 without a write),
+`withdrawn` (a planned or approved run ended with `withdraw`), `closed` (a
+`failed`, `partly-applied` or `partly-reverted` run ended with `runs close`;
+listed only with `--state closed` or `--all`),
 `reverted` (a revert
 run names the run it undoes; it is marked when that revert applies
 and at least one of its changes was applied and none was held or failed),
@@ -361,24 +370,37 @@ action, model, id, message } ]` beside the counts.
 A read prints `rows` first. Its `fields` block (what each key means) is
 printed only with `--schema` or `--set fields=1`; `report.json` keeps it.
 
-`oom-ops withdraw --conf C --run ID [--run ID ...] [--planned-by X [--since T]]
-[--note T]` takes several runs (repeat `--run`, or a comma list) and, with
-`--planned-by`, every `planned` run that actor planned (since `T` when given;
-approved, expired, superseded and closed runs are not taken), printing one
-line each; a run that cannot be withdrawn is named on stderr and the exit is 1
-after the others are done. It closes a `planned` or
+`oom-ops withdraw --conf C --run ID [--run ID ...] [--note T]` takes several
+runs (repeat `--run`, or a comma list), printing one line each; a run that
+cannot be withdrawn is named on stderr and the exit is 1 after the others are
+done. It ends a `planned` or
 `approved` run (also one worked out as `expired` or `superseded`) that
 will not be applied: state `withdrawn`, `run.json` records `withdrawn: {
 by, at, note }`, `runs --state withdrawn` lists it, and `apply` refuses
 it by name (`refused/withdrawn`). `runs` also takes `--actor` (who planned or
 approved it: the applier is recorded as the operating-system user that ran
-`apply`, which says nothing about who decided the run, so it no longer
-counts), one filter per role (`--planned-by`, `--approved-by`,
+`apply`, which says nothing about who decided the run, so `--actor` leaves it out), one filter per role (`--planned-by`, `--approved-by`,
 `--applied-by`; `--actor` is the union of the first two; `Odoo::Ops::Runs->list`
 takes the same keys) and `--record model:id` (the run touched that
 record: from the journal for an applied run, from the plan's changes for
 the others), and shows a `TOUCHED` column of up to three `model:id` pairs
 then `+N`.
+
+`oom-ops runs close --conf C --run ID [--run ID ...] --reason TEXT [--json]`
+ends a run OOM cannot finish and the caller will not. It records `state:
+closed` and `closed: { by, at, reason, was }` in `run.json`, `was` being the
+state it left; the folder, the journal and the `TOUCHED` column stay as they
+are, and nothing goes to Odoo. It is allowed from `failed`, `partly-applied`
+and `partly-reverted`. From `planned` or `approved` it is refused `state` with
+a fix naming `withdraw`; from `applied`, `state` with a fix naming `revert`;
+from any other state, `state`. An unknown run or an empty `--reason` is
+`usage`. `runs` leaves a closed run out unless `--state closed` or `--all`
+asks, and `apply`, `resume` and `revert` of it are refused `closed`, with the
+reason in the message. Several runs are closed one line each; a run that
+cannot be closed is named on stderr and the exit is 1 after the others are
+done. The reason is the record of the decision; closing does not check
+whether `resume` could have finished the run, and it does not change the run
+a closed revert was undoing.
 
 An error prints as `oom-ops: kind/code: message` and, when there is
 one, `fix: what to do` on the next line (`Odoo::Error` has a `fix` slot
@@ -541,27 +563,25 @@ after it (a skipped check says which failure it waits on):
   `profiles/` validated against the server (missing fields by name,
   "using N" fallbacks as warnings), every behaviour file of the pack's
   models with its warnings, and the behaviour probes as `core.check`
-  runs them. A pack whose operations the series refuses by name
-  (`refused/series`: today the mailing pack, whose profile is for 16 only)
-  is one `info` line, `profile.mailing not covered on 18: the mailing pack
+  runs them. A pack whose own readiness test (the `ready` the mailing
+  operations call) refuses the server's series by name (`refused/series`: the
+  mailing pack, whose profile is for 16 only) is one `info` line, `profile.mailing not covered on 18: the mailing pack
   has a profile for 16 only; its operations are refused by name`, with its
   behaviour and rights lines left out, because nothing is broken: a healthy
   18 exits 0 or 1, not 2. `profile.stock no stock profile for series 18;
   using 17` stays a warning, because the confirms make stock moves. Models without a behaviour file are named on one line. For
-  the mailing pack, `probe.rights:<model>` (`ir.model.data`, `ir.cron`,
-  `ir.mail_server`, `ir.config_parameter`): `ok` when the acting user can
-  read it, `info` naming the group that would (`Administration/Access
-  Rights`, `Administration/Settings`) when not, because a mailing operator
-  is not meant to, and `mailing.status` and `mailing.preview` then answer
-  with a null and a note.
+  each model doctor reads beyond the login has one `probe.rights:<model>` line
+  (`ir.model.data`, `ir.cron`, `ir.mail_server`, `ir.config_parameter`):
+  `ok` when the acting user can read it, `info` with Odoo's own refusal
+  text (the model, and the groups Odoo lists) when not, `warn` when the
+  read failed for another reason.
   A user who may not read a model is a fact about that user, not a fault of the
   instance. Where a probe cannot be made because the user may not read the
-  model, the line is `info` and names the model and the group that would read
-  it; a probe that read something and found it wrong stays `warn`. So a
+  model, the line is `info` and carries Odoo's refusal text; a probe that read something and found it wrong stays `warn`. So a
   mailing operator's `doctor` on a healthy instance exits 0, or 1 only for a
   real warning such as `tls.chain`: the `probe.module:*` lines, `modules` and
   `write.base_url` (and `write.mail_server`) read `ir.module.module not
-  readable by this user: ...; Administration/Settings would read it`, and
+  readable by this user: ...: <Odoo's refusal>`, and
   `write.catchall` is `skipped`. Proved live on 16 as a user with the
   mass-mailing group only (`t/37-doctor-operator-live.t`, 2026-10-16).
 - `modules`: installed state of `crm sale_management account stock
@@ -1132,9 +1152,10 @@ only its path, size and SHA-1; apply reads the file again and refuses
 (`changed-since-plan`) when the checksum differs, and reads back id,
 `file_size` and `checksum`, never the content. With `replace` the new
 attachment is made first and the old one of that name is removed after
-it, with its name, size and checksum as the before-image. A custom
-change has no inverse, so `revert` holds the new attachments as
-irreversible.
+it, with its name, size and checksum as the before-image. `revert` holds the
+new attachments as `irreversible`: OOM defines no inverse for an attachment,
+and Odoo deletes an attachment with the record it is on, so the hold says the
+attachment goes when its record is deleted.
 
 `core.fetch` is the other direction: `model` and `record` (or
 `attachment` by id), optionally `name`, and `dir`. Each attachment is
@@ -1161,8 +1182,8 @@ command) is a later tool's. Both operations are reads.
 substring of the report's name or `report_name`, case-insensitive), or both.
 Each row has `id`, `name`, `report_name` (the value `core.report` takes),
 `report_type` (`qweb-pdf`, `qweb-html`, `qweb-text`), `model`, `attachment`
-(the stored-copy name expression as Odoo holds it, empty when the report
-stores none), `attachment_use` (a later render reloads that copy),
+(the attachment name expression as Odoo holds it, or null), `attachment_use`
+(as Odoo holds it; null where the series has no such field),
 `print_report_name` and `binding` (bound to the model's print menu). `fields`
 (`--schema`) says what each is.
 
@@ -1174,7 +1195,7 @@ already there is refused (`refused/exists`, exit 1, fix `pass --set overwrite=1`
 unless `overwrite=1`, before anything is rendered. The file is the last thing
 looked at: the report, the record, the source and the session are answered
 first, so `source=attachment` into a directory that already holds the file is
-`refused/no-stored-copy` (the report stores none, or the record holds none) and
+`refused/no-stored-copy` (the report has no attachment expression, or the record holds no attachment) and
 a render without a web session is `refused/needs-session`, whether or not the
 file is there; `refused/exists` comes only when the answer would otherwise be
 written.
@@ -1199,9 +1220,12 @@ render is audited as a `web` call (`report.render`) with its outcome.
   its render method is private on 16 and later, so no RPC call can do it: the
   connection must hold a web session, which a config with `credential =
   password` opens (see "Credentials"). Over any other transport the call is
-  refused `refused/needs-session`, with the fix. A 500 or a timeout is a
-  `transport` error naming the report and the record, with Odoo's own message
-  when its error page carries one; a timeout adds that the render runs inside
+  refused `refused/needs-session`, with the fix. An HTTP error whose page
+  carries Odoo's message is a `fault` naming the report and the record with
+  that message as Odoo worded it (`core.report: report X for account.move 92:
+  HTTP 400 Bad Request: ...`), and no fix about the url or the CA file. A
+  timeout, no answer, a TLS failure or an error page with no message from
+  Odoo is a `transport` error naming the report and the record; a timeout adds that the render runs inside
   one worker under the server's time limit.
 - `attachment`: the newest stored `ir.attachment` of the record of the
   format's mimetype, read as `core.fetch` reads one, with Odoo's checksum
@@ -1212,9 +1236,10 @@ render is audited as a `web` call (`report.render`) with its outcome.
   attached to the record, and the row's `note` says so: `stored_name` is the
   file it took. The row carries `stored` (the attachment id) and `stored_name`
   (its file name) as a render row does, beside `source` (`attachment N`),
-  `stored_at` and `checksum_ok`. A report with no `attachment` expression stores
-  nothing, and a record without a copy is `refused/no-stored-copy`. No session
-  is needed.
+  `stored_at` and `checksum_ok`. A report with no `attachment` expression is
+  `refused/no-stored-copy` (`report X has no attachment expression`), and so is
+  a record without an attachment (`no attachment on account.move 92 for report
+  X`); the fix names `source=render`. No session is needed.
 - `auto`: the stored copy when the report stores one and the record holds one,
   else render.
 
@@ -1227,9 +1252,10 @@ made while it was a draft, so a row that has a stored copy (a render that
 stored one, `source=attachment` or `auto`) carries `stored_at`, the copy's
 `create_date`, for a caller to compare with the record's `write_date`.
 
-A render of a report that has `attachment` set makes Odoo store the PDF on the
-record (or reload it when `attachment_use` is on); the row's `stored` is the
-attachment id Odoo created or reloaded, so a caller knows a copy now exists, and
+A render of a report that has `attachment` set may leave a PDF stored on the
+record (or reload one when `attachment_use` is on); the row's `stored`, when
+present, is the attachment id Odoo created or reloaded, read from the record
+after the render, and
 `stored_name` is that attachment's name (the name a person finds it by in Odoo;
 `stored` is the id, `stored_name` the name). A
 report with `attachment` set and `attachment_use` off stores on the first render
@@ -1276,20 +1302,12 @@ prints (`t/48-core-report-live.t`) are these. `C` is a config with
     oom-ops run core.report  --conf C --set report=purchase.report_purchaseorder \
         --set model=purchase.order --set record=name=P00007 --set dir=out/
 
-`core.reports` shows which report the Print menu binds (`binding`) and whether
-it stores a copy (`stores_copy`, true when `attachment` is set). The bound
-report Odoo's Print menu offers first for the model carries a `note`; Odoo lists
-a model's bindings by action id (`ir.actions.actions.get_bindings`, 16, 18 and
-19) and a report has no sequence, so it is the lowest id among those bound
-(`t/48-core-report-live.t` read it on 16, 18 and 19 on 2026-10-16: for
-`account.move` it is `account.report_invoice_with_payments` on 16 and 19 and
-`account.report_original_vendor_bill` on 18, where `account.report_invoice`
-is also bound and `account.report_invoice_with_payments` is not; the Print
-menu's own offer is for the person at the screen, so choose the report by
-the document, here `account.report_invoice` for a customer invoice on 18).
-When `core.report` refuses `no-stored-copy` for a report that stores none, its
-fix also names the reports of the same model that do store one (on 18,
-`account.report_original_vendor_bill`, for vendor bills). Use
+`core.reports` shows which reports the Print menu binds (`binding`) and each
+one's `attachment` expression; it names no report as the one to use, so choose
+the report by the document (`t/48-core-report-live.t` read the bindings on 16,
+18 and 19 on 2026-10-16: for `account.move` on 18, `account.report_invoice` and
+`account.report_original_vendor_bill` are bound and
+`account.report_invoice_with_payments` is not). Use
 `source=render` for all three (the default; an order or invoice that is still a
 draft prints as a quotation or a draft invoice, so confirm or post first: `sale.confirm`, `purchase.confirm`, `account.post`). The
 row says `source: render`, the `path`, `size`, `sha1`, `pages`, and the record's
@@ -1299,7 +1317,8 @@ also says `stored`, the copy Odoo made on the move the first time; Odoo keeps
 that copy and makes no other while it exists, so a later render names none and
 `source=attachment` (or `auto`) returns the first print, not a fresh one. On 18
 and 19 the invoice, sale order and purchase order reports store nothing, and
-`source=attachment` is `refused/no-stored-copy` saying so. A draft purchase
+`source=attachment` is `refused/no-stored-copy` (`no attachment on <model> <id> for
+report <name>`). A draft purchase
 order prints as a request for quotation with `purchase.report_purchasequotation`.
 
 Live on 16, 18 and 19 (`t/48-core-report-live.t`, which also prints a sale order, an
@@ -1536,7 +1555,7 @@ facts (`acting_user_email`, `module:<name>`). Shipped: `crm.lead`,
 `res.partner`, each for 16, 17, 18 and 19; `sale.order`, `purchase.order` and
 `account.move` for 16, 18 and 19, which also say that the model's state is
 action-driven (`state:`) and from which states Odoo deletes a record
-(`unlink_requires:`). Every rule carries its evidence line: `source` with the
+(`unlink_requires:`, which a revert plan states as a note). Every rule carries its evidence line: `source` with the
 series' own file and symbol, `live <date>` with the test or run that
 met it, or "inherited from 16, not read". 17 is not reachable on this
 host, so no 17 rule is live. Where a series changed a rule the file
@@ -2044,10 +2063,9 @@ administrator's rights. Three rules make it so.
   into a null. `oom-mailshot test`, `send`, `watch`, `status` and `open-check`
   therefore work for such a user. `mailing.process`, which pushes the cron
   and the mail queue, is an administrator's operation and still refuses with
-  Odoo's own text. `core.doctor` adds `probe.rights:ir.model.data`,
-  `probe.rights:ir.cron`, `probe.rights:ir.mail_server` and
-  `probe.rights:ir.config_parameter` for the mailing pack: `ok` when readable,
-  `info` naming the group that would read it when not.
+  Odoo's own text. `core.doctor` has a `probe.rights:<model>` line for `ir.model.data`,
+  `ir.cron`, `ir.mail_server` and `ir.config_parameter`: `ok` when readable,
+  `info` with Odoo's refusal text when not.
 - A field this user may not compute is named, not a fault. `total` is
   computed by searching the mailing's target model with its `mailing_domain`,
   so a mailing on partners whose domain filters on invoices

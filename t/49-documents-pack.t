@@ -22,7 +22,7 @@ use Odoo::Test::DocumentsFixture;
 # source (t/lib/Odoo/Test/DocumentsFixture.pm): sale.confirm, sale.cancel,
 # purchase.confirm, purchase.cancel, account.post, account.cancel, account.draft - every
 # transition, every hold, the context that skips the cancel wizard, the number read
-# back, the undo by revert, the state hold on the revert of a create, the state-field
+# back, the undo by revert, the state note on the revert of a create, the state-field
 # hold of core.import, and the refusal of a series with no profile.
 
 my $tmp = tempdir( CLEANUP => 1 );
@@ -334,7 +334,7 @@ for my $series ( 16, 18, 19 ) {
         is( state( $fake, 'account.move', $sm ), 'posted', '... the move is as it was' );
     }
 
-    # --- the revert hold ----------------------------------------------------------------------------------------------
+    # --- the revert states the record's state, plans the delete, and Odoo refuses at apply -------------------------------
     {
         my ( $fake, $fx ) = fresh($series);
         my ( $ip, $ires, $idir ) = go( $fake, 'core.import', model => 'purchase.order', key => ['partner_ref'], lookup => { partner_id => 'id' },
@@ -342,34 +342,41 @@ for my $series ( 16, 18, 19 ) {
         ok( $ires->ok, 'core.import created a purchase order' );
         my $po = $fake->all_ids('purchase.order')->[0];
         my $rev = Odoo::Ops::Runner->revert_plan( ctx_for($fake), "$idir/journal.jsonl" );
-        my $hd = hold( $rev, 'state' );
-        ok( $hd, 'a draft purchase order is held state (Odoo deletes an order only from cancel)' ) or diag explain $rev->buckets;
-        like( $hd->{reason}, qr/^purchase\.order $po is in state draft; Odoo deletes an order only from cancel: oom-ops run purchase\.cancel --set order=$po\z/, '... the reason names the state and purchase.cancel' );
+        my $notes = join "\n", @{ $rev->to_hash->{notes} };
+        ok( !hold( $rev, 'state' ) && ( grep { $_->{action} eq 'unlink' } @{ $rev->changes } ), 'a draft purchase order: the delete is planned' ) or diag explain $rev->buckets;
+        like( $notes, qr/^purchase\.order $po is in state draft; Odoo deletes an order only from cancel; state operations for purchase\.order: purchase\.confirm, purchase\.cancel$/m, '... and the plan states the state and the operations the pack has' );
 
         go( $fake, 'purchase.confirm', order => $po );
         $rev = Odoo::Ops::Runner->revert_plan( ctx_for($fake), "$idir/journal.jsonl" );
-        $hd  = hold( $rev, 'state' );
-        like( $hd->{reason}, qr/is in state purchase; Odoo deletes an order only from cancel/, 'confirmed: held state, naming purchase' );
-        ok( !( grep { $_->{action} eq 'unlink' } @{ $rev->changes } ), '... and plans no delete' );
+        like( join( "\n", @{ $rev->to_hash->{notes} } ), qr/purchase\.order $po is in state purchase; Odoo deletes an order only from cancel/, 'confirmed: the note names purchase' );
+        ok( ( grep { $_->{action} eq 'unlink' } @{ $rev->changes } ), '... and the delete is still planned' );
 
+        # Odoo refuses the delete: the run reads failed, purchase.cancel, then resume finishes it
+        $fake->{fail}{'purchase.order.unlink'} = Odoo::Error->new( kind => 'fault', message => 'You can not delete a purchase order that is not cancelled.' );
+        my $rdir = sprintf '%s/runs/%04d-revert', $tmp, ++$n;
+        mkdir $rdir;
+        $rev->save("$rdir/plan.json");
+        my $rr = Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1, approval => 'none' ), $rev, dir => $rdir );
+        ok( !$rr->ok, 'Odoo refuses the delete at apply' );
+        delete $fake->{fail}{'purchase.order.unlink'};
         go( $fake, 'purchase.cancel', order => $po );
-        $rev = Odoo::Ops::Runner->revert_plan( ctx_for($fake), "$idir/journal.jsonl" );
-        ok( !hold( $rev, 'state' ), 'after purchase.cancel the hold is gone' );
-        ok( ( grep { $_->{action} eq 'unlink' } @{ $rev->changes } ), '... and the revert plans the delete' );
-        my ( undef, $rr ) = revert_of( $fake, $idir );
-        ok( $rr->ok, 'the revert applies' );
+        my $resume = Odoo::Ops::Runner->resume_plan( ctx_for($fake), $rr->to_hash->{journal} );
+        my $xdir = sprintf '%s/runs/%04d-resume', $tmp, ++$n;
+        mkdir $xdir;
+        my $xr = Odoo::Ops::Runner->apply( ctx_for( $fake, allow_writes => 1, approval => 'none' ), $resume, dir => $xdir );
+        ok( $xr->ok, 'after purchase.cancel, resume finishes the revert' );
         is( scalar @{ $fake->all_ids('purchase.order') }, 0, '... the order is gone' );
 
-        # a sale order may be deleted from draft too; a model with no rule is untouched
+        # a sale order may be deleted from draft too
         my ( undef, $sres, $sdir ) = go( $fake, 'core.import', model => 'sale.order', key => ['name'], lookup => { partner_id => 'id' },
             records => [ { name => 'S-IMP-1', partner_id => 7 } ] );
         ok( $sres->ok, 'core.import created a sale order' );
         my $rs = Odoo::Ops::Runner->revert_plan( ctx_for($fake), "$sdir/journal.jsonl" );
-        ok( !hold( $rs, 'state' ) && ( grep { $_->{action} eq 'unlink' } @{ $rs->changes } ), 'a draft sale order is deleted by the revert (Odoo deletes it from draft)' );
+        unlike( join( "\n", @{ $rs->to_hash->{notes} } ), qr/Odoo deletes an order only/, 'a draft sale order: no state note (Odoo deletes it from draft)' );
         my $so = $fake->all_ids('sale.order')->[0];
         go( $fake, 'sale.confirm', order => $so );
         $rs = Odoo::Ops::Runner->revert_plan( ctx_for($fake), "$sdir/journal.jsonl" );
-        like( hold( $rs, 'state' )->{reason}, qr/^sale\.order $so is in state sale; Odoo deletes an order only from draft or cancel: oom-ops run sale\.cancel --set order=$so\z/, 'a confirmed sale order is held state, naming sale.cancel' );
+        like( join( "\n", @{ $rs->to_hash->{notes} } ), qr/^sale\.order $so is in state sale; Odoo deletes an order only from draft or cancel; state operations for sale\.order: sale\.confirm, sale\.cancel$/m, 'a confirmed sale order: the note names the state and the operations' );
     }
 
     # --- the import hold ----------------------------------------------------------------------------------------------

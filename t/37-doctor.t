@@ -161,7 +161,7 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     is_deeply( [ sort keys %{ $r->{summary} } ], [qw(exit fail info ok skipped text warn)], 'summary keys' );
 }
 
-# --- what a mailing operator may not read: info lines naming the group (mailing-4) ---------------------
+# --- what this user may not read: info lines carrying Odoo's refusal ---------------------
 {
     my $ok = examine( conf() );
     is( status( $ok, "probe.rights:$_" ), 'ok', "probe.rights:$_ is ok for a user who may read it" ) for qw(ir.model.data ir.cron ir.mail_server ir.config_parameter);
@@ -172,8 +172,8 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     delete $fake->{methods}{"$_.search_count"} for qw(ir.model.data ir.cron);
     my $r = examine( conf(), fake => $fake );
     is( status( $r, 'probe.rights:ir.model.data' ), 'info', 'ir.model.data refused is information, not a warning' );
-    like( by_name($r)->{'probe.rights:ir.model.data'}{detail}, qr/not readable by this user.*queue_due as null.*Administration\/Access Rights would read it/, '... naming the group that would' );
-    like( by_name($r)->{'probe.rights:ir.cron'}{detail}, qr/Administration\/Settings would read it/, 'and the cron' );
+    like( by_name($r)->{'probe.rights:ir.model.data'}{detail}, qr/^ir\.model\.data is not readable by this user: You are not allowed to access 'Model Data' \(ir\.model\.data\) records\..*Administration\/Access Rights/, '... carrying Odoo\'s own refusal, model and groups' );
+    like( by_name($r)->{'probe.rights:ir.cron'}{detail}, qr/\(ir\.cron\) records\..*Administration\/Settings/, 'and the cron' );
     is( status( $r, 'probe.rights:ir.mail_server' ), 'ok', 'a model still readable stays ok' );
     is( nonok($r), $have_ssl ? '' : 'tls.ca=fail', 'and nothing else turns into a warning or a failure' );
     is( $r->{summary}{exit}, $have_ssl ? 0 : 2, 'the exit code is unchanged' );
@@ -193,12 +193,12 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     my $r = examine( conf(), fake => $fake );
     for my $m (@mods) {
         is( status( $r, $m ), 'info', "$m is information for a user who may not read modules" );
-        like( by_name($r)->{$m}{detail}, qr/ir\.module\.module is not readable by this user.*Administration\/Settings would read it/, '... naming the model and the group' );
+        like( by_name($r)->{$m}{detail}, qr/ir\.module\.module is not readable by this user.*Administration\/Settings/, '... naming the model and the group' );
     }
     is( status( $r, 'modules' ), 'info', 'modules is information' );
-    like( by_name($r)->{modules}{detail}, qr/ir\.module\.module is not readable by this user.*Administration\/Settings would read it/, '... naming the model and the group' );
+    like( by_name($r)->{modules}{detail}, qr/ir\.module\.module is not readable by this user.*Administration\/Settings/, '... naming the model and the group' );
     is( status( $r, 'write.base_url' ), 'info', 'write.base_url is information' );
-    like( by_name($r)->{'write.base_url'}{detail}, qr/ir\.config_parameter is not readable by this user.*Administration\/Settings would read it/, '... naming the model and the group' );
+    like( by_name($r)->{'write.base_url'}{detail}, qr/ir\.config_parameter is not readable by this user.*Administration\/Settings/, '... naming the model and the group' );
     is( status( $r, 'write.catchall' ), 'skipped', 'write.catchall stays skipped' );
     is( status( $r, 'write.mail_server' ), 'info', 'write.mail_server is information' );
     is( nonok($r), $have_ssl ? 'write.catchall=skipped' : 'tls.ca=fail,write.catchall=skipped', 'nothing else is a warning' );
