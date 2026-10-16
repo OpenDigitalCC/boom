@@ -78,7 +78,11 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   `changed-since` with the fields named (`state: draft -> done`,
   `contact_list_ids: [8] -> []`). The comparison covers the fields the
   journal image holds, not `write_date`, `write_uid`, `__last_update`,
-  `message_ids` or `activity_ids`; the plan note says so. The stale
+  `message_ids` or `activity_ids`, and not the model's `volatile` fields
+  (the behaviour file names the counters Odoo maintains itself: a partner's
+  `customer_rank` and `supplier_rank`, which posting an invoice or bill
+  bumps, and its message and activity bookkeeping; a confirm moves none of
+  them); the plan note says so. The stale
   refusal at apply (the gap between plan and apply) names the same
   fields in its message and gives a `fix` line.
 - An undo-create of a record that other records point at is still
@@ -105,6 +109,21 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   purchase.cancel --set order=3`. Run that, plan the revert again, and the
   delete is planned. The state is never written to get out (see "Confirming,
   cancelling and posting"). One `read` of the state field per such model.
+- A line has no state of its own: Odoo deletes `sale.order.line`,
+  `purchase.order.line` and `account.move.line` by the state of the parent.
+  Their behaviour files say `unlink_requires: { parent: order_id, state: [...] }`
+  (`move_id` on a move line), and the revert reads the parent's state and
+  name at plan time (one `read` of the lines for the parent field, one of
+  the parents) and holds the row in bucket `state` with the reason `account.move.line
+  150: its move INV/2026/00005 (54) is posted; Odoo deletes a line only
+  from draft or cancel: oom-ops run account.draft --set move=54`. The
+  rules, from the source: a sale line is refused while its order is `sale`
+  (and `done` on 16), a purchase line while its order is `purchase` (and
+  `done` on 16 and 18), a move line while its move is `posted`; the hold
+  also covers the cases Odoo lets through (a section or note line, a zero
+  line of a posted move on 18 and 19), so a person never gets a clean plan
+  that fails. `core.import` deletes nothing, so it makes no such look;
+  `mailing.delete` has no parent rule and is unchanged.
 - A revert's unlink is read back as absence and counts `verified`; an
   undo-write compares what it read back with the values it meant to
   restore, and a field that did not take is named (`unrestored` in the
@@ -136,12 +155,24 @@ with the buckets and who planned and approved each; `--json` gives the
 full records. `Odoo::Ops::Runs` is the same thing as a library
 (`list`, `get`, `record`, `approve`, `mark_applied`, `mark_reverted`).
 
-States, in order: `planned`, `approved`, `applied` (`result.ok` false
-with `stopped_by` is a run that failed part-way), `reverted` (a revert
+States, in order: `planned`, `approved`, `applied` (every change applied,
+held or skipped), `failed` (the apply ended on a change that failed, or
+left changes not attempted, and applied none: `resume` is the way
+forward), `partly-applied` (some changes applied, then one failed or was
+not attempted: `resume` again), `nothing` (the plan had nothing to apply,
+every row held or skipped: the run is closed when it is planned, so it is
+not live and `runs` leaves it out unless asked with `--all` or `--state
+nothing`; `approve` and `apply` of it say so and exit 0 without a write),
+`reverted` (a revert
 run names the run it undoes; it is marked when that revert applies
 and at least one of its changes was applied and none was held or failed),
 `partly-reverted` (a revert applied some changes and held or lost others;
-the revert run's `held` lists the reasons). A revert whose changes were
+the revert run's `held` lists the reasons). A `resume` of a revert carries
+on the same undo: its run names the run it undoes (`reverts`) and the run it
+resumes (`resumes`), and when it leaves nothing failed the original is
+marked `reverted` (`partly-reverted` when a change stays held) exactly as if the
+revert had applied at once, and the revert run it finished ends `applied`
+(`resumed_by`). A revert whose changes were
 all holds (a sent email, say) undoes nothing: the run it names keeps its
 state and the revert run records `outcome: held` with the reasons. Every
 revert run records its `outcome` (`reverted`, `partly-reverted`, `held`,
@@ -278,7 +309,12 @@ action, model, id, message } ]` beside the counts.
 A read prints `rows` first. Its `fields` block (what each key means) is
 printed only with `--schema` or `--set fields=1`; `report.json` keeps it.
 
-`oom-ops withdraw --conf C --run ID [--note T]` closes a `planned` or
+`oom-ops withdraw --conf C --run ID [--run ID ...] [--planned-by X [--since T]]
+[--note T]` takes several runs (repeat `--run`, or a comma list) and, with
+`--planned-by`, every `planned` run that actor planned (since `T` when given;
+approved, expired, superseded and closed runs are not taken), printing one
+line each; a run that cannot be withdrawn is named on stderr and the exit is 1
+after the others are done. It closes a `planned` or
 `approved` run (also one worked out as `expired` or `superseded`) that
 will not be applied: state `withdrawn`, `run.json` records `withdrawn: {
 by, at, note }`, `runs --state withdrawn` lists it, and `apply` refuses

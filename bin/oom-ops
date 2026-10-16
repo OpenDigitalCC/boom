@@ -576,8 +576,9 @@ sub cmd_apply () {
         [ 'json', 'print the result object (counts, created, written, unlinked, custom, journal) as JSON' ],
     );
     my $plan = Odoo::Ops::Plan->load( $opt->plan );
-    my $ctx  = context( $opt->conf );
     my $dir  = dirname( File::Spec->rel2abs( $opt->plan ) );
+    return nothing_to_apply( $dir, $opt->json ) if is_nothing_run($dir);
+    my $ctx  = context( $opt->conf );
     $ctx->use_run_dir($dir);
     my $result = Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir,
         continue_on_error => $opt->continue_on_error, batch => $opt->batch,
@@ -598,6 +599,20 @@ sub cmd_apply () {
     return $result->ok ? 0 : 3;
 }
 
+# A run planned with nothing to apply is closed (state nothing): approve and apply
+# say so and write nothing, exit 0.
+sub is_nothing_run ($dir) {
+    my $r = Odoo::Ops::Runs->new( dir => dirname($dir) )->peek( basename($dir) );
+    return $r && ( $r->{state} // '' ) eq 'nothing';
+}
+
+sub nothing_to_apply ($dir, $json = 0) {
+    my $id = basename($dir);
+    if ($json) { print $PRETTY->encode( { id => $id, state => 'nothing', nothing_to_apply => 1, applied => 0 } ) }
+    else       { say "run $id has nothing to apply: every row is held or skipped, so it is closed and nothing was written" }
+    return 0;
+}
+
 # the runs registry needs only the config (runs_dir, plan_ttl, actor), not a connection
 sub registry ($conf_path) {
     my $cfg = Odoo::Ops::Config->load($conf_path);
@@ -615,6 +630,7 @@ sub cmd_approve () {
     );
     my ( $cfg ) = registry( $opt->conf );
     my $plan = Odoo::Ops::Plan->load( $opt->plan );    # refuses an edited plan
+    return nothing_to_apply( dirname( File::Spec->rel2abs( $opt->plan ) ), $opt->json ) if is_nothing_run( dirname( File::Spec->rel2abs( $opt->plan ) ) );
     die Odoo::Error->new( kind => 'refused', code => 'instance',
         message => 'plan was made against a different instance than this config',
         fix => 'approve with the config of the instance the plan was made for, or plan again with this one' )
@@ -632,15 +648,42 @@ sub cmd_withdraw () {
     my $opt = options(
         'withdraw %o',
         [ 'conf|c=s', 'connection config (names runs_dir)', { required => 1 } ],
-        [ 'run|r=s',  'the run id (oom-ops runs lists them)', { required => 1 } ],
+        [ 'run|r=s@', 'a run id (oom-ops runs lists them); repeat the option or give a comma list for several' ],
+        [ 'planned-by=s', 'withdraw every planned run this actor planned (with --since: since then); one line each' ],
+        [ 'since=s',  'with --planned-by: only runs planned on or after this date or time' ],
         [ 'note|n=s', 'why it is withdrawn' ],
-        [ 'json',     'the run record as JSON' ],
+        [ 'json',     'the run records as JSON (one object for one run, a list for several)' ],
     );
     my ( $cfg, $runs ) = registry( $opt->conf );
-    my $rec = $runs->withdraw( $opt->run, by => $cfg->get('actor') // $ENV{USER} // 'unknown', note => $opt->note );
-    if ( $opt->json ) { print $PRETTY->encode($rec) }
-    else { say "withdrawn $rec->{id}  (by $rec->{withdrawn}{by} at $rec->{withdrawn}{at}); apply will refuse it" }
-    return 0;
+    my @ids = grep { length } map { split /,/ } @{ $opt->run // [] };
+    die Odoo::Error->new( kind => 'usage', message => 'withdraw: give --run ID (repeatable, or a comma list) or --planned-by ACTOR',
+        fix => 'oom-ops withdraw --help' ) if !@ids && !defined $opt->planned_by;
+    die Odoo::Error->new( kind => 'usage', message => 'withdraw: --since goes with --planned-by', fix => 'oom-ops withdraw --help' )
+        if defined $opt->since && !defined $opt->planned_by;
+    my $single = @ids == 1 && !defined $opt->planned_by;
+    if ( defined $opt->planned_by ) {
+        # only the live planned ones: an expired, superseded, approved or applied run is not this command's to close
+        my @mine = $runs->list( state => 'planned', planned_by => $opt->planned_by, ( defined $opt->since ? ( since => $opt->since ) : () ) );
+        my %seen = map { $_ => 1 } @ids;
+        push @ids, grep { !$seen{$_}++ } map { $_->{id} } @mine;
+        say 'nothing to withdraw: no planned run by ', $opt->planned_by, ( defined $opt->since ? ' since ' . $opt->since : '' ) if !@ids && !$opt->json;
+    }
+    my $by = $cfg->get('actor') // $ENV{USER} // 'unknown';
+    my ( @done, $refused );
+    for my $id (@ids) {
+        my $rec = eval { $runs->withdraw( $id, by => $by, note => $opt->note ) };
+        if ($rec) {
+            push @done, $rec;
+            say "withdrawn $rec->{id}  (by $rec->{withdrawn}{by} at $rec->{withdrawn}{at}); apply will refuse it" if !$opt->json;
+            next;
+        }
+        my $e = $@;
+        die $e if $single;    # one run: the error as it always was
+        $refused++;
+        say STDERR "not withdrawn $id: ", ( ref $e && $e->can('message') ? $e->message : "$e" );
+    }
+    print $PRETTY->encode( $single ? $done[0] : \@done ) if $opt->json;
+    return $refused ? 1 : 0;
 }
 
 sub _buckets_text ($b) { join ' ', map { "$_=$b->{$_}" } sort keys %{ $b // {} } }
@@ -655,7 +698,8 @@ sub cmd_runs () {
     my $opt = options(
         'runs %o',
         [ 'conf|c=s',  'connection config (names runs_dir)', { required => 1 } ],
-        [ 'state=s',   'planned approved applied reverted withdrawn expired superseded' ],
+        [ 'state=s',   'planned approved applied failed partly-applied reverted partly-reverted withdrawn nothing expired superseded' ],
+        [ 'all',       'also list the runs closed with nothing to apply (state nothing), which are left out otherwise' ],
         [ 'op=s',      'operation name' ],
         [ 'since=s',   'planned on or after this date or time' ],
         [ 'actor=s',   'planned or approved by this actor (the applier is the OS user and is not counted)' ],
@@ -668,16 +712,16 @@ sub cmd_runs () {
     my ( undef, $runs ) = registry( $opt->conf );
     die Odoo::Error->new( kind => 'usage', message => "--record expects model:id, got '" . $opt->record . "'", fix => 'for example --record mailing.mailing:24' )
         if defined $opt->record && $opt->record !~ /^[\w.]+:\d+\z/;
-    my @recs = $runs->list( map { defined $opt->$_ ? ( $_ => $opt->$_ ) : () } qw(state op since actor planned_by approved_by applied_by record) );
+    my @recs = $runs->list( ( map { defined $opt->$_ ? ( $_ => $opt->$_ ) : () } qw(state op since actor planned_by approved_by applied_by record) ), ( $opt->all ? ( all => 1 ) : () ) );
     my %touched = map { $_->{id} => [ $runs->touched($_) ] } @recs;
     if ( $opt->json ) {
         $_->{touched} = $touched{ $_->{id} } for @recs;
         print $PRETTY->encode( \@recs );
         return 0;
     }
-    printf "%-34s %-18s %-10s %-32s %-26s %-26s %s\n", qw(ID OP STATE BUCKETS PLANNED APPROVED TOUCHED);
+    printf "%-34s %-18s %-14s %-32s %-26s %-26s %s\n", qw(ID OP STATE BUCKETS PLANNED APPROVED TOUCHED);
     for my $r (@recs) {
-        printf "%-34s %-18s %-10s %-32s %-26s %-26s %s\n", $r->{id}, $r->{op}, $r->{state}, _buckets_text( $r->{buckets} ),
+        printf "%-34s %-18s %-14s %-32s %-26s %-26s %s\n", $r->{id}, $r->{op}, $r->{state}, _buckets_text( $r->{buckets} ),
             "$r->{planned}{by} $r->{planned}{at}",
             ( $r->{approval} ? "$r->{approval}{by} $r->{approval}{at}" : '-' ),
             _touched_text( @{ $touched{ $r->{id} } } );
@@ -758,7 +802,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops matrix [--series N] [--kind K] [--pack P] [--name O] [--verbose] [--json] [--conf F]
   oom-ops approve --conf F --plan P [--note T] [--json]
   oom-ops apply --conf F --plan P [--json]
-  oom-ops withdraw --conf F --run ID [--note T]
+  oom-ops withdraw --conf F --run ID [--run ID ...] [--planned-by A [--since T]] [--note T]
   oom-ops runs --conf F [--state S] [--op O] [--since D] [--actor A] [--planned-by A] [--approved-by A] [--applied-by A] [--record M:ID] [--json]
   oom-ops show <run-id> --conf F
   oom-ops revert --conf F --journal J [--check] [--json]
@@ -799,7 +843,11 @@ block only with C<--schema> or C<--set fields=1>.
 C<apply> prints the counts and what was made: C<created>, C<written> and
 C<unlinked> as model and ids, and what each custom change returned;
 C<--json> prints the whole result. C<withdraw> closes a planned or approved
-run that will not be applied (apply refuses it by name). C<runs> filters by
+run that will not be applied (apply refuses it by name); it takes several
+C<--run> ids (or a comma list) and C<--planned-by ACTOR [--since T]> for every
+planned run of an actor, one line each. A plan with nothing to apply is
+recorded in state C<nothing> (C<runs --all> or C<--state nothing> lists it);
+C<approve> and C<apply> of it say so and write nothing. C<runs> filters by
 C<--actor> (who planned or approved), C<--planned-by>, C<--approved-by>, C<--applied-by> and by C<--record model:id> and shows what each run touched.
 
 An error prints as C<oom-ops: kind/code: message>, then C<fix: ...> on the

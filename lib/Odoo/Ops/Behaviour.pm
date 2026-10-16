@@ -55,10 +55,17 @@ series, so every operation on that model inherits it:
       field: state
       written_by: actions
       operations: [sale.confirm, sale.cancel]
+    volatile: [customer_rank, supplier_rank]   # Odoo bumps these itself; not a change of the record
     unlink_requires:                   # Odoo deletes a record only from these states
       state: [cancel]
       noun: order
       via: sale.cancel --set order={id}
+    # a line has no state of its own: Odoo deletes it by its parent's state
+    unlink_requires:
+      parent: order_id                 # the many2one to the parent; its state is the one that counts
+      state: [draft, sent, cancel]
+      noun: order                      # what the parent is called
+      via: sale.cancel --set order={parent}
 
     invariants:                        # checked around every apply, see L<Odoo::Ops::Invariant>
       - name: probability-manual
@@ -128,11 +135,13 @@ sub from_file ($class, $path) {
     if ( my $u = $d->{unlink_requires} ) {
         Odoo::Error->throw( kind => 'config', message => "behaviour $path: unlink_requires needs a state list" )
             if ref $u ne 'HASH' || ref $u->{state} ne 'ARRAY' || !@{ $u->{state} };
+        Odoo::Error->throw( kind => 'config', message => "behaviour $path: unlink_requires parent must be a field name" )
+            if exists $u->{parent} && ( ref $u->{parent} || !length( $u->{parent} // '' ) );
     }
     return bless {
         model => $d->{model}, series => 0 + $d->{series}, effects => \@effects,
         routes => $d->{routes} // {}, probes => $d->{probes} // [], invariants => $d->{invariants} // [],
-        state => $d->{state}, unlink_requires => $d->{unlink_requires},
+        state => $d->{state}, unlink_requires => $d->{unlink_requires}, volatile => $d->{volatile} // [],
         warnings => [], path => $path,
     }, $class;
 }
@@ -157,13 +166,27 @@ operations that change it. C<action_driven> is true when the block is
 there. C<unlink_requires> is C<< { state => [..], via => '...' } >>, the
 states from which Odoo deletes a record, what the record is called in a
 sentence (C<noun>) and the operation (with C<{id}> for the record) that
-gets a record there; undef when the file says nothing.
+gets a record there; undef when the file says nothing. The parent form
+(C<parent>: the many2one field to the parent record) is for a line model
+whose rule reads the parent's state: C<state> then lists the parent's states
+from which Odoo deletes a line, C<noun> names the parent and C<{parent}> in
+C<via> is the parent's id. C<parent_field> returns the field, or undef.
 
 =cut
 
 sub state_rule      ($self) { $self->{state} }
 sub action_driven   ($self) { $self->{state} ? 1 : 0 }
 sub unlink_requires ($self) { $self->{unlink_requires} }
+sub volatile        ($self) { @{ $self->{volatile} // [] } }
+sub parent_field    ($self) { $self->{unlink_requires} && $self->{unlink_requires}{parent} }
+
+=head2 volatile
+
+The fields Odoo maintains itself on this model (C<volatile: [customer_rank,
+...]> in the file): counters and message bookkeeping that move when a document
+is confirmed or posted, not when somebody edits the record. L<Odoo::Ops::Runner>
+leaves them out when it asks whether a record changed since a run, so a
+partner's rank does not hold the revert of its creation.
 
 =head2 effects_for($on, $what)
 

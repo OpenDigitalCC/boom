@@ -132,7 +132,7 @@ like( caught { Odoo::Ops::Config->new( %$inst, approval => 'maybe' ) }->message,
     my $r = eval { Odoo::Ops::Runner->apply( ctx_for( approval => 'none' ), $p, dir => $d ) };
     ok( $r && !$r->ok, 'the second create fails' ) or diag $@;
     my $rec = $runs->get('20261013102000-test.fail');
-    is( $rec->{state}, 'applied', 'a failed run is applied' );
+    is( $rec->{state}, 'partly-applied', 'a run that stopped after applying a change is partly-applied' );
     ok( !$rec->{result}{ok}, 'with result.ok false' );
     is( $rec->{result}{stopped_by}, 2, 'and stopped_by set' );
 }
@@ -180,7 +180,7 @@ is( code_of( caught { $runs->approve('20261013103000-test.late') } ), 'expired',
     my @ids = map { $_->{id} } @all;
     is_deeply( \@ids, [ sort { $b cmp $a } @ids ], 'newest first' );
     is_deeply( [ map { $_->{id} } $runs->list( state => 'applied' ) ],
-        [ '20261013102000-test.fail', '20261013101000-test.free', $id_a ], 'filter by state' );
+        [ '20261013101000-test.free', $id_a ], 'filter by state' );
     is_deeply( [ map { $_->{op} } $runs->list( op => 'test.ttl' ) ], ['test.ttl'], 'filter by op' );
     is( scalar( $runs->list( instance => 'https://odoo.example' ) ), scalar(@all), 'filter by instance url' );
     is( scalar( $runs->list( instance => 'other' ) ), 0, 'and a different instance finds none' );

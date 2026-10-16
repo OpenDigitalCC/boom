@@ -74,7 +74,10 @@ back). It first reads the live records: a create is undone only while
 the record is as it was made and a write only while the fields it set
 are as it left them, otherwise the row is held C<changed-since> with
 the differing fields named (the comparison leaves out C<write_date>,
-C<write_uid>, C<__last_update>, C<message_ids>, C<activity_ids>). An
+C<write_uid>, C<__last_update>, C<message_ids>, C<activity_ids>, and the
+C<volatile> fields of the model's behaviour file: the counters Odoo bumps on
+its own, such as a partner's C<customer_rank>, which a confirm or a posting
+moves without anyone editing the record). An
 undo-create of a record that others point at carries C<effects> naming
 them (found through C<ir.model.fields>), and one with a C<restrict>
 reference is held C<referenced>. An undo-create of a record whose model's
@@ -135,7 +138,7 @@ sub apply ($class, $ctx, $plan, %opts) {
         # a plan worked in parts (only) is checked for the rows it will touch
         my $only = $opts{only} ? { map { $_ => 1 } @{ $opts{only} } } : undef;
         my $wanted = sub ($c) { !$only || ( defined $c->{key} && $only->{ $c->{key} } ) };
-        my $detail = $class->_stale_detail( $client, [ grep { $wanted->($_) } @{ $plan->changes } ] );
+        my $detail = $class->_stale_detail( $client, [ grep { $wanted->($_) } @{ $plan->changes } ], $ctx );
         if ( my @stale = sort { $a <=> $b } keys %$detail ) {
             my %by_seq = map { $_->{seq} => $_ } @{ $plan->changes };
             my @what   = map { _stale_words( $by_seq{$_}, $detail->{$_} ) } @stale;
@@ -533,10 +536,19 @@ my %MOVES_ALONE = map { $_ => 1 } qw(id write_date write_uid __last_update messa
 # The fields where a wanted image and a live row differ, as
 # [ field, was, now ], sorted by field. Only fields the image holds are
 # compared, or only those in $only when given.
-sub _diffs ($want, $live, $only = undef) {
+# $volatile: the fields the model's behaviour file says Odoo maintains itself
+# (a counter a confirm bumps), left out beside the ones every model leaves out
+sub _diffs ($want, $live, $only = undef, $volatile = undef) {
     my @f = $only ? @$only : keys %$want;
     return map { [ $_, $want->{$_}, $live->{$_} ] }
-        sort grep { !$MOVES_ALONE{$_} && exists $want->{$_} && _norm( $want->{$_} ) ne _norm( $live->{$_} ) } @f;
+        sort grep { !$MOVES_ALONE{$_} && !( $volatile && $volatile->{$_} ) && exists $want->{$_} && _norm( $want->{$_} ) ne _norm( $live->{$_} ) } @f;
+}
+
+# the volatile fields of a model as a set, from its behaviour file
+sub _volatile ($ctx, $model) {
+    return undef if !$ctx;
+    my %v = map { $_ => 1 } $ctx->behaviour($model)->volatile;
+    return %v ? \%v : undef;
 }
 
 # a value as a person reads it in a difference: ids as [8], empties as []
@@ -563,7 +575,7 @@ sub _stale_words ($c, $d) {
 
 # The changes whose before-image no longer matches the live record, as
 # seq => { gone => 1 } or seq => { diffs => [[field, was, now], ...] }.
-sub _stale_detail ($class, $client, $changes) {
+sub _stale_detail ($class, $client, $changes, $ctx = undef) {
     my %by_model;
     for my $c (@$changes) {
         next if $c->{action} !~ /^(write|unlink|custom|call)\z/;
@@ -581,15 +593,15 @@ sub _stale_detail ($class, $client, $changes) {
         for my $c (@cs) {
             my $now = $live{ $c->{id} };
             if ( !$now ) { $stale{ $c->{seq} } = { gone => 1 }; next }
-            my @d = _diffs( $c->{before}, $now );
+            my @d = _diffs( $c->{before}, $now, undef, _volatile( $ctx, $m ) );
             $stale{ $c->{seq} } = { diffs => \@d } if @d;
         }
     }
     return \%stale;
 }
 
-sub _stale_changes ($class, $client, $changes) {
-    return sort { $a <=> $b } keys %{ $class->_stale_detail( $client, $changes ) };
+sub _stale_changes ($class, $client, $changes, $ctx = undef) {
+    return sort { $a <=> $b } keys %{ $class->_stale_detail( $client, $changes, $ctx ) };
 }
 
 # Comparable form of a read value: many2one [id, label] -> id (labels
@@ -751,12 +763,32 @@ sub revert_plan ($class, $ctx, $journal_path) {
 
 # { model => { id => state } } for the records about to be unlinked whose model
 # says Odoo deletes it only from certain states (a behaviour file's
-# unlink_requires): one read per such model, of the state field alone.
+# unlink_requires): one read per such model, of the state field alone. A line
+# model whose rule reads its parent's state (unlink_requires.parent) gets
+# { model => { id => { state, parent_model, parent_id, parent_name } } }: one
+# read of the lines for the parent field, one of the parents for state and name.
 sub _states_of ($class, $ctx, $undo_ids) {
     my %out;
     for my $m ( sort keys %$undo_ids ) {
         my $beh = $ctx->behaviour($m);
-        next if !$beh->unlink_requires || !$beh->state_rule;
+        next if !$beh->unlink_requires;
+        if ( my $pf = $beh->parent_field ) {
+            my @ids = sort { $a <=> $b } keys %{ $undo_ids->{$m} };
+            my $pm  = $ctx->client->model($m)->fields->{$pf}{relation}
+                or Odoo::Error->throw( kind => 'config', message => "behaviour of $m: unlink_requires parent '$pf' is not a relation of $m" );
+            my $lines = $ctx->guard->with_scope( { $m => ['read'] }, 'revert', sub { $ctx->client->model($m)->read( \@ids, [$pf] ) } );
+            my %pid = map { $_->{id} => ref $_->{$pf} eq 'ARRAY' ? $_->{$pf}[0] : $_->{$pf} } @$lines;
+            my @pids = sort { $a <=> $b } keys %{ { map { $_ => 1 } grep { $_ } values %pid } };
+            next if !@pids;
+            my $ps = $ctx->guard->with_scope( { $pm => ['read'] }, 'revert', sub { $ctx->client->model($pm)->read( \@pids, [ 'state', 'name' ] ) } );
+            my %p = map { $_->{id} => $_ } @$ps;
+            for my $id (@ids) {
+                my $par = $p{ $pid{$id} // 0 } or next;
+                $out{$m}{$id} = { state => $par->{state}, parent_model => $pm, parent_id => $par->{id}, parent_name => $par->{name} };
+            }
+            next;
+        }
+        next if !$beh->state_rule;
         my $sf  = $beh->state_rule->{field};
         my @ids = sort { $a <=> $b } keys %{ $undo_ids->{$m} };
         my $rows = $ctx->guard->with_scope( { $m => ['read'] }, 'revert', sub { $ctx->client->model($m)->read( \@ids, [$sf] ) } );
@@ -773,6 +805,16 @@ sub _state_hold ($ctx, $c, $states) {
     my $state = $states->{ $c->{model} }{ $c->{id} };
     return undef if !defined $state;
     my $u = $ctx->behaviour( $c->{model} )->unlink_requires;
+    # a line: the state that counts is its parent's, and the fix is on the parent
+    if ( ref $state eq 'HASH' ) {
+        my $par = $state;
+        return undef if !defined $par->{state} || grep { $_ eq $par->{state} } @{ $u->{state} };
+        my $via = ( $u->{via} // '' ) =~ s/\{parent\}/$par->{parent_id}/gr;
+        my $is  = $par->{state} eq 'posted' ? 'posted' : "in state $par->{state}";
+        my $nm  = defined $par->{parent_name} && $par->{parent_name} ne '' && $par->{parent_name} ne '0' ? "$par->{parent_name} " : '';
+        return "$c->{model} $c->{id}: its " . ( $u->{noun} // 'parent' ) . " $nm($par->{parent_id}) is $is; Odoo deletes a line only from "
+            . join( ' or ', @{ $u->{state} } ) . ( length $via ? ": oom-ops run $via" : '' );
+    }
     return undef if grep { $_ eq $state } @{ $u->{state} };
     my $via = ( $u->{via} // '' ) =~ s/\{id\}/$c->{id}/gr;
     return "$c->{model} $c->{id} is in state $state; Odoo deletes " . ( $u->{noun} ? "an $u->{noun}" : 'a record of this model' )
@@ -789,7 +831,8 @@ sub _moved_since ($class, $ctx, $done) {
     for my $c (@$done) {
         next if $c->{action} !~ /^(create|write)\z/ || ref $c->{after} ne 'HASH';
         my @f = $c->{action} eq 'write' ? keys %{ $c->{vals} // {} } : keys %{ $c->{after} };
-        @f = grep { !$MOVES_ALONE{$_} && exists $c->{after}{$_} } @f;
+        my $vol = _volatile( $ctx, $c->{model} );
+        @f = grep { !$MOVES_ALONE{$_} && !( $vol && $vol->{$_} ) && exists $c->{after}{$_} } @f;
         $want{ $c->{seq} } = [ $c, \@f ];
         $fields{ $c->{model} }{$_} = 1 for @f;
     }
@@ -807,7 +850,7 @@ sub _moved_since ($class, $ctx, $done) {
         my ( $c, $f ) = @{ $want{$seq} };
         my $now = $live{ $c->{model} }{ $c->{id} };
         if ( !$now ) { $moved{$seq} = { gone => 1 }; next }
-        my @d = _diffs( $c->{after}, $now, $f );
+        my @d = _diffs( $c->{after}, $now, $f, _volatile( $ctx, $c->{model} ) );
         $moved{$seq} = { diffs => \@d } if @d;
     }
     return %moved;
@@ -985,7 +1028,7 @@ sub resume_plan ($class, $ctx, $journal_path) {
     }
     my $scope = { %{ $orig->scope } };
     for my $m ( keys %models ) { $scope->{$m} = [ sort keys %{ { map { $_ => 1 } @{ $scope->{$m} // [] }, 'read' } } ] }
-    my @stale = $ctx->guard->with_scope( $scope, 'resume', sub { $class->_stale_changes( $ctx->client, \@carry ) } );
+    my @stale = $ctx->guard->with_scope( $scope, 'resume', sub { $class->_stale_changes( $ctx->client, \@carry, $ctx ) } );
     my %stale = map { $_ => 1 } @stale;
 
     for my $c (@carry) {

@@ -339,8 +339,16 @@ like( $err, qr/^fix: for example --record mailing\.mailing:24$/m, 'with a fix' )
 ( undef, $rc, $err ) = oom( 'runs', '--conf', $conf, '--nonesuch' );
 is( $rc, 2, 'an unknown option is a usage error' );
 
+# a plan with something to apply (a plan with nothing is closed at planning: state nothing)
+my $fresh_n = 0;
+sub fresh_import {
+    my $file = "$tmp/rows-fresh-" . ++$fresh_n . '.jsonl';
+    spew( $file, JSON::PP->new->canonical->encode( { ref => "F00$fresh_n", name => "Fresh $fresh_n" } ) . "\n" );
+    return ( 'run', 'core.import', '--conf', $conf, '--set', 'model=res.partner', '--set', 'key=ref', '--set', "rows=$file" );
+}
+
 # --- withdraw (item 13) ------------------------------------------------------------------
-( $out, $rc ) = oom( @import, '--json' );
+( $out, $rc ) = oom( fresh_import(), '--json' );
 my ( $wp, $wid ) = ( json($out)->{plan}, json($out)->{run_id} );
 ( $out, $rc, $err ) = oom( 'withdraw', '--conf', $conf, '--run', $wid, '--note', 'not needed' );
 is( $rc, 0, 'withdraw exits 0' ) or diag $err;
@@ -447,12 +455,12 @@ like( $err, qr/--conf is required/, 'naming the option' );
 
 # approve's streams, last: each plan made here supersedes the earlier ones the counts above read
 {
-    ( $out ) = oom( @import, '--json' );
+    ( $out ) = oom( fresh_import(), '--json' );
     my $plan_path = json($out)->{plan};
     ( $out, $rc, $err ) = oom( 'approve', '--conf', $conf, '--plan', $plan_path );
     like( $out, qr/\Aapproved\. Apply with: oom-ops apply --conf \Q$conf\E --plan \Q$plan_path\E\n\{/, 'approve prints the hint on stdout, then the record' );
     is( $err, '', '... and nothing on stderr' );
-    ( $out ) = oom( @import, '--json' );
+    ( $out ) = oom( fresh_import(), '--json' );
     $plan_path = json($out)->{plan};
     ( $out, $rc, $err ) = oom( 'approve', '--conf', $conf, '--plan', $plan_path, '--json' );
     ok( json($out) && json($out)->{state} eq 'approved', 'approve --json: stdout is the JSON and nothing else' ) or diag $out;
