@@ -212,7 +212,7 @@ my %c = map { ( $_->{key} // $_->{ref} ) => $_ } @{ $plan->changes };
         'tags added, never replaced; new ones by ref' );
     is_deeply( $u->{vals}{source_id}, { '$ref' => 'source:demo expo' }, 'fill: empty source set' );
     is_deeply( $u->{before},
-        { contact_name => 0, phone => 0, description => '<p>met at OXP</p>', tag_ids => [1], source_id => 0 },
+        { contact_name => undef, phone => undef, description => '<p>met at OXP</p>', tag_ids => [1], source_id => undef },
         'before-image of exactly the fields written' );
 
     my $n = $c{'src:r4'};

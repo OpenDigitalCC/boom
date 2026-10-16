@@ -95,6 +95,8 @@ sub caught :prototype(&) ($code) { my $r = eval { $code->(); 1 }; return $r ? un
     is( $odoo->session_identity->{login}, 'jane@example.com', 'identity reachable from the client' );
     is( $odoo->login, 'jane@example.com', 'and the client login follows it' );
 
+    # the field types are known, so the read is the last post (a read asks fields_get once to type its empties)
+    $odoo->model('res.partner')->{fields} = { name => { type => 'char' } };
     my $rows = $odoo->model('res.partner')->search_read( [ [ 'is_company', '=', 1 ] ], ['name'], limit => 5 );
     my $post = $http->posts->[-1];
     is( $post->{path}, '/web/dataset/call_kw/res.partner/search_read', 'execute_kw becomes call_kw on the model route' );

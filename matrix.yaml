@@ -89,9 +89,9 @@ rows:
     20: { grade: not-probed }
   - name: core.rights
     kind: operation
-    16: { grade: not-probed }
+    16: { grade: live, evidence: "t/54-empty-values-live.t 2026-10-16: 41 of 41 on 16 (the chain of each admin group printed by group name, no Perl reference)" }
     17: { grade: not-probed }
-    18: { grade: not-probed }
+    18: { grade: live, evidence: "t/54-empty-values-live.t 2026-10-16: 36 of 36 on 18 and 59 of 59 on hr18 (as 16)" }
     19: { grade: not-probed }
     20: { grade: not-probed }
   - name: core.skeleton
@@ -117,10 +117,10 @@ rows:
     20: { grade: not-probed }
   - name: core.whoami
     kind: operation
-    16: { grade: not-probed, evidence: "docs/TEST-RESULTS.md 2026-10-13 (oom-accounts entry) names core.whoami once, under \"the same instances\", with no series of its own; not read as a run on each" }
+    16: { grade: live, evidence: "t/54-empty-values-live.t 2026-10-16: 41 of 41 on 16 (uid, login and the groups the user holds)" }
     17: { grade: not-probed }
-    18: { grade: not-probed, evidence: "as 16" }
-    19: { grade: not-probed, evidence: "as 16" }
+    18: { grade: live, evidence: "t/54-empty-values-live.t 2026-10-16: 36 of 36 on 18 and 59 of 59 on hr18 (as 16)" }
+    19: { grade: not-probed }
     20: { grade: not-probed }
   - name: comms.render
     kind: operation

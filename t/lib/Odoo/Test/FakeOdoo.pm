@@ -179,6 +179,8 @@ sub call ($self, $service, $method, @args) {
     }
     my $f = $self->{fields}{$model} or _fault( 'AccessError', "unknown model $model" );
     return {%$f} if $m eq 'fields_get';
+    # Odoo's defaults: a field whose definition carries a default has one (what a new record would get)
+    return { map { $_ => $f->{$_}{default} } grep { exists $f->{$_}{default} } @{ $margs->[0] // [] } } if $m eq 'default_get';
 
     if ( $m eq 'search_read' || $m eq 'search' || $m eq 'search_count' ) {
         my @ids = $self->_search( $model, $margs->[0] // [], $kw->{context} );
@@ -313,6 +315,14 @@ sub _assign ($self, $model, $r, $vals) {
             $self->{pw}{ $r->{login} } = $v;
         }
         else {
+            # Like Odoo: a false or null clears a text or date field; a number
+            # written to a char is stored as its text ("0", not empty)
+            if ( $type =~ /^(char|text|html|selection|date|datetime)\z/ ) {
+                my $falsy = !defined $v || ( ref $v && eval { $v->isa('JSON::PP::Boolean') } && !$v );
+                if    ($falsy)                                    { $v = undef }
+                elsif ( $type =~ /^(date|datetime)\z/ && !$v ) { $v = undef }    # a falsy date is no date
+                elsif ( !ref $v ) { $v = "$v" }
+            }
             $r->{$k} = $v;
         }
     }

@@ -2,6 +2,19 @@ libodoo-oom-perl (0.24) UNRELEASED; urgency=medium
 
   * Odoo's HR modules through OOM (docs/reviews/hr18-survey-2026-10-16.md):
     docs/specs/primitives-10.md, actions-1.md, modules-1.md, guide-11.md.
+  * Facts the HR survey found wrong (docs/specs/primitives-10.md): an empty
+    char, text, html, date, datetime, selection, binary or many2one reads as
+    null on every surface (`Odoo::Client::execute_kw` decides once, by the
+    field's `fields_get` type; a string "0" is a value); a revert writes an
+    empty field back empty and reads the 0 an older journal holds for one as
+    empty; `core.import` holds a row `ambiguous`, naming the field and the
+    ids, when a looked-up name matches several records, takes a JSON true or
+    false for a boolean, names the field's type when a value does not fit,
+    and takes a date or datetime field as a key (`employee_id,check_in`);
+    `core.rights` prints its chains by group name; `core.unarchive` journals
+    `unarchive`; `core.skeleton` marks a field `REQUIRED` only when Odoo
+    requires it and gives no default; `core.rights` and `core.whoami` are live
+    on 16 and 18 in the matrix.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 22:30:00 +0100
 
