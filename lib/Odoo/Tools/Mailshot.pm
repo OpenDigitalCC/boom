@@ -106,7 +106,7 @@ sub new ($class, %a) {
         sleep    => $a{sleep} // sub ($s) { Time::HiRes::sleep($s) },
         clock    => $a{clock} // sub { time },
         reg      => Odoo::Ops::Registry->new,
-        runs     => Odoo::Ops::Runs->new( dir => $runs_dir, ttl => $config->plan_ttl ),
+        runs     => Odoo::Ops::Runs->new( dir => $runs_dir, ttl => $config->plan_ttl, ( $a{now} ? ( now => $a{now} ) : () ) ),
         steps    => [],
     }, $class;
 }

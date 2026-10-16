@@ -142,7 +142,8 @@ sub plan ($self) {
     # information, not a hold: the rule that a test comes first lives in oom-mailshot
     if ( my $dir = $self->ctx->config->get('runs_dir') ) {
         my $written = $m->{ $f->('updated') };
-        my $runs = Odoo::Ops::Runs->new( dir => $dir, ttl => $self->ctx->plan_ttl );
+        my $ctx  = $self->ctx;
+        my $runs = Odoo::Ops::Runs->new( dir => $dir, ttl => $ctx->plan_ttl, now => sub { $ctx->now } );
         my $tested = $runs->find( op => 'mailing.test', param => { mailing => $id }, state => 'applied', ok => 1,
             ( defined $written && length $written ? ( since => $written ) : () ) );
         $plan->note("no applied mailing.test of mailing $id since it was last written is in this registry (oom-mailshot send refuses to send untested; this primitive does not)")

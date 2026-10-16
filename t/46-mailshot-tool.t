@@ -141,7 +141,7 @@ sub tool (%o) {
         config => $cfg, conf => '/etc/ops.conf', out => $fh,
         context => sub { Odoo::Ops::Context->new( config => $cfg, credential => { login => 'tester', api_key => 'k' }, transport => $fake, retries => [0], now => sub { $T } ) },
         http => FakeCatcher->new( fx => $fx ), instance_http => FakeInstance->new( fake => $fake ),
-        sleep => sub ($s) { $vt += $s; ( $o{on_sleep} // sub { } )->($vt) }, clock => sub { $vt },
+        sleep => sub ($s) { $vt += $s; ( $o{on_sleep} // sub { } )->($vt) }, clock => sub { $vt }, now => sub { $T },
         %o,
     );
     return ( $t, \$buf );
@@ -489,7 +489,7 @@ fresh();
     my $bdir = $bctx->run_dir('mailing.blacklist');
     $bplan->save("$bdir/plan.json");
     Odoo::Ops::Runs->index_plan( $bdir, $bplan, now => $T, by => 'tester' );
-    Odoo::Ops::Runs->approve_plan( $bdir, $bplan, by => 'tester' );
+    Odoo::Ops::Runs->approve_plan( $bdir, $bplan, by => 'tester', now => $T );
     Odoo::Ops::Runner->apply( $bctx, $bplan, dir => $bdir );
     $fake->insert( 'mailing.contact', { name => 'Stamped', email => "x.\L$stamp\E\@example.com" } );
     Odoo::Test::MailingFixture::recompute($fake);

@@ -70,7 +70,8 @@ as the datetimes Odoo recorded, or absent; C<bounced> is true on a bounce
 the read stopped short, C<traces_note>. With C<queue> the row holds
 C<queue>: C<mail.mail> counts by C<state>, as C<< { state, count,
 failure_reason? } >> (one entry for each state and reason); a delivered
-mass mail deletes its row, so what is left there is waiting or failed.
+mass mail deletes its row, so what is left there is waiting, failed or
+C<cancel> (an opted-out, blacklisted or duplicate recipient: not a stuck mail).
 C<queue_due> is the one thing kept at the top of the report, because it
 belongs to the instance and not to a mailing.
 
@@ -353,7 +354,7 @@ sub _fields ($self) {
         traces         => { portable_type => 'list', string => 'With traces=1: one entry per recipient. id is the trace; mail_id the mail.mail (absent once Odoo deleted the delivered mail); contact_id the mailing.contact; status outgoing, sent, open, reply, bounce, error or cancel; sent, opened, clicked, replied are the times Odoo recorded' },
         traces_total   => $int->('With traces=1: how many traces the mailing has (traces may show fewer)'),
         queue_note     => { portable_type => 'text', string => 'With queue=1, present when queue is null: this user may not read mail.mail and which group would' },
-        queue          => { portable_type => 'list', string => 'With queue=1: mail.mail rows of the mailing as { state, count, failure_reason? }; a delivered mass mail deletes its row, so what is left is waiting or failed' },
+        queue          => { portable_type => 'list', string => 'With queue=1: mail.mail rows of the mailing as { state, count, failure_reason? }; a delivered mass mail deletes its row, so what is left is waiting, failed or cancel (an opted-out, blacklisted or duplicate recipient: not a stuck mail)' },
     };
 }
 
