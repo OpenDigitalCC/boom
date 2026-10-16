@@ -1,3 +1,11 @@
+libodoo-oom-perl (0.22) UNRELEASED; urgency=medium
+
+  * The eighth try-out (0.21; the documents on 19, a mailshot as a
+    mailing operator):
+    docs/specs/mailing-7.md, primitives-8.md, guide-9.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 19:00:00 +0100
+
 libodoo-oom-perl (0.21) trixie; urgency=medium
 
   * The seventh try-out (0.20; the documents on 18, a mailshot on 16):
