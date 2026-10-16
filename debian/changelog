@@ -1,3 +1,11 @@
+libodoo-oom-perl (0.20) UNRELEASED; urgency=medium
+
+  * A read refused on a field's compute names the field (docs/specs/mailing-5.md,
+    from the marketing filing of 2026-10-16, mailing.status still
+    faulting on account.move with 0.19).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 11:00:00 +0100
+
 libodoo-oom-perl (0.19) trixie; urgency=medium
 
   * Mailing on a real 16 as a mailing operator (docs/specs/mailing-4.md,
