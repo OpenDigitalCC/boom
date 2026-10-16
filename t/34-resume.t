@@ -72,7 +72,7 @@ is_deeply( [ map { $_->{key} } @{ $res->changes } ], [qw(p2 w1 w2 p5)], 'the fai
 is_deeply( $res->buckets, { create => 2, write => 1, stale => 1 }, 'the changed row is held stale in the new plan, the rest carried' ) or diag explain $res->buckets;
 my %rc = map { $_->{key} => $_ } @{ $res->changes };
 is( $rc{w2}{action}, 'hold', 'w2 (record edited since planning) is held' );
-like( $rc{w2}{reason}, qr/^stale: res\.partner \Q$o2\E changed/, 'with the reason' );
+like( $rc{w2}{reason}, qr/^res\.partner \Q$o2\E changed/, 'with the reason' );
 is( $rc{w1}{action}, 'write', 'w1 (unchanged) is carried' );
 is_deeply( $rc{w1}{before}, { name => 'old1' }, 'with its before-image' );
 is( $rc{p5}{unique_by}, 'name', 'a create keeps unique_by' );

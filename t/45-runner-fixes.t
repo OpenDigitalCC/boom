@@ -235,7 +235,7 @@ sub partner_add ($plan, $key, %v) { $plan->add( bucket => 'create', action => 'c
     my $undo = revert( $fake, $r );
     is_deeply( $undo->buckets, { referenced => 1, 'undo-create' => 1 }, 'ondelete restrict holds the row as referenced' ) or diag explain $undo->buckets;
     my ($h) = grep { $_->{action} eq 'hold' } @{ $undo->changes };
-    like( $h->{reason}, qr/^referenced: 1 x\.keeper row\(s\) point at res\.partner $held->{id} through partner_id with ondelete restrict, so Odoo would refuse the delete/, 'with the reason a person acts on' );
+    like( $h->{reason}, qr/^1 x\.keeper row\(s\) point at res\.partner $held->{id} through partner_id with ondelete restrict, so Odoo would refuse the delete/, 'with the reason a person acts on' );
     like( $h->{effects}[0]{effect}, qr/Odoo will refuse the delete/, 'and the effect' );
 }
 
@@ -285,5 +285,25 @@ sub partner_add ($plan, $key, %v) { $plan->add( bucket => 'create', action => 'c
     ok( !$rec1->{held} || @{ $rec1->{held} } == 1, 'sanity' );
     ok( !run_state($rd3)->{held}, 'no held list when nothing was held' );
 }
+
+# primitives-8 item 4: the screens print a held change as "<bucket>: <reason>", so a reason that opens with its own
+# bucket and a colon reads twice. Every hold written in the source (a plan's `bucket => 'X', action => 'hold'` and the
+# packs' _hold( $plan, 'X', ...) helpers) is read for it; t/99 prints the lines of the holds the suite plans.
+{
+    my @files = split /\n/, `find lib bin -type f`;
+    my ( @doubled, $holds );
+    for my $file (@files) {
+        open my $fh, '<', $file or next;
+        local $/;
+        my $src = <$fh>;
+        close $fh;
+        while ( $src =~ /\bbucket\s*=>\s*['"]([\w-]+)['"]\s*,\s*action\s*=>\s*'hold'(.{0,400}?)\breason\s*=>\s*["']\1:/sg ) { push @doubled, "$file: $1"; $holds++ }
+        while ( $src =~ /_hold\(\s*\$\w+\s*,\s*['"]([\w-]+)['"]\s*,\s*[^,]+,\s*["']\1:/g ) { push @doubled, "$file: $1" }
+        $holds++ while $src =~ /\baction\s*=>\s*'hold'/g;
+    }
+    cmp_ok( $holds, '>', 10, 'the scan found the holds in the source' );
+    is_deeply( \@doubled, [], 'no hold reason opens with its own bucket name and a colon' );
+}
+
 
 done_testing;

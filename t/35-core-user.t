@@ -245,6 +245,39 @@ my $cp = run_op( make_fake(), rows => "$tmp/u.csv" );
 is_deeply( $cp->changes->[0]{vals}{groups_id}, [ [ 6, 0, [ 10, 11 ] ] ], 'a csv cell lists groups' );
 like( caught { run_op( make_fake(), rows => "$tmp/u.jsonl", records => [] ) }, qr/exactly one of records, rows/, 'both inputs refused' );
 
+# ---- a create row and a password row for the same login, in one plan (primitives-8 item 2) ----------
+{
+    my $f = make_fake();
+    spew( "$tmp/op.pw", "op-s3cret-pw\n" );
+    my @two = (
+        { action => 'create', login => 'op@acme.example', name => 'Op', email => 'op@acme.example', groups => ['base.group_user'] },
+        { action => 'password', login => 'op@acme.example', password_file => "$tmp/op.pw" },
+        { action => 'password', login => 'op@acme.example', password_file => "$tmp/nope.pw" },
+        { action => 'deactivate', login => 'op@acme.example' },
+        { action => 'password', login => 'ghost2@acme.example', password_file => "$tmp/op.pw" },
+    );
+    my $p = run_op( $f, records => \@two );
+    is_deeply( $p->buckets, { create => 1, password => 1, 'password-file-missing' => 1, 'unknown-user' => 2 }, 'the password row depends on the create; other rows for it wait for a second plan' ) or diag explain $p->buckets;
+    my %h = map { $_->{key} => $_->{reason} } grep { $_->{action} eq 'hold' && $_->{bucket} eq 'unknown-user' } @{ $p->changes };
+    like( $h{'src:row4'}, qr/an earlier row of this file creates it; plan the deactivate row after the apply/, 'the hold says what to do' );
+    like( $h{'src:row5'}, qr/no user 'ghost2\@acme.example'/, 'a login nothing creates is still unknown' );
+    my ($pw) = grep { $_->{bucket} eq 'password' } @{ $p->changes };
+    is( $pw->{id_ref}, 'user:op@acme.example', 'the password change names the create it depends on' );
+    ok( !defined $pw->{id}, '... and has no id at plan time' );
+    unlike( Odoo::Ops::json()->encode( $p->to_hash ), qr/op-s3cret-pw/, 'no secret in the plan' );
+
+    my $r = apply( $f, $p );
+    ok( $r->ok, 'applied' ) or diag explain [ grep { $_->{error} } @{ journal($r) } ];
+    is( $f->password_of('op@acme.example'), 'op-s3cret-pw', 'the password was set on the user the create made' );
+    my ($j) = grep { $_->{bucket} eq 'password' } @{ journal($r) };
+    is( $j->{returned}{verified}, 1, '... and proved by signing in' );
+    my $again = run_op( $f, records => [ @two[0,1] ] );
+    is_deeply( $again->buckets, { exists => 1, unchanged => 1 }, 'a re-run: the create exists, the password already authenticates' ) or diag explain $again->buckets;
+
+    my $bad = caught { Odoo::Ops::Plan->new( op => 'x', instance => {} )->add( bucket => 'b', action => 'custom', model => 'res.users', handler => 'core.user', id_ref => 'nothing' ) };
+    like( $bad, qr/id_ref 'nothing' is not created by an earlier change/, 'a plan refuses an id_ref nothing makes' );
+}
+
 # ---- series 19: group_ids, the password in the context ------------------------------
 {
     my $f19 = make_fake(19);

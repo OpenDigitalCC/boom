@@ -248,7 +248,9 @@ sub apply ($class, $ctx, $plan, %opts) {
                 }
                 else {
                     my $ok = eval {
-                        my $resolved = { %$c, vals => _resolve_refs( $c->{vals}, \%refs ) };
+                        # id_ref: a custom change on a record an earlier change makes; its id is known now
+                        my $resolved = { %$c, vals => _resolve_refs( $c->{vals}, \%refs ),
+                            ( defined $c->{id_ref} ? ( id => _resolve_refs( { '$ref' => $c->{id_ref} }, \%refs ) ) : () ) };
                         $entry{vals} = $resolved->{vals} if exists $c->{vals};
                         my $after = $class->_do_change( $client, $resolved, \%entry );
                         if ($after) { $verified++ } else { $not_verified++ }
@@ -694,7 +696,7 @@ sub revert_plan ($class, $ctx, $journal_path) {
                 $plan->add(
                     bucket => 'referenced', action => 'hold', model => $c->{model}, id => $c->{id},
                     of_seq => $c->{seq}, undoes => $c->{seq}, effects => \@effects,
-                    reason => "referenced: $restrict->{count} $restrict->{model} row(s) point at $c->{model} $c->{id} through "
+                    reason => "$restrict->{count} $restrict->{model} row(s) point at $c->{model} $c->{id} through "
                         . "$restrict->{field} with ondelete restrict, so Odoo would refuse the delete; remove or repoint them first",
                 );
                 next;
@@ -1093,7 +1095,7 @@ sub resume_plan ($class, $ctx, $journal_path) {
         if ( $stale{ $c->{seq} } ) {
             $plan->add(
                 bucket => 'stale', action => 'hold', model => $c->{model}, id => $c->{id}, key => $c->{key},
-                reason => "stale: $c->{model} $c->{id} changed since the plan was made; re-plan this row",
+                reason => "$c->{model} $c->{id} changed since the plan was made; re-plan this row",
                 resumes => $c->{seq},
             );
             next;

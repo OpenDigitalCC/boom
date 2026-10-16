@@ -78,9 +78,10 @@ my $plan = plan_users(
     { action => 'create', login => $portal2, kind => 'portal', name => "OOM Portal Two $stamp" },
     { action => 'password', login => $internal, password_file => "$dir/int.pw" },
 );
-is_deeply( $plan->buckets, { create => 3, 'new-partner' => 1, 'unknown-user' => 1 }, 'create plan (the password row waits for the user)' ) or diag explain $plan->buckets;
+is_deeply( $plan->buckets, { create => 3, 'new-partner' => 1, password => 1 }, 'create plan (the password row depends on the create: one plan)' ) or diag explain $plan->buckets;
 my $r = apply($plan);
 ok( $r->ok, 'users created' ) or diag explain [ grep { $_->{error} } @{ journal($r) } ];
+ok( $odoo->verify_credentials( $internal, $pw_int ), 'the password row of the same plan set the new user\'s password' );
 my %u = map { lc $_->{login} => $_ } @{ $odoo->model('res.users')->search_read( [ [ 'login', 'in', [ $internal, $portal, $portal2 ] ] ], [ 'login', 'share', 'active', 'partner_id', $gfield ] ) };
 is( scalar( keys %u ), 3, 'three users exist' );
 ok( !$u{ lc $internal }{share}, 'the internal user is not share' );
@@ -97,13 +98,13 @@ $plan = plan_users(
     { action => 'password', login => $internal, password_file => "$dir/int.pw" },
     { action => 'password', login => $portal, password_file => "$dir/por.pw" },
 );
-is_deeply( $plan->buckets, { password => 2 }, 'two passwords to set' );
+is_deeply( $plan->buckets, { password => 1, unchanged => 1 }, 'the portal password to set; the internal one was set with the create' );
 my $json = JSON::PP->new->canonical->encode( $plan->to_hash );
 unlike( $json, qr/\Q$pw_int\E|\Q$pw_por\E/, 'no password in the plan' );
 $r = apply($plan);
 ok( $r->ok, 'passwords set' ) or diag explain [ grep { $_->{error} } @{ journal($r) } ];
 my @pj = grep { $_->{bucket} eq 'password' } @{ journal($r) };
-is_deeply( [ map { $_->{returned}{verified} } @pj ], [ 1, 1 ], 'the journal says both authenticated' );
+is_deeply( [ map { $_->{returned}{verified} } @pj ], [ 1 ], 'the journal says it authenticated' );
 {
     local $/;
     open my $jh, '<', $r->to_hash->{journal} or die;

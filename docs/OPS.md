@@ -95,7 +95,12 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   (they are deleted with it). Rows the same revert unlinks are not
   "others", and message, follower, activity, attachment and xml-id rows
   are left out (Odoo clears them itself). A `restrict` reference holds
-  the row in bucket `referenced`, because Odoo would refuse. The plan note
+  the row in bucket `referenced`, because Odoo would refuse (the screens print
+  a held change as `<bucket>: <reason>`, so a reason never opens with its own
+  bucket name: `referenced: 3 stock.move row(s) point at ...`, not
+  `referenced: referenced: ...`; the `stale` hold of a resume reads the same
+  way, and `t/99-declared-buckets.t` prints every hold the suite plans to keep
+  it so). The plan note
   totals the rows and names the models it could not read, each with why
   (`inbound references not counted: hr.x (access refused), y.z (UserError)`:
   `access refused`, or the kind of fault Odoo gave). Transient models
@@ -528,8 +533,19 @@ after it (a skipped check says which failure it waits on):
   Rights`, `Administration/Settings`) when not, because a mailing operator
   is not meant to, and `mailing.status` and `mailing.preview` then answer
   with a null and a note.
+  A user who may not read a model is a fact about that user, not a fault of the
+  instance. Where a probe cannot be made because the user may not read the
+  model, the line is `info` and names the model and the group that would read
+  it; a probe that read something and found it wrong stays `warn`. So a
+  mailing operator's `doctor` on a healthy instance exits 0, or 1 only for a
+  real warning such as `tls.chain`: the `probe.module:*` lines, `modules` and
+  `write.base_url` (and `write.mail_server`) read `ir.module.module not
+  readable by this user: ...; Administration/Settings would read it`, and
+  `write.catchall` is `skipped`. Proved live on 16 as a user with the
+  mass-mailing group only (`t/37-doctor-operator-live.t`, 2026-10-16).
 - `modules`: installed state of `crm sale_management account stock
-  hr_expense portal product_expiry base_vat mail` (informational).
+  hr_expense portal product_expiry base_vat mail` (informational; `info` when
+  the user may not read `ir.module.module`).
 - `server.wkhtmltopdf`: the state Odoo reports for its pdf renderer
   (`ir.actions.report.get_wkhtmltopdf_state`): `ok` for `ok` and `upgrade`,
   `warn` for `workers`, `broken` or `install` (naming the state and that
@@ -787,9 +803,21 @@ open to group or other), `not-internal`, `key-file-exists`, `no-totp`,
 `inactive-user`, `two-factor-on`, `invalid-token`, `not-a-reset-form`,
 `url-mismatch`, `db-mismatch`, `login-mismatch`, `invalid`, `held-flag`. A re-run is quiet: a password that already authenticates, a
 key file whose key authenticates, a user already inactive and a group
-already held are `unchanged`. Rows are planned independently: a user
-created by this file is not yet there for another row of the same file,
-so set its password in the next run. Writes carry before-images
+already held are `unchanged`. A `create` row and a `password` row for the same
+login may stand in one file: the password change depends on the create, as a
+line depends on its header in `core.import`, and the user's id is bound when
+the create is applied (the plan shows the `password` change with an `id_ref`
+naming the create and no id; the plan was chosen over refusing the file
+`refused/two-plans`, so no new refusal code exists). Because the user does not
+exist at plan time, that password row is planned without the
+"already authenticates" test, and the apply sets the password and proves it by
+signing in. Any other action on a user the same file creates (`groups`,
+`deactivate`, `api-key`, `reset`) is held `unknown-user`, and the reason says the
+row waits for the apply: plan it afterwards. A row that creates a user and one
+that deactivates it are the pair to plan in two steps; `describe core.user`
+shows the row shape for `deactivate`
+(`{"action":"deactivate","login":"ana@acme.example"}`) and for a create
+followed by its password. Writes carry before-images
 (`active`, the groups); a created user is read back (`login`, `name`,
 `share`, groups). Live on 16, 18 and 19 (`t/35-core-user-live.t`).
 
@@ -1108,7 +1136,13 @@ named by `name` (one document only) or, by default, Odoo's `print_report_name`
 when that is a plain quoted string, else `<report_name>-<id>.<format>` (dots of
 the report name kept), made safe the way `core.fetch` makes names safe. A file
 already there is refused (`refused/exists`, exit 1, fix `pass --set overwrite=1`)
-unless `overwrite=1`, before anything is rendered.
+unless `overwrite=1`, before anything is rendered. The file is the last thing
+looked at: the report, the record, the source and the session are answered
+first, so `source=attachment` into a directory that already holds the file is
+`refused/no-stored-copy` (the report stores none, or the record holds none) and
+a render without a web session is `refused/needs-session`, whether or not the
+file is there; `refused/exists` comes only when the answer would otherwise be
+written.
 `report` is a `report_name` (`sale.report_saleorder`) or the xml id of the
 report action (`sale.action_report_saleorder`); the records are `model` with
 `record` (an id or `field=value`) or `ids` (comma-separated), exactly one of
@@ -1665,7 +1699,10 @@ meets the operations: by family (`core`, `comms`, `crm`, `stock`, `mailing`,
 `sale`, `purchase`, `account`, then the transports, the `accounts` tool, the
 `mailshot` tool), the core family by name (so `core.report` and `core.reports`
 sit among the core reads and the state operations with their packs), and the
-features last. The file carries the order; `Matrix.pm` does not sort, and
+features last. `oom-mailshot` runs on the mailing pack, so where the pack's
+operations are refused by name (17 to 20: the profile is for 16 only) the
+`mailshot.*` rows are `ref` with the same reason, not `-`; `t/43-matrix.t`
+holds them to the grade of the pack. The file carries the order; `Matrix.pm` does not sort, and
 `t/43-matrix.t` fails a row put out of place.
 
 Adding a row: a new operation, transport, tool or feature gets a row in
