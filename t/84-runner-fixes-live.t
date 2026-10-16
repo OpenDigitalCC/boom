@@ -134,7 +134,7 @@ is( $ur->verified, 2, 'live: both unlinks verified by reading back absence' );
 is( $ur->not_verified, 0, 'none left for the person to check' );
 is_deeply( $partner->search( [ [ 'id', '=', $P ] ], context => { active_test => JSON::PP::false } ), [], 'P is gone' );
 my $lead_rows = $odoo->model('crm.lead')->read( \@leads, ['partner_id'] );
-is_deeply( [ map { $_->{partner_id} } @$lead_rows ], [ 0, 0 ], 'ondelete set null did what the effect said: the leads lost their partner' );
+is_deeply( [ map { $_->{partner_id} } @$lead_rows ], [ undef, undef ], 'ondelete set null did what the effect said: the leads lost their partner (empty reads as null)' );
 is( scalar @{ $partner->search( [ [ 'id', '=', $M ] ] ) }, 1, 'the renamed partner was left alone' );
 
 done_testing;
