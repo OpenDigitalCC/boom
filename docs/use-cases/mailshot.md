@@ -467,3 +467,53 @@ What now works that used to be awkward, checked by the agent against the guide's
 What worked well: the loop never failed (every apply's `verified` equalled `done`); the `then:` and `fix:` lines carried the whole mailshot without a guess; the test shows the caught mail as a recipient sees it; the cleanup listing let the agent check before removing; `resume` repaired the failed revert; `revert` held the partner correctly while the order stood; the documents path was two commands and three PDFs with a checksum that matched the stored copy.
 
 Verdict: the guide alone was enough for the mailshot both ways, with no human needed. For the documents it printed the three PDFs, but only after trial and error on lines, and it could not reach a confirmed order or a posted invoice. Stops for a human: confirming and posting (no primitive), the purchase order that would not delete until cancelled (the direct state write needs a ruling), and the cleanup order for imported data.
+
+# Fifth try-out, with the guide only (0.17): the documents end to end
+
+Run on 2026-10-16 (stamp `t5-0510`) by an agent that had `oom-ops guide` (the 0.17 guide), the shipped documents use case, the tools' `--help`, the two 16 configs, and nothing else, while another agent worked live on the same cluster. It made partner 189, products 99 and 100, sale order 135 (S00134), purchase order 25 (P00024) and invoice 54 (INV/2026/00005), each with two lines, every write under a config copy with `actor = t5-0510` so `runs --actor` found only its runs; re-ran a line import (`skip 2 unchanged`); `sale.confirm`, `purchase.confirm`, `account.post` (the number read back); the wrong things (a second confirm, a second post, cancelling a posted move, a bad id, a bad name, a bad report, an unknown and a missing parameter, `state` in a row, a reprint onto an existing file, a render over the API key), each refused by name with a fix and no write; `core.reports`, `core.report` for the three (26,296, 31,746 and 34,342 bytes, one page each, `pdfinfo` and `sha1sum` agreeing with the rows; the invoice with `stored: 270` and `stored_at`), the stored copy read back with both configs, same sha1, `checksum_ok: 1`. Then the reverts: the three line runs each planned clean and FAILED on apply (Odoo: a line of a posted entry, of a confirmed sale order, of a confirmed purchase order cannot be deleted); `account.draft`, `sale.cancel`, `purchase.cancel`, then `resume` finished them; the three headers reverted; the partner held `changed-since` (`customer_rank: 1 -> 2`, bumped by the confirm) and the products held `referenced` (three cancelled stock moves each, made by the confirms); both archived through `core.import on_match=overwrite` with `active=0`; twelve all-held or nothing-to-apply runs withdrawn by hand. Left on demo16: the archived partner and products, the cancelled moves and pickings, the consumed numbers.
+
+1. BUG: `revert` of a line run (invoice lines, invoice posted) planned `will write 2 undo-create` with no hold and applied `failed: account.move.line 150: You cannot delete an item linked to a posted entry`, exit 3; the same for the lines of a confirmed sale order and of a confirmed purchase order. Section 6's "the revert reads state at plan time and holds" is true of headers only. Ask: a line's revert looks at its parent's state and holds `state` naming `account.draft`, `sale.cancel` or `purchase.cancel`.
+
+2. BUG: `runs --op revert` shows the three failed reverts as `applied` with TOUCHED `-`, though they applied nothing and exited 3. Ask: `failed` or `partly-applied`.
+
+3. BUG: after `resume` removed the lines, `runs --op core.import` still shows the three line runs as `applied`; the header runs show `reverted`. Ask: mark the original run reverted when the resume completes the undo.
+
+4. `revert` of the partner held `changed-since: res.partner 189 has moved on since (customer_rank: 1 -> 2)`: `sale.confirm` bumps the rank, so a partner that had an order confirmed can never be reverted, and the guide's own walk always ends here. Ask: leave Odoo's counters out of the comparison, or say the partner is archived.
+
+5. `revert` of the products held `referenced: 3 stock.move row(s) point at product.product 100 ... ondelete restrict`; the fix "remove or repoint them first" names nothing OOM can do; the guide says "archive it or leave it" and names no operation. The agent found `core.import on_match=overwrite` with `active=0`. Ask: name that route or add an archive operation; say in section 4 that confirming an order makes products undeletable.
+
+6. `core.skeleton` prints one JSON object whose `mapping` is an escaped string; nothing is written; `--help` also lists `mapping-skeleton`. Ask: write the file or print plain text; one name.
+
+7. `sale.confirm` planned `will write 1 transition: 1` and `side effects: 2 standing`; neither the summary nor `show` prints the state before and after, and the order number appears only in the apply line. Ask: `sale.order 135 (S00134): draft -> sale` in the plan.
+
+8. A plan that holds everything or has nothing to apply stays `planned` in `runs` and counts as live; twelve of them were withdrawn by hand. Ask: a closed state for nothing-to-apply runs, or `withdraw` taking several ids.
+
+9. `core.import --check` is the only way to read an order, invoice or line back (`unresolved: unknown order_id ...`). Ask: a plain `core.read`, or say the import's `--check` is the read.
+
+10. `stored` is `270`, an id; the guide says it "names the copy" and the use case names `INV_2026_00005.pdf`. Ask: print the name, or word it as an id.
+
+11. `matrix --conf C --series 16` refused `--series and --conf both name a series; give one`; the matrix lists the seven state operations after `behaviours` and `portal-user`, and the two report reads before `core.check`. Ask: accept both when they agree; order by pack.
+
+12. `doctor` on both configs exits 1: `warn tls.chain verifies; expires 2026-10-16T16:01:48Z (0 days)`. The proxy leaf expires today. Ask: renew it (an operator item, not OOM's).
+
+13. The re-run of the invoice-line import reported `existing records considered: 4` for two lines: Odoo added the receivable and tax lines. Correct, but section 4 says it "counts only the lines of the orders in your file". Ask: one clause.
+
+14. The same product on both lines of a document is held `duplicate-in-source` under the composite key; the agent made a second product. Ask: say so beside the example.
+
+15. The reprint refusal (`cannot write ...: it exists; overwrite=1 replaces it`) exits 2 as `usage` though the call was right. Ask: a refusal.
+
+Guide sentences that were wrong or incomplete:
+
+- Section 6: "the lines, then the headers (cancel an order first if the `state` hold says so)": for lines the hold never fires (item 1); and the walk ends with the product and partner held (items 4, 5).
+- Section 6: "The earlier run then shows `reverted` in `oom-ops runs`": not after a failed revert and `resume` (item 3).
+- Section 4: "one change in the bucket `transition`, with the state before and after": not printed (item 7).
+- Section 4: "`core.skeleton` writes a commented mapping": it prints JSON (item 6).
+- Section 4: "its row's `stored` names the copy": an id (item 10).
+- Section 4: "the state operations are written to their specification": they ran and the matrix says `live`.
+- Section 6 and the use case: `account.draft` before the invoice lines can go is not named.
+
+What now works that used to be awkward: a print from nothing with the password config, size, sha1 and pages agreeing with `pdfinfo` and `sha1sum`; composite line keys for both `order_id,product_id` and `move_id,product_id`, a re-run skipping, a duplicate held by name; `lookup` by `ref` and `default_code` so no id is needed anywhere; the state operations by `name=` or id, `already`, `posted`, `unknown-sale.order` each with a fix, `account.post` reading back the number; `state` in a row held `state-field` naming the operations; the stored copy over the API key with `checksum_ok`, render and `auto` refusing `needs-session`; a failed change printed with Odoo's message and a `resume` fix, `resume` replanning only the rest; the actor stamp in a config copy isolating the runs; the reverts in the guide's order taking away six lines and three headers.
+
+What worked well: every step had a plan, a read-back and a `then:`; errors uniform; every wrong thing answered by name with no write; the revert holds precise and quoting the field values; `core.report` the best part, a PDF with sha1, size and pages in one call and the stored copy matching the render byte for byte; `show` and `runs --record` finding each journal.
+
+Verdict: the guide alone was enough to reach three printed files, the stored-copy comparison, every provoked refusal and most of the cleanup. Three stops for a human: the first failed line revert (the plan said clean); the partner and products held with no named archive operation (the agent judged the `core.import` overwrite inside the rules; a stricter agent would have stopped); and the end state (archived records and cancelled moves remain, which the guide does not say is expected).
