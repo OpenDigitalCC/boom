@@ -10,6 +10,17 @@ libodoo-oom-perl (0.21) UNRELEASED; urgency=medium
     change's `reported`; `cleanup` finds a `mailing.subscribe` run by the
     records it touched as well as by the stamp, and words the outright
     delete `no mailing.subscribe run in this registry touched it`.
+  * The guide and the documents use case say what the seventh try-out
+    found wrong or missing on 18 (docs/specs/guide-8.md): the report names
+    of the invoice, sale order and purchase order by series and which
+    report the Print menu uses, which series store a copy of which report
+    (the invoice's only on 16), that the states a line is deleted from
+    differ by model, that doctor reports a pack the series does not cover
+    as info and that the stock profile warning on 18 is real, the standing
+    effects in the plan, a blacklisted address in the mailshot order, the
+    blacklist row's id in `created`, cleanup's reach, `runs --actor` and
+    the nothing runs, the approval fingerprint, the fields hint, and how a
+    mailing operator's config is made.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 15:30:00 +0100
 
