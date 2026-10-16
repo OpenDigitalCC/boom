@@ -8,6 +8,7 @@
 #   cluster.sh has <domain> <module>...       yes/no per module
 #   cluster.sh install <domain> <mod,...>     odoo-instance.sh module-install
 #   cluster.sh instance-add <domain> <stack> <db> [mod,...]
+#   cluster.sh admin-password <domain>        rotate the admin password (never printed)
 #   cluster.sh restart <stack> <a|b>          slot restart (python changes)
 #   cluster.sh custom <stack>                 what custom/<stack> holds
 #   cluster.sh container <series>             the running container of a series
@@ -66,8 +67,16 @@ case $verb in
         "$odoo_instance" module-install "$1" "$2" 2>&1 | tail -4
         ;;
     instance-add)
+        # the cluster script traces its commands with a leading "+ ", and the
+        # admin-password step's trace carries the generated password: drop
+        # every trace line, keep the notes
         [[ $# -ge 3 ]] || { echo "usage: cluster.sh instance-add <domain> <stack> <db> [mod,...]" >&2; exit 2; }
-        "$odoo_cluster" instance-add "$@" 2>&1 | tail -6
+        "$odoo_cluster" instance-add "$@" 2>&1 | grep -v '^+ ' | tail -8
+        ;;
+    admin-password)
+        [[ $# -eq 1 ]] || { echo "usage: cluster.sh admin-password <domain>" >&2; exit 2; }
+        "$odoo_instance" admin-password "$1" > /dev/null 2>&1 || { echo "admin-password failed for $1" >&2; exit 1; }
+        echo "rotated: the new admin password of $1 is in secrets/instances/$1/admin.password (never printed)"
         ;;
     restart)
         [[ $# -eq 2 ]] || { echo "usage: cluster.sh restart <stack> <a|b>" >&2; exit 2; }
@@ -96,7 +105,7 @@ case $verb in
         docker exec "$c" find "$src_root/addons" -path "*$2*" -not -path "*/__pycache__/*" | sed "s|^$src_root/||"
         ;;
     *)
-        sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
         ;;
 esac
