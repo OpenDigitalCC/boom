@@ -11,6 +11,12 @@ libodoo-oom-perl (0.20) UNRELEASED; urgency=medium
     line of a read carries `fields`; the refused one carries
     `refused_fields`. An access fault always has a fix naming the model, the
     groups and the read. Reproduced on demo16 as a mailing operator.
+  * The guide and the documents use case say what the sixth try-out found
+    missing (docs/specs/guide-7.md): a hold exits 0, a draft invoice has no
+    number, the stored copy is the first print, a re-render is not
+    byte-stable, what a revert deletes and what stays archived, `draft=1`
+    returns a cancelled order to draft, the queue's `cancel` row, the `-2`
+    run-id suffix, and the send note.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 11:00:00 +0100
 
