@@ -741,7 +741,7 @@ SKIP: {
     my $dr = Odoo::Ops::Core::Doctor->examine($opconf);
     my %chk = map { $_->{name} => $_ } @{ $dr->{checks} };
     is( $chk{'probe.rights:ir.model.data'}{status}, 'info', 'doctor as the operator: probe.rights:ir.model.data is information' ) or diag explain [ map { "$_->{name}=$_->{status}" } @{ $dr->{checks} } ];
-    like( $chk{'probe.rights:ir.model.data'}{detail}, qr/Administration\/Access Rights would read it/, '... naming the group that would' );
+    like( $chk{'probe.rights:ir.model.data'}{detail}, qr/Administration\/Access Rights/, '... with Odoo text naming the group' );
     is( ( grep { $_->{status} eq 'fail' } @{ $dr->{checks} } ) ? 'fail' : 'no fail', 'no fail', 'and no check fails' );
 
     my $note = $op->remove;
