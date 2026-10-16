@@ -45,7 +45,7 @@ is( $fake->record( 'stock.quant', 1 )->{quantity}, 0, 'PAL-1 gone from Unknown' 
 is( $fake->record( 'stock.quant', 3 )->{quantity}, 3, 'PAL-2 keeps its reserved three in Unknown' );
 my ($moved) = grep { $_->{location_id} == 5 && ( $_->{package_id} // 0 ) == 1 } values %{ $fake->{data}{'stock.quant'} };
 is( $moved->{quantity}, 0, 'PAL-1 in Bay A nets to zero against the negative there (the mirror)' );
-my ($loose) = grep { $_->{location_id} == 5 && !$_->{package_id} && $_->{lot_id} == 2 } values %{ $fake->{data}{'stock.quant'} };
+my ($loose) = grep { $_->{location_id} == 5 && !$_->{package_id} && ( $_->{lot_id} // 0 ) == 2 } values %{ $fake->{data}{'stock.quant'} };
 is( $loose->{quantity}, 5, 'five loose units of L2 in Bay A' );
 my ($se3) = grep { $_->{name} eq 'lot-totals-internal' } @{ $r->invariants };
 ok( $se3 && $se3->{ok}, 'the apply checked the lot totals over internal locations and they held (SE3, from behaviours/stock.quant)' ) or diag explain $r->invariants;

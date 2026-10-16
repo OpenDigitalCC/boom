@@ -104,7 +104,7 @@ is_deeply( $kids->ids, [ 2, 3 ], 'set knows its ids without loading' );
 
 # --- get/set/save ------------------------------------------------------------
 
-is_deeply( $rec->get('parent_id'), 0, 'raw many2one false' );
+is( $rec->get('parent_id'), undef, 'an empty many2one is undef, not Odoo\'s false as 0' );
 
 $rec->name('Renamed');
 $rec->set( comment => 'edited' );

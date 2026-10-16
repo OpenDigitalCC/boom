@@ -693,10 +693,19 @@ The middleware case, in Perl:
 
 Values are in the field's terms: relations by name (or by the field
 `lookup` names; `id` to pass ids), many2many as a list or a `;`/`,`
-string, booleans as true/false/yes/no/1/0, selections by value or
-label, dates `YYYY-MM-DD`, html from plain text. An empty value is
-never written and never clears. Buckets: `create`, `update`,
-`unchanged`, `no-key`, `ambiguous`, `duplicate-in-source`,
+string, booleans as true/false/yes/no/1/0 (a JSON `true` or `false` is a
+boolean), selections by value or
+label, dates `YYYY-MM-DD`, datetimes `YYYY-MM-DD HH:MM:SS` in UTC, html from
+plain text. An empty value is
+never written and never clears. A value of the wrong type is held `invalid`
+with a reason that names the field's type (`nick: a boolean true where one char
+value is expected`, `tags: a list where one char value is expected`). Buckets: `create`, `update`,
+`unchanged`, `no-key`, `ambiguous` (the key matches more than one record, or a
+value that names a related record matches more than one: the hold names the
+field, the value and the ids, `skill_level_id 'Expert' matches hr.skill.level
+11, 15 by name; give the id of the one meant (lookup {"skill_level_id":"id"})`,
+and the first is never taken; the records searched are the active and the
+archived ones), `duplicate-in-source`,
 `matches-archived` (`archived=update` to update), `unresolved`
 (a related name that does not exist and is not in `create_missing`),
 `invalid` (a value that does not fit its type, named), `state-field`
@@ -708,7 +717,14 @@ Unknown, one2many and read-only computed fields refuse the plan by
 name before anything is read. A re-run after apply is all
 `unchanged`: that is the test that the load is keyed.
 
-`key` is a list, and a composite key works end to end: the lines of an order
+`key` is a list of char, integer, date, datetime or many2one fields. A date or
+datetime part compares as Odoo stores it: a date as `YYYY-MM-DD`, a datetime in
+UTC as `YYYY-MM-DD HH:MM:SS` (the row's `T` separator is read as a space, and
+no time zone is applied). `hr.attendance` is keyed on `employee_id,check_in`
+and `hr.leave` on `employee_id,request_date_from`. A value that is not a date or
+datetime is held `invalid`.
+
+A composite key works end to end: the lines of an order
 are keyed by `order_id,product_id` (`--set key=order_id,product_id`, the order
 by its name or the field `lookup` names, the product likewise). The rows'
 many2one parts are resolved to the ids Odoo's own records carry, so a second
@@ -1123,6 +1139,19 @@ never guessed. `core.whoami` (`oom-ops run core.whoami --conf C`) is the
 same read as an operation under its declared scope: `uid`, `login`,
 `name`, `groups`, `groups_readable`, `groups_field`.
 
+`core.rights` (`oom-ops run core.rights --conf C [--set model=M] [--set groups=base.group_user]`)
+explains where those groups come from. `roots` are the groups no other group
+of the user implies, `traced` has for each group of interest (the admin
+groups, and any named in `groups`) its chain from a root, and with `model` the
+access rows that grant it (`model_access`) say which apply to this user and
+through what. A chain reads by group name, root first, then each group it
+implies down to the one asked about, with the xml id in brackets where the
+user may read it:
+`Sales / Administrator [sales_team.group_sale_manager] -> Administration / Settings [base.group_system]`.
+A group nothing implies is its own chain. What the user may not read is
+reported unreadable, never guessed. Probed live on 16 and 18
+(`t/54-empty-values-live.t`); 17 and 19 not probed.
+
 ## The no-session fault (`Odoo::Error->is_no_session`)
 
 `Odoo::Transport::Session->authenticate` throws one error when Odoo
@@ -1401,6 +1430,37 @@ Not here: invoicing an order (the invoicing wizard), receiving or delivering
 Live on 16, 18 and 19 (`t/49-documents-pack-live.t`, offline `t/49-documents-pack.t`;
 the live runs are in `docs/TEST-RESULTS.md`); 17 is not probed.
 
+## What an empty value is
+
+Odoo answers `false` for an empty char, text, html, date, datetime,
+selection, binary, reference and many2one. OOM decides by the field's type
+from `fields_get`, never by the value: a field of one of those types that
+Odoo sends as `false` is empty, and every read gives it as `null` (undef in
+Perl). That holds for `core.read`, for the `--json` output of every read
+operation, and for the mapper's rows, records and sets, because all of them
+are the one read (`Odoo::Client::execute_kw` for `read` and `search_read`).
+What stays as it is:
+
+- a string `"0"` is a value. As JSON it is quoted, and an empty field is
+  `null`, so the two are told apart;
+- an integer or float `0` is `0`;
+- a boolean reads `1` or `0`, as every read of one has. A boolean is never
+  `null`: an unset one is `0`. `core.import` takes `true`, `false`, `1`, `0`,
+  `yes` and `no` for a boolean field;
+- a many2one that is set is `[id, label]`, and `core.read` prints it as its id
+  and `<field>_name`.
+
+A before-image records an empty field as `null`, and the undo writes Odoo's
+`false` back: a `revert` of a write over an empty char, html or date leaves it
+empty, never `0` or `"0"`. A journal written when the empty field was recorded
+as `0` reverts the same way: for a field of those types the undo reads that
+`0` as empty. A `0` recorded for an integer, float or boolean field is a `0`.
+In a difference between a before-image and the live record (`stale`,
+`changed-since`) a number `0` and an empty are the same, and the string `"0"`
+is not. Probed live on 16 and 18 (`t/54-empty-values-live.t`: a partner's
+`function`, `phone`, `comment` and, on 16, `date`) and on hr18 (`hr.employee`
+`mobile_phone`, `departure_description`, `birthday`).
+
 ## Archiving and reading back (`core.archive`, `core.unarchive`, `core.read`)
 
 An archive is Odoo's own: `core.archive` calls `action_archive` on the
@@ -1417,7 +1477,8 @@ The records are `record` (an id, or `field=value` such as `ref=C001`; a value
 that matches more than one record is refused with the ids named, give `ids`)
 or `ids` (comma-separated), exactly one of them. One change per record, in
 bucket `archive` (`unarchive` for the mirror), a `custom` change whose line
-reads `res.partner 189 (Name): active -> archived`. The holds:
+reads `res.partner 189 (Name): active -> archived` and whose journal and result
+entry carry the kind `archive` (`unarchive` for the mirror). The holds:
 
 - `already`: the record is archived already (active already, for
   `core.unarchive`);
@@ -1681,6 +1742,11 @@ a list of records. Offline only so far: no run against a live site.
 model commented out, its Odoo and portable type beside it, relations with
 their comodel and the `lookup` an import would need, required fields first and
 selection values listed; with `pack` the names are the pack's logical ones.
+A field is marked `REQUIRED` when Odoo requires it and gives it no default
+(`fields_get` `required`, and `default_get` names no value for it): a required
+field Odoo fills itself, such as `company_id` or `state`, is listed unmarked.
+When `default_get` cannot be read, a required field is marked `REQUIRED (its
+default could not be read)`.
 The mapping is plain text on stdout (`oom-ops run core.skeleton` the same); JSON
 only with `--json`. With `out=FILE` the text is written to the file, mode 0600,
 and one line says where; a file that is there is `refused/exists` unless

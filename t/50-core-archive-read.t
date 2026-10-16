@@ -82,6 +82,7 @@ ok( !$reg->class_for('core.read')->writes, 'core.read is a read' );
     my $h = $res->to_hash;
     is( $h->{counts}{done}, 1, 'one change done' );
     is( $h->{verified}, 1, 'and verified by the read-back of active' );
+    is_deeply( [ map { $_->{kind} } @{ $h->{custom} } ], ['archive'], 'labelled archive' );
     is( scalar( @{ $f->object_calls(q(write)) } ), 0, q(active was never written) );
     is( scalar( @{ $f->object_calls(q(action_archive)) } ), 1, q(action_archive was called once) );
 
@@ -128,8 +129,10 @@ ok( !$reg->class_for('core.read')->writes, 'core.read is a read' );
     my ( $res, $dir ) = go( $f, $plan );
     is( active( $f, 2 ), 1, 'unarchived through action_unarchive' );
     is( $res->to_hash->{verified}, 1, 'verified' );
+    is_deeply( [ map { $_->{kind} } @{ $res->to_hash->{custom} } ], ['unarchive'], 'the journal labels the change unarchive, not archive' );
     my $undo = Odoo::Ops::Runner->revert_plan( ctx_for($f), "$dir/journal.jsonl" );
     is( $undo->changes->[0]{vals}{method}, 'action_archive', 'its revert archives' );
+    is( $undo->changes->[0]{kind}, 'archive', 'and is labelled archive' );
     my $udir = sprintf '%s/runs/%04d', $tmp, ++$n;
     mkdir $udir;
     Odoo::Ops::Runner->apply( ctx_for( $f, allow_writes => 1, approval => 'none' ), $undo, dir => $udir );

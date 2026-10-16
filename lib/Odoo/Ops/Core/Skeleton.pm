@@ -37,7 +37,10 @@ field shape,
     # type  selection (portable enum)  values: contact | invoice | delivery
     # type: { from: SOURCE_COLUMN }
 
-Required fields come first, then the rest by name. Left out: C<id> and
+A field is marked C<REQUIRED> when Odoo requires it and has no default for
+it (C<fields_get> C<required>, and C<default_get> names no value); a required
+field Odoo fills itself (C<state>, C<company_id>) is listed unmarked. Those
+fields come first, then the rest by name. Left out: C<id> and
 the magic columns (create/write user and date, display name), read-only
 and unstored fields (Odoo computes them), and one2many fields (load the
 related model with its own import; the names are listed at the foot).
@@ -73,6 +76,18 @@ sub params ($class) {
     };
 }
 sub read_scope ($class) { {} }    # fields_get is always allowed
+
+# default_get of the model, to tell a required field Odoo fills itself from one the load must supply
+sub scope_for ($self, $phase) {
+    my $given = $self->param('model');
+    return {} if !defined $given;
+    my $physical = $given;
+    if ( defined $self->param('pack') ) {
+        my $prof = eval { $self->ctx->profile( $self->param('pack') ) };
+        $physical = $prof && eval { $prof->model_name($given) } // $given;
+    }
+    return $physical =~ /\./ ? { $physical => ['default_get'] } : {};
+}
 
 my %MAGIC = map { $_ => 1 } qw(id create_uid create_date write_uid write_date display_name __last_update);
 
@@ -116,8 +131,15 @@ sub report ($self) {
     };
     my $lookup_for = sub ($d) { return $has->( $d->{relation}, 'name' ) ? 'name' : $has->( $d->{relation}, 'code' ) ? 'code' : 'id' };
 
+    # REQUIRED is Odoo's requirement that the load must meet: the field is required and Odoo gives
+    # it no default of its own (default_get). When the defaults cannot be read, a required field is
+    # marked as such and the line says the defaults were not known.
+    my @required = grep { $f->{$_}{required} } @listed;
+    my $defaults = @required ? eval { $self->client->model($physical)->default_get( \@required ) } : {};
+    my $needs = sub ($pf) { $f->{$pf}{required} && ( ref $defaults ne 'HASH' || !exists $defaults->{$pf} ) };
+
     my $label = sub ($pf) { $names ? $names->{$pf} : $pf };
-    my @sorted = ( ( grep { $f->{$_}{required} } @listed ), ( grep { !$f->{$_}{required} } @listed ) );
+    my @sorted = ( ( grep { $needs->($_) } @listed ), ( grep { !$needs->($_) } @listed ) );
 
     my $series = eval { $self->client->server_series } // '?';
     my $out = "# Mapping skeleton for $physical on Odoo $series, from oom-ops mapping-skeleton.\n"
@@ -139,12 +161,12 @@ sub report ($self) {
         my $lf = $label->($pf);
         my %pt = Odoo::Portable::describe($d);
         my $line = "  # $lf  $d->{type}" . ( $pt{portable_type} ? " (portable $pt{portable_type})" : '' );
-        $line .= '  REQUIRED' if $d->{required};
+        $line .= '  REQUIRED' . ( ref $defaults eq 'HASH' ? '' : ' (its default could not be read)' ) if $needs->($pf);
         if ( ( $d->{type} // '' ) =~ /^many2(one|many)\z/ && $d->{relation} ) {
-            $line =~ s/  REQUIRED\z//;
+            $line =~ s/  REQUIRED( \(its default could not be read\))?\z//;
             $line .= " -> $d->{relation}";
             $line .= $names ? '  (a value names a record of it)' : '  (a value names a record by ' . $lookup_for->($d) . "; core.import lookup: {\"$pf\":\"" . $lookup_for->($d) . '"})';
-            $line .= $d->{required} ? '  REQUIRED' : '';
+            $line .= '  REQUIRED' . ( ref $defaults eq 'HASH' ? '' : ' (its default could not be read)' ) if $needs->($pf);
         }
         if ( $pt{values} ) {
             $line .= '  values: ' . join( ' | ', @{ $pt{values} } );

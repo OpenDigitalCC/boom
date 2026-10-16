@@ -246,7 +246,9 @@ Rules of the road:
   accessor also takes a plain list of ids/Records and turns it into
   one `x2m_set`; mixing ids with triplets is refused as ambiguous.
 - to empty a field, write `undef` — it reaches the server as
-  false/null, which is Odoo's empty value.
+  false/null, which is Odoo's empty value. An empty char, text, html, date,
+  datetime, selection, binary or many2one reads as `undef` in return (a
+  string `"0"` is a value); a boolean reads `1` or `0`.
 - server actions (button methods, wizards) go through the escape
   hatch: `$model->execute('action_confirm', [[$id]])`.
 

@@ -9,6 +9,7 @@ use Scalar::Util qw(blessed looks_like_number);
 
 use Odoo::Error;
 use Odoo::Model;
+use Odoo::Portable;
 
 our $VERSION = '0.23';
 
@@ -66,7 +67,12 @@ login and display name of the authenticated user.
 
 =head2 execute_kw($model, $method, \@args, \%kwargs)
 
-The raw escape hatch every higher layer uses.
+The raw escape hatch every higher layer uses. The rows of C<read> and
+C<search_read> come back with every empty char, text, html, date,
+datetime, selection, binary, reference and many2one as undef: Odoo sends
+C<false> for them and the transports decode it as C<0>, so the field's
+C<fields_get> type decides, once, here. A string C<"0"> is a value; a
+number or a boolean is left as it is.
 
 =head2 model($name)
 
@@ -390,11 +396,26 @@ sub execute_kw ($self, $model, $method, $args = [], $kwargs = {}) {
     my %kw  = %$kwargs;
     my %ctx = (%{ $self->{context} }, %{ delete($kw{context}) // {} });
     $kw{context} = \%ctx if %ctx;
-    return $self->_call(
+    my $result = $self->_call(
         'object', 'execute_kw',
         $self->{db}, $self->uid, $self->{key},
         $model, $method, $args, \%kw,
     );
+    return $result if $method ne 'read' && $method ne 'search_read';
+    return $self->_empties_as_undef( $model, $result );
+}
+
+# The one place Odoo's false becomes an empty value. The wire sends false
+# for an empty char, text, html, date, datetime, selection, binary,
+# reference and many2one, and the transports decode it as 0. Every read
+# funnels through here, so the field types from fields_get decide once
+# and every surface (Model, Record, operations) sees undef.
+sub _empties_as_undef ($self, $model, $rows) {
+    return $rows if ref $rows ne 'ARRAY' || !@$rows || ref $rows->[0] ne 'HASH';
+    my $fields = eval { $self->model($model)->fields };
+    return $rows if ref $fields ne 'HASH';
+    Odoo::Portable::empty_row( $fields, $_ ) for @$rows;
+    return $rows;
 }
 
 sub model ($self, $name) {

@@ -146,7 +146,7 @@ is( $m->cell( 'transport.json2', 16 )->{grade}, 'n/a', 'json2 does not exist on 
 is( $m->cell( 'transport.json2', 19 )->{grade}, 'live', 'json2 is live on 19' );
 my @twenty = grep { $_->{cells}{20}{grade} !~ /\A(?:not-probed|refused)\z/ } $m->rows;
 is( scalar @twenty, 0, 'series 20 holds nothing but not-probed and a named refusal' );
-is( $m->cell( 'core.rights', 16 )->{grade}, 'not-probed', 'an operation with no recorded run is not-probed' );
+is( $m->cell( 'crm.assign', 16 )->{grade}, 'not-probed', 'an operation with no recorded run is not-probed' );
 
 # --- the loader refuses a wrong file, by name
 sub loads_to ( $data, $re, $label ) {

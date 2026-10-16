@@ -26,6 +26,9 @@ my %fields = (
         parent_id   => { type => 'many2one', relation => 'res.partner', store => 1 },
         category_id => { type => 'many2many', relation => 'res.partner.category', store => 1 },
         user_id     => { type => 'many2one', relation => 'res.users', store => 1, required => 1 },
+        # required, and Odoo fills it: a default (default_get) means the load need not
+        state       => { type => 'selection', store => 1, required => 1, default => 'draft', selection => [ [ draft => 'Draft' ] ] },
+        company_id  => { type => 'many2one', relation => 'res.company', store => 1, required => 1, default => 1 },
         child_ids   => { type => 'one2many', relation => 'res.partner', store => 1 },
         is_company  => { type => 'boolean', store => 1 },
         credit_limit => { type => 'float', store => 1, digits => [ 16, 2 ] },
@@ -65,6 +68,8 @@ like( $m, qr/^  # country_id  many2one -> res\.country .*\n  # country_id: \{ fr
 like( $m, qr/^  # category_id  many2many -> res\.partner\.category/m, 'a many2many names its comodel' );
 like( $m, qr/^  # user_id  many2one -> res\.users .*REQUIRED$/m, 'a required relation is marked' );
 like( $m, qr/^  # type  selection \(portable enum\)  values: contact \| invoice$/m, 'selection values are listed' );
+like( $m, qr/^  # state  selection \(portable enum\)  values: draft$/m, 'a required field Odoo gives a default is not marked REQUIRED' );
+like( $m, qr/^  # company_id  many2one -> res\.company [^\n]*\)$/m, 'nor a required relation with a default' );
 like( $m, qr/^  # credit_limit  float \(portable decimal\)$/m, 'a float shows the portable type' );
 like( $m, qr/^  # comment  html$/m, 'a type with no portable reading shows only the Odoo type' );
 unlike( $m, qr/^  # (id|display_name|create_date|complete_name|barcode_computed|child_ids)\b/m, 'id, magic, read-only, unstored and one2many fields are not offered' );

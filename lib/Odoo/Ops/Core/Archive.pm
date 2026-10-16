@@ -162,7 +162,7 @@ sub plan ($self) {
             next;
         }
         $plan->add(
-            bucket => $mode->{bucket}, action => 'custom', handler => $me, kind => 'archive', key => $key, id => $id, model => $model,
+            bucket => $mode->{bucket}, action => 'custom', handler => $me, kind => $mode->{bucket}, key => $key, id => $id, model => $model,
             before => { active => $now },
             vals   => { method => $mode->{method}, to => $mode->{to}, name => ( $row->{display_name} // '' ) },
             line   => "$what: " . ( $now ? 'active' : 'archived' ) . ' -> ' . ( $mode->{to} ? 'active' : 'archived' ),
@@ -183,7 +183,7 @@ plan said, and unverified (C<after> undef) when it does not.
 
 sub apply_custom ($class, $client, $c) {
     Odoo::Error->throw( kind => 'usage', message => "$c->{handler} cannot apply kind '" . ( $c->{kind} // '' ) . "'" )
-        if ( $c->{kind} // '' ) ne 'archive';
+        if ( $c->{kind} // '' ) !~ /\A(?:archive|unarchive)\z/;
     my $v = $c->{vals};
     Odoo::Error->throw( kind => 'usage', message => "$c->{handler}: the change names no method" )
         if ref $v ne 'HASH' || $v->{method} !~ /\A(?:action_archive|action_unarchive)\z/;
@@ -203,7 +203,7 @@ has no state to take back from and is held.
 =cut
 
 sub undo_custom ($class, $entry) {
-    return ( undef, "$entry->{handler} cannot undo kind '" . ( $entry->{kind} // '' ) . "'" ) if ( $entry->{kind} // '' ) ne 'archive';
+    return ( undef, "$entry->{handler} cannot undo kind '" . ( $entry->{kind} // '' ) . "'" ) if ( $entry->{kind} // '' ) !~ /\A(?:archive|unarchive)\z/;
     my $v   = $entry->{vals} // {};
     my $ret = ref $entry->{returned} eq 'HASH' ? $entry->{returned} : {};
     return ( undef, 'the change was not verified (active did not read back as planned), so there is no state to take back from' )
@@ -213,7 +213,7 @@ sub undo_custom ($class, $entry) {
     my $now = $ret->{active};
     my $to  = $back->{to};
     return {
-        action => 'custom', handler => $back->{op}, kind => 'archive', bucket => 'undo-' . $back->{bucket},
+        action => 'custom', handler => $back->{op}, kind => $back->{bucket}, bucket => 'undo-' . $back->{bucket},
         model => $entry->{model}, id => $entry->{id}, key => "undo:$entry->{model} $entry->{id}",
         before => { active => $now },
         vals   => { method => $back->{method}, to => $to, name => $v->{name} // '' },

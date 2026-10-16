@@ -108,7 +108,7 @@ is( $u1->{action}, 'write', 'matched record (case-insensitive key) is updated' )
 is( $u1->{id}, 1, 'the matched id' );
 is_deeply( $u1->{vals}, { email => 'hello@acme.example', category_id => [ [ 4, { '$ref' => 'res.partner.category:garden' }, 0 ] ] },
     'fill: only the empty email; tags added, name kept' ) or diag explain $u1->{vals};
-is( $u1->{before}{email}, 0, 'before-image carried' );
+is( $u1->{before}{email}, undef, 'before-image carried: an empty email is empty' );
 
 is( $by_key{'src:s1'}{bucket}, 'unchanged', 'identical row is unchanged' );
 like( $by_key{'src:h1'}{reason}, qr/no trading address/, "the caller's hold is carried with its reason" );
@@ -259,7 +259,7 @@ like( caught { run_op( $fake, model => 'res.partner', key => ['ref'], records =>
     like( $e->fix, qr/load res\.partner with its own import: oom-ops describe core\.import/, 'and the fix says what to load, and where to look' );
     $e = caught { run_op( $fake, model => 'res.partner', key => ['comment'], records => [] ) };
     ok( ref $e && $e->kind eq 'usage', 'a text key is usage' );
-    is( $e->fix, 'use a char, integer or many2one field as key', 'with the fix that matches' );
+    is( $e->fix, 'use a char, integer, date, datetime or many2one field as key', 'with the fix that matches' );
     $e = caught { run_op( $fake, model => 'res.partner', key => ['nope'], records => [] ) };
     ok( ref $e && $e->kind eq 'usage' && $e->fix, 'an unknown key field is usage with a fix' );
     $e = caught { run_op( $fake, model => 'res.partner', key => ['ref'], records => [ { ref => 'x', nosuch => 1 } ] ) };

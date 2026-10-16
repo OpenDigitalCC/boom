@@ -421,7 +421,7 @@ refused/needs-approval  the tool may not approve (cleanup)          --yes, or ap
 refused/untested    send: no applied test since the mailing was last written  oom-mailshot test, then send; --force-untested only when told
 refused/sent-before prepare: a mailing of this subject and lists was sent  --new-draft, or oom-mailshot status
 refused/unknown-mailing  no mailing has that id                     oom-ops run mailing.status lists the mailings
-hold/ambiguous      a state operation: name= matches more than one record  name it by id
+hold/ambiguous      a state operation (name=), or core.import (the key, or a value naming a related record), matches more than one record; the reason names the ids  name it by id (core.import: lookup {"field":"id"})
 hold/posted         account.cancel: the move is posted            oom-ops run account.draft first
 refused/unknown-list  no list has that id or name                   oom-ops run mailing.lists lists them
 refused/unknown-contact  no contact has that id or email            oom-ops run mailing.contacts lists them

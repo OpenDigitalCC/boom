@@ -1688,3 +1688,22 @@ Live, `./scripts/live-proof.sh <series> t/48-core-report-live.t t/49-documents-p
 The eighth try-out's leftover run `20261016170511-mailing.subscribe` on demo16 (stamp `t8-1016`) was `partly-applied`; `oom-ops runs close` with the reason `list 186 was deleted by cleanup; nothing left to undo` records it `closed` (`was: partly-applied`). Its folder, journal and touched record are unchanged and nothing went to Odoo.
 
 What stays: nothing on the demo instances beyond the tests' own stamps.
+
+## 2026-10-16 - the HR survey's wrong facts: empty values, ambiguous lookups, booleans, rights, keys (primitives-10), live on 16, 18 and hr18
+
+From docs/specs/primitives-10.md. Series 16 and 18, and hr18 (Odoo 18 with the HR modules); 17 and 19 are not probed.
+
+Offline, `./scripts/run-tests.sh --summary`: 80 files, 5683 checks, all pass. New: `t/52-empty-and-ambiguous.t` (106: an empty value reads undef through the model, a record and `core.read`, a string "0" and a number 0 do not; a revert writes an empty char, html, date and selection back empty and reads the 0 of an old journal as empty; a looked-up name matching several records is held `ambiguous` with the ids; a JSON true or false is a boolean and a wrong-typed value names the type; a datetime and a date are keys) and `t/53-core-rights.t` (6: the chains by group name). Changed: `t/06`, `t/13` and `t/17` pinned `0` for an empty value and now pin undef; `t/15` and `t/26` prime the field types so the read is the last request; `t/21` reads a lot with `// 0`; `t/23` (a required field with a default is not `REQUIRED`), `t/43` (the not-probed example is `crm.assign`), `t/50` (the journal labels `archive` and `unarchive`). The fake stores a number written to a char as its text and clears a char or date only for false or null, as Odoo does, so a test that wrote `0` for an empty field now fails.
+
+Live, `./scripts/live-proof.sh <series> t/96-core-import-live.t t/50-core-archive-read-live.t t/54-empty-values-live.t`: 16 passes (108 checks: t/96 40, t/50 27, t/54 41), 18 passes (103: t/96 40, t/50 27, t/54 36). `./scripts/live-proof.sh hr18 t/54-empty-values-live.t` passes (59). `t/54-empty-values-live.t` is new: a stamped (`p10-1016`) partner is made with a JSON true for `is_company`, its empty `function`, `phone`, `comment`, `parent_id` (and `date` on 16) read null through `core.read` and the model, a write over them is reverted and they read null again, a string "0" reads "0" and its revert leaves the field null, `core.archive` and `core.unarchive` journal `archive` and `unarchive`, `core.rights` prints no Perl reference and `core.whoami` answers, and the partner's create is reverted (deleted). On hr18 a stamped `hr.employee` has `mobile_phone`, `departure_description` and `birthday` filled and reverted (null again), the skeleton marks `resource_id` `REQUIRED` and none of the four required fields that have a default, `hr.employee.skill` with `skill_level_id` `Expert` is held `ambiguous` (ids 11 and 15), an `hr.attendance` is made keyed on `employee_id,check_in` and a re-run is all `unchanged` (also with a `T` separator), and the attendance and the employee are reverted.
+
+Findings:
+
+- The survey's `0` for an empty field was the transports' decoding of `false` (a boolean decodes as `0` or `1`); every read passes `Odoo::Client::execute_kw`, which now reads a result of `read` or `search_read` by the field types and gives undef. Before, `core.import` and a dozen operations each guarded against a `"0"` of their own; those guards remain and are harmless except that a real "0" in a char reads as empty there (not changed here).
+- The undo needed no change for a new journal (a before-image of null is written back as false); it reads a `0` as empty only for a journal written earlier. The live test would pass without that change, so the offline `t/52` pins it with a journal rewritten to hold `0`.
+- `res.partner` has no `date` field on 18 (`core.read` refuses it by name); on 16 it does.
+- The revert of a new `hr.employee` with no leave and no user deleted it on hr18. Odoo made a work contact `res.partner` named as the employee; it stays after the revert and the test removes it.
+- hr.skill.level names: `Expert` is ids 11 and 15, `Advanced` 10 and 14 on hr18.
+- Another agent ran `t/97-hr-actions-live.t` on hr18 during the last run; the two used different stamps and both passed.
+
+What stays: nothing on 16, 18 or hr18 beyond the tests' own reverted stamps (checked on hr18 by name: no employee, attendance or partner with `p10-1016` remains).

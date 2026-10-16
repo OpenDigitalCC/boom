@@ -17,6 +17,7 @@ use Odoo::Ops::Plan;
 use Odoo::Ops::Registry;
 use Odoo::Ops::Result;
 use Odoo::Ops::Runs;
+use Odoo::Portable;
 
 =head1 NAME
 
@@ -574,10 +575,17 @@ sub _volatile ($ctx, $model) {
     return %v ? \%v : undef;
 }
 
+# Empty for a difference: undef, '', or the number 0 (a boolean, or the 0 an old
+# journal holds for Odoo's false). The string "0" is a value.
+sub _blank ($v) {
+    return 1 if Odoo::Portable::is_false_value($v);
+    return !ref $v && $v eq '' ? 1 : 0;
+}
+
 # a value as a person reads it in a difference: ids as [8], empties as []
 # or false, a many2one as its id
 sub _show ($v) {
-    return 'false' if !defined $v || ( !ref $v && ( $v eq '0' || $v eq '' ) );
+    return 'false' if _blank($v);
     if ( ref $v eq 'ARRAY' ) {
         return $v->[0] if @$v == 2 && !ref $v->[0] && defined $v->[1] && $v->[1] !~ /^-?\d+\z/;
         return '[' . join( ', ', sort { $a <=> $b } grep { !ref } @$v ) . ']';
@@ -630,7 +638,7 @@ sub _stale_changes ($class, $client, $changes, $ctx = undef) {
 # Comparable form of a read value: many2one [id, label] -> id (labels
 # drift without the record changing); id lists sorted; empties equal.
 sub _norm ($v) {
-    return '' if !defined $v || ( !ref $v && ( $v eq '0' || $v eq '' ) );
+    return '' if _blank($v);
     if ( ref $v eq 'ARRAY' ) {
         return "m2o:$v->[0]" if @$v == 2 && !ref $v->[0] && defined $v->[1] && $v->[1] !~ /^-?\d+\z/;
         return 'ids:' . join ',', sort { $a <=> $b } grep { !ref } @$v;
@@ -1163,6 +1171,9 @@ sub _writable ($v, $type) {
     if ( $type eq 'many2many' || $type eq 'one2many' ) {
         return [ [ 6, 0, ref $v eq 'ARRAY' ? $v : [] ] ];
     }
+    # Odoo's false is empty: a before-image records it as null, and an old journal
+    # holds the number 0 for it, which a char, html or date field must not get back
+    return undef if Odoo::Portable::empty_is_false($type) && Odoo::Portable::is_false_value($v);
     return $v;
 }
 

@@ -61,6 +61,8 @@ sub mk ( $http, %extra ) {
     my $auth = $http->{log}[-2];
     like( $http->last_req->{url}, qr{/json/2/res\.users/read\z}, 'login read for the check' );
 
+    # the field types are known, so the read is the last request (a read asks fields_get once to type its empties)
+    $odoo->model('res.partner')->{fields} = { name => { type => 'char' } };
     my $rows = $odoo->model('res.partner')->search_read( [ ['id', '=', 3] ], ['name'], limit => 1, order => 'id' );
     is_deeply( $rows, [ { id => 3, name => 'A' } ], 'search_read answer' );
     my $req = $http->last_req;

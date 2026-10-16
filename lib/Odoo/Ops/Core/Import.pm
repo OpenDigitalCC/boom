@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use feature qw(signatures);
 no warnings 'experimental::signatures';
+no warnings 'experimental::builtin';
 
 use JSON::PP ();
 
@@ -63,11 +64,15 @@ C<_key>; without one its position names it). A caller that has
 judged a row bad passes it with C<held> and a reason, and the plan
 carries the hold; nothing is dropped on the way.
 
+The key fields are char, integer, date, datetime or many2one. A date part
+compares as C<YYYY-MM-DD>, a datetime part in UTC as C<YYYY-MM-DD HH:MM:SS>,
+as Odoo stores them.
+
 Values are in the field's own terms, with relations by name:
 
     many2one    the name (or the field named by C<lookup>) of one record
     many2many   a list of names, or one string split on C<;> or C<,>
-    boolean     true/false, yes/no, 1/0
+    boolean     true/false (a JSON boolean too), yes/no, 1/0
     selection   a value, or its label
     date        YYYY-MM-DD; datetime YYYY-MM-DD HH:MM:SS
     html        plain text is wrapped in paragraphs
@@ -81,7 +86,7 @@ Every row lands in exactly one bucket:
     update               the key matched one active record and a field policy leaves something to change
     unchanged            matched; nothing to change (a re-run after apply is all unchanged)
     no-key               a key field is empty - held: a created record could not be recognised on a re-run
-    ambiguous            the key matches more than one record - held
+    ambiguous            the key matches more than one record, or a relational value (a name, or the field named by C<lookup>) matches more than one - held, naming the field and the ids; the first is never taken
     matches-archived     the key matches an archived record - held (archived=update updates it)
     duplicate-in-source  an earlier row carries the same key
     unresolved           a related record named by the row does not exist and may not be created
@@ -122,7 +127,7 @@ sub buckets ($class) {
 sub holds ($class) {
     return [
         { name => 'no-key', meaning => 'a key field is empty; a created record could not be recognised on a re-run' },
-        { name => 'ambiguous', meaning => 'the key matches more than one record' },
+        { name => 'ambiguous', meaning => 'the key matches more than one record, or a relational value names more than one (the reason names the field and the ids)' },
         { name => 'matches-archived', meaning => 'the key matches an archived record (archived=update would update it)' },
         { name => 'duplicate-in-source', meaning => 'an earlier row carries the same key' },
         { name => 'unresolved', meaning => 'a related record is named but absent and its model is not in create_missing' },
@@ -213,9 +218,9 @@ sub plan ($self) {
     for my $k (@keys) {
         Odoo::Error->throw( kind => 'usage', message => "core.import: key field '$k' is not a field of $model",
             fix => "name a field of $model as key" ) if !$f->{$k};
-        Odoo::Error->throw( kind => 'usage', message => "core.import: key field '$k' is $f->{$k}{type}; a key is a char, integer or many2one field",
-            fix => 'use a char, integer or many2one field as key' )
-            if $f->{$k}{type} !~ /^(char|integer|many2one)\z/;
+        Odoo::Error->throw( kind => 'usage', message => "core.import: key field '$k' is $f->{$k}{type}; a key is a char, integer, date, datetime or many2one field",
+            fix => 'use a char, integer, date, datetime or many2one field as key' )
+            if $f->{$k}{type} !~ /^(char|integer|date|datetime|many2one)\z/;
     }
 
     my $rows = $self->_rows;
@@ -332,7 +337,15 @@ sub _row_key ($self, $f, $keys, $vals) {
         return ( undef, $k ) if !defined $v || ref $v || $v !~ /\S/;
         if ( $f->{$k}{type} eq 'many2one' ) {
             my $id = $self->_resolve( $k, $f->{$k}{relation}, $v );
-            $v = ref $id ? "ref:$id->{'$ref'}" : defined $id ? $id : $v;
+            $v = !ref $id ? ( defined $id ? $id : $v )
+               : $id->{ambiguous} ? 'ambiguous:' . join( ',', @{ $id->{ambiguous} } )
+               :                    "ref:$id->{'$ref'}";
+        }
+        elsif ( $f->{$k}{type} =~ /^(date|datetime)\z/ ) {
+            # as Odoo stores it: a date as YYYY-MM-DD, a datetime in UTC as YYYY-MM-DD HH:MM:SS;
+            # a value that is neither stays as written, and the row is held invalid when its values are checked
+            my ( $ok, $out ) = _coerce( $f->{$k}, $v );
+            $v = $out if $ok;
         }
         push @parts, lc( $v =~ s/^\s+|\s+\z//gr );
     }
@@ -359,7 +372,6 @@ sub _key_of ($f, $keys, $vals, $from_odoo) {
         my $v = $vals->{$k};
         $v = $v->[0] if $from_odoo && ref $v eq 'ARRAY';     # many2one [id, name]
         return undef if !defined $v || ref $v || $v !~ /\S/;
-        return undef if $from_odoo && $v eq '0' && $f->{$k}{type} ne 'integer';    # Odoo's empty
         push @parts, lc( $v =~ s/^\s+|\s+\z//gr );
     }
     return join "\0", @parts;
@@ -385,10 +397,10 @@ sub _decide ($self, $model, $f, $keys, $row, $index, $by_id, $seen, $on_match, $
     return _hold( 'duplicate-in-source', $row, 'same ' . join( '+', @$keys ) . " as source row #$seen->{$k}" ) if $seen->{$k};
 
     # coerce every value to its field's terms; relations to ids
-    my ( %resolved, @invalid, @unresolved );
+    my ( %resolved, @invalid, @unresolved, @ambiguous );
     for my $fld ( sort keys %$vals ) {
         my $v = $vals->{$fld};
-        next if !defined $v || ( !ref $v && $v !~ /\S/ ) || ( ref $v eq 'ARRAY' && !@$v );
+        next if !defined $v || ( !ref $v && !_is_bool($v) && $v !~ /\S/ ) || ( ref $v eq 'ARRAY' && !@$v );
         my $d    = $f->{$fld};
         my $type = $d->{type};
         if ( $type eq 'many2one' || $type eq 'many2many' ) {
@@ -397,6 +409,7 @@ sub _decide ($self, $model, $f, $keys, $row, $index, $by_id, $seen, $on_match, $
             for my $n ( grep { defined && /\S/ } @names ) {
                 my $id = $self->_resolve( $fld, $d->{relation}, $n );
                 if ( !defined $id ) { push @unresolved, "$fld '$n'"; next }
+                if ( ref $id eq 'HASH' && $id->{ambiguous} ) { push @ambiguous, $self->_ambiguous_words( $fld, $d->{relation}, $n, $id->{ambiguous} ); next }
                 push @ids, $id;
             }
             next if !@ids;
@@ -410,6 +423,7 @@ sub _decide ($self, $model, $f, $keys, $row, $index, $by_id, $seen, $on_match, $
     }
     return _hold( 'invalid', $row, join( '; ', @invalid ) ) if @invalid;
     return _hold( 'unresolved', $row, 'unknown ' . join( ', ', @unresolved ) ) if @unresolved;
+    return _hold( 'ambiguous', $row, join( '; ', @ambiguous ) ) if @ambiguous;
 
     my @ids = @{ $index->{$k} // [] };
     return _hold( 'ambiguous', $row, 'key matches records ' . join( ', ', @ids ) ) if @ids > 1;
@@ -485,15 +499,24 @@ sub _decide ($self, $model, $f, $keys, $row, $index, $by_id, $seen, $on_match, $
     };
 }
 
+# a JSON true or false (an object), or a native Perl boolean
+sub _is_bool ($v) { return JSON::PP::is_bool($v) || builtin::is_bool($v) ? 1 : 0 }
+
 # (ok, value) in the field's terms, or (0, why not)
 sub _coerce ($d, $v) {
     my $type = $d->{type};
-    return ( 0, 'a list where one value is expected' ) if ref $v && $type ne 'binary';
+    if ( ref $v && !_is_bool($v) && $type ne 'binary' ) {
+        return ( 0, ( ref $v eq 'HASH' ? 'an object' : 'a list' ) . " where one $type value is expected" );
+    }
     if ( $type eq 'boolean' ) {
-        return ( 1, JSON::PP::true )  if JSON::PP::is_bool($v) ? $v : $v =~ /^(1|true|yes|y)\z/i;
-        return ( 1, JSON::PP::false ) if JSON::PP::is_bool($v) ? !$v : $v =~ /^(0|false|no|n)\z/i;
+        # a JSON true or false, or 1 and 0, or the words; never a guess from anything else
+        return ( 1, $v ? JSON::PP::true : JSON::PP::false ) if _is_bool($v);
+        return ( 1, JSON::PP::true )  if $v =~ /^\s*(1|true|yes|y)\s*\z/i;
+        return ( 1, JSON::PP::false ) if $v =~ /^\s*(0|false|no|n)\s*\z/i;
         return ( 0, "'$v' is not a boolean" );
     }
+    return ( 0, ( $v ? 'a boolean true' : 'a boolean false' ) . " where one $type value is expected (only a boolean field takes true or false)" )
+        if _is_bool($v) && $type ne 'binary';
     if ( $type eq 'integer' ) {
         return $v =~ /^\s*-?\d+\s*\z/ ? ( 1, 0 + $v ) : ( 0, "'$v' is not an integer" );
     }
@@ -519,8 +542,16 @@ sub _coerce ($d, $v) {
     return ( 1, "$v" );
 }
 
+# What a held row says of a value that names several records: the field, the
+# value, the records and the way out.
+sub _ambiguous_words ($self, $fld, $relation, $name, $ids) {
+    my $by = ( $self->param('lookup') // {} )->{$fld} // 'name';
+    return "$fld '$name' matches $relation " . join( ', ', @$ids ) . " by $by; give the id of the one meant (lookup {\"$fld\":\"id\"})";
+}
+
 # A name -> id (or a $ref to a planned support create) for a relational
-# field; undef when it neither exists nor may be created.
+# field; undef when it neither exists nor may be created; { ambiguous => [ids] }
+# when more than one record carries the name (the first is never taken).
 sub _resolve ($self, $fld, $relation, $name) {
     my $lk = $self->param('lookup') // {};
     my $by = $lk->{$fld} // 'name';
@@ -537,12 +568,15 @@ sub _resolve ($self, $fld, $relation, $name) {
         for my $r ( @{ $rm->all( \@domain, [$by] ) } ) {
             my $v = $r->{$by};
             $v = $v->[1] if ref $v eq 'ARRAY';
-            next if !defined $v || $v eq '' || ( !ref $v && $v eq '0' && $rm->fields->{$by}{type} ne 'char' );
-            $i{ lc $v } //= $r->{id};
+            next if !defined $v || $v eq '';
+            push @{ $i{ lc $v } }, $r->{id};
         }
         \%i;
     };
-    return $index->{$norm} if $index->{$norm};
+    if ( my $ids = $index->{$norm} ) {
+        return $ids->[0] if @$ids == 1;
+        return { ambiguous => [ sort { $a <=> $b } @$ids ] };
+    }
     return undef if !$self->{create_ok}{$relation};
     my $ref = "$relation:$norm";
     $self->{support}{$ref} //= {
@@ -555,7 +589,7 @@ sub _resolve ($self, $fld, $relation, $name) {
 sub _empty ($v, $type) {
     return 1 if !defined $v;
     return 0 if $type =~ /^(integer|float|monetary|boolean)\z/;
-    return 1 if !ref $v && ( $v eq '0' || $v eq '' );
+    return 1 if !ref $v && $v eq '';
     return 1 if $type eq 'html' && _text($v) eq '';
     return 0;
 }
