@@ -151,7 +151,8 @@ sub _packs ($self) {
 
 The rows as plain data, the shape C<--json> prints: a list of
 C<< { name, kind, cells => { SERIES => { grade, evidence } } } >>. With
-C<series> only that series' cell is kept.
+C<series> only that series' cell is kept. C<here> (operation name to C<< { text } >>,
+from L<Odoo::Ops::Modules/applicability>) adds a C<here> text to the rows it names.
 
 =cut
 
@@ -159,7 +160,8 @@ sub to_data ($self, %o) {
     my @s = defined $o{series} ? ( 0 + $o{series} ) : $self->series;
     return [ map {
         my $r = $_;
-        +{ name => $r->{name}, kind => $r->{kind}, cells => { map { $_ => $self->cell( $r->{name}, $_ ) } @s } }
+        +{ name => $r->{name}, kind => $r->{kind}, cells => { map { $_ => $self->cell( $r->{name}, $_ ) } @s },
+            ( $o{here}{ $r->{name} } ? ( here => $o{here}{ $r->{name} }{text} ) : () ) }
     } @{ $o{rows} // [ $self->rows ] } ];
 }
 
@@ -167,7 +169,9 @@ sub to_data ($self, %o) {
 
 The table: a row per name, a column per series (C<live>, C<src>,
 C<ref>, C<n/a>, C<->), then the legend. With C<series> one column and
-the kind; with C<verbose> each cell's evidence under its row.
+the kind; with C<verbose> each cell's evidence under its row; with C<here>
+(see L</to_data>) a last column says whether the instance's modules make the
+operation C<applies> or C<not applicable here (module X)>.
 
 =cut
 
@@ -178,11 +182,12 @@ sub format_text ($self, %o) {
     for ( map { $_->{name} } @rows ) { $w = length if length > $w }
     $w += 2;
     my $out = defined $o{heading} ? "$o{heading}\n" : '';
-    $out .= sprintf( "%-${w}s", 'operation' ) . join( '', map { sprintf( '%-6s', $_ ) } @s ) . ( @s == 1 ? 'kind' : '' ) . "\n";
+    my $here = $o{here};
+    $out .= sprintf( "%-${w}s", 'operation' ) . join( '', map { sprintf( '%-6s', $_ ) } @s ) . ( @s == 1 ? ( $here ? sprintf( '%-11s', 'kind' ) . 'here' : 'kind' ) : '' ) . "\n";
     for my $r (@rows) {
         $out .= sprintf( "%-${w}s", $r->{name} )
             . join( '', map { sprintf( '%-6s', $SHORT{ $self->cell( $r->{name}, $_ )->{grade} } ) } @s )
-            . ( @s == 1 ? $r->{kind} : '' ) . "\n";
+            . ( @s == 1 ? ( $here ? sprintf( '%-11s', $r->{kind} ) . ( $here->{ $r->{name} } ? $here->{ $r->{name} }{text} : '' ) : $r->{kind} ) : '' ) . "\n";
         if ( $o{verbose} ) {
             for my $x (@s) {
                 my $c = $self->cell( $r->{name}, $x );
@@ -212,9 +217,10 @@ sub format_row ($self, $r) {
 
 =head2 instance_series($conf_path, transport =E<gt> $t)
 
-C<< { series, db } >> of the instance a config names, asked the way
+C<< { series, db, ctx } >> of the instance a config names, asked the way
 C<oom-ops doctor> asks: C<common.version> through the config's own
-connection. C<transport> is for tests. Reads nothing else.
+connection (C<ctx> is that connection). C<transport> is for tests. Reads
+nothing else.
 
 =cut
 
@@ -228,7 +234,7 @@ sub instance_series ($class, $path, %o) {
         @test = $pkg->context_args;
     }
     my $ctx    = Odoo::Ops::Context->new( config => $config, @test, ( $o{transport} ? ( transport => $o{transport} ) : () ) );
-    return { series => $ctx->client->server_series, db => $config->get('db') };
+    return { series => $ctx->client->server_series, db => $config->get('db'), ctx => $ctx };
 }
 
 1;

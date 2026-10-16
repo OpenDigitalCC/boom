@@ -116,7 +116,10 @@ ok( !$reg->class_for('core.read')->writes, 'core.read is a read' );
     like( caught { run_op( $f, 'core.archive', model => 'res.partner' ) }, qr/give exactly one of record and ids/, 'a call naming no record is a usage error' );
     like( caught { run_op( $f, 'core.archive', model => 'res.partner', record => 'x', ids => '1' ) }, qr/exactly one/, 'and both' );
     like( caught { run_op( $f, 'core.archive', model => 'res.partner', ids => 'a' ) }, qr/ids must be whole numbers, got 'a'/, 'ids are numbers' );
-    like( caught { run_op( $f, 'core.archive', model => 'nope.model', ids => '1' ) }, qr/Odoo has no model 'nope\.model'/, 'an unknown model is named' );
+    $f->no_such_model('nope.model');
+    my $na = caught { run_op( $f, 'core.archive', model => 'nope.model', ids => '1' ) };
+    like( $na, qr/no model 'nope\.model' on this server/, 'a model the server does not have is named' );
+    is( $na->code, 'not-applicable', 'and is not applicable here' );
     like( caught { run_op( $f, 'core.archive', model => 'res.partner', record => 'colour=red' ) }, qr/res\.partner has no field 'colour'/, 'and an unknown field' );
 }
 
@@ -179,9 +182,11 @@ ok( !$reg->class_for('core.read')->writes, 'core.read is a read' );
     like( $e, qr/res\.partner has no field 'colour'/, 'an unknown field is named' );
     like( $e->fix, qr/oom-ops describe core\.read.*fields_get/, 'with a fix naming describe and fields_get' );
     is( $e->kind, 'usage', 'usage' );
+    $f->no_such_model('no.such');
     $e = caught { run_op( $f, 'core.read', model => 'no.such' ) };
-    like( $e, qr/Odoo has no model 'no\.such'/, 'an unknown model is named' );
-    like( $e->fix, qr/oom-ops describe core\.read/, 'with a fix' );
+    like( $e, qr/no model 'no\.such' on this server/, 'a model the server does not have is named' );
+    is( $e->kind . '/' . $e->code, 'refused/not-applicable', 'refused not-applicable, not usage' );
+    ok( length $e->fix, 'with a fix' );
     like( caught { run_op( $f, 'core.read', model => 'res.partner', domain => '{}' ) }, qr/domain must be a JSON list/, 'a domain that is not a list' );
     like( caught { run_op( $f, 'core.read', model => 'res.partner', limit => 0 ) }, qr/limit must be/, 'limit 0' );
     my @methods = map { $_->[5] } grep { ( $_->[5] // '' ) =~ /^(?:search_read|read|write)$/ } @{ $f->calls };

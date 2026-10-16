@@ -192,7 +192,7 @@ sub _undo ($p, $spec, $before, $ran) {
     return { steps => \@steps, to => [ @{ $p->states( $u->[-1] )->{to} } ] };
 }
 
-sub _text ($v) { defined $v && !ref $v && $v ne '0' ? "$v" : '' }
+sub _text ($v) { defined $v && !ref $v ? "$v" : '' }
 
 # the record a parameter names: an id, or name=<text> (an exact match)
 sub _find ($op, $spec, $model, $ref, $name_field, $want) {

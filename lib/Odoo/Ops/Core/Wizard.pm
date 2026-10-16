@@ -11,6 +11,7 @@ use Scalar::Util qw(blessed);
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Core::ActionCommon;
+use Odoo::Ops::Modules;
 
 use parent 'Odoo::Ops::Operation';
 
@@ -39,7 +40,7 @@ caller's C<context>), then calls C<method> on it.
 The wizard model and method must be listed under C<wizards:> in the behaviour
 file of the target model (C<for>), or the plan is refused with
 C<refused/unlisted-wizard>; a listed wizard whose module is not installed is
-refused C<refused/module-not-installed>. C<records> is a list of ids or a
+refused C<refused/not-applicable>. C<records> is a list of ids or a
 C<field=value>. The plan shows the values, the context and the records, each with
 its state as read now. Apply reports what the method returned as C<core.action>
 does, and reads the target records back: state before and after.
@@ -105,21 +106,16 @@ sub plan ($self) {
     Odoo::Error->throw( kind => 'usage', message => "$me: context must be a JSON object" ) if ref $extra ne 'HASH';
 
     my $beh = $self->ctx->behaviour($for);
+    if ( my $why = Odoo::Ops::Modules->missing( $self->ctx, $beh->module ) ) { Odoo::Ops::Modules->refuse_model( $me, $for, $why ) }
     $AC->refuse_unlisted( $self->ctx, $for, 'wizard', "$me: $model $method is private (a method that starts with _ is never called)" )
         if $method =~ /\A_/;
     my $entry = $beh->wizard( $model, $method )
         or $AC->refuse_unlisted( $self->ctx, $for, 'wizard',
             "$me: wizard $model $method is not listed for $for in its behaviour file" . ( $beh->known ? '' : ' (there is none)' ) );
-    my $module = $entry->{module} // $beh->module;
-    if ( defined $module ) {
-        my $states = $AC->module_states( $self->client, $module );
-        if ( my $why = $AC->module_missing( $states, $module ) ) { $AC->refuse_module( $me, "wizard $model $method", $why ) }
-    }
+    $AC->refuse_module( $self->ctx, $me, "wizard $model $method", $entry->{module} // $beh->module );
 
     my $fm     = eval { $self->client->model($for) };
-    my $fields = eval { $fm->fields } || Odoo::Error->throw( kind => 'usage',
-        message => "$me: Odoo has no model '$for' (or this user cannot describe it)",
-        fix     => "oom-ops describe core.action --set model=$for says which module provides it" );
+    my $fields = eval { $fm->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, $me, $for, $@ );
     my @state = grep { $fields->{$_} } $beh->state_fields;
     my @read  = ( 'id', 'display_name', @state );
     my $rec   = $self->param('records');
@@ -257,7 +253,7 @@ sub undo_custom ( $class, $entry ) {
 
 What C<oom-ops describe core.wizard --set for=M> prints: the wizards the behaviour
 file of C<M> lists, each with its method, button, values, undo and evidence; with a
-connection, each whose module is not installed says so.
+connection, each says C<applies> or C<not applicable here (module X)>, and a model the server does not have is refused C<not-applicable>.
 
 =cut
 

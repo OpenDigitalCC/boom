@@ -1,6 +1,7 @@
 # Account pack, Odoo 19: the state operations account.post, account.cancel and account.draft on account.move. Read from the master/19.0 source (account/models/account_move.py) and proved live by t/49-documents-pack-live.t.
 pack: account
 series: 19
+module: account
 actions:
   post: action_post
   cancel: button_cancel

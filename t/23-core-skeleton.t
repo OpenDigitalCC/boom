@@ -98,7 +98,8 @@ is( skeleton( model => 'crm.lead', pack => 'crm' ), $m, 'the pack accepts the ph
 
 like( caught { skeleton( model => 'lead' ) }, qr/must be a physical model name/, 'a logical name without a pack is refused' );
 like( caught { skeleton( model => 'nope', pack => 'crm' ) }, qr/pack 'crm' has no model 'nope' \(its models: /, 'an unknown logical model names the pack' );
-like( caught { skeleton( model => 'no.such' ) }, qr/cannot describe model 'no\.such'/, 'a model Odoo cannot describe is named' );
+$fake->no_such_model('no.such');
+like( caught { skeleton( model => 'no.such' ) }, qr/no model 'no\.such' on this server/, 'a model the server does not have is named' );
 
 # out=: the mapping as a file (0600), a reprint is refused/exists, overwrite=1 replaces it
 {

@@ -8,6 +8,7 @@ no warnings 'experimental::signatures';
 use JSON::PP ();
 
 use Odoo::Error;
+use Odoo::Ops::Modules;
 use Odoo::Ops;
 use Odoo::Portable;
 
@@ -81,9 +82,7 @@ sub report ($self) {
     Odoo::Error->throw( kind => 'usage', message => "core.read: model must be a physical model name (with a dot), got '$model'",
         fix => 'oom-ops describe core.read lists the parameters' ) if $model !~ /\./;
     my $m = $self->client->model($model);
-    my $f = eval { $m->fields } || Odoo::Error->throw( kind => 'usage',
-        message => "core.read: Odoo has no model '$model' (or this user cannot describe it)",
-        fix     => 'oom-ops describe core.read lists the parameters; the model is a physical name such as res.partner' );
+    my $f = eval { $m->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, 'core.read', $model, $@ );
 
     my @want = defined $self->param('fields') ? grep { length } map { s/^\s+|\s+\z//gr } split /,/, $self->param('fields')
         : ( 'id', 'display_name', ( $f->{state} ? ('state') : () ) );

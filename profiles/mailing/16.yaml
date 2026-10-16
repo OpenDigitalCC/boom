@@ -10,6 +10,7 @@
 # xml id names the pack calls. A later series is this file plus a probe.
 pack: mailing
 series: 16
+module: mass_mailing
 actions:
   put_in_queue: action_put_in_queue        # draft -> in_queue; a cron trigger is made, nothing is sent
   cancel: action_cancel                    # back to draft, schedule cleared

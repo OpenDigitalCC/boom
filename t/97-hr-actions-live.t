@@ -77,12 +77,12 @@ ok( $ctx->client->uid, "signed in on Odoo $series" );
 # ---- a module that is not here: the one refusal that needs a plain 18 ---------------------------------------------------
 if ( installed('hr_expense') && !installed('hr_expense_cancel') ) {
     my $e = refused { run_op( 'core.action', model => 'hr.expense.sheet', record => 1, method => 'action_cancel' ) };
-    ok( $e && $e->kind eq 'refused' && $e->code eq 'module-not-installed', 'hr.expense.sheet action_cancel: refused/module-not-installed' ) or diag "$e";
+    ok( $e && $e->kind eq 'refused' && $e->code eq 'not-applicable', 'hr.expense.sheet action_cancel: refused/not-applicable' ) or diag "$e";
     like( $e->message, qr/not applicable here: module hr_expense_cancel is not installed/, '... naming the module' );
     my $d = $reg->class_for('core.action')->describe_model( $ctx, 'hr.expense.sheet' );
     my ($x) = grep { $_->{method} eq 'action_cancel' } @{ $d->{actions} };
-    like( $x->{here}, qr/^not applicable here: module hr_expense_cancel is not installed/, 'describe lists it as not applicable here' );
-    fact( 'module-not-installed', $e->message );
+    is( $x->{here}, 'not applicable here (module hr_expense_cancel)', 'describe lists it as not applicable here' );
+    fact( 'not-applicable', $e->message );
 }
 if ( !( installed('hr_holidays') && installed('hr_expense') && installed('payroll') && installed('hr_timesheet_sheet') ) ) {
     diag 'hr_holidays, hr_expense, payroll and hr_timesheet_sheet are needed for the rest: not run here';

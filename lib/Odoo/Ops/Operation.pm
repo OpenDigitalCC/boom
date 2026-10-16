@@ -9,6 +9,7 @@ use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Plan;
 use Odoo::Ops::Invariant;
+use Odoo::Ops::Modules;
 
 =head1 NAME
 
@@ -180,7 +181,9 @@ sub scope_for ($self, $phase) {
 =head2 run
 
 Runs C<report> or C<plan> under the read scope. Returns the report
-hashref, or the finalized L<Odoo::Ops::Plan> carrying its apply scope.
+hashref, or the finalized L<Odoo::Ops::Plan> carrying its apply scope. An
+operation of a pack is refused C<refused/not-applicable> first when the pack's
+module (C<module:> of its profile) is not installed on the server.
 
 =cut
 
@@ -218,6 +221,8 @@ sub run ($self) {
 sub _run ($self) {
     my $scope = $self->scope_for('read');
     return $self->{ctx}->guard->with_scope( $scope, $self->op_name, sub {
+        # an operation of a pack whose module this server lacks is not applicable here; that is said before anything else
+        Odoo::Ops::Modules->gate_pack( $self->{ctx}, $self->op_name, $self->pack ) if defined $self->pack;
         return $self->report if !$self->writes;
         my $plan = $self->plan;    # unfinalized; sealed here with its scope
         $self->annotate_effects($plan);

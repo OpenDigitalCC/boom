@@ -71,9 +71,11 @@ is_deeply( $plain->{locations}, { unknown => 0, output => 0 }, 'absent locations
 is_deeply( $plain->{negatives}{units_by_match}, { 'same-package' => 15, 'same-place' => 4, none => 7 }, 'without the bins the package matches still stand' )
     or diag explain $plain->{negatives};
 
-# no stock module: the report stops after modules
+# no stock module: the stock pack is not applicable here, said before anything is surveyed
 $fake->record( 'ir.module.module', 1 )->{state} = 'uninstalled';
-my $none = inspect($fake);
-ok( !exists $none->{quants}, 'nothing surveyed without stock' );
+my $none = eval { inspect($fake) };
+my $e = $@;
+ok( !$none && ref $e && $e->kind eq 'refused' && $e->code eq 'not-applicable', 'without the stock module the pack is refused not-applicable' );
+like( "$e", qr/the stock pack is not applicable here: module stock is not installed/, 'naming the module' );
 
 done_testing;

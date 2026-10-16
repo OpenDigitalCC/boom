@@ -119,6 +119,17 @@ sub load ($class, %args) {
     return bless { model => $model, series => 0 + $series, effects => [], routes => {}, probes => [], warnings => [], path => undef }, $class;
 }
 
+# the models that have a behaviour file in any root, sorted
+sub models ($class, @dirs) {
+    my %m;
+    for my $root ( $class->default_dirs(@dirs) ) {
+        opendir my $dh, $root or next;
+        $m{$_} = 1 for grep { !/^\./ && -d File::Spec->catdir( $root, $_ ) } readdir $dh;
+        closedir $dh;
+    }
+    return sort keys %m;
+}
+
 # the newest series a model has a file for (undef when none): what describe
 # reads when no server says which series is meant
 sub latest ($class, $model, @dirs) {

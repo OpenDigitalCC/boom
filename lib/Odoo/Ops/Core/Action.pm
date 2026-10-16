@@ -11,6 +11,7 @@ use Scalar::Util qw(blessed);
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Core::ActionCommon;
+use Odoo::Ops::Modules;
 
 use parent 'Odoo::Ops::Operation';
 
@@ -38,7 +39,7 @@ when.
 The method must be listed for the model, or the plan is refused with
 C<refused/unlisted-action> (the fix names the behaviour file to add it to). A
 method whose name starts with C<_> is always refused. A listed method whose
-module is not installed here is refused C<refused/module-not-installed>.
+module is not installed here is refused C<refused/not-applicable>.
 
 One change is planned per record, bucket C<call>. The plan shows the record, the
 method and the record's state as read now; it does not say what the method will
@@ -113,21 +114,17 @@ sub plan ($self) {
     my ( $args, $kwargs ) = _call_args( $me, $self->param('args') );
 
     my $beh = $self->ctx->behaviour($model);
+    # a model of a module this server lacks is not applicable here, before any question of what is listed
+    if ( my $why = Odoo::Ops::Modules->missing( $self->ctx, $beh->module ) ) { Odoo::Ops::Modules->refuse_model( $me, $model, $why ) }
     $AC->refuse_unlisted( $self->ctx, $model, 'action', "$me: $model $method is private (a method that starts with _ is never called)" )
         if $method =~ /\A_/;
     my $entry = $beh->action($method)
         or $AC->refuse_unlisted( $self->ctx, $model, 'action',
             "$me: $model $method is not listed for $model in its behaviour file" . ( $beh->known ? '' : ' (there is none)' ) );
-    my $module = $entry->{module} // $beh->module;
-    if ( defined $module ) {
-        my $states = $AC->module_states( $self->client, $module );
-        if ( my $why = $AC->module_missing( $states, $module ) ) { $AC->refuse_module( $me, "$model $method", $why ) }
-    }
+    $AC->refuse_module( $self->ctx, $me, "$model $method", $entry->{module} // $beh->module );
 
     my $m      = eval { $self->client->model($model) };
-    my $fields = eval { $m->fields } || Odoo::Error->throw( kind => 'usage',
-        message => "$me: Odoo has no model '$model' (or this user cannot describe it)",
-        fix     => "oom-ops describe $me --set model=$model says which module provides it" );
+    my $fields = eval { $m->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, $me, $model, $@ );
     my @state = grep { $fields->{$_} } $beh->state_fields;
     my @read  = ( 'id', 'display_name', @state );
 
@@ -248,10 +245,10 @@ sub undo_custom ( $class, $entry ) {
 
 What C<oom-ops describe core.action --set model=M> prints: the behaviour file's
 state block and each listed method with its states, undo, wizard, note and
-evidence. With a connection the server's series picks the file and each entry
-whose module is not installed says so (C<not applicable here: module X is not
-installed>); without one the newest file is read and nothing is claimed about
-the server.
+evidence. With a connection the server's series picks the file, each entry says
+C<applies> or C<not applicable here (module X)>, and a model the server does not
+have is refused C<not-applicable>; without one the newest file is read and
+nothing is claimed about the server.
 
 =cut
 

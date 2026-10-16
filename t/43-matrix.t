@@ -239,6 +239,7 @@ open my $cf, '>', "$tmp/ops.conf" or die $!;
 print {$cf} "url = https://odoo.example\ndb = demo19\nlogin = tester\napi_key_file = $tmp/key\nruns_dir = $tmp\n";
 close $cf;
 my $i = Odoo::Ops::Matrix->instance_series( "$tmp/ops.conf", transport => Odoo::Test::FakeOdoo->new( series => 19 ) );
+isa_ok( delete $i->{ctx}, 'Odoo::Ops::Context', 'and hands back the connection it asked through' );
 is_deeply( $i, { series => 19, db => 'demo19' }, 'instance_series reads the series and the database through the config' );
 ( $out, $rc ) = oom("matrix --conf $tmp/nonexistent.conf");
 isnt( $rc, 0, 'a config that is not there is refused' );

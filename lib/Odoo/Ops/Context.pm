@@ -184,16 +184,23 @@ sub allow_writes ($self) { $self->{config}->allow_writes }
 =head2 profile($pack)
 
 The pack's profile for this server, loaded once. The series is the
-config's C<profile_series> if set, otherwise the server's own.
+config's C<profile_series> if set, otherwise the server's own. The profile
+reads the installed modules through L<Odoo::Ops::Modules> when it needs them.
 
 =cut
 
 sub profile ($self, $pack) {
-    return $self->{profiles}{$pack} //= Odoo::Ops::Profile->load(
-        pack   => $pack,
-        series => $self->{config}->get('profile_series') // $self->{client}->server_series,
-        dirs   => $self->{profile_dirs},
-    );
+    return $self->{profiles}{$pack} //= do {
+        my $p = Odoo::Ops::Profile->load(
+            pack   => $pack,
+            series => $self->{config}->get('profile_series') // $self->{client}->server_series,
+            dirs   => $self->{profile_dirs},
+        );
+        # validate asks which modules are installed only when a field it maps is missing
+        Scalar::Util::weaken( my $me = $self );
+        $p->modules_from( sub { require Odoo::Ops::Modules; $me ? Odoo::Ops::Modules->installed($me) : undef } );
+        $p;
+    };
 }
 
 =head2 behaviour($model)

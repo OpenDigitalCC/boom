@@ -88,9 +88,6 @@ sub report ($self) {
             elsif ( $lf eq 'tags' ) {
                 $v = [ map { $tag_names->{$_} // "#$_" } @{ $v // [] } ];
             }
-            elsif ( $type ne 'boolean' && defined $v && !ref $v && $v eq '0' && $type !~ /^(integer|float|monetary)\z/ ) {
-                $v = undef;    # Odoo's false-for-empty
-            }
             $rec{$lf} = $v;
         }
         print {$fh} Odoo::Ops::json()->encode( \%rec ), "\n";

@@ -18,6 +18,7 @@ use Odoo::Ops;
 use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Credential;
+use Odoo::Ops::Modules;
 use Odoo::Ops::Profile;
 use Odoo::Transport;
 
@@ -84,15 +85,24 @@ Checks, in order, and what a failure in each one skips:
                    every profile pack validated against the server,
                    every behaviour file of its models, the behaviour
                    probes as core.check runs them. A pack whose own
+                   module is not installed (C<module:> of its profile) is
+                   C<info>, "not applicable here", before any series
+                   question; a mapped field whose module is not installed
+                   is an C<info> line of its own and the pack stays C<ok>.
+                   A pack whose own
                    C<Common::ready> refuses the series (C<refused/series>) is
                    C<info>.
                    probe.rights:<model> for each model doctor reads beyond
                    the login (ir.model.data, ir.cron, ir.mail_server,
                    ir.config_parameter): ok when readable, info with Odoo's
                    own refusal text when not.
-    modules        installed state of crm sale_management account
-                   stock hr_expense portal product_expiry base_vat
-                   mail (informational).
+    module.*       one line for each module the behaviour files and the
+                   profiles name (a model's, action's or wizard's
+                   C<module>, a C<module:X> probe, a profile's pack, model
+                   and field C<module>): C<ok> when installed, C<info> when
+                   not, saying what names it. There is no list here. When
+                   C<ir.module.module> is not readable by the user: one
+                   C<info> line, C<modules>, with Odoo's text.
     write.*        only with allow_writes = 1: web.base.url against the
                    config's host, mail.catchall.domain, outgoing mail
                    servers, the acting user's notification_type.
@@ -137,8 +147,6 @@ sub new ($class, %args) {
     $self->{catcher_http} = $args{catcher_http};
     return $self;
 }
-
-my @MODULES = qw(crm sale_management account stock hr_expense portal product_expiry base_vat mail);
 
 =head2 examine($conf_path, %opts)
 
@@ -279,7 +287,7 @@ sub report ($self) {
         push @c, $self->_db_served($config);
         push @c, $self->_pack_checks($config);
         push @c, $self->_rights_checks;
-        push @c, $self->_module_check;
+        push @c, $self->_module_checks;
         push @c, $self->_wkhtmltopdf_check( $series );
         push @c, $self->_write_checks($config) if $config->allow_writes;
     }
@@ -698,6 +706,11 @@ sub _pack_checks ($self, $config) {
             push @c, _check( "profile.$pack", 'fail', _strip( _msg($@) ) );
             next;
         }
+        # a pack whose own module is not installed is not applicable here, said before any series question
+        if ( my $gone = Odoo::Ops::Modules->missing( $self->ctx, $p->module ) ) {
+            push @c, _check( "profile.$pack", 'info', "not applicable here: $gone" );
+            next;
+        }
         # A pack its operations refuse by name on this series (refused/series) is not
         # broken here, so it is a fact and its behaviour lines are left out.
         if ( !$self->_covers( $pack, $p ) ) {
@@ -710,7 +723,12 @@ sub _pack_checks ($self, $config) {
             push @c, _check( "profile.$pack", 'fail', 'validation did not run: ' . _strip( _msg($@) ) );
             next;
         }
-        my $base = "series " . $p->series . ", $v->{models} model(s), $v->{fields} field(s)";
+        my $na   = $v->{not_applicable} // [];
+        my $base = "series " . $p->series . ", $v->{models} model(s), $v->{fields} field(s)" . ( @$na ? '; ' . scalar(@$na) . ' not applicable here' : '' );
+        for my $line (@$na) {
+            my ( $what ) = $line =~ /\A([^:]+):/;
+            push @c, _check( "profile.$pack.$what", 'info', $line );
+        }
         if ( !$v->{ok} ) {
             push @c, _check( "profile.$pack", 'fail', "$base; missing on the server: " . join( '; ', @{ $v->{missing} } ) );
         }
@@ -718,7 +736,7 @@ sub _pack_checks ($self, $config) {
             push @c, _check( "profile.$pack", 'warn', "$base; " . join( '; ', @{ $p->warnings } ) );
         }
         else {
-            push @c, _check( "profile.$pack", 'ok', "$base; every mapped field exists" );
+            push @c, _check( "profile.$pack", 'ok', "$base; every mapped field that applies here exists" );
         }
         for my $lm ( $p->models ) {
             my $model = $p->model_name($lm);
@@ -745,14 +763,11 @@ sub _pack_checks ($self, $config) {
     if (%probes) {
         require Odoo::Ops::Core::Check;
         my $chk = Odoo::Ops::Core::Check->new( ctx => $self->ctx, params => {} );
-        my $out = $chk->_probe( [ sort keys %probes ], undef );
+        my $out = $chk->_probe( [ sort grep { !/\Amodule:/ } keys %probes ], undef );
         for my $name ( sort keys %$out ) {
             my $val = $out->{$name};
             if ( $name eq 'acting_user_email' ) {
                 push @c, _check( "probe.$name", $val ? 'ok' : 'warn', $val ? 'the acting user has an email address' : 'the acting user has no email address (a behaviour file depends on it)' );
-            }
-            elsif ( $name =~ /^module:(.+)\z/ ) {
-                push @c, $self->_module_probe_line( $name, $1, $val, $chk->{probe_error}{$name} );
             }
             else {
                 push @c, _check( "probe.$name", 'warn', $val );
@@ -784,20 +799,25 @@ sub _rights_checks ($self) {
 # a read that failed for another reason stays a warning.
 sub _denied ($err) { return blessed($err) && $err->isa('Odoo::Error') && $err->is_access_denied }
 
-sub _module_probe_line ($self, $name, $module, $val, $err) {
-    return _check( "probe.$name", 'ok', "module $module: $val (a behaviour effect depends on it)" ) if $val ne 'unreadable';
-    return _check( "probe.$name", 'info', "ir.module.module is not readable by this user: module $module is not probed (a behaviour effect depends on it): " . _strip( _msg($err) ) )
-        if _denied($err);
-    return _check( "probe.$name", 'warn', "module $module: unreadable (a behaviour effect depends on it)" );
-}
-
-sub _module_check ($self) {
-    my $rows = eval { $self->client->model('ir.module.module')->search_read( [ [ 'name', 'in', \@MODULES ] ], [ 'name', 'state' ] ) };
-    my $err  = $@;
-    return _check( 'modules', 'info', 'ir.module.module is not readable by this user: the installed modules are not listed: ' . _strip( _msg($err) ) ) if !$rows && _denied($err);
-    return _check( 'modules', 'warn', 'ir.module.module could not be read: ' . _strip( _msg($err) ) ) if !$rows;
-    my %state = map { $_->{name} => $_->{state} } @$rows;
-    return _check( 'modules', 'ok', join( '; ', map { "$_ " . ( $state{$_} // 'absent' ) } @MODULES ) );
+# One line per module the behaviour files and the profiles name, installed or not: the
+# modules come from those files and not from a list here. A module that is not there is a
+# fact (info), and the line says what names it. A user who may not read ir.module.module
+# gets one info line carrying Odoo's refusal, and no claim about any module.
+sub _module_checks ($self) {
+    my $set = Odoo::Ops::Modules->installed( $self->ctx );
+    if ( !$set ) {
+        my $err = Odoo::Ops::Modules->read_failure( $self->ctx );
+        return _check( 'modules', 'info', 'ir.module.module is not readable by this user: the installed modules are not listed: ' . _strip( _msg($err) ) ) if $err && _denied($err);
+        return _check( 'modules', 'warn', 'ir.module.module could not be read: ' . _strip( _msg($err) ) ) if $err;
+        return _check( 'modules', 'info', 'ir.module.module lists no installed module: the installed modules are not listed' );
+    }
+    my $named = Odoo::Ops::Modules->named( $self->ctx );
+    return map {
+        my $by = join ', ', @{ $named->{$_} };
+        $set->{$_}
+            ? _check( "module.$_", 'ok', "module $_: installed" )
+            : _check( "module.$_", 'info', "module $_: not installed; not applicable here: $by" )
+    } sort keys %$named;
 }
 
 sub _write_checks ($self, $config) {

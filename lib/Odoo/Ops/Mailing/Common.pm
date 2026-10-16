@@ -84,7 +84,7 @@ an empty string here.
 
 =cut
 
-sub text ($v) { defined $v && !ref $v && $v ne '0' ? "$v" : '' }
+sub text ($v) { defined $v && !ref $v ? "$v" : '' }
 
 =head2 epoch($datetime)
 
@@ -94,7 +94,7 @@ UTC) or an ISO time (C<...T...Z>); undef for an empty value.
 =cut
 
 sub epoch ($s) {
-    return undef if !defined $s || ref $s || $s !~ /\S/ || $s eq '0';
+    return undef if !defined $s || ref $s || $s !~ /\S/;
     my @p = $s =~ /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)/
         or Odoo::Error->throw( kind => 'fault', message => "not a datetime: $s" );
     return timegm( $p[5], $p[4], $p[3], $p[2], $p[1] - 1, $p[0] );

@@ -448,13 +448,13 @@ sub _portions ($self, $env, $stage, $pr, $smove, $mylines, $lots, $paper, $del_s
     }
     my %want = %$lots ? %$lots : ( '' => $paper );
     my $lot_rows = %$lots
-        ? $self->model('lot')->search_read( [ [ $f->( lot => 'name' ), 'in', [ keys %$lots ] ] ], [ 'id', map { $f->( lot => $_ ) } qw(name product expiration created) ] ) : [];
+        ? $self->model('lot')->search_read( [ [ $f->( lot => 'name' ), 'in', [ keys %$lots ] ] ], [ 'id', grep { defined } map { $f->( lot => $_ ) } qw(name product expiration created) ] ) : [];
     my %lot_by_name;
     my %lot_row;
     for my $r (@$lot_rows) {
         next if _id( $r->{ $f->( lot => 'product' ) } ) != $pr->{id};
         $lot_by_name{ $r->{ $f->( lot => 'name' ) } } = $r->{id};
-        $lot_row{ $r->{id} } = { id => $r->{id}, name => $r->{ $f->( lot => 'name' ) }, expiration => $r->{ $f->( lot => 'expiration' ) }, created => $r->{ $f->( lot => 'created' ) } };
+        $lot_row{ $r->{id} } = { id => $r->{id}, name => $r->{ $f->( lot => 'name' ) }, expiration => ( defined $f->( lot => 'expiration' ) ? $r->{ $f->( lot => 'expiration' ) } : undef ), created => $r->{ $f->( lot => 'created' ) } };
     }
     my ( @portions, @short, %pool );
     for my $name ( sort keys %want ) {

@@ -113,6 +113,7 @@ my %fields = (
     'hr.expense.sheet' => { id => { type => 'integer', store => 1 }, name => $c->(), display_name => $c->(), approval_state => $c->(), state => $c->() },
     'hr.contract' => { id => { type => 'integer', store => 1 }, name => $c->(), state => $c->() },
     'ir.module.module' => { id => { type => 'integer', store => 1 }, name => $c->(), state => $c->() },
+    'res.nothing' => { id => { type => 'integer', store => 1 }, name => $c->() },
 );
 my $window = { type => 'ir.actions.act_window', res_model => 'hr.holidays.cancel.leave', view_mode => 'form', target => 'new' };
 
@@ -304,8 +305,8 @@ my ( $dir_approve, $fake_a );
 
     # the module is not installed: listed, refused with that reason
     eval { run_op( $f, 'core.action', model => 'hr.leave', record => '1', method => 'action_extra' ) };
-    refusal('module-not-installed');
-    like( $@->message, qr/not applicable here: module hr_extra is not installed \(it is uninstalled\)/, 'not applicable here, naming the module and its state' );
+    refusal('not-applicable');
+    like( $@->message, qr/hr\.leave action_extra is not applicable here: module hr_extra is not installed$/, 'not applicable here, naming the module' );
     my $g = make_fake( modules => [ { name => 'hr_holidays', state => 'installed' } ] );
     eval { run_op( $g, 'core.action', model => 'hr.leave', record => '1', method => 'action_extra' ) };
     like( $@->message, qr/module hr_extra is not installed$/, 'a module the server does not know is plainly not installed' );
@@ -389,9 +390,9 @@ my ( $dir_approve, $fake_a );
     is( $d->{series}, 18, 'the server\'s series picks the file' );
     is( scalar @{ $d->{actions} }, 7, 'every listed method' );
     my ($x) = grep { $_->{method} eq 'action_extra' } @{ $d->{actions} };
-    is( $x->{here}, 'not applicable here: module hr_extra is not installed (it is uninstalled)', 'a method whose module is not installed says so' );
+    is( $x->{here}, 'not applicable here (module hr_extra)', 'a method whose module is not installed says so' );
     my ($a) = grep { $_->{method} eq 'action_approve' } @{ $d->{actions} };
-    ok( !exists $a->{here}, 'a method whose module is installed says nothing' );
+    is( $a->{here}, 'applies', 'a method whose module is installed applies' );
     is( $a->{evidence}, 'test fixture', 'each carries its evidence' );
     my $w = $reg->class_for('core.wizard')->describe_model( $ctx, 'hr.leave' );
     is( scalar @{ $w->{wizards} }, 2, 'the wizards of the model' );
@@ -399,6 +400,10 @@ my ( $dir_approve, $fake_a );
     ok( !grep( { exists $_->{here} } @{ $off->{actions} } ), 'with no connection nothing is claimed about the server' );
     my $none = $reg->class_for('core.action')->describe_model( $ctx, 'res.nothing' );
     like( $none->{note}, qr/no behaviour file for res\.nothing/, 'a model with no file says that nothing is listed' );
+    $f->no_such_model('fleet.vehicle');
+    my $gone = caught { $reg->class_for('core.action')->describe_model( $ctx, 'fleet.vehicle' ) };
+    is( $gone->code, 'not-applicable', 'describe of a model the server does not have is refused not-applicable' );
+    like( "$gone", qr/model fleet\.vehicle is not on this server: module fleet is not installed/, 'naming the model and the module' );
 }
 
 # ---- core.import: the state field of the file is held -------------------------------------------------------------

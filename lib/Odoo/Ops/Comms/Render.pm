@@ -168,7 +168,6 @@ sub _logical ($self, $row, $lf, $tags) {
         my $type = $p->descriptor( lead => $f )->{type} // '';
         if    ( $type eq 'many2one' )  { $v = ref $v eq 'ARRAY' ? { id => $v->[0], name => $v->[1] } : undef }
         elsif ( $f eq 'tags' )         { $v = [ map { $tags->{$_} // "#$_" } @{ $v // [] } ] }
-        elsif ( $type =~ /^(char|text|html|selection|date|datetime)\z/ && defined $v && $v eq '0' ) { $v = undef }
         $l{$f} = $v;
     }
     return \%l;
