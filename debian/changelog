@@ -59,6 +59,17 @@ libodoo-oom-perl (0.24) UNRELEASED; urgency=medium
   * The packs no longer read a string "0" as empty (CRM, mailing, documents,
     comms): `undef` is empty, and `read_group` gives the group of an empty
     field as undef.
+  * The guide and the HR use case (docs/specs/guide-11.md): section 1 says the
+    operations follow the installed modules, section 4 the empty value as
+    null, the `ambiguous` hold, date keys and the JSON boolean, section 4.1
+    Odoo's actions (`core.action`, `core.wizard`, the behaviour files, the
+    plan, the apply, a window, Odoo's refusal at apply) with an approved and
+    refused leave and the leave cancel wizard run on hr18, section 5 the codes
+    `unlisted-action`, `unlisted-wizard` and `not-applicable`, section 6 the
+    revert of an action. `docs/use-cases/hr.md` takes thirteen HR areas with
+    their reads, imports and actions and is installed beside the documents use
+    case; `t/47` checks its commands and that it tells no history, and the
+    guide may be 990 lines.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 22:30:00 +0100
 
