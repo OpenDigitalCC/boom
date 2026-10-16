@@ -92,6 +92,13 @@ sub unreadable_field ($self, $model, $field, $label, $relation, @groups) {
     return $self;
 }
 
+# Narrows an unreadable_field to some records: the compute faults only for a read that
+# reaches one of these ids (a mailing on partners filtered by invoices, among others).
+sub unreadable_rows ($self, $model, $field, @ids) {
+    $self->{unreadable}{$model}{$field}{ids} = { map { $_ => 1 } @ids };
+    return $self;
+}
+
 sub _access_fault ($self, $label, $relation, $groups) {
     _fault( 'AccessError', "You are not allowed to access '$label' ($relation) records.\n"
         . ( @$groups ? "This operation is allowed for the following groups:\n" . join( '', map { "\t- $_\n" } @$groups ) : '' ) );
@@ -151,7 +158,13 @@ sub call ($self, $service, $method, @args) {
         }
         if ( my $u = $self->{unreadable}{$model} ) {
             my @want = $named ? @{ $kw->{fields} } : keys %{ $self->{fields}{$model} // {} };
+            my @reach;
             for my $f ( sort grep { $u->{$_} } @want ) {
+                if ( my $only = $u->{$f}{ids} ) {
+                    @reach = $m eq 'read' ? @{ $margs->[0] } : $self->_search( $model, $margs->[0] // [], $kw->{context} )
+                        if !@reach;
+                    next if !grep { $only->{$_} } @reach;
+                }
                 $self->_access_fault( $u->{$f}{label}, $u->{$f}{relation}, $u->{$f}{groups} );
             }
         }

@@ -114,7 +114,10 @@ sub plan ($self) {
     my $p = Odoo::Ops::Mailing::Common::ready($self);
     my $f = sub ($lf) { $p->field( mailing => $lf ) };
     my $id = $self->param('mailing');
-    my $m  = $self->model('mailing')->read( [$id], [ map { $f->($_) } qw(subject state lists model_real total updated) ] )->[0]
+    # total is a computed field: refused to this user it is left out of the before-image, not a fault
+    my ( $mrows, $info ) = Odoo::Ops::Mailing::Common::read_named( $self, 'mailing', [$id], [ map { $f->($_) } qw(subject state lists model_real total updated) ],
+        required => [ map { $f->($_) } qw(subject state lists model_real updated) ] );
+    my $m = $mrows->[0]
         or Odoo::Error->throw( kind => 'refused', code => 'unknown-mailing', message => "mailing.send: no mailing $id",
             fix => q(oom-ops run mailing.status --conf <conf> lists the mailings) );
     my $state = $m->{ $f->('state') };
@@ -156,7 +159,7 @@ sub plan ($self) {
     $plan->add(
         bucket => 'send', action => 'custom', handler => $self->op_name, kind => 'send',
         model => $p->model_name('mailing'), id => $id, key => "send:mailing $id",
-        before => { $f->('state') => $state, $f->('total') => $m->{ $f->('total') } },
+        before => { $f->('state') => $state, ( $info->{unreadable}{$id}{ $f->('total') } ? () : ( $f->('total') => $m->{ $f->('total') } ) ) },
         vals => {
             now            => $self->param('now') ? JSON::PP::true : JSON::PP::false,
             put_in_queue   => $p->action('put_in_queue'),

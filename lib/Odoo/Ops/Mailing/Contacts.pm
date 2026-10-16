@@ -109,7 +109,9 @@ sub report ($self) {
     my $contact = $self->model('contact');
     my $matching = $contact->count( \@dom );
     my @cf = map { $f->( contact => $_ ) } qw(name email company tags blacklisted);
-    my $rows = $contact->search_read( \@dom, \@cf, limit => $self->param('limit'), order => 'id asc' );
+    # a computed field this user may not run is null with the reason (docs/specs/mailing-5.md), not a fault
+    my ( $rows, $info ) = Odoo::Ops::Mailing::Common::search_read_named( $self, 'contact', \@dom, \@cf, limit => $self->param('limit'), order => 'id asc',
+        required => [ map { $f->( contact => $_ ) } qw(name email) ] );
 
     my @cids = map { $_->{id} } @$rows;
     my $subs = @cids ? $self->model('subscription')->all( [ [ $f->( subscription => 'contact' ), 'in', \@cids ] ],
@@ -133,20 +135,23 @@ sub report ($self) {
 
     my @out = map {
         my $r = $_;
+        my $un = $info->{unreadable}{ $r->{id} } // {};
         +{
             id          => $r->{id},
             name        => Odoo::Ops::Mailing::Common::text( $r->{ $f->( contact => 'name' ) } ),
             email       => Odoo::Ops::Mailing::Common::text( $r->{ $f->( contact => 'email' ) } ),
             company     => Odoo::Ops::Mailing::Common::text( $r->{ $f->( contact => 'company' ) } ),
             tags        => [ map { $tname{$_} // "tag $_" } @{ $r->{ $f->( contact => 'tags' ) } // [] } ],
-            blacklisted => $r->{ $f->( contact => 'blacklisted' ) } ? JSON::PP::true : JSON::PP::false,
+            blacklisted => $un->{ $f->( contact => 'blacklisted' ) } ? undef : $r->{ $f->( contact => 'blacklisted' ) } ? JSON::PP::true : JSON::PP::false,
             lists       => $by{ $r->{id} } // [],
+            ( %$un ? ( unreadable => { blacklisted => Odoo::Ops::Mailing::Common::unreadable_note( blacklisted => $un->{ $f->( contact => 'blacklisted' ) } ) } ) : () ),
         };
     } @$rows;
     return {
         matching => $matching,
         shown    => scalar @out,
         rows     => \@out,
+        unreadable_fields => [ scalar @{ $info->{refused} } ? ('blacklisted') : () ],
         fields   => {
             id          => { portable_type => 'integer', string => 'Id' },
             name        => { portable_type => 'text',    string => 'Name' },

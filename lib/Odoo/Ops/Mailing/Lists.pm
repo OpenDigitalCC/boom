@@ -64,7 +64,7 @@ sub params ($class) {
         archived => { type => 'bool', default => 0, help => 'include archived lists' },
     };
 }
-sub read_scope ($class) { { list => ['search_read'] } }
+sub read_scope ($class) { { list => [qw(search_read read)] } }
 
 sub scope_for ($self, $phase) { Odoo::Ops::Mailing::Common::scope( $self, $phase, $self->SUPER::scope_for($phase) ) }
 
@@ -75,26 +75,33 @@ sub report ($self) {
     push @dom, [ $f->('name'), 'ilike', $self->param('name') ] if defined $self->param('name');
     push @dom, [ $f->('active'), 'in', [ JSON::PP::true, JSON::PP::false ] ] if $self->param('archived');
     my @read = map { $f->($_) } qw(name active contacts opted_out blacklisted reachable mailings);
-    my $rows = $self->model('list')->all( \@dom, \@read );
+    # the counts are computed: one this user may not run is null with the reason, not a fault (docs/specs/mailing-5.md)
+    my ( $rows, $info ) = Odoo::Ops::Mailing::Common::search_read_named( $self, 'list', \@dom, \@read, required => [ $f->('name') ] );
+    my %key = map { $f->($_) => $_ } qw(contacts opted_out blacklisted reachable mailings);
+    my %unreadable;
     my @out = map {
         my $r = $_;
+        my $un = $info->{unreadable}{ $r->{id} } // {};
         my ( $n, $o ) = ( $r->{ $f->('contacts') } // 0, $r->{ $f->('opted_out') } // 0 );
+        $r->{ $f->($_) } = undef for grep { $un->{ $f->($_) } } qw(blacklisted reachable mailings);
         +{
             id          => $r->{id},
             name        => $r->{ $f->('name') },
             active      => $r->{ $f->('active') } ? JSON::PP::true : JSON::PP::false,
-            contacts    => $n,
-            subscribed  => $n - $o,
-            opted_out   => $o,
-            blacklisted => $r->{ $f->('blacklisted') } // 0,
-            reachable   => $r->{ $f->('reachable') } // 0,
-            mailings    => $r->{ $f->('mailings') } // 0,
+            contacts    => $un->{ $f->('contacts') } ? undef : $n,
+            subscribed  => $un->{ $f->('contacts') } || $un->{ $f->('opted_out') } ? undef : $n - $o,
+            opted_out   => $un->{ $f->('opted_out') } ? undef : $o,
+            blacklisted => $un->{ $f->('blacklisted') } ? undef : $r->{ $f->('blacklisted') } // 0,
+            reachable   => $un->{ $f->('reachable') } ? undef : $r->{ $f->('reachable') } // 0,
+            mailings    => $un->{ $f->('mailings') } ? undef : $r->{ $f->('mailings') } // 0,
+            ( %$un ? ( unreadable => { map { my $k = $key{$_}; $unreadable{$k} = 1; $k => Odoo::Ops::Mailing::Common::unreadable_note( $k, $un->{$_} ) } keys %$un } ) : () ),
         };
     } sort { lc( $a->{ $f->('name') } ) cmp lc( $b->{ $f->('name') } ) || $a->{id} <=> $b->{id} } @$rows;
     my $int = sub ($s) { { portable_type => 'integer', string => $s } };
     return {
         count  => scalar @out,
         rows   => \@out,
+        unreadable_fields => [ sort keys %unreadable ],
         fields => {
             id => { portable_type => 'integer', string => 'Id' },
             name => { portable_type => 'text', string => 'Name' },

@@ -84,6 +84,18 @@ fields it reports, so a module installed beside C<mass_mailing> (C<mass_mailing_
 adds a compute over C<account.move>) cannot add a field this user may not
 compute.
 
+A field this user may not compute does not fault the read. C<recipients>
+(Odoo's C<total>) is computed by searching the mailing's target model with
+its domain, so a mailing on partners whose domain reaches invoices makes
+Odoo check the user's access to C<account.move>, which a mailing operator
+has not. That row's C<recipients> is C<null> and the row carries
+C<unreadable> (C<< { recipients => "recipients not readable by this user:
+its compute reads account.move (needs ...)" } >>); the other rows are read
+in full and the report's C<unreadable_fields> lists the fields. A refused
+counter is null with the same note, never 0; C<recipients_now>, which OOM
+counts from the subscriptions, is still given. A refusal of C<subject> or
+C<state> is a fault, with a C<fix> line naming the model and the groups.
+
 C<archived> includes archived mailings (and C<active> on each row says
 which they are), as C<mailing.lists> does for lists; naming an archived
 mailing by C<mailing> without it is refused with that advice.
@@ -119,6 +131,8 @@ sub fields ($class) {
         { name => 'opened_ratio', meaning => 'Opened %' },
         { name => 'queue_due', meaning => 'When Odoo next moves a queued mailing by itself; null when this user may not read the cron records' },
         { name => 'queue_due_note', meaning => 'Present when queue_due is null: what this user may not read and which group would' },
+        { name => 'unreadable', meaning => 'On a row: { field => why } for each field this user may not compute (that field is null on the row)' },
+        { name => 'unreadable_fields', meaning => 'At the top: the fields that are null on some row because this user may not compute them' },
     ];
 }
 
@@ -156,7 +170,11 @@ sub report ($self) {
     push @dom, [ 'id', '=', $self->param('mailing') ] if defined $self->param('mailing');
     push @dom, [ $f->( mailing => 'subject' ), 'ilike', $self->param('subject') ] if defined $self->param('subject');
     push @dom, [ $f->( mailing => 'active' ), 'in', [ JSON::PP::true, JSON::PP::false ] ] if $self->param('archived');
-    my $rows = $mm->search_read( \@dom, \@read, order => 'id desc', limit => ( @dom ? 100 : 20 ) );
+    # a computed field this user may not run (total, over a partner domain that reaches account.move) is
+    # named and read per row, not a fault of the whole read; subject and state cannot be done without
+    my ( $rows, $info ) = Odoo::Ops::Mailing::Common::search_read_named( $self, 'mailing', \@dom, \@read,
+        order => 'id desc', limit => ( @dom ? 100 : 20 ), required => [ map { $f->( mailing => $_ ) } qw(subject state) ] );
+    my %rowkey = ( $f->( mailing => 'total' ) => 'recipients', map { $f->( mailing => $_ ) => $_ } @COUNTERS );
     if ( defined $self->param('mailing') && !@$rows ) {
         my $gone = !$self->param('archived')
             && $mm->count( [ [ 'id', '=', $self->param('mailing') ], [ $f->( mailing => 'active' ), 'in', [ JSON::PP::true, JSON::PP::false ] ] ] );
@@ -172,9 +190,10 @@ sub report ($self) {
     my @lids = keys %{ { map { $_ => 1 } map { @{ $_->{ $f->( mailing => 'lists' ) } // [] } } @$rows } };
     %lname = map { $_->{id} => $_->{ $f->( list => 'name' ) } } @{ $self->model('list')->read( [ sort { $a <=> $b } @lids ], [ $f->( list => 'name' ) ] ) } if @lids;
 
-    my @out;
+    my ( @out, %unreadable );
     for my $r (@$rows) {
         my $state = $r->{ $f->( mailing => 'state' ) };
+        my $unread = $info->{unreadable}{ $r->{id} } // {};
         my %row = (
             id            => $r->{id},
             subject       => $r->{ $f->( mailing => 'subject' ) },
@@ -185,17 +204,22 @@ sub report ($self) {
             sent_date     => _when( $r->{ $f->( mailing => 'sent_date' ) } ),
             write_date    => _when( $r->{ $f->( mailing => 'updated' ) } ),
             create_date   => _when( $r->{ $f->( mailing => 'created' ) } ),
-            recipients    => $r->{ $f->( mailing => 'total' ) } // 0,
+            # a field this user may not compute is null with the reason, never 0
+            recipients    => $unread->{ $f->( mailing => 'total' ) } ? undef : $r->{ $f->( mailing => 'total' ) } // 0,
             recipients_now => $self->_contacts_now( $r->{ $f->( mailing => 'lists' ) } ),
-            ( map { $_ => $r->{ $f->( mailing => $_ ) } // 0 } @COUNTERS ),
+            ( map { $_ => $unread->{ $f->( mailing => $_ ) } ? undef : $r->{ $f->( mailing => $_ ) } // 0 } @COUNTERS ),
         );
+        if (%$unread) {
+            $row{unreadable} = { map { $rowkey{$_} => Odoo::Ops::Mailing::Common::unreadable_note( $rowkey{$_}, $unread->{$_} ) } keys %$unread };
+            $unreadable{ $rowkey{$_} } = 1 for keys %$unread;
+        }
         if ( $state eq 'in_queue' || $state eq 'sending' ) {
             $row{queue_due} = $due;
             $row{queue_due_note} = $due_note if defined $due_note;
         }
         push @out, \%row;
     }
-    my %rep = ( count => scalar @out, queue_due => $due, ( defined $due_note ? ( queue_due_note => $due_note ) : () ), rows => \@out, fields => $self->_fields );
+    my %rep = ( count => scalar @out, queue_due => $due, ( defined $due_note ? ( queue_due_note => $due_note ) : () ), rows => \@out, unreadable_fields => [ sort keys %unreadable ], fields => $self->_fields );
     my %by_id = map { $_->{id} => $_ } @out;
     my @ids = map { $_->{id} } @out;
     if ( $self->param('traces') && @ids ) {
@@ -324,6 +348,8 @@ sub _fields ($self) {
         opened_ratio   => $int->('Opened %'),
         queue_due      => { portable_type => 'object', string => 'When Odoo next moves a queued mailing by itself: the two crons\' interval, next call and pending triggers; null when this user may not read them (see queue_due_note)' },
         queue_due_note => { portable_type => 'text', string => 'Present when queue_due is null: which model this user may not read and which group would' },
+        unreadable     => { portable_type => 'object', string => 'On a row, present when a field is null because this user may not compute it: { field => "<field> not readable by this user: its compute reads <model> (needs <group>)" }' },
+        unreadable_fields => { portable_type => 'list', string => 'At the top: the row fields that are null on some row because this user may not compute them (recipients, or a counter)' },
         traces         => { portable_type => 'list', string => 'With traces=1: one entry per recipient. id is the trace; mail_id the mail.mail (absent once Odoo deleted the delivered mail); contact_id the mailing.contact; status outgoing, sent, open, reply, bounce, error or cancel; sent, opened, clicked, replied are the times Odoo recorded' },
         traces_total   => $int->('With traces=1: how many traces the mailing has (traces may show fewer)'),
         queue_note     => { portable_type => 'text', string => 'With queue=1, present when queue is null: this user may not read mail.mail and which group would' },
