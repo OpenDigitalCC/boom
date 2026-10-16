@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.21) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.21) trixie; urgency=medium
 
   * The seventh try-out (0.20; the documents on 18, a mailshot on 16):
     docs/specs/primitives-7.md, mailing-6.md, guide-8.md.
