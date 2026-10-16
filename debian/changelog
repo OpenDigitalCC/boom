@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.19) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.19) trixie; urgency=medium
 
   * Mailing on a real 16 as a mailing operator (docs/specs/mailing-4.md,
     from the marketing filing of 2026-10-16): every read names its
