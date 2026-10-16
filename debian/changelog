@@ -1,3 +1,11 @@
+libodoo-oom-perl (0.18) UNRELEASED; urgency=medium
+
+  * A password-reset link becomes a credential (docs/specs/take-reset.md,
+    from the marketing filing of 2026-10-16): core.user action
+    reset-take and oom-accounts take-reset.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 06:00:00 +0100
+
 libodoo-oom-perl (0.17) trixie; urgency=medium
 
   * After the fourth try-out (docs/use-cases/mailshot.md): three pieces,
