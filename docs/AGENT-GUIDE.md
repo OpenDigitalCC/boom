@@ -149,6 +149,9 @@ ID                              OP              STATE      BUCKETS           PLA
 
 ```bash
 oom-ops withdraw --conf $C --run 20261015123213-mailing.create --note "stale, replanning"
+oom-ops withdraw --conf $C --run 20261016050901-core.import --run 20261016050903-core.import --note "trial over"
+oom-ops withdraw --conf $C --planned-by t5-0510 --since 2026-10-16T05:00:00Z
+oom-ops runs --conf $C --state nothing
 oom-ops apply --conf $C --plan $P
 ```
 
@@ -252,6 +255,12 @@ To bring a document to the caller, `oom-ops run core.reports --conf $C --set mod
 The three documents asked for most are an invoice, a sale order and a purchase order. A print of a draft is a quotation, a draft invoice or a request for quotation, so the walk below goes from nothing to three PDFs: make the data, bring each document to the state its print needs, print. Stamp every name (section 1); the files (`partner.csv`, `order.csv` and so on) are yours, with the model's own field names as the header: `oom-ops run core.skeleton --conf $C --set model=sale.order` prints a mapping that lists them as plain text, and with `out=<path>` (a `--set`) writes it to that file instead (mode 0600; an existing file is `refused/exists` unless `overwrite=1`); `--json` prints it as JSON. Each `core.import` and each state operation is a plan that you read, approve and apply (section 2). The imports and the prints were run on 16 on 2026-10-15 (the fourth try-out, stamp `t4-2017`); the state operations are live on 16, 18 and 19 (`oom-ops matrix --name sale.confirm` names the test and the date), and the fifth try-out (2026-10-16, stamp `t5-0510`) ran all seven on 16 with this guide alone.
 
 To read records back there is `core.read`: `model`, a JSON `domain` (default `[]`), `fields` (default `id,display_name` and the model's `state` when it has one), `ids`, `limit`, `order` and `archived` for inactive ones; a many2one comes back as its id and `<field>_name`, and `--schema` adds the `fields` block. `oom-ops describe core.read` has the rest. An import's `--check` is not a read: it plans, and answers `unresolved` for what it cannot match. Use `core.read` to see an order, an invoice or a line.
+
+```bash
+oom-ops run core.skeleton --conf $C --set model=sale.order.line --set out=lines.mapping.yaml
+oom-ops run core.read --conf $C --set model=sale.order --set domain='[["client_order_ref","ilike","t5-0510"]]' --set fields=name,state,partner_id,amount_total
+oom-ops run core.read --conf $C --set model=sale.order.line --set domain='[["order_id.client_order_ref","=","t5-0510-so"]]' --set fields=product_id,product_uom_qty,price_unit --schema
+```
 
 A partner and a product, keyed by a char field you control:
 
@@ -431,7 +440,7 @@ held:
 nothing to apply
 ```
 
-- `changed-since`: a create is undone only while the record is as it was made, a write only while the fields it set are as it left them. Otherwise the row is held with the fields named (`reply_to: "Administrator" <admin@example.com> -> a@g1015a.example.com`). The comparison leaves out `write_date`, `write_uid`, `__last_update`, `message_ids`, `activity_ids` and the counters Odoo keeps itself (a partner's `customer_rank` and `supplier_rank`, which a confirm bumps): they never make a record `changed-since`. The plan note says so. Do not re-plan hoping it changes: the record moved on; decide what you want.
+- `changed-since`: a create is undone only while the record is as it was made, a write only while the fields it set are as it left them. Otherwise the row is held with the fields named (`reply_to: "Administrator" <admin@example.com> -> a@g1015a.example.com`). The comparison leaves out `write_date`, `write_uid`, `__last_update`, `message_ids`, `activity_ids` and the counters Odoo keeps itself (a partner's `customer_rank` and `supplier_rank`, which posting an invoice or a bill bumps): they never make a record `changed-since`. The plan note says so. Do not re-plan hoping it changes: the record moved on; decide what you want.
 - `referenced`: a record others point at with a `restrict` rule cannot be unlinked; the row is held. A product that an order was confirmed for is held this way for good (the stock moves a confirm leaves stay, cancelled, and a cancel does not remove them): archive it, see below.
 - `state`: Odoo deletes some records only from a state (a purchase order only from `cancel`; a sale order or a move from `draft` or `cancel`). The revert reads the state at plan time and holds the row, the reason naming the state and the operation that gets there (`purchase.order 3 is in state purchase; Odoo deletes an order only from cancel: oom-ops run purchase.cancel --set order=3`). Run that operation, approve and apply it, then plan the revert again. A line is looked at through its parent: the lines of a posted invoice, a confirmed sale order or a confirmed purchase order are held `state`, the reason naming the parent and `account.draft`, `sale.cancel` or `purchase.cancel` (`account.move.line 150: its move INV/2026/00005 (54) is posted; Odoo deletes a line only from draft or cancel: oom-ops run account.draft --set move=54`). Without the hold the apply would fail on Odoo's rule (`In order to delete a purchase order, you must cancel it first`) and the failed change would be printed; a state is never set by writing it.
 - Records others point at (not restrict) are still planned and carry `effects`: `5 mailing.trace rows point here (res_id, with model = this model): Odoo does not clear this pointer: they keep this record's id after it is gone`; `mailing.delete` of a contact says it as `3 traces of mailing 103 keep its id and email; the contact is gone`. The plan note totals them (`inbound references: 11 row(s) point at 3 record(s) about to be deleted`). Read it before you approve.
@@ -456,6 +465,13 @@ Imported data goes in the reverse of the order it was made: the lines, then the 
 1. The lines first. A line of a posted invoice, a confirmed sale order or a confirmed purchase order is held `state`; run the operation the hold names (`account.draft`, `sale.cancel`, `purchase.cancel`) on its header, apply it, then plan the revert of the line run again.
 2. Then the headers, each revert of a header run (the header itself may be held `state` the same way).
 3. Then the product and the partner. A partner or product that something still points at is held `referenced`; the stock moves a confirm leaves are such a pointer, and a cancel does not remove them. Archive them instead, with `core.archive` (`--set model=product.product --set ids=<id>`, through Odoo's own archive, never a write of `active`); `core.unarchive` brings one back and `core.read` with `archived=1` finds it.
+
+```bash
+oom-ops run core.archive --conf $C --set model=product.product --set ids=99,100
+oom-ops run core.archive --conf $C --set model=res.partner --set record=ref=t5-0510-cust
+oom-ops run core.read --conf $C --set model=res.partner --set domain='[["ref","=","t5-0510-cust"]]' --set fields=name,active --set archived=1
+oom-ops run core.unarchive --conf $C --set model=res.partner --set record=ref=t5-0510-cust
+```
 
 The expected end of a trial that confirmed anything is therefore: the partner and the products archived, the stock moves and pickings cancelled and still there, the sequence numbers consumed. That is the end state, not a failure; say it in your report. A trial that never confirmed or posted anything reverts to nothing. `oom-ops runs --conf $C --since T` lists your runs (section 2 has the other filters) and each `core.import` run's `journal.jsonl` is what `revert` takes. No stamp cleanup for imported data exists yet: `oom-mailshot cleanup` finds mailing data only, so removing a trial's orders, invoices and partners is these reverts, one run at a time, in that order. The withdrawn or `nothing` plans a trial leaves behind are closed by `withdraw` (several runs at once) and by their own state.
 
