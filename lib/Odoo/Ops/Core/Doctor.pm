@@ -734,7 +734,7 @@ sub _pack_checks ($self, $config) {
                 push @c, _check( "probe.$name", $val ? 'ok' : 'warn', $val ? 'the acting user has an email address' : 'the acting user has no email address (a behaviour file depends on it)' );
             }
             elsif ( $name =~ /^module:(.+)\z/ ) {
-                push @c, _check( "probe.$name", $val eq q(unreadable) ? q(warn) : q(ok), "module $1: $val (a behaviour effect depends on it)" );
+                push @c, $self->_module_probe_line( $name, $1, $val, $chk->{probe_error}{$name} );
             }
             else {
                 push @c, _check( "probe.$name", 'warn', $val );
@@ -775,9 +775,22 @@ sub _rights_checks ($self) {
 
 # --- modules, write readiness, runs -----------------------------------------
 
+# A refused read is a fact about this user, so it is an info line naming the group that would read it;
+# a read that failed for another reason stays a warning.
+sub _denied ($err) { return blessed($err) && $err->isa('Odoo::Error') && $err->is_access_denied }
+
+sub _module_probe_line ($self, $name, $module, $val, $err) {
+    return _check( "probe.$name", 'ok', "module $module: $val (a behaviour effect depends on it)" ) if $val ne 'unreadable';
+    return _check( "probe.$name", 'info', "ir.module.module is not readable by this user: module $module is not probed; Administration/Settings would read it (a behaviour effect depends on it)" )
+        if _denied($err);
+    return _check( "probe.$name", 'warn', "module $module: unreadable (a behaviour effect depends on it)" );
+}
+
 sub _module_check ($self) {
     my $rows = eval { $self->client->model('ir.module.module')->search_read( [ [ 'name', 'in', \@MODULES ] ], [ 'name', 'state' ] ) };
-    return _check( 'modules', 'warn', 'ir.module.module is not readable by this user: ' . _strip( _msg($@) ) ) if !$rows;
+    my $err  = $@;
+    return _check( 'modules', 'info', 'ir.module.module is not readable by this user: the installed modules are not listed; Administration/Settings would read it' ) if !$rows && _denied($err);
+    return _check( 'modules', 'warn', 'ir.module.module could not be read: ' . _strip( _msg($err) ) ) if !$rows;
     my %state = map { $_->{name} => $_->{state} } @$rows;
     return _check( 'modules', 'ok', join( '; ', map { "$_ " . ( $state{$_} // 'absent' ) } @MODULES ) );
 }
@@ -788,7 +801,9 @@ sub _write_checks ($self, $config) {
         $self->client->model('ir.config_parameter')->search_read( [ [ 'key', 'in', [ 'web.base.url', 'mail.catchall.domain' ] ] ], [ 'key', 'value' ] );
     };
     if ( !$rows ) {
-        push @c, _check( 'write.base_url', 'warn', 'ir.config_parameter is not readable by this user: ' . _strip( _msg($@) ) );
+        push @c, _denied($@)
+            ? _check( 'write.base_url', 'info', 'ir.config_parameter is not readable by this user: web.base.url is not checked; Administration/Settings would read it' )
+            : _check( 'write.base_url', 'warn', 'ir.config_parameter could not be read: ' . _strip( _msg($@) ) );
         push @c, _check( 'write.catchall', 'skipped', 'ir.config_parameter is not readable' );
     }
     else {
@@ -810,7 +825,9 @@ sub _write_checks ($self, $config) {
             : _check( 'write.catchall', 'warn', 'mail.catchall.domain is not set: replies cannot be routed back into Odoo' );
     }
     my $n = eval { $self->client->execute_kw( q(ir.mail_server), q(search_count), [ [] ] ) };
-    push @c, !defined $n ? _check( 'write.mail_server', 'warn', 'ir.mail_server is not readable by this user' )
+    my $ms_err = $@;
+    push @c, !defined $n && _denied($ms_err) ? _check( 'write.mail_server', 'info', 'ir.mail_server is not readable by this user: outgoing servers are not counted; Administration/Settings would read it' )
+        : !defined $n ? _check( 'write.mail_server', 'warn', 'ir.mail_server could not be read: ' . _strip( _msg($ms_err) ) )
         : $n ? _check( 'write.mail_server', 'ok', "$n outgoing mail server(s)" )
         :      _check( 'write.mail_server', 'warn', 'no outgoing mail server: a message the apply queues is not sent' );
     my $u = eval { $self->client->model('res.users')->read_one( $self->client->uid, ['notification_type'] ) };

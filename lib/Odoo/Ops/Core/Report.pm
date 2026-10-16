@@ -161,8 +161,12 @@ sub report ($self) {
         my $safe = Odoo::Ops::Core::Fetch::_safe_name( $want, $id );
         $safe = "$id-$safe" if $used{ lc $safe }++;
         my $path = File::Spec->catfile( $dir, $safe );
-        Odoo::Error->throw( kind => 'refused', code => 'exists', message => "cannot write $path: it exists; overwrite=1 replaces it", fix => 'pass --set overwrite=1' )
-            if -e $path && !$p{overwrite};
+        # the target file is looked at last: a report that stores no copy, a record with none and a connection
+        # with no session are answered first, so they show whether or not the file is already there
+        my $check_exists = sub {
+            Odoo::Error->throw( kind => 'refused', code => 'exists', message => "cannot write $path: it exists; overwrite=1 replaces it", fix => 'pass --set overwrite=1' )
+                if -e $path && !$p{overwrite};
+        };
 
         my ( $bytes, %extra );
         my $source = $p{source};
@@ -174,6 +178,7 @@ sub report ($self) {
         if ( $source eq 'attachment' || ( $source eq 'auto' && $stores ) ) {
             my $att = $self->_stored_copy( $model, $id, $fmt, $plain );
             if ($att) {
+                $check_exists->();
                 ( $bytes, %extra ) = ( decode_base64( $att->{datas} ), source => "attachment $att->{id}", _att => $att, stored => $att->{id},
                     ( _text( $att->{name} ) ne ''        ? ( stored_name => $att->{name} )        : () ),
                     ( _text( $att->{create_date} ) ne '' ? ( stored_at   => $att->{create_date} ) : () ) );
@@ -188,6 +193,8 @@ sub report ($self) {
             }
         }
         if ( !defined $bytes ) {
+            $self->_need_session( $rep, $id );
+            $check_exists->();
             my $before = $stores && $fmt eq 'pdf' ? $self->_max_attachment( $model, $id ) : undef;
             $bytes = $self->_render( $rep, $fmt, $id, $p{timeout} );
             %extra = ( source => 'render' );
@@ -325,13 +332,19 @@ sub _stored_copy ($self, $model, $id, $fmt, $plain, $nodata = 0) {
 
 # --- the render -------------------------------------------------------------
 
-sub _render ($self, $rep, $fmt, $id, $timeout) {
-    my $ctx = $self->ctx;
-    my $st  = $ctx->session_transport;
+# a render needs a web session; asked before the target file is looked at
+sub _need_session ($self, $rep, $id) {
+    my $st = $self->ctx->session_transport;
     Odoo::Error->throw( kind => 'refused', code => 'needs-session',
         message => "core.report: rendering $rep->{report_name} for record $id needs a web session, and this connection has none",
         fix => 'use a config whose credential is password (login and password_file), or source=attachment when the report stores a copy' )
         if !$st || !$st->can('get') || !$st->session_id;
+    return $st;
+}
+
+sub _render ($self, $rep, $fmt, $id, $timeout) {
+    my $ctx = $self->ctx;
+    my $st  = $self->_need_session( $rep, $id );
 
     my $path = '/report/' . $fmt . '/' . ( $rep->{report_name} =~ s/([^A-Za-z0-9._-])/sprintf( '%%%02X', ord $1 )/ger ) . "/$id";
     my $what = "report $rep->{report_name} for $rep->{model} $id";

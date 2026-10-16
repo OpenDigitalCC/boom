@@ -376,6 +376,33 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     ok( $e && ( $e->is_refused ? $e->code eq 'needs-session' : $e->is_session_expired ), 'a session transport that holds no session cannot render' ) or diag $e;
 }
 
+# --- the report, the record, the source and the session come before the target file (primitives-8 item 3) -----
+{
+    my ( $ctx, $fake, $web ) = setup();
+    my $d  = dir_for('order');
+    my $mk = sub (%o) { run_op( $ctx, 'core.report', model => 'res.partner', record => 1, dir => $d, %o ) };
+    $mk->( report => 'base.report_statement' );
+    $mk->( report => 'base.report_quote' );
+    my $e = caught { $mk->( report => 'base.report_statement', source => 'attachment' ) };
+    ok( $e && $e->is_refused && $e->code eq 'no-stored-copy' && $e->message =~ /stores no copy/, 'a report that stores none: no-stored-copy, though the file is there' ) or diag $e;
+    {
+        # the same file name on an instance whose record holds no copy
+        my ( $ctx2 ) = setup();
+        run_op( $ctx, 'core.report', model => 'res.partner', record => 2, dir => $d, report => 'base.report_quote' );
+        $e = caught { run_op( $ctx2, 'core.report', model => 'res.partner', record => 2, dir => $d, report => 'base.report_quote', source => 'attachment' ) };
+        ok( $e && $e->is_refused && $e->code eq 'no-stored-copy' && $e->message =~ /holds no stored/, 'a record with no copy: no-stored-copy, though the file is there' ) or diag $e;
+    }
+    $e = caught { $mk->( report => 'base.report_quote' ) };
+    ok( $e && $e->is_refused && $e->code eq 'exists', 'a render into a file that is there is still refused/exists' ) or diag $e;
+    $e = caught { $mk->( report => 'base.report_quote', source => 'attachment' ) };
+    ok( $e && $e->is_refused && $e->code eq 'exists', 'a stored copy that is there to read, into a file that is there: refused/exists, last' ) or diag $e;
+
+    my $nosess = Odoo::Ops::Context->new( config => Odoo::Ops::Config->new( url => 'https://odoo.example', db => 'd', login => 'tester', runs_dir => "$tmp/runs" ),
+        credential => { login => 'tester', api_key => 'k' }, transport => $fake, retries => [0] );
+    $e = caught { run_op( $nosess, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1, dir => $d ) };
+    ok( $e && $e->is_refused && $e->code eq 'needs-session', 'no session: needs-session, though the file is there' ) or diag $e;
+}
+
 # --- the stored copy, auto, and what a render stores ----------------------------------------------
 {
     my ( $ctx, $fake, $web ) = setup();

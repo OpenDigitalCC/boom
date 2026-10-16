@@ -1594,3 +1594,32 @@ Findings:
 - `t/84-runner-fixes-live.t` check 11 expected `changed-since:` ahead of the hold's reason; the reason text has not carried that prefix since the hold wording changed, and the expectation is now the text itself. Not part of this item.
 
 What stays: nothing on the demo instances beyond the tests' own stamps (removed by the tests; the live runs print `LEFT <S>: nothing`).
+
+## 2026-10-16 - the eighth try-out's core items: doctor for a user without an administrator's rights, core.user create and password in one plan, the report before the file, the doubled word, mailshot in the matrix (0.22), live on 16, 18 and 19
+
+From docs/specs/primitives-8.md, items 1 to 5.
+
+Offline: the suite passes (76 files, 5359 tests). `t/37-doctor.t` refuses `ir.module.module`, `ir.config_parameter` and `ir.mail_server` to the fake: the module probes, `modules`, `write.base_url` and `write.mail_server` are `info` naming the model and `Administration/Settings`, `write.catchall` stays `skipped`, nothing else warns and the exit is 0. `t/35-core-user.t` plans a create and a password row for one login in one file (`create` 1, `password` 1; the password change carries `id_ref`, no id), applies it and the password authenticates, a re-run is `exists` and `unchanged`, other actions on the new login are held `unknown-user` saying to plan after the apply, and a plan refuses an `id_ref` nothing makes. `t/48-core-report.t` puts the file there first and still gets `no-stored-copy` (a report that stores none, a record with none) and `needs-session`; `refused/exists` comes last. `t/45-runner-fixes.t` scans every hold in the source for a reason that opens with its own bucket and a colon, and `t/99-declared-buckets.t` prints each hold the suite plans as `<bucket>: <reason>` and checks the same; both caught `referenced` and `stale`, now fixed. `t/43-matrix.t` holds each `mailshot.*` cell on 17 to 20 to the grade of the mailing pack (`refused`, with its reason).
+
+Choice for item 2: the password row depends on the create (plan-time dependency resolved at apply), not a refusal. A refusal would have needed a new `refused/two-plans` code, and `t/47` would then have wanted a row for it in the guide's error table, which this branch does not edit. A plan change carries `id_ref` (a custom change on a record an earlier change makes); `ref` may now be carried by a custom change that makes a record.
+
+Live, `./scripts/live-proof.sh <S> t/48-core-report-live.t t/49-documents-pack-live.t t/35-core-user-live.t`, and the new `t/37-doctor-operator-live.t` where the instance has `mass_mailing`:
+
+```datatable
+columns: Series | Result | Evidence
+widths: 1.5cm | 3cm | X
+bold: 1
+---
+16 | t/48, t/49, t/35: 355 checks, all pass; t/37-doctor-operator-live.t 18 | t/35 plans the internal user's create and password in one plan and the new user authenticates; doctor as a user with the mass-mailing group only: 44 ok, 1 warn (tls.chain), 0 fail, 1 skipped, 12 info, exit 1; every other line is ok or info
+17 | not probed | the host's spare name is shared with 18
+18 | t/48, t/49, t/35: 361 checks, all pass | t/37-doctor-operator-live.t skipped: no mass_mailing group on this instance
+19 | t/48, t/49, t/35: 343 checks, all pass | t/37-doctor-operator-live.t skipped: no mass_mailing group on this instance
+```
+
+Findings:
+
+- The doctor test makes its operator with `t/lib/Odoo/Test/MailOperator.pm` under its own stamp (`p8d...`), writes the config copy beside the ops config as `ops-p8-doctor16.conf`, and removes the user, its partner and both files; the run prints the user and the config as removed.
+- The only warn left for the operator is `tls.chain` (the local cluster's proxy certificate), which is the line the spec names.
+- `t/35-core-user-live.t` expected the password row of a create plan to be held `unknown-user`; it is now a `password` change in the same plan, and the later password plan has one fewer change (`password` 1, `unchanged` 1).
+
+What stays: nothing on the demo instances beyond the tests' own stamps (removed by the tests).

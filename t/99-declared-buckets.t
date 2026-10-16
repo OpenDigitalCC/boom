@@ -19,9 +19,12 @@ plan skip_all => 'run through scripts/run-tests.sh (OOM_PLAN_OBSERVE names the f
 
 my $reg = Odoo::Ops::Registry->new( namespaces => [qw(Odoo::Ops::Core Odoo::Ops::CRM Odoo::Ops::Comms Odoo::Ops::Stock Odoo::Ops::Mailing Odoo::Ops::Documents)] );
 my %seen;    # op => bucket => { action => 1 }
+my %reason;   # op => hold bucket => the reason of one such hold
 open my $fh, '<', $file or die "cannot read $file: $!";
 while ( my $line = <$fh> ) {
     my $h = JSON::PP->new->decode($line);
+    my $r = delete $h->{__hold_reasons} // {};
+    for my $op ( keys %$r ) { $reason{$op}{$_} //= $r->{$op}{$_} for keys %{ $r->{$op} } }
     for my $op ( keys %$h ) {
         for my $b ( keys %{ $h->{$op} } ) { $seen{$op}{$b}{$_} = 1 for keys %{ $h->{$op}{$b} } }
     }
@@ -48,6 +51,18 @@ for my $op ( sort keys %seen ) {
         ok( !$other, "$op: '$b' is a hold in one plan and not in another" ) if $is_hold && $other;
     }
 }
+# The screens print a held change as "<bucket>: <reason>" (oom-ops run, show, resume, revert), so a reason that
+# opens with its own bucket and a colon reads twice ("referenced: referenced: 3 stock.move row(s) ..."). Every
+# hold the suite planned prints its line here; the reason carries what the bucket name does not say.
+my $lines = 0;
+for my $op ( sort keys %reason ) {
+    for my $b ( sort keys %{ $reason{$op} } ) {
+        my $line = "$b: $reason{$op}{$b}";
+        $lines++;
+        unlike( $line, qr/\A\Q$b\E:\s+\Q$b\E:/, "$op hold '$b' is not doubled in its printed line" );
+    }
+}
+cmp_ok( $lines, '>', 20, "$lines hold lines printed" );
 cmp_ok( $checked, '>', 100, "$checked planned buckets checked against their declarations" );
 
 done_testing;

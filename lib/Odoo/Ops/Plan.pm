@@ -92,9 +92,11 @@ C<will_write + skip + hold = input_count + support>, the support rows
 # declares what it produces. Set OOM_PLAN_OBSERVE to a file and every
 # process appends what it saw there when it ends.
 our %OBSERVED;
+# and one hold's reason per bucket, under the key __hold_reasons, for t/99 to print the line as the screens do
+our %OBSERVED_REASON;
 END {
     if ( $ENV{OOM_PLAN_OBSERVE} && %OBSERVED && open my $fh, '>>', $ENV{OOM_PLAN_OBSERVE} ) {
-        print {$fh} JSON::PP->new->canonical->encode( \%OBSERVED ), "\n";
+        print {$fh} JSON::PP->new->canonical->encode( { %OBSERVED, __hold_reasons => \%OBSERVED_REASON } ), "\n";
         close $fh;
     }
 }
@@ -168,17 +170,20 @@ sub add ($self, %c) {
     Odoo::Error->throw( kind => 'usage', message => 'custom needs a handler (the operation name)' )
         if $c{action} eq 'custom' && !$c{handler};
     if ( defined $c{ref} ) {
-        Odoo::Error->throw( kind => 'usage', message => 'only a create can carry a ref' )
-            if $c{action} ne 'create';
+        Odoo::Error->throw( kind => 'usage', message => 'only a create, or a custom change that makes a record, can carry a ref' )
+            if $c{action} !~ /^(?:create|custom)\z/;
         Odoo::Error->throw( kind => 'usage', message => "ref '$c{ref}' used twice" )
             if grep { ( $_->{ref} // '' ) eq $c{ref} } @{ $self->{changes} };
     }
     my %known = map { defined $_->{ref} ? ( $_->{ref} => 1 ) : () } @{ $self->{changes} };
+    Odoo::Error->throw( kind => 'usage', message => "id_ref '$c{id_ref}' is not created by an earlier change" )
+        if defined $c{id_ref} && !$known{ $c{id_ref} };
     for my $r ( _refs_in( $c{vals} ) ) {
         Odoo::Error->throw( kind => 'usage', message => "\$ref '$r' is not created by an earlier change" )
             if !$known{$r};
     }
     $OBSERVED{ $self->{op} }{ $c{bucket} }{ $c{action} } = 1;
+    $OBSERVED_REASON{ $self->{op} }{ $c{bucket} } //= $c{reason} if $c{action} eq 'hold' && defined $c{reason};
     $c{seq} = @{ $self->{changes} } + 1;
     push @{ $self->{changes} }, \%c;
     return $c{seq};

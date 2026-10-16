@@ -179,6 +179,32 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     is( $r->{summary}{exit}, $have_ssl ? 0 : 2, 'the exit code is unchanged' );
 }
 
+# --- a user who may not read the module list or the parameters: info, not warn (primitives-8 item 1) ------
+{
+    my $base = examine( conf() );
+    my @mods = grep { /^probe\.module:/ } keys %{ by_name($base) };
+    ok( scalar @mods, 'the healthy fake has module probes to refuse' );
+
+    my $fake = fake();
+    $fake->refuse_model( 'ir.module.module',    'Module', 'Administration/Settings' );
+    $fake->refuse_model( 'ir.config_parameter', 'Parameter', 'Administration/Settings' );
+    $fake->refuse_model( 'ir.mail_server',      'Outgoing Mail Servers', 'Administration/Settings' );
+    delete $fake->{methods}{'ir.mail_server.search_count'};
+    my $r = examine( conf(), fake => $fake );
+    for my $m (@mods) {
+        is( status( $r, $m ), 'info', "$m is information for a user who may not read modules" );
+        like( by_name($r)->{$m}{detail}, qr/ir\.module\.module is not readable by this user.*Administration\/Settings would read it/, '... naming the model and the group' );
+    }
+    is( status( $r, 'modules' ), 'info', 'modules is information' );
+    like( by_name($r)->{modules}{detail}, qr/ir\.module\.module is not readable by this user.*Administration\/Settings would read it/, '... naming the model and the group' );
+    is( status( $r, 'write.base_url' ), 'info', 'write.base_url is information' );
+    like( by_name($r)->{'write.base_url'}{detail}, qr/ir\.config_parameter is not readable by this user.*Administration\/Settings would read it/, '... naming the model and the group' );
+    is( status( $r, 'write.catchall' ), 'skipped', 'write.catchall stays skipped' );
+    is( status( $r, 'write.mail_server' ), 'info', 'write.mail_server is information' );
+    is( nonok($r), $have_ssl ? 'write.catchall=skipped' : 'tls.ca=fail,write.catchall=skipped', 'nothing else is a warning' );
+    is( $r->{summary}{exit}, $have_ssl ? 0 : 2, 'a healthy instance read by such a user exits 0' );
+}
+
 # --- the mail catcher key: three outcomes ------------------------------------
 {
     package CatcherHttp {

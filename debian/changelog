@@ -3,6 +3,17 @@ libodoo-oom-perl (0.22) UNRELEASED; urgency=medium
   * The eighth try-out (0.21; the documents on 19, a mailshot as a
     mailing operator):
     docs/specs/mailing-7.md, primitives-8.md, guide-9.md.
+  * The eighth try-out's core items (docs/specs/primitives-8.md): `doctor`
+    as a user who may not read `ir.module.module` or `ir.config_parameter`
+    prints `info` lines naming the model and the group that would read it
+    (the module probes, `modules`, `write.base_url`, `write.mail_server`), so
+    a mailing operator's doctor on a healthy instance exits 0; a `core.user`
+    `create` row and a `password` row for the same login plan in one file (the
+    password change depends on the create and is bound at apply); `core.report`
+    answers the report, the record, the source and the session before the
+    target file exists; the doubled word in the `referenced` and `stale` hold
+    lines is gone and `t/99` prints every hold the suite plans; `matrix` shows
+    `mailshot.*` as `ref` where the mailing pack is refused.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 19:00:00 +0100
 

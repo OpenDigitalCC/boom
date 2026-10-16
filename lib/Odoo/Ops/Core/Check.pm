@@ -74,6 +74,7 @@ sub _probe ($self, $names, $me) {
         }
         elsif ( $n =~ /^module:(.+)\z/ ) {
             my $rows = eval { $self->client->model('ir.module.module')->search_read( [ [ 'name', '=', $1 ] ], ['state'] ) };
+            $self->{probe_error}{$n} = $@ if !$rows;
             $out{$n} = !$rows ? 'unreadable' : @$rows ? $rows->[0]{state} : 'absent';
         }
         else { $out{$n} = 'unknown probe' }

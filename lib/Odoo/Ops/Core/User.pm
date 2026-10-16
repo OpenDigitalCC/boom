@@ -132,9 +132,13 @@ C<url-mismatch>, C<db-mismatch>, C<login-mismatch>, C<needs-login>, C<invalid>, 
 A re-run is quiet: a password that already authenticates and a key file
 whose key already authenticates are C<unchanged>.
 
-Rows are planned independently of each other: a user created in this
-file is not yet there for a later row of the same file to act on;
-plan again after the apply.
+A password row may follow the create row of the same login in one file:
+the password change depends on the create, as a line depends on its
+header in C<core.import>, and the user's id is bound at apply. Every
+other action on a user an earlier row of the file creates is held
+C<unknown-user> (the reason says so): plan it after the apply. A
+password row is planned without the "already authenticates" test for
+such a user, which cannot be made before the user exists.
 
 =cut
 
@@ -153,7 +157,7 @@ sub buckets ($class) {
         { name => 'api-key-revoke', meaning => 'the user\'s API keys are removed' },
         { name => 'totp', meaning => 'two-factor is turned on or off for the user' },
         { name => 'reset-take', meaning => 'a password-reset link is taken: the password is set through Odoo\'s own reset page, from a file; the link is consumed' },
-        { name => 'deactivate', meaning => 'the user is archived' },
+        { name => 'deactivate', meaning => 'the user is archived (row: {"action":"deactivate","login":"ana@acme.example"})' },
         { name => 'activate', meaning => 'the user is restored' },
         { name => 'groups', meaning => 'the user\'s groups are written' },
         { name => 'unchanged', meaning => 'the user already matches' },
@@ -188,7 +192,7 @@ sub holds ($class) {
 
 sub params ($class) {
     {   records => { type => 'json', help => 'in-process rows (a list) - for a program, not the command line' },
-        rows    => { type => 'path', help => 'rows file: .jsonl, .json (a list) or .csv; one row per user with an action' },
+        rows    => { type => 'path', help => 'rows file: .jsonl, .json (a list) or .csv; one row per user with an action, for example {"action":"deactivate","login":"ana@acme.example"} (archives the user), or {"action":"create","login":"ana@acme.example","name":"Ana","groups":["base.group_user"]} then {"action":"password","login":"ana@acme.example","password_file":"/run/keys/ana.pw"} in the same file' },
     };
 }
 
@@ -290,7 +294,19 @@ sub _plan_row ($self, $plan, $row, $have) {
     my $cur = $have->{ lc $login };
     if ( $action eq 'create' ) {
         return _hold( $plan, 'exists', $row, "an earlier row of this file creates '$login'" ) if !$cur && $self->{creating}{ lc $login }++;
-        return $self->_plan_create( $plan, $row, $v, $login, $cur );
+        my $n = @{ $plan->changes };
+        my $r = $self->_plan_create( $plan, $row, $v, $login, $cur );
+        # only a create row that was planned, not held, makes the user a later row cannot yet name
+        $self->{created}{ lc $login } = 1 if !$cur && @{ $plan->changes } > $n && $plan->changes->[-1]{action} ne 'hold';
+        return $r;
+    }
+
+    # A user an earlier create row of this file makes is not there at plan time. A password row for it is
+    # planned to depend on that create (resolved at apply, as a line depends on its header in core.import);
+    # any other action waits for a second plan, and its hold says so.
+    if ( !$cur && $self->{created}{ lc $login } ) {
+        return $self->_plan_password_after_create( $plan, $row, $v, $login ) if $action eq 'password';
+        return _hold( $plan, 'unknown-user', $row, "no user '$login' yet: an earlier row of this file creates it; plan the $action row after the apply" );
     }
     return _hold( $plan, 'unknown-user', $row, "no user '$login'" ) if !$cur;
 
@@ -408,6 +424,17 @@ sub _plan_totp ($self, $plan, $row, $v, $login, $cur) {
 
 # --- create ---------------------------------------------------------------
 
+# A password row for a user an earlier row of this file creates: the user's id is the create's, bound at apply.
+# The "already authenticates" test cannot be made for a user that does not exist yet, so the change is planned
+# and the apply sets the password and proves it by signing in.
+sub _plan_password_after_create ($self, $plan, $row, $v, $login) {
+    my $pw = $self->_secret( $v->{password_file}, 'password_file' );
+    return _hold( $plan, 'password-file-missing', $row, $pw->{why} ) if !defined $pw->{secret};
+    return $plan->add( bucket => 'password', action => 'custom', model => 'res.users', id_ref => 'user:' . lc $login, handler => $self->op_name,
+        kind => 'password', key => "user:$login", login => $login, password_file => $v->{password_file},
+        reason => 'sets the password from the file once the create row above has made the user; the value is not in the plan' );
+}
+
 sub _plan_create ($self, $plan, $row, $v, $login, $cur) {
     my $key  = "user:$login";
     my $kind = lc( _s( $v->{kind} ) // 'internal' );
@@ -439,7 +466,7 @@ sub _plan_create ($self, $plan, $row, $v, $login, $cur) {
         return _hold( $plan, 'invalid', $row, 'create needs a name' ) if !defined $name || $name eq '';
         my $email = _s( $v->{email} );
         my $gf    = $self->{gfield};
-        return $plan->add( bucket => 'create', action => 'create', model => 'res.users', key => $key, unique_by => { field => 'login', fold => 1 },
+        return $plan->add( bucket => 'create', action => 'create', model => 'res.users', key => $key, ref => 'user:' . lc $login, unique_by => { field => 'login', fold => 1 },
             vals => { login => $login, name => $name, %extra,
                 ( defined $email && $email ne '' ? ( email => $email ) : () ),
                 ( defined $company ? ( company_id => $company, company_ids => [ x2m_set( [$company] ) ] ) : () ),
@@ -486,14 +513,14 @@ sub _plan_portal ($self, $plan, $row, $v, $login, $name, $company, $extra) {
     if ( !$self->{portal_wizard} ) {
         my $gid = $self->_group_id('base.group_portal');
         return _hold( $plan, 'unknown-group', $row, 'base.group_portal not found' ) if !defined $gid;
-        return $plan->add( bucket => 'create', action => 'create', model => 'res.users', key => $key, unique_by => { field => 'login', fold => 1 },
+        return $plan->add( bucket => 'create', action => 'create', model => 'res.users', key => $key, ref => 'user:' . lc $login, unique_by => { field => 'login', fold => 1 },
             vals => { login => $login, name => $pname_use, partner_id => $partner, %$extra,
                 ( defined $company ? ( company_id => $company, company_ids => [ x2m_set( [$company] ) ] ) : () ),
                 $self->{gfield} => [ x2m_set( [$gid] ) ] },
             context  => { no_reset_password => JSON::PP::true },
             readback => [ 'login', 'name', 'share', $self->{gfield} ] );
     }
-    return $plan->add( bucket => 'create', action => 'custom', model => 'res.users', handler => $self->op_name, kind => 'portal', key => $key,
+    return $plan->add( bucket => 'create', action => 'custom', model => 'res.users', handler => $self->op_name, kind => 'portal', key => $key, ref => 'user:' . lc $login,
         vals => { login => $login, email => $email, partner_id => $partner, %$extra },
         reason => 'portal.wizard grant access; Odoo sends the invitation email' );
 }
