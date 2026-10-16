@@ -1733,6 +1733,8 @@ only for the acting user's own employee (`can_cancel`), reviews a timesheet
 sheet with the reviewer's rights, and posts an expense report's journal entry
 for good (a reset reverses it and Odoo keeps both entries). The payslip
 `compute_sheet` takes a number from the sequence that stays taken.
+`docs/use-cases/hr.md` takes the HR areas one at a time, with the reads, the keyed
+imports and the actions as run on hr18.
 
 ## Stock (`stock.inspect`, `stock.net`)
 

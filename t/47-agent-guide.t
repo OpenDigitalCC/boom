@@ -14,8 +14,8 @@ my $guide = 'docs/AGENT-GUIDE.md';
 ok( -f $guide, 'docs/AGENT-GUIDE.md exists' ) or BAIL_OUT('no guide');
 my $text = do { open my $fh, '<:encoding(UTF-8)', $guide or die $!; local $/; <$fh> };
 my @lines = split /\n/, $text, -1;
-# The guide keeps to 940 lines (docs/specs/guide-10.md): it states OOM as it stands and holds no record of how it got here.
-cmp_ok( scalar(@lines), '<', 940, 'under 940 lines' );
+# The guide keeps to 990 lines (docs/specs/guide-11.md): it states OOM as it stands and holds no record of how it got here.
+cmp_ok( scalar(@lines), '<', 990, 'under 990 lines' );
 like( $text, qr/\A---\ntitle: ".+"\nsubtitle: ".+"\nbrand: plain\n---\n/, 'the house front matter' );
 unlike( $text, qr/\x{2014}/, 'no em-dashes' );
 
@@ -181,7 +181,10 @@ like( $docs, qr{^docs/AGENT-GUIDE\.md$}m, 'debian/libodoo-oom-perl.docs installs
 my $inst = do { open my $fh, '<', 'debian/libodoo-oom-perl.install' or die $!; local $/; <$fh> };
 like( $inst, qr{^docs/use-cases/documents\.md\s+usr/share/doc/libodoo-oom-perl/use-cases/?$}m, 'debian/libodoo-oom-perl.install ships the documents use case under use-cases/' );
 my $rules = do { open my $fh, '<', 'debian/rules' or die $!; local $/; <$fh> };
-like( $rules, qr/dh_compress -X AGENT-GUIDE\.md -X use-cases\/documents\.md/, 'debian/rules leaves both uncompressed' );
+like( $rules, qr/dh_compress -X AGENT-GUIDE\.md -X use-cases\/documents\.md -X use-cases\/hr\.md/, 'debian/rules leaves the guide and both use cases uncompressed' );
+like( $inst, qr{^docs/use-cases/hr\.md\s+usr/share/doc/libodoo-oom-perl/use-cases/?$}m, 'debian/libodoo-oom-perl.install ships the HR use case under use-cases/' );
+like( $text, qr{/usr/share/doc/libodoo-oom-perl/use-cases/hr\.md}, 'the guide points at the shipped path of the HR use case' );
+unlike( $text, qr{`docs/use-cases/hr\.md`}, 'and not at the repository path' );
 like( $docs, qr{^docs/PURPOSE\.md$}m, 'the purpose ships beside the guide' );
 like( $rules, qr/-X PURPOSE\.md/, 'uncompressed' );
 like( $text, qr{/usr/share/doc/libodoo-oom-perl/PURPOSE\.md}, 'section 1 points at the purpose' );
@@ -238,10 +241,55 @@ like( $text, qr/The user's partner stays active/, 'the partner of a deactivated 
 like( $text, qr/A key written twice takes its later line/, 'the later line of a config wins' );
 like( $text, qr/state operations the pack has/, 'a revert plan names the state operations as a note' );
 
+# the HR guide (docs/specs/guide-11.md): the module-shaped OOM, Odoo's actions, the facts of section 4, the revert of an action
+like( $text, qr/^## 4\.1 Odoo's actions$/m, 'Odoo\'s actions have their section' );
+like( $text, qr/`core\.action` calls one such method on records and `core\.wizard` does what a button's wizard does/, 'both operations are described' );
+like( $text, qr/OOM's operations follow the modules the server has/, 'section 1 says the operations follow the modules' );
+like( $text, qr/An empty value reads as `null`/, 'an empty value reads as null' );
+like( $text, qr/held `ambiguous`, naming the field, the value and the ids/, 'the ambiguous hold is said' );
+like( $text, qr/`employee_id,request_date_from`, an attendance `employee_id,check_in`/, 'date keys are said' );
+like( $text, qr/`true`, `false`, `1`, `0`, `yes` and `no`/, 'a JSON boolean is said' );
+like( $text, qr/`undo-action`/, 'the revert of an action is said' );
+for my $c (qw(unlisted-action unlisted-wizard not-applicable)) {
+    like( $text, qr/^refused\/\Q$c\E[ \t]/m, "refused/$c is a row" );
+}
+
+# the HR use case: its sections, and every command it shows names an operation or a subcommand that exists
+{
+    my $doc = do { open my $fh, '<:encoding(UTF-8)', 'docs/use-cases/hr.md' or die $!; local $/; <$fh> };
+    like( $doc, qr/\A---\ntitle: ".+"\nsubtitle: ".+"\nbrand: plain\n---\n/, 'hr.md has the house front matter' );
+    unlike( $doc, qr/\x{2014}/, 'hr.md has no em-dashes' );
+    my @areas = $doc =~ /^# (Employees|Time off|Attendance|Timesheets|Expenses|Recruitment|Contracts|Payroll|Appraisals|Skills|Courses|Knowledge)$/mg;
+    is_deeply( \@areas, [ 'Employees', 'Time off', 'Attendance', 'Timesheets', 'Expenses', 'Recruitment', 'Contracts', 'Payroll', 'Appraisals', 'Skills', 'Courses', 'Knowledge' ], 'hr.md takes the areas in order' );
+    like( $doc, qr/^# Badges and the rest$/m, 'hr.md has the badges' );
+    my ( $in, $buf, $n ) = ( 0, undef, 0 );
+    for my $l ( split /\n/, $doc ) {
+        if ( !$in && $l =~ /^```bash\s*$/ ) { $in = 1; next }
+        if ( $in && $l =~ /^```\s*$/ ) { $in = 0; next }
+        next if !$in;
+        my ( $tool, $sub, @rest ) = split ' ', $l;
+        $n++;
+        is( $tool, 'oom-ops', "hr.md: '$l' runs oom-ops" ) or next;
+        ok( $ops_cmd{$sub}, "hr.md: oom-ops $sub is a subcommand" ) or next;
+        if ( $sub eq 'run' ) {
+            ok( $op{ $rest[0] }, "hr.md: run '$rest[0]' is an operation in the registry" ) or next;
+            my $p = $reg->class_for( $rest[0] )->params;
+            my $s = join ' ', @rest;
+            while ( $s =~ /--set\s+([\w.-]+)=/g ) { ok( exists $p->{$1}, "hr.md: $rest[0] takes --set $1" ) }
+        }
+        my $h = help_of( 'oom-ops', $sub );
+        for my $flag ( grep { /^--[a-z]/ } @rest ) {
+            $flag =~ s/=.*//;
+            like( $h, qr/\Q$flag\E\b/, "hr.md: oom-ops $sub takes $flag" );
+        }
+    }
+    cmp_ok( $n, '>', 30, "hr.md shows its commands ($n)" );
+}
+
 # no shipped document tells the history of OOM's behaviour (docs/specs/guide-10.md): history is in debian/changelog
 {
     my @shipped = ( 'README.md', 'docs/USAGE.md', 'docs/OPS.md', 'docs/AGENT-GUIDE.md', 'docs/PURPOSE.md', 'docs/MAPPER-SPEC.md', 'docs/TEST-PLAN.md',
-        'docs/use-cases/mailshot.md', 'docs/use-cases/documents.md' );
+        'docs/use-cases/mailshot.md', 'docs/use-cases/documents.md', 'docs/use-cases/hr.md' );
     my %history = (
         'no longer'                 => qr/\bno longer\b/i,
         'used to'                   => qr/\bused to\b/i,
