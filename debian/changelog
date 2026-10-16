@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.23) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.23) trixie; urgency=medium
 
   * OOM held to its purpose (docs/PURPOSE.md) and the ninth try-out:
     docs/specs/primitives-9.md, mailing-8.md, guide-10.md.
