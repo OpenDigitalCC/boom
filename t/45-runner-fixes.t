@@ -161,6 +161,22 @@ sub partner_add ($plan, $key, %v) { $plan->add( bucket => 'create', action => 'c
 # --- inbound references -----------------------------------------------------------------------
 {
     my $fake = make_fake();
+    # a transient model (a wizard), a model that faults for another reason, and ir.model to say which is transient
+    $fake->{fields}{'ir.model'}  = { model => char, transient => { type => 'boolean' } };
+    $fake->{fields}{'x.wizard'}  = { name => char, partner_id => m2o('res.partner') };
+    $fake->{fields}{'x.broken'}  = { name => char, partner_id => m2o('res.partner') };
+    $fake->{methods}{'x.broken.search_read'} = sub { Odoo::Error->throw( kind => 'fault', message => 'boom', fault_class => 'odoo.exceptions.UserError' ) };
+    # an abstract model (no rule grants anyone, no table) and a real one a group is missing for (a rule exists)
+    $fake->{fields}{'ir.model.access'} = { model_id => m2o('ir.model'), name => char };
+    $fake->{fields}{$_} = { name => char, partner_id => m2o('res.partner') } for qw(x.abstract x.locked);
+    $fake->refuse_model( $_, $_, 'base.group_system' ) for qw(x.abstract x.locked);
+    my $locked = $fake->insert( 'ir.model', { model => 'x.locked', transient => JSON::PP::false } );
+    $fake->insert( 'ir.model', { model => 'x.abstract', transient => JSON::PP::false } );
+    $fake->insert( 'ir.model.access', { model_id => $locked, name => 'x.locked.user' } );
+    $fake->insert( 'ir.model.fields', { model => $_, name => 'partner_id', ttype => 'many2one', relation => 'res.partner', on_delete => 'set null', store => $T } ) for qw(x.abstract x.locked);
+    $fake->insert( 'ir.model', { model => 'x.wizard', transient => $T } );
+    $fake->insert( 'ir.model', { model => 'crm.lead',  transient => JSON::PP::false } );
+    $fake->insert( 'ir.model.fields', { model => $_, name => 'partner_id', ttype => 'many2one', relation => 'res.partner', on_delete => 'set null', store => $T } ) for qw(x.wizard x.broken);
     my $plan = new_plan( $fake, 3 );
     $plan->add( bucket => 'create', action => 'create', model => 'res.partner.category', key => 'tag', ref => 'tag', vals => { name => 'trade', active => 1 }, support => 1 );
     $plan->add( bucket => 'create', action => 'create', model => 'res.partner', key => 'c1', ref => 'c1', vals => { name => 'c1', category_id => [ [ 6, 0, [ { '$ref' => 'tag' } ] ] ] } );
@@ -195,8 +211,9 @@ sub partner_add ($plan, $key, %v) { $plan->add( bucket => 'create', action => 'c
     like( $c2->{effects}[0]{effect}, qr/ondelete cascade: they will be deleted with it/, 'and says what cascades' );
     my $notes = join "\n", @{ $undo->to_hash->{notes} };
     like( $notes, qr/inbound references: \d+ row\(s\) point at 3 record\(s\)/, 'the plan note totals them' );
-    like( $notes, qr/not counted \(this user cannot read\): x\.secret/, 'and names the models that could not be counted' );
-
+    like( $notes, qr/inbound references not counted: x\.broken \(UserError\), x\.locked \(access refused\), x\.secret \(access refused\)$/m, 'and names the models that could not be counted, with why' );
+    unlike( $notes, qr/x\.abstract/, 'a model no rule grants anyone (abstract, no table) is left out too' );
+    unlike( $notes, qr/x\.wizard/, 'a transient model is left out of the walk, not reported as unreadable' );
     # absence is read back: verified, not "verify yourself"
     my ($ur) = apply( $fake, $undo );
     ok( $ur->ok, 'the revert applied' ) or diag explain $ur->counts;

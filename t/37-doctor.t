@@ -399,6 +399,28 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     like( by_name( examine( conf() ) )->{runs}{detail}, qr/same instance/, 'a run from this instance says so' );
 }
 
+# --- a pack the series does not cover ----------------------------------------
+{
+    my $f18 = fake( series => 18 );
+    for my $pack (qw(crm stock sale purchase account)) {
+        my $p = Odoo::Ops::Profile->load( pack => $pack, series => 18 );
+        for my $lm ( $p->models ) {
+            my $m = $p->model_name($lm);
+            $f18->{fields}{$m} = { %{ $f18->{fields}{$m} // {} }, map { $_ => { type => 'char', store => 1 } } @{ $p->physical_fields($lm) } };
+        }
+    }
+    my $r = examine( conf(), fake => $f18 );
+    is( status( $r, 'profile.mailing' ), 'info', 'the mailing pack on 18 is information, not a failure' );
+    like( by_name($r)->{'profile.mailing'}{detail}, qr/^not covered on 18: the mailing pack has a profile for 16 only; its operations are refused by name\z/, '... saying why' );
+    is( scalar( grep { /^behaviour\.mailing\./ } keys %{ by_name($r) } ), 0, 'its behaviour lines are left out' );
+    isnt( status( $r, 'profile.mailing' ), 'fail', 'no fail line for it' );
+    ok( $r->{summary}{exit} < 2, 'doctor on a healthy 18 exits 0 or 1' ) or diag nonok($r);
+    is( status( $r, 'profile.stock' ), 'warn', 'the stock profile falling back to 17 stays a warning' );
+    like( by_name($r)->{'profile.stock'}{detail}, qr/no stock profile for series 18; using 17/, '... saying so' );
+    my $r16 = examine( conf() );
+    is( status( $r16, 'profile.mailing' ), 'ok', 'on 16 the mailing pack is checked as before' );
+}
+
 # --- the command line, without a network ------------------------------------
 {
     my $bad = conf( name => 'bad', extra => ['nonsense = 1'] );

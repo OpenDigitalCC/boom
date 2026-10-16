@@ -755,7 +755,7 @@ sub revert_plan ($class, $ctx, $journal_path) {
         if grep { $_->{action} eq 'create' || $_->{action} eq 'write' } @done;
     $plan->note("inbound references: $ref_rows row(s) point at $ref_records record(s) about to be deleted (see effects on each change)")
         if $ref_rows;
-    $plan->note( 'inbound references not counted (this user cannot read): ' . join( ', ', sort keys %{ $inbound->{unknown} } ) )
+    $plan->note( 'inbound references not counted: ' . join( ', ', map { "$_ ($inbound->{unknown}{$_})" } sort keys %{ $inbound->{unknown} } ) )
         if %{ $inbound->{unknown} };
     $plan->set_scope($ps);
     return $plan->finalize;
@@ -871,7 +871,7 @@ sub _moved_since ($class, $ctx, $done) {
 my %NOISE = map { $_ => 1 } qw(mail.message mail.followers mail.activity ir.attachment ir.model.data mail.mail);
 
 # { refs => { model => { id => [ {model field ttype on_delete count} ] } },
-#   unknown => { model => 1 } }
+#   unknown => { model => why } }   why: 'access refused' or the fault class
 # One ir.model.fields search per model being unlinked, one search_read per
 # referencing field for all its ids at once (so the cost is the number of
 # referencing fields, not records times fields). A referencing model this
@@ -899,12 +899,15 @@ sub _inbound ($class, $ctx, $undo_ids) {
     if ( !$looked ) {
         my $e = $@;
         die $e if !( blessed($e) && $e->isa('Odoo::Error') && $e->kind eq 'fault' );
-        $out{unknown}{'ir.model.fields'} = 1;
+        $out{unknown}{'ir.model.fields'} = $e->is_access_denied ? 'access refused' : ( ( $e->fault_class // 'fault' ) =~ s/.*\.//r );
         return \%out;
     }
+    # transient and abstract models hold no stored row that could point here,
+    # so they are not walked at all (and never reported as unreadable)
+    my %skip = $class->_unstored_models( $ctx, map { $_->{model} } map { @$_ } values %fields_of );
     for my $m ( sort keys %$undo_ids ) {
         my @ids = sort { $a <=> $b } keys %{ $undo_ids->{$m} };
-        for my $rf ( @{ $fields_of{$m} } ) {
+        for my $rf ( grep { !$skip{ $_->{model} } } @{ $fields_of{$m} } ) {
             my ( $rm, $name, $ttype ) = @$rf{qw(model name ttype)};
             my $scope = { $rm => ['search_read'] };
             my @domain = ( [ $name, 'in', \@ids ] );
@@ -925,7 +928,10 @@ sub _inbound ($class, $ctx, $undo_ids) {
                 my $e = $@;
                 # a model this user cannot read (or that is not there) is unknown, never a reason to stop
                 die $e if !( blessed($e) && $e->isa('Odoo::Error') && $e->kind eq 'fault' );
-                $out{unknown}{$rm} = 1;
+                # a model with no table (an abstract one on a series that does not flag it) cannot be pointed at
+                next if ( $e->message // '' ) =~ /does not exist|UndefinedTable/;
+                next if $e->is_access_denied && !$class->_has_access_rules( $ctx, $rm );
+                $out{unknown}{$rm} = $e->is_access_denied ? 'access refused' : ( ( $e->fault_class // 'fault' ) =~ s/.*\.//r );
                 next;
             }
             my %n;
@@ -944,6 +950,47 @@ sub _inbound ($class, $ctx, $undo_ids) {
         }
     }
     return \%out;
+}
+
+# { model => 1 } for the models among those named that are transient or abstract
+# (ir.model transient, and abstract where the series has the flag, which 19 does).
+# A user who cannot read ir.model, or a server without it, gets an empty answer
+# and every model is walked as before.
+sub _unstored_models ($class, $ctx, @models) {
+    my %uniq = map { $_ => 1 } @models;
+    return () if !%uniq;
+    my $client = $ctx->client;
+    my %skip;
+    eval {
+        $ctx->guard->with_scope( { 'ir.model' => ['search_read'] }, 'revert', sub {
+            my $m     = $client->model('ir.model');
+            my $types = $m->fields;
+            my @read  = grep { $types->{$_} } qw(model transient abstract);
+            my @flags = grep { $_ ne 'model' } @read;
+            return if !@flags;
+            for my $flag (@flags) {
+                my $rows = $m->search_read( [ [ 'model', 'in', [ sort keys %uniq ] ], [ $flag, '=', JSON::PP::true ] ], ['model'] );
+                $skip{ $_->{model} } = 1 for @$rows;
+            }
+        } );
+    };
+    return %skip;
+}
+
+# True unless it is known that no access rule exists for the model. Odoo 16 and 18 carry no
+# abstract flag on ir.model, and an abstract model has no table and no rule, so an access
+# refusal on a model nothing grants anyone is a model with no stored rows, not a user who
+# lacks a group. Any doubt (ir.model or ir.model.access unreadable) answers true.
+sub _has_access_rules ($class, $ctx, $model) {
+    my $client = $ctx->client;
+    my $has = eval {
+        $ctx->guard->with_scope( { 'ir.model' => ['search_read'], 'ir.model.access' => ['search_read'] }, 'revert', sub {
+            my $ids = [ map { $_->{id} } @{ $client->model('ir.model')->search_read( [ [ 'model', '=', $model ] ], ['id'] ) } ];
+            return 1 if !@$ids;
+            return scalar @{ $client->model('ir.model.access')->search_read( [ [ 'model_id', 'in', $ids ] ], ['id'], limit => 1, context => { active_test => JSON::PP::false } ) } ? 1 : 0;
+        } );
+    };
+    return defined $has ? $has : 1;
 }
 
 # what a reference means for the person reading the plan

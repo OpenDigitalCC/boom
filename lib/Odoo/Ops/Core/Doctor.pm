@@ -656,6 +656,11 @@ sub _has_group ($self, $client, $group) {
 
 # --- profiles, behaviours, probes -------------------------------------------
 
+# Packs whose operations accept only the series their profile was probed on:
+# the test is the one Odoo::Ops::Mailing::Common::ready makes (profile series
+# against the server's), so the two must agree.
+my %EXACT_SERIES = ( mailing => 1 );
+
 sub _pack_checks ($self, $config) {
     my @c;
     my %roots = map { $_ => 1 } Odoo::Ops::Profile->default_dirs( grep { defined } $config->get('profile_dir') );
@@ -667,11 +672,19 @@ sub _pack_checks ($self, $config) {
     }
     return _check( 'profile', 'warn', 'no profile packs found under ' . join( ', ', sort keys %roots ) ) if !%packs;
 
-    my ( %probes, %seen, @unfiled );
+    my ( %probes, %seen, @unfiled, %refused );
     for my $pack ( sort keys %packs ) {
         my $p = eval { $self->ctx->profile($pack) };
         if ( !$p ) {
             push @c, _check( "profile.$pack", 'fail', _strip( _msg($@) ) );
+            next;
+        }
+        # A pack its operations refuse by name on this series (refused/series) is not
+        # broken here, so it is a fact and its behaviour lines are left out.
+        if ( $EXACT_SERIES{$pack} && $p->series != $self->client->server_series ) {
+            $refused{$pack} = 1;
+            push @c, _check( "profile.$pack", 'info', "not covered on " . $self->client->server_series
+                    . ": the $pack pack has a profile for " . $p->series . " only; its operations are refused by name" );
             next;
         }
         my $v = eval { $p->validate( $self->client ) };
@@ -728,7 +741,7 @@ sub _pack_checks ($self, $config) {
             }
         }
     }
-    push @c, $self->_rights_checks if $packs{mailing};
+    push @c, $self->_rights_checks if $packs{mailing} && !$refused{mailing};
     return @c;
 }
 

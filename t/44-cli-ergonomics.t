@@ -132,6 +132,7 @@ ok( $id, 'the header names the run, the operation and the instance' ) or diag $o
 like( $out, qr/^  will write  2    create: 1  update: 1$/m, 'will write counts create and write changes, with their buckets' );
 like( $out, qr/^  skip        1    unchanged: 1$/m, 'skip counts the skips' );
 like( $out, qr/^  hold        0$/m, 'hold counts the holds' );
+like( $out, qr/^  side effects: 1 standing, 0 suppressed by context \(oom-ops show lists them\)\n  standing: email_normalized /m, 'the plan prints each standing effect under the side effects line' );
 my $plan_path = "$runs/$id/plan.json";
 like( $out, qr/^then: oom-ops approve --conf \Q$conf\E --plan \Q$plan_path\E\n      oom-ops apply   --conf \Q$conf\E --plan \Q$plan_path\E$/m, 'both next commands' );
 unlike( $out, qr/nothing to apply/, 'there is something to apply' );
@@ -215,6 +216,12 @@ like( $out, qr/^  and 2 more \(oom-ops show \S+-core\.import\S* --conf \Q$conf\E
     ( $out, $rc, $err ) = oom( 'run', 'test.echo', '--conf', $conf );
     is( scalar( () = $err =~ /fields \(what each row key means\)/g ), 1, 'a recorded read: the fields hint once per invocation' );
     is( scalar( () = $err =~ /^report: /mg ), 0, '... and no report line: the folder is not for the reader' );
+    ( $out, $rc, $err ) = oom( 'run', 'test.echo', '--conf', $conf, '--quiet' );
+    is( $rc, 0, 'a read accepts --quiet' ) or diag $err;
+    unlike( $err, qr/fields \(what each row key means\)/, '... and --quiet drops the fields hint' );
+    like( $out, qr/\A\{\n  "rows" : \[/, '... leaving the rows on stdout' );
+    ( $out, $rc, $err ) = oom( 'run', 'test.echo', '--conf', $conf, '--json' );
+    unlike( $err, qr/fields \(what each row key means\)/, 'with --json the fields hint is never printed' );
     is_deeply( [ grep { !{ map { $_ => 1 } @before }->{$_} } run_dirs() ] > 0 ? [1] : [0], [1], 'a read is recorded by default (record_reads defaults to 1)' );
 
     my $conf0 = "$tmp/ops-noreads.conf";

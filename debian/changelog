@@ -2,6 +2,16 @@ libodoo-oom-perl (0.21) UNRELEASED; urgency=medium
 
   * The seventh try-out (0.20; the documents on 18, a mailshot on 16):
     docs/specs/primitives-7.md, mailing-6.md, guide-8.md.
+  * The core items of the seventh try-out (docs/specs/primitives-7.md):
+    doctor reports a pack the series refuses by name (the mailing pack on
+    18 and 19) as info, so a healthy 18 exits 0 or 1; core.reports gains
+    stores_copy and a note on the bound report Odoo's Print menu offers
+    first, and core.report's no-stored-copy fix names the reports of the
+    model that do store one; the plan of a state operation prints each
+    standing side effect under the side-effects line; the revert's
+    inbound-reference walk leaves transient and abstract models out and
+    says why a real one was not counted; oom-ops run --quiet drops the
+    fields hint (--json never prints it).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 16 Oct 2026 15:30:00 +0100
 

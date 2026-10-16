@@ -75,14 +75,14 @@ ok( $odoo->uid, "seeding as the API-key user on Odoo $series" );
 my $stamp = 'oomR' . substr( time, -7 );
 my $runs  = $cfg->get('runs_dir');
 my $dir   = tempdir( 'report-XXXX', DIR => $runs, CLEANUP => 1 );
-my ( @cleanup, $partner, $so, $rA, $rB, @views, $prod, $cso, $inv, $dinv, $po, @left );
+my ( @cleanup, $partner, $so, $rA, $rB, $rC, @views, $prod, $cso, $inv, $dinv, $po, @left );
 sub gone ( $model, $id ) { return !@{ $odoo->model($model)->search( [ [ 'id', '=', $id ] ] ) } }
 my $cleanup = sub {
     my $atts = eval { $odoo->model('ir.attachment')->search( [ [ 'res_model', '=', 'res.partner' ], [ 'res_id', '=', $partner ] ] ) } // [];
     for my $att (@$atts) {
         eval { $odoo->model('ir.attachment')->unlink( [$att] ) };
     }
-    for my $r ( grep {$_} $rA, $rB ) { eval { $odoo->model('ir.actions.report')->unlink( [$r] ) } }
+    for my $r ( grep {$_} $rA, $rB, $rC ) { eval { $odoo->model('ir.actions.report')->unlink( [$r] ) } }
     for my $v (@views) { eval { $odoo->model('ir.ui.view')->unlink( [$v] ) } }
     if ($so) { eval { $odoo->execute_kw( 'sale.order', 'action_cancel', [ [$so] ] ) }; eval { $odoo->model('sale.order')->unlink( [$so] ) } }
     # the documents block: orders are cancelled and deleted; a posted invoice cannot be deleted whatever
@@ -151,6 +151,31 @@ my $ctx = sctx();
     my ($a) = grep { $_->{report_name} eq "oomrpt${stamp}a.doc" } @{ $mine->{rows} };
     is( $a->{attachment}, "'OOM-$stamp.pdf'", 'the stored-copy expression as Odoo holds it' );
     is( $a->{attachment_use}, JSON::PP::true, 'attachment_use' );
+    is( $a->{stores_copy}, JSON::PP::true, 'stores_copy is true for a report with attachment set' );
+}
+
+# stores_copy follows attachment on every report of account.move, and one bound report carries the
+# note: the lowest action id of those bound, the order Odoo lists a model's bindings in
+{
+    my $r = op( $ctx, 'Odoo::Ops::Core::Reports', model => 'account.move' );
+    ok( $r->{count} >= 1, "account.move has $r->{count} report(s) on $series" );
+    my @bad = grep { ( length $_->{attachment} ? JSON::PP::true : JSON::PP::false ) ne $_->{stores_copy} } @{ $r->{rows} };
+    is( scalar @bad, 0, 'stores_copy is true exactly when attachment is set' ) or diag explain \@bad;
+    my @bound = sort { $a->{id} <=> $b->{id} } grep { $_->{binding} } @{ $r->{rows} };
+    my @noted = grep { defined $_->{note} } @{ $r->{rows} };
+    is( scalar @noted, scalar(@bound) ? 1 : 0, 'one note when any report is bound' );
+    is( $noted[0]{id}, $bound[0]{id}, "the note is on the lowest-id bound report ($bound[0]{report_name}) on $series" ) if @bound;
+    like( $noted[0]{note}, qr/Print menu offers this one first for account\.move/, '... saying what it is' ) if @noted;
+    diag 'account.move reports on ' . $series . ': ' . join( ', ', map { "$_->{report_name} bound=" . ( $_->{binding} ? 1 : 0 ) . " stores=" . ( $_->{stores_copy} ? 1 : 0 ) . ( $_->{note} ? ' FIRST' : '' ) } @{ $r->{rows} } );
+}
+
+# a refusal for a report that stores nothing names the reports of its model that do
+{
+    $rC = $odoo->model('ir.actions.report')->create( { name => "OOM $stamp c", model => 'res.partner', report_type => 'qweb-pdf',
+        report_name => "oomrpt${stamp}c.doc", print_report_name => "'OOMdoc-${stamp}c'" } );
+    my $e = caught { report( $ctx, report => "oomrpt${stamp}c.doc", model => 'res.partner', record => $partner, source => 'attachment', dir => $dir ) };
+    ok( $e && $e->is_refused && $e->code eq 'no-stored-copy', 'source=attachment on a report that stores none is refused/no-stored-copy' ) or diag why($e);
+    like( $e->fix, qr/; oomrpt${stamp}a\.doc \(OOM $stamp a\), oomrpt${stamp}b\.doc \(OOM $stamp b\) store a copy for res\.partner/, 'its fix names the reports of the model that do store one' ) or diag $e->fix;
 }
 
 # --- render: sale's quotation, pdf --------------------------------------------------------------------------------------------------
@@ -452,6 +477,19 @@ SKIP: {
     is( $by{'credential.password_file'}{status}, 'ok', 'doctor: the password file' );
     my %k = map { $_->{name} => $_ } @{ Odoo::Ops::Core::Doctor->examine($conf_path)->{checks} };
     is( $k{'transport.session'}{status}, 'info', 'doctor on the API-key config: transport.session is information' );
+
+    # a pack the series does not cover is information (the mailing profile is 16 only), so a healthy 18 exits 0 or 1
+    my $d = Odoo::Ops::Core::Doctor->examine($conf_path);
+    if ( $series != 16 ) {
+        is( $k{'profile.mailing'}{status}, 'info', "doctor on $series: profile.mailing is information" ) or diag $k{'profile.mailing'}{detail};
+        like( $k{'profile.mailing'}{detail}, qr/^not covered on $series: the mailing pack has a profile for 16 only/, '... saying why' );
+        is( scalar( grep { /^behaviour\.mailing\./ } keys %k ), 0, '... and its behaviour lines are left out' );
+        cmp_ok( $d->{summary}{exit}, '<', 2, 'doctor on demo18 exits 0 or 1' ) or diag $d->{summary}{text} if $series == 18;
+        diag "doctor on $series: $d->{summary}{text}";
+    }
+    else {
+        isnt( $k{'profile.mailing'}{status}, 'info', "doctor on $series: the mailing pack is checked" );
+    }
 }
 
 $cleanup->();

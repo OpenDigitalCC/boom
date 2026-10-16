@@ -1558,3 +1558,30 @@ Findings:
 - The nouns in use are `move` and `order`; no file gave a noun that reads wrong.
 
 What stays: nothing on the demo instances beyond the tests' own stamps (removed by the tests).
+
+## 2026-10-16 - the seventh try-out's core items: doctor on an uncovered series, the bound report, effects in the plan, the inbound note, the fields hint (0.21), live on 16, 18 and 19
+
+From docs/specs/primitives-7.md, items 1 to 5.
+
+Offline: `t/37-doctor.t` runs the fake on series 18 (the profiles of 18 for the packs that have them): `profile.mailing` is `info` (`not covered on 18: the mailing pack has a profile for 16 only; its operations are refused by name`), no `behaviour.mailing.*` line, no `fail`, exit below 2, `profile.stock` still a warning (`using 17`); on 16 the mailing pack is checked as before. `t/48-core-report.t` checks `stores_copy`, the single `note` (lowest action id among the bound) and the fix of `no-stored-copy` naming the storing reports of the model. `t/44-cli-ergonomics.t` checks the `standing:` line under the side-effects note, `--quiet` and `--json` against the fields hint. `t/45-runner-fixes.t` checks the revert's inbound walk with a transient model, an abstract one (no access rule), a refused real model (`access refused`) and a model that faults otherwise (`UserError`). Suite: see the commit; all files pass.
+
+Live, `./scripts/live-proof.sh <S> t/48-core-report-live.t t/49-documents-pack-live.t` (and `t/84-runner-fixes-live.t` on 16):
+
+```datatable
+columns: Series | Result | Evidence
+widths: 1.5cm | 3cm | X
+bold: 1
+---
+16 | t/48 158, t/49 131, t/84 22: all pass | doctor checks the mailing pack; `account.move` reports: `report_invoice_with_payments` bound, stores, first; `report_invoice` bound, stores; `report_original_vendor_bill` bound, stores
+17 | not probed | the host's spare name is shared with 18
+18 | t/48 162, t/49 133: all pass | doctor: profile.mailing `info`, no behaviour.mailing lines, 0 fail (44 ok, 4 warn, 3 info), exit 1; `account.move`: `report_original_vendor_bill` bound, stores, first by id; `report_invoice` bound, stores nothing; `report_invoice_with_payments` unbound; no unreadable-model note on a partner revert
+19 | t/48 145, t/49 134: all pass | doctor: profile.mailing `info` (the pack's profile is 16 only), 0 fail; `account.move`: `report_invoice_with_payments` bound, stores nothing, first; `report_invoice` bound, stores nothing; `report_original_vendor_bill` bound, stores
+```
+
+Findings:
+
+- On 18 the revert of a partner named `hr.employee.base` unreadable, as an administrator, with the refusal `access refused`: it is abstract, and 16 and 18 carry no `abstract` flag on `ir.model` (19 does). The first build, which filtered only on `transient` and the flag, failed `t/49-documents-pack-live.t` on 18 for that reason. The walk now also leaves out a model whose read is refused and for which no `ir.model.access` rule exists at all. On 16, 18 and 19 the partner revert now carries no such note.
+- Odoo orders a model's bindings by action id and a report has no `sequence`, so the report the Print menu offers first is the lowest id among the bound. For `account.move` that is not the same report on every series (see the table).
+- `t/84-runner-fixes-live.t` check 11 expected `changed-since:` ahead of the hold's reason; the reason text has not carried that prefix since the hold wording changed, and the expectation is now the text itself. Not part of this item.
+
+What stays: nothing on the demo instances beyond the tests' own stamps (removed by the tests; the live runs print `LEFT <S>: nothing`).

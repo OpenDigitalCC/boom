@@ -169,7 +169,7 @@ sub report ($self) {
         if ( $source eq 'attachment' && !$stores ) {
             Odoo::Error->throw( kind => 'refused', code => 'no-stored-copy',
                 message => "core.report: report $rep->{report_name} stores no copy (its attachment expression is empty), so source=attachment has nothing to read",
-                fix => 'use source=render (it needs a web session: a config whose credential is password)' );
+                fix => 'use source=render (it needs a web session: a config whose credential is password)' . $self->_others_that_store( $rep ) );
         }
         if ( $source eq 'attachment' || ( $source eq 'auto' && $stores ) ) {
             my $att = $self->_stored_copy( $model, $id, $fmt, $plain );
@@ -235,6 +235,16 @@ sub report ($self) {
 # --- the report -------------------------------------------------------------
 
 my @REPORT_FIELDS = qw(name report_name report_type model attachment attachment_use print_report_name);
+
+# The other reports of the same model that do store a copy, named in the fix of
+# a no-stored-copy refusal so a reader need not guess which one to ask for.
+sub _others_that_store ($self, $rep) {
+    my $rows = $self->model('ir.actions.report')->search_read( [ [ 'model', '=', $rep->{model} ] ], [ 'name', 'report_name', 'attachment' ] );
+    my @names = map { $_->{report_name} . ' (' . _text( $_->{name} ) . ')' }
+        grep { _text( $_->{attachment} ) ne '' && _text( $_->{report_name} ) ne $rep->{report_name} } @$rows;
+    return '' if !@names;
+    return '; ' . join( ', ', @names ) . ( @names > 1 ? ' store' : ' stores' ) . " a copy for $rep->{model}";
+}
 
 sub _resolve_report ($self, $ref, $model) {
     my $m = $self->model('ir.actions.report');

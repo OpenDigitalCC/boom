@@ -210,6 +210,20 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     is( run_op( $ctx, 'core.reports', name => 'base.report_c' )->{rows}[0]{name}, 'Card', 'name matches report_name too' );
     is( run_op( $ctx, 'core.reports', model => 'no.such' )->{count}, 0, 'an unknown model lists nothing' );
     like( caught { run_op( $ctx, 'core.reports' ) }, qr/give model, or name/, 'neither is a usage error' );
+
+    # stores_copy, and the note on the bound report the Print menu offers first
+    is( $by{'base.report_quote'}{stores_copy}, JSON::PP::true, 'stores_copy is true when attachment is set' );
+    is( $by{'base.report_statement'}{stores_copy}, JSON::PP::false, '... false when it is empty' );
+    is_deeply( [ sort map { $_->{report_name} } grep { defined $_->{note} } @{ $r->{rows} } ], ['base.report_statement'], 'one note, on the only bound report' );
+    like( $by{'base.report_statement'}{note}, qr/Print menu offers this one first for res\.partner/, '... saying what it is' );
+    ok( $r->{fields}{stores_copy} && $r->{fields}{note}, 'the descriptors name the new keys' );
+
+    my ( $c2, $f2 ) = setup();
+    $f2->insert( 'ir.actions.report', { id => 20, name => 'Vendor copy', report_name => 'base.report_vendor', report_type => 'qweb-pdf', model => 'res.partner', attachment => "'Vendor.pdf'", attachment_use => 0, print_report_name => '', binding_model_id => 1 } );
+    my $r2 = run_op( $c2, 'core.reports', model => 'res.partner' );
+    my %b2 = map { $_->{report_name} => $_ } @{ $r2->{rows} };
+    is( $b2{'base.report_vendor'}{note}, undef, 'with two bound, the higher id has no note' );
+    like( $b2{'base.report_statement'}{note}, qr/offers this one first/, '... the lowest id has it' );
 }
 
 # --- render: one record -----------------------------------------------------------------
@@ -374,6 +388,7 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     like( $e->message, qr/res\.partner 1 holds no stored pdf copy of report base\.report_quote/, 'naming the record and report' );
     $e = caught { run_op( $ctx, 'core.report', report => 'base.report_statement', record => 1, model => 'res.partner', dir => $d, source => 'attachment' ) };
     ok( $e->is_refused && $e->code eq 'no-stored-copy' && $e->message =~ /stores no copy/, 'a report that stores none says so' );
+    like( $e->fix, qr/base\.report_quote \(Quote\), base\.report_reload \(Reload\) store a copy for res\.partner/, 'its fix names the reports of the model that do store one' );
     is( scalar @{ $web->{gets} }, 0, 'neither rendered' );
 
     # auto with nothing stored renders, and Odoo stores the copy: the row says so
