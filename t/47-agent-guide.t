@@ -28,6 +28,7 @@ for my $s ( glob 'scripts/*' ) {
     next if $n =~ /^(?:deb-install-test\.sh|keep-both\.pl|changelog-fix\.pl)\z/;    # called by check-deb.sh and worktree-merge.sh
     next if $n =~ /^(?:build-registry-index\.pl|perf-cold\.pl)\z/;    # the index builder (run by debian/rules) and the cold-start timing
     next if $n =~ /^cache-(?:bench\.pl|bench-fields\.pl|window\.sh)\z/;    # caching-1 measurement prototype: not shipped, not a repository script to document
+    next if $n eq 'container-limits.sh';    # the cluster test-limit wrapper: a development aid, not a repository script to document
     like( $text, qr/^\| `\Q$n\E/m, "the guide tables scripts/$n" );
 }
 
