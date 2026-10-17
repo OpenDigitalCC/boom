@@ -49,6 +49,9 @@ line, C<#> comments, blank lines ignored. Recognised keys:
                           http://127.0.0.1:8025) that oom-mailshot reads to
                           show a test mail; a development aid, never a target
     plan_ttl              seconds a plan stays applicable, default 86400
+    blob_min              bytes: a value over this, and every datas and raw of an ir.attachment, is kept
+                          once in the run folder's blobs/ and the plan and journal hold a reference
+                          (default 65536)
     record_reads          1 (default): oom-ops run of a read leaves a run folder with
                           its report.json; 0: it prints and leaves nothing, as
                           --check does (a shared instance, an agent that reads a lot)
@@ -79,7 +82,7 @@ my %KNOWN = map { $_ => 1 } qw(
     url db login credential api_key_file password_file transport timeout
     max_response_bytes max_inline_bytes lang tz actor runs_dir profile_dir
     profile_series allow_writes name ssl_ca_file ssl_verify session
-    approval plan_ttl mailcatcher record_reads
+    approval plan_ttl mailcatcher record_reads blob_min
     audit_log audit_syslog audit_syslog_facility audit_level audit_required
     cache cache_dir cache_ttl_version
     pack_dirs pack
@@ -146,6 +149,8 @@ sub new ($class, %conf) {
         if defined $conf{max_inline_bytes} && $conf{max_inline_bytes} !~ /^[1-9]\d*\z/;
     Odoo::Error->throw( kind => q(config), message => "plan_ttl must be a whole number of seconds, not '$conf{plan_ttl}'" )
         if defined $conf{plan_ttl} && $conf{plan_ttl} !~ /^[1-9]\d*\z/;
+    Odoo::Error->throw( kind => q(config), message => "blob_min must be a whole number of bytes, not '$conf{blob_min}'" )
+        if defined $conf{blob_min} && $conf{blob_min} !~ /^[1-9]\d*\z/;
     Odoo::Error->throw( kind => q(config), message => "record_reads must be 0 or 1, not '$conf{record_reads}'" )
         if defined $conf{record_reads} && $conf{record_reads} !~ /^[01]\z/;
     Odoo::Error->throw( kind => q(config), message => "cache must be 0 or 1, not '$conf{cache}'" )
@@ -198,6 +203,9 @@ sub allow_writes ($self) { ( $self->{allow_writes} // '' ) eq '1' }
 sub approval ($self) { $self->{approval} // q(required) }
 
 sub plan_ttl ($self) { $self->{plan_ttl} // 86400 }
+
+# the size over which a value is kept once in the run folder (docs/OPS.md, Large values)
+sub blob_min ($self) { $self->{blob_min} // 65536 }
 
 # whether a read leaves a run folder; a write always does
 sub record_reads ($self) { ( $self->{record_reads} // 1 ) eq '1' }

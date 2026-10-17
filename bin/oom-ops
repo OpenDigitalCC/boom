@@ -240,6 +240,12 @@ the same for every read.
 --json prints the same as one object. A read prints its rows; the descriptor
 block 'fields' is printed with --schema (or --set fields=1).
 
+--idem KEY gives your key for the request (up to 128 printable characters, made by you,
+such as a UUID): the same request sent again with it is answered with the first run (its
+plan, or its result once applied) and makes no new one. A key sent with another
+operation or other --set values is refused (idem-mismatch). --idem goes on apply and
+approve too. The answer says 'idem: KEY' and, for a repeat, 'repeat: 1'.
+
 An operation marked 'now' by oom-ops list (core.credential) is applied at once and
 keeps nothing: no plan, no run folder. Its secrets are read from standard input, one
 per line, never given as --set values.
@@ -542,12 +548,24 @@ sub call ($conf_path, $req) {
 sub print_plan_result ($res, $opt) {
     my $plan = $res->{plan};
     if ( $opt->json ) {
-        print $PRETTY->encode( plan_json( $plan, path => $res->{path}, run_id => $res->{run_id}, check => $res->{check} ) );
+        print $PRETTY->encode( { %{ plan_json( $plan, path => $res->{path}, run_id => $res->{run_id}, check => $res->{check} ) }, idem_facts($res) } );
     }
     else {
         print_plan_summary( $plan, path => $res->{path}, run_id => $res->{run_id}, conf => $opt->conf, check => $res->{check}, approval => $res->{approval} );
+        print_idem($res);
     }
     return 0;
+}
+
+# the caller's key and whether this answer is a repeat of the first (--idem)
+sub idem_facts ($res) {
+    return ( ( defined $res->{idem} ? ( idem => $res->{idem} ) : () ), ( $res->{repeat} ? ( repeat => 1 ) : () ) );
+}
+
+sub print_idem ($res) {
+    say 'idem: ', $res->{idem} if defined $res->{idem};
+    say 'repeat: 1' if $res->{repeat};
+    return;
 }
 
 sub cmd_run () {
@@ -560,13 +578,15 @@ sub cmd_run () {
         [ 'json',     'a plan as one JSON object (will_write, skip, hold, buckets, by_group, notes, held, nothing_to_apply, plan, run_id)' ],
         [ 'schema',   'a read: also print its fields block (the descriptors of the rows)' ],
         [ 'quiet',    'a read: leave the fields hint off stderr (--json never prints it)' ],
+        [ 'idem=s',   'your key for this request (up to 128 printable characters, made by you): a repeat of it is answered with the first run' ],
     );
     # an operation name that is a pair, or pairs after the name: one --set took only the first
     refuse_stray_pairs(@ARGV);
     my $name = shift @ARGV // '';
     die Odoo::Error->new( kind => 'usage', message => 'run needs an operation name', fix => 'oom-ops list names the operations' ) if !$name;
     my $params = set_params($opt);
-    my %req = ( op => $name, phase => ( $opt->check ? 'check' : 'run' ), params => $params, schema => ( $opt->schema ? 1 : 0 ) );
+    my %req = ( op => $name, phase => ( $opt->check ? 'check' : 'run' ), params => $params, schema => ( $opt->schema ? 1 : 0 ),
+        ( defined $opt->idem ? ( idem => $opt->idem ) : () ) );
     my $res = call( $opt->conf, \%req );
     if ( $res->{kind} eq 'needs-secrets' ) {
         # an operation applied at once takes its secrets from standard input, one per line, never from --set
@@ -575,6 +595,7 @@ sub cmd_run () {
         $res = call( $opt->conf, { %req, secrets => \%secret } );
     }
     return print_plan_result( $res, $opt ) if $res->{kind} eq 'plan';
+    return print_applied( $res, $opt ) if $res->{kind} eq 'result';    # the key's run was applied: its result again
     if ( $res->{kind} eq 'now' ) { print $PRETTY->encode( $res->{report} ); return 0 }
 
     my $out    = $res->{report};
@@ -761,14 +782,20 @@ sub cmd_apply () {
         [ 'only=s', 'apply only the changes with these keys (comma-separated); the rest are not attempted' ],
         [ 'batch=i', 'send runs of up to N consecutive creates on one model as one call (default 1)', { default => 1 } ],
         [ 'json', 'print the result object (counts, created, written, unlinked, custom, journal) as JSON' ],
+        [ 'idem=s', 'your key for this request: a repeat of it is answered with the first result and nothing is sent to Odoo' ],
     );
-    my $res = call( $opt->conf, { phase => 'apply', plan => File::Spec->rel2abs( $opt->plan ),
+    my $res = call( $opt->conf, { phase => 'apply', plan => File::Spec->rel2abs( $opt->plan ), ( defined $opt->idem ? ( idem => $opt->idem ) : () ),
         options => { continue_on_error => $opt->continue_on_error, batch => $opt->batch, stop_after => $opt->stop_after,
             ( defined $opt->only ? ( only => [ grep { length } split /,/, $opt->only ] ) : () ) } } );
     return nothing_to_apply( $res->{dir}, $opt->json ) if $res->{kind} eq 'nothing';
+    return print_applied( $res, $opt );
+}
+
+# an applied result, from apply or from a repeat of the request that made the run
+sub print_applied ($res, $opt) {
     my ( $result, $path, $dir ) = ( $res->{result}, $res->{path}, $res->{dir} );
-    if ( $opt->json ) { print $PRETTY->encode( { %{ $result->to_hash }, result => $path } ) }
-    else              { print_apply_result( $result, $path, $dir, $opt->conf ) }
+    if ( $opt->json ) { print $PRETTY->encode( { %{ $result->to_hash }, result => $path, idem_facts($res) } ) }
+    else              { print_apply_result( $result, $path, $dir, $opt->conf ); print_idem($res) }
     for my $i ( @{ $result->invariants } ) {
         next if $i->{ok} && !$i->{skipped};
         my $b = ref $i->{before} ? "$i->{before}{total}" : $i->{before} // '-';
@@ -810,13 +837,14 @@ sub cmd_approve () {
         [ 'plan|p=s', 'plan.json from a run', { required => 1 } ],
         [ 'note|n=s', 'why it is approved' ],
         [ 'json',     'print only the approval record as JSON on stdout (no "approved. Apply with" line)' ],
+        [ 'idem=s',   'your key for this request: a repeat of it is answered with the first approval' ],
     );
-    my $res = call( $opt->conf, { phase => 'approve', plan => File::Spec->rel2abs( $opt->plan ), note => $opt->note } );
+    my $res = call( $opt->conf, { phase => 'approve', plan => File::Spec->rel2abs( $opt->plan ), note => $opt->note, ( defined $opt->idem ? ( idem => $opt->idem ) : () ) } );
     return nothing_to_apply( $res->{dir}, $opt->json ) if $res->{kind} eq 'nothing';
     my $rec = $res->{record};
     # stdout carries the answer: the hint line first for a person, the record alone with --json (the guide's stream table)
     say 'approved. Apply with: oom-ops apply --conf ', $opt->conf, ' --plan ', $opt->plan if !$opt->json;
-    print $PRETTY->encode($rec);
+    print $PRETTY->encode( { %$rec, idem_facts($res) } );
     return 0;
 }
 
@@ -866,6 +894,7 @@ sub cmd_runs_close () {
         [ 'conf|c=s',   'connection config (names runs_dir)', { required => 1 } ],
         [ 'run|r=s@',  'a run id (oom-ops runs --all lists them); repeat the option for several' ],
         [ 'reason=s',   'why the run is closed (required): the record of the decision', { required => 1 } ],
+        [ 'purge',      'also remove the run\'s blobs (the large values its plan and journal hold by reference)' ],
         [ 'json',       'the run records as JSON (one object for one run, a list for several)' ],
     );
     my ( $cfg, $runs ) = registry( $opt->conf );
@@ -875,7 +904,7 @@ sub cmd_runs_close () {
     my $by = ( Odoo::Ops::Trail->resolve_actor($cfg) )[0];
     my ( @done, $refused );
     for my $id (@ids) {
-        my $rec = eval { $runs->close_run( $id, by => $by, reason => $opt->reason ) };
+        my $rec = eval { $runs->close_run( $id, by => $by, reason => $opt->reason, ( $opt->purge ? ( purge => 1 ) : () ) ) };
         if ($rec) {
             push @done, $rec;
             say "closed $rec->{id}  (was $rec->{closed}{was}; by $rec->{closed}{by} at $rec->{closed}{at}); apply, resume and revert will refuse it" if !$opt->json;
@@ -992,12 +1021,12 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops [--daemon NAME] <run|apply|approve|revert|resume> ...
   oom-ops list
   oom-ops describe <op> [--set model=M] [--conf F]
-  oom-ops run <op> --conf F [--set k=v ...] [--rows k=FILE] [--check] [--json] [--schema]
+  oom-ops run <op> --conf F [--set k=v ...] [--rows k=FILE] [--check] [--json] [--schema] [--idem KEY]
   oom-ops matrix [--series N] [--kind K] [--pack P] [--name O] [--verbose] [--json] [--conf F]
-  oom-ops approve --conf F --plan P [--note T] [--json]
-  oom-ops apply --conf F --plan P [--json]
+  oom-ops approve --conf F --plan P [--note T] [--json] [--idem KEY]
+  oom-ops apply --conf F --plan P [--json] [--idem KEY]
   oom-ops withdraw --conf F --run ID [--run ID ...] [--note T]
-  oom-ops runs close --conf F --run ID [--run ID ...] --reason TEXT [--json]
+  oom-ops runs close --conf F --run ID [--run ID ...] --reason TEXT [--purge] [--json]
   oom-ops runs --conf F [--state S] [--op O] [--since D] [--actor A] [--planned-by A] [--approved-by A] [--applied-by A] [--record M:ID] [--json]
   oom-ops show <run-id> --conf F
   oom-ops revert --conf F --journal J [--check] [--json]

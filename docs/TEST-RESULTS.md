@@ -2079,3 +2079,31 @@ Findings:
 - The plain `str` parameter has no length or control-character rule; the rows type applies 4096 characters and no control character to a row's `str`.
 
 Left on the instances: nothing.
+## 2026-10-18 - a repeat-safe key and blob references (runs-6), live on 16, 18, 19 and hr18
+
+Offline: `./scripts/run-tests.sh --summary` 9045 tests in 115 files, green (`t/76-idem.t`: each key case, the library, the daemon and its client, three requests at once; `t/77-blobs.t`: the blobs written, referenced, read back and checked, a changed and a missing blob, the revert of a large write and of an attachment, `runs close --purge`).
+
+Live, `./scripts/live-proof.sh <S> t/78-runs6-live.t` (a stamped 200 KiB file, everything named `rn6-1018` and removed):
+
+```datatable
+columns: Series | Tests | Result
+widths: 3cm | 3cm | 3cm
+bold: 1
+---
+16 | 34 | pass
+18 | 34 | pass
+19 | 34 | pass
+hr18 | 34 | pass
+17 | - | not probed
+```
+
+- `core.attach` of the file: the plan is 1.5 KB (path, size, SHA-1; no bytes), the attachment is made and its bytes read back equal.
+- An attachment created through `core.import` with its 273,068-character base64 value: `plan.json` is 2,003 bytes where it was 547,783 (the value sat in the change and in the params), `run.json` 1,104 where it was 273,994; one blob of the value's size is in `blobs/`; the bytes read back equal; the journal, `run.json`, the audit and `result.json` hold none of the content; a blob changed on disk is refused `refused/blob` and nothing is made; the revert is a delete and is planned with the run's blobs removed.
+- `core.make` run twice with one key: one run, the second marked `repeat: 1`; applied once, a second apply and a third `run` are repeats with the first result; one record in Odoo; the key with other parameters is `refused/idem-mismatch`.
+
+Findings:
+
+- `core.import` sends a `many2one_reference` such as `res_id` of `ir.attachment` as a string; Odoo 19 refuses an attachment made so (`Sorry, you are not allowed to access this document`) where 16 and 18 accept it. The test makes an attachment with no record, and `core.attach` (which sends the id as a number) is unaffected.
+- `core.attach` keeps the path, size and SHA-1 of a file and reads the file again at apply, so its plan never held bytes; the blob references serve the plans that do (`core.import`, and a program's own plan such as the lab's receipt create).
+
+Left on the instances: nothing (checked on 16, 18, 19 and hr18 for a `res.partner` or `ir.attachment` named `rn6-1018`).

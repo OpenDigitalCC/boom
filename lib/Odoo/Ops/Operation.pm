@@ -407,6 +407,7 @@ sub new_plan ($self, %args) {
         profile  => $profile ? { pack => $profile->pack, series => $profile->series } : undef,
         created  => Odoo::Ops::iso_time( $self->{ctx}->now ),
         actor    => $self->{ctx}->actor,
+        blob_min => $self->{ctx}->config->blob_min,
         %args,
     );
 }

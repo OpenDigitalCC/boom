@@ -64,13 +64,13 @@ my @WHO = qw(actor actor_from os_user login uid host pid instance db);
 my @COMMON = ( qw(ts event op run outcome), @WHO );
 
 my %EVENT = (
-    command  => [qw(command code exit ms calls params)],
-    plan     => [qw(buckets input_count models params)],
+    command  => [qw(command code exit ms calls params idem repeat)],
+    plan     => [qw(buckets input_count models params idem)],
     read     => [qw(models rows params report bytes)],
-    approve  => [],
+    approve  => [qw(idem)],
     withdraw => [],
     close    => [qw(reason)],
-    apply    => [qw(changes touched touched_count)],
+    apply    => [qw(changes touched touched_count idem)],
     revert   => [qw(changes touched touched_count)],
     resume   => [qw(changes touched touched_count)],
     action   => [qw(model ids method args_count state_before state_after answer created)],
@@ -105,7 +105,7 @@ sub command ($class, $name) { $CMD{name} = $name; return }
 
 =head2 Odoo::Ops::Trail->note(op => ..., run => ..., params => [...])
 
-What the command is about, for its closing C<command> line.
+What the command is about, for its closing C<command> line: C<op>, C<run>, C<params> (names), C<idem> (the caller's key for the request, which the C<plan>, C<approve> and C<apply> lines of the request name too) and C<repeat>.
 
 =cut
 
@@ -403,6 +403,8 @@ One core line. Refuses an event or a key outside the set that event has.
 sub event ($self, $name, %data) {
     my $allowed = $ALLOWED{$name}
         or Odoo::Error->throw( kind => 'usage', message => "audit has no event '$name'" );
+    # the caller's key for the request is not a secret: every event of the request names it
+    $data{idem} //= $CMD{idem} if defined $CMD{idem} && $allowed->{idem};
     for my $k ( keys %data ) {
         Odoo::Error->throw( kind => 'usage', message => "audit event $name cannot carry '$k'" ) if !$allowed->{$k};
     }
@@ -493,6 +495,8 @@ sub finish_command ($class, $status) {
             ( defined $CMD{op}  ? ( op  => $CMD{op} )  : () ),
             ( defined $CMD{run} ? ( run => $CMD{run} ) : () ),
             ( ref $CMD{params} eq 'ARRAY' ? ( params => $CMD{params} ) : () ),
+            ( defined $CMD{idem}   ? ( idem   => $CMD{idem} )   : () ),
+            ( $CMD{repeat}         ? ( repeat => 1 )             : () ),
         );
     };
     if ( my $why = $t->broken ) {

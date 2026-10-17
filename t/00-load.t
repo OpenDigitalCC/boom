@@ -18,6 +18,7 @@ use_ok($_) for qw(
     Odoo::Ops::Context
     Odoo::Ops::Credential
     Odoo::Ops::Guard
+    Odoo::Ops::Blob
     Odoo::Ops::Journal
     Odoo::Ops::Operation
     Odoo::Ops::Plan
