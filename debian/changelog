@@ -2,6 +2,15 @@ libodoo-oom-perl (0.33) UNRELEASED; urgency=medium
 
   * Fixes from the 0.32 builds, and Discuss on 18 and 19:
     docs/specs/fixes-33.md, discuss-2.md.
+  * A many2one_reference field (ir.attachment.res_id) is an integer in
+    OOM's portable typing and is sent as a number by core.import, core.set
+    and core.make on every series: Odoo 19 refused the string core.import
+    sent before ("not allowed to access this document").
+  * A kept pack answer (the manifest memo and the pack index) is checked
+    against a digest of the file as well as its size and time, so a rewrite
+    of the same size inside one tick of the filesystem clock is seen. This
+    was the intermittent failure of t/66-packs.t tests 60 and 61 (one run
+    in about a hundred).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sun, 18 Oct 2026 21:00:00 +0100
 

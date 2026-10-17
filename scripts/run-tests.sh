@@ -35,6 +35,8 @@ fi
 export ODOO_OOM_TEST_CONF=${ODOO_OOM_TEST_CONF:-/nonexistent}
 # the offline suite remembers nothing in the user's own cache directory
 export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$repo/tmp/test-cache}
+# nor the packs installed on the host (t/43 counts the operations it finds)
+export ODOO_OOM_PACK_DIRS=${ODOO_OOM_PACK_DIRS:-$repo/tmp/no-packs}
 
 if [[ $summary -eq 0 ]]; then
     exec prove -l "$@"

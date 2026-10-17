@@ -1906,7 +1906,8 @@ never a value. A value is read as its field's type:
 
 | Field type | The value |
 |---|---|
-| integer, float, monetary | a number |
+| integer, many2one_reference | a whole number (a many2one_reference is the id half of a res_model and res_id pair) |
+| float, monetary | a number |
 | boolean | `1 0 true false yes no` |
 | date, datetime | `YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS` |
 | selection | the key |

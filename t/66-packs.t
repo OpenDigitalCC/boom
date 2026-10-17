@@ -3,6 +3,7 @@ use warnings;
 use feature qw(signatures);
 no warnings 'experimental::signatures';
 use Test::More;
+use Time::HiRes ();
 use File::Temp qw(tempdir);
 use File::Path qw(make_path);
 use File::Spec;
@@ -229,6 +230,21 @@ PM
     is( $p{kept}{version}, '1.1.0', 'a new version is seen on the next start' );
     $kept = JSON::PP->new->decode( do { open my $fh, '<', $file or die; local $/; <$fh> } );
     like( ( values %$kept )[0]{signature}, qr/\A1\.1\.0;/, 'and the kept index follows it' );
+
+    # a rewrite of the same size inside one tick of the filesystem clock has the same size and time: the
+    # content tells it apart (this was the intermittent failure of the two tests above)
+    {
+        my $yaml = "$root/kept/pack.yaml";
+        my @was  = ( Time::HiRes::stat($yaml) )[ 8, 9 ];
+        my $text = do { open my $fh, '<', $yaml or die; local $/; <$fh> };
+        ( my $next = $text ) =~ s/1\.1\.0/1.2.0/;
+        put( $yaml, $next );
+        Time::HiRes::utime( $was[0], $was[1], $yaml ) or die;
+        my $again = Odoo::Ops::Registry->new( pack_dirs => [$root], cache_dir => $kc );
+        my %q = $again->packs;
+        is( $q{kept}{version}, '1.2.0', 'a rewrite of the same size and time is seen' );
+        like( ( values %{ JSON::PP->new->decode( do { open my $fh, '<', $file or die; local $/; <$fh> } ) } )[0]{signature}, qr/\A1\.2\.0;/, 'and the kept index follows it' );
+    }
 
     # a cache that cannot be written is a cache that is empty
     ok( Odoo::Ops::Registry->new( pack_dirs => [$root], cache_dir => '/proc/nope/never' )->class_for('kept.hello'), 'an unwritable cache directory costs nothing but the scan' );
