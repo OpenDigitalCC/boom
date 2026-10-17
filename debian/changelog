@@ -1,3 +1,11 @@
+libodoo-oom-perl (0.27) UNRELEASED; urgency=medium
+
+  * Odoo-centric sign-in (the owner's ruling of 2026-10-17): Odoo's two-factor
+    step through the session transport, and API keys per person and for
+    scheduled work: docs/specs/session-2.md, keys-1.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 14:00:00 +0100
+
 libodoo-oom-perl (0.26) trixie; urgency=medium
 
   * HR coverage on 18: the remaining Odoo actions in the installed HR
