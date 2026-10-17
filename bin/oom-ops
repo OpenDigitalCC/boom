@@ -238,7 +238,7 @@ apply it. --check plans and prints without recording a run (no folder); on a rea
 it prints the rows and keeps no report.json. The config key record_reads = 0 does
 the same for every read.
 --json prints the same as one object. A read prints its rows; the descriptor
-block 'fields' is printed with --schema (or --set fields=1).
+block 'fields' is printed with --schema (or --set fields=1), and always with --json.
 
 --idem KEY gives your key for the request (up to 128 printable characters, made by you,
 such as a UUID): the same request sent again with it is answered with the first run (its
@@ -576,7 +576,7 @@ sub cmd_run () {
         [ 'rows=s@', 'a rows parameter from a file: --rows lines=FILE, a JSON array of flat objects (the same as --set lines=JSON)' ],
         [ 'check',    'plan (or read) and print without recording a run: no folder, no plan.json, no report.json' ],
         [ 'json',     'a plan as one JSON object (will_write, skip, hold, buckets, by_group, notes, held, nothing_to_apply, plan, run_id)' ],
-        [ 'schema',   'a read: also print its fields block (the descriptors of the rows)' ],
+        [ 'schema',   'a read: also print its fields block (the descriptors of the rows); --json always includes it' ],
         [ 'quiet',    'a read: leave the fields hint off stderr (--json never prints it)' ],
         [ 'idem=s',   'your key for this request (up to 128 printable characters, made by you): a repeat of it is answered with the first run' ],
     );
@@ -602,7 +602,7 @@ sub cmd_run () {
     my $schema = $res->{schema};
     return print_skeleton($out) if $name eq 'core.skeleton' && !$opt->json && ref $out eq 'HASH';
     my $show = ref $out eq 'HASH' ? { %$out } : $out;
-    my $hidden = ref $show eq 'HASH' && exists $show->{fields} && !$schema ? delete $show->{fields} : undef;
+    my $hidden = ref $show eq 'HASH' && exists $show->{fields} && !$schema && !$opt->json ? delete $show->{fields} : undef;
     print ref $show eq 'HASH' ? ordered_json( $show, 'rows' ) : $PRETTY->encode($show);
     say STDERR 'fields (what each row key means): oom-ops run ' . $name . ' --schema --conf ' . $opt->conf if $hidden && !$opt->quiet && !$opt->json;
     return 0;
@@ -764,6 +764,9 @@ sub print_apply_result ($result, $path, $dir, $conf = '<conf>') {
                 ': returned ', defined $x->{returned} ? $j->encode( $x->{returned} ) : 'nothing';
             say $_ for Odoo::Ops::PlanPrint::made_lines( $x->{created}, lead => '    ' );
         }
+    }
+    for my $x ( @{ $h->{held_changes} // [] } ) {
+        say "held: change #$x->{seq}", ( defined $x->{key} ? " [$x->{key}]" : '' ), ": $x->{reason}";
     }
     print_failed_changes( $h, $conf );
     say "stopped at change #$h->{stopped_by}" if $h->{stopped_by};
@@ -1072,7 +1075,7 @@ carries C<nothing_to_apply: 1>. C<revert> and C<resume> print the same.
 C<--json> prints the same as one object. C<--check> plans and prints
 without recording a run. On a read C<--check> keeps no C<report.json>, as does the
 config key C<record_reads = 0> (default 1). A read prints C<rows> first and its C<fields>
-block only with C<--schema> or C<--set fields=1>.
+block with C<--schema> or C<--set fields=1>, and always with C<--json>.
 
 C<apply> prints the counts and what was made: C<created>, C<written> and
 C<unlinked> as model and ids, and what each custom change returned;

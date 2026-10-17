@@ -100,7 +100,8 @@
             "stock.inspect" : "Odoo::Ops::Stock::Inspect",
             "stock.link-stranded" : "Odoo::Ops::Stock::LinkStranded",
             "stock.net" : "Odoo::Ops::Stock::Net",
-            "stock.relocate" : "Odoo::Ops::Stock::Relocate"
+            "stock.relocate" : "Odoo::Ops::Stock::Relocate",
+            "stock.transfer" : "Odoo::Ops::Stock::Transfer"
          }
       }
    }

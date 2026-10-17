@@ -61,7 +61,37 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   call without a `verify`); the two can never be confused. A `call`
   change declares `verify => { model, fields => { field => expected
   } }` and is read back by the ids its method returned (ints, or
-  Odoo's `model(1,2,)` string); `crm.activity` does.
+  Odoo's `model(1,2,)` string); `crm.activity` does. A `call` without a
+  `verify` on a model whose behaviour file names a state field
+  (`state.field`; `stock.picking` does, on every series) is read back by
+  that state: the state is read before the call and after it, the journal
+  entry says `state_read` (`state confirmed -> assigned`) and the change
+  counts `verified`. Nothing is compared: it says what Odoo now holds. A
+  call on a model with no state field stays `not verified`, and the journal
+  entry says so in `unverified` (`not verified: stock.move names no state
+  field in its behaviour file, and the call named no verify`).
+- The scope an operation declares is checked when its plan is made. After
+  `plan`, OOM lists the (model, method) pairs the changes will call at apply
+  (a create is `create` and the `read` of its read-back, with `search_read`
+  for a `unique_by`; a write `write` and `read`; an unlink `unlink` and
+  `read`; a call its method; a `verify` reads its model) and refuses the
+  plan as `refused/scope`, naming each pair outside the operation's
+  `read_scope`, `write_scope` and the invariants' reads, and the changes
+  that need it. A `custom` change lists its own calls as
+  `calls => [[model, method], ...]` (physical model names); one that lists
+  none is checked by the guard at apply as before, and the plan says
+  `scope checked at apply for <handlers>`.
+- A `custom` change says whether it can be undone. The plan line of a custom
+  change whose operation has no `undo_custom` ends `revert: none`, and
+  `oom-ops revert` holds it `irreversible` with the operation's name and
+  `defines no undo_custom`.
+- A custom change may be held at apply, not failed, when Odoo asks for a
+  choice only the caller can make: validating a picking that opens the
+  backorder wizard with no `backorder` chosen (see Stock). The change's
+  outcome is `held`, the journal entry has `hold: backorder-choice` and the
+  reason (the moves short), the result has `held_changes: [ { seq, key,
+  bucket, hold, reason } ]`, and `apply` prints `held: change #N [key]:
+  reason`. What the change did before it asked stays done.
 - A create's `unique_by` is exact (`=`) when it is a field name, and
   `{ field => 'email', fold => 1 }` for an email or a login where case is
   not a difference: that look-up is `=ilike` with `_`, `%` and `\`
@@ -175,7 +205,9 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   the opposite transfer; `stock.dispatch` and `stock.link-stranded` are
   held "undone by a return picking - plan one with stock.return";
   `core.configure` settings, chart and language installs are held (no
-  inverse); any other handler without `undo_custom` is held. The revert
+  inverse); any other handler without `undo_custom` is held, naming the
+  operation (`comms.send has no inverse: the operation defines no
+  undo_custom`). The revert
   plan carries `params.reverts` (the journal) and each undo names the
   journal entry it undoes (`undoes`). The 16 package rule applies to
   the opposite transfer too: where the original left a package split,
@@ -402,7 +434,8 @@ carries the message, and `--json` carries `failed_changes: [ { seq, key,
 action, model, id, message } ]` beside the counts.
 
 A read prints `rows` first. Its `fields` block (what each key means) is
-printed only with `--schema` or `--set fields=1`; `report.json` keeps it.
+printed with `--schema` or `--set fields=1`, and always with `--json`;
+`report.json` keeps it.
 
 `oom-ops withdraw --conf C --run ID [--run ID ...] [--note T]` takes several
 runs (repeat `--run`, or a comma list), printing one line each; a run that
@@ -2401,6 +2434,53 @@ recreates a package in two places, which 16 refuses. It is the same
 code as `oom-ops revert --journal J` (see the cycle above). Live on 16 and
 19 (t/94, which seeds its own anomalies; a `stock.relocate` journal
 reverted through `oom-ops revert` and `oom-ops apply`).
+
+### `stock.transfer`: one transfer of several lines
+
+`stock.transfer` plans one internal transfer from one location to another with
+a list of lines, and is the code `stock.net` and `stock.relocate` apply their
+transfers with (one line each). Parameters: `from` and `to` (complete names of
+internal locations), `reason` (the note on the transfer) and `lines`, a
+[rows parameter](#rows-parameters) of at most 50 rows:
+
+```bash
+oom-ops run stock.transfer --conf $C --set from=WH/Stock --set to='WH/Stock/Bay A' \
+  --set reason='PAL-6 to Bay A' \
+  --set lines='[{"product":"C40","quantity":"4","package":"PAL-6","result_package":"PAL-6"},
+                {"product":"P30","lot":"L3","quantity":"5","package":"PAL-6","result_package":"PAL-6"}]'
+```
+
+A row is `product` (a `default_code`), `lot` (a lot name of that product),
+`quantity` (a positive number, as text), `package` (the package the stock
+leaves) and `result_package` (the package it arrives in); the same package as
+both moves it whole. `--rows lines=FILE` reads the same JSON from a file. Rows
+that name one product are one move; each row is one move line; the picking is
+created, confirmed, staged with the done quantities, validated and read back as
+for any transfer. Each row that is exactly one quant of the source is predicted:
+that quant must read back at its old quantity less the row's. An unknown
+product, lot or package, or a quantity that is not a positive number, is refused
+at plan naming the row. Odoo's own refusals (stock that is not there, a package
+in two places) come at apply in Odoo's words. A transfer is undone by the
+opposite transfer of the same lines (`oom-ops revert`). Live on 16, 18, 19 and
+hr18 (`t/81-stock-6-live.t`, a pallet of three quants moved and put back).
+
+### Validating with a backorder choice
+
+`Odoo::Ops::Stock::Validate->run($client, $profile, $picking_id, backorder =>
+'create' | 'cancel')` validates a staged picking through Odoo's own wizards. When
+Odoo opens the backorder wizard (done below demand) it is answered the way Odoo
+does it: `stock.backorder.confirmation` made with the action's context, then
+`process` (`create`: the remainder becomes a backorder picking) or
+`process_cancel_backorder` (`cancel`: the remainder is closed). There is no
+default. With no `backorder` the wizard is left unanswered and the call refuses
+`refused/backorder-choice`, naming the picking, its id and the moves short
+(`short Compost 40L demand 10 done 6`); the picking stays staged and not
+validated. A change applied by the runner that meets this is held, not failed
+(see the cycle). `stock.dispatch` closes the remainder (`cancel`). The expiry
+wizard is answered only when the plan allowed it, and the immediate-transfer
+wizard is always refused. On 16 a picking made immediate (`immediate_transfer`)
+is validated with no backorder question even when done is below demand; the
+choice arises on a picking that is not immediate.
 
 ## Stock dispatch (`stock.dispatch`, `stock.link-stranded`)
 

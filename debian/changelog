@@ -27,6 +27,23 @@ libodoo-oom-perl (0.33) UNRELEASED; urgency=medium
     Live `t/79-core-has-groups-live.t` on 16, 18 (demo18, hr18) and 19;
     offline `t/79-core-has-groups.t`.
 
+  * The stock pieces the lab's apps lacked (docs/specs/stock-6.md). A
+    validation takes `backorder => create | cancel` and, when Odoo opens the
+    backorder wizard with no choice, refuses `refused/backorder-choice`
+    naming the moves short; the runner records that change as held, not
+    failed (`held_changes` in the result). `stock.transfer` plans one
+    transfer of several lines (a rows parameter), the code `stock.net` and
+    `stock.relocate` already applied. `Model` read, browse, write, unlink
+    and copy turn numeric-string ids into numbers and refuse anything else
+    as `usage`; "Database fetch misses ids" is no longer called an access
+    fault. A call change on a model whose behaviour file names a state field
+    (`stock.picking` now does) is read back by that state; one on a model
+    with none says so. A plan's scope is checked when it is made
+    (`refused/scope` naming each pair); a custom change lists its calls. A
+    custom change with no `undo_custom` ends its plan line `revert: none`.
+    `oom-ops run --json` of a read includes `fields`. Live
+    `t/81-stock-6-live.t` on 16, 18, 19 and hr18; offline `t/80-stock-6.t`.
+
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sun, 18 Oct 2026 21:00:00 +0100
 
 libodoo-oom-perl (0.32) trixie; urgency=medium

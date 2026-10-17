@@ -234,7 +234,7 @@ $e2->insert( 'stock.move.line', { product_id => 1, lot_id => 6, location_id => 1
 my $eprof = Odoo::Ops::Profile->load( pack => 'stock', series => 16 );
 my $ectx = ctx_for($e2);
 my $wscope = { 'stock.picking' => [qw(button_validate read)], 'stock.backorder.confirmation' => [qw(create process_cancel_backorder)], 'expiry.picking.confirmation' => [qw(create process)] };
-like( caught { $ectx->guard->with_scope( $wscope, 't', sub { Odoo::Ops::Stock::Validate->run( $ectx->client, $eprof, $e2p, close_backorder => 1 ) } ) },
+like( caught { $ectx->guard->with_scope( $wscope, 't', sub { Odoo::Ops::Stock::Validate->run( $ectx->client, $eprof, $e2p, backorder => 'cancel' ) } ) },
     qr/opened expiry\.picking\.confirmation: a lot is expired and the plan did not allow it/, 'an expired lot the plan did not allow is a fault' );
 
 # a failure names what was done, and nothing is rolled back

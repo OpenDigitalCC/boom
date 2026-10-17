@@ -2148,3 +2148,16 @@ Findings (MAPPER-SPEC section 9 rows):
 - Odoo answers false for an xml id that does not exist and does not raise (16 raises only for an id without a dot). The operation tells an unknown id from a group not held with `ir.model.data.check_object_reference`, which an internal and a portal user may call, for the ids answered 0.
 - `has_groups` (18 and 19) answers one boolean for a list, so the operation makes one `has_group` call for each id: about 46 ms each, 4 ids in 0.25 to 0.34 s and 50 unknown ids in 4.7 to 4.9 s.
 - `base.group_no_one` answers 0 on 18 and 19 outside debug mode.
+## 2026-10-18 - Stock pieces the lab lacked (stock-6), live on 16, 18, 19 and hr18
+
+From docs/specs/stock-6.md. Offline: `t/80-stock-6.t` (77 checks: numeric-string ids and the access-fault wording, the backorder choice through `Validate` and through the runner as a held change, a three-line `stock.transfer` with its revert and its row errors, the state read back after a call, the scope refused at plan, `revert: none`), a `--json` check in `t/44`; the whole suite 121 files, 9279 tests, PASS.
+
+Live, `./scripts/live-proof.sh SERIES t/81-stock-6-live.t` (stamp `st6-1018-N`): 36/36 on 16, 36/36 on 18, 36/36 on 19, 36/36 on hr18. A string id read; the backorder choice both ways (no choice held with the move short named and the picking left staged; `create` leaves the picking done and a backorder of the four short; `cancel` leaves it done with none); a pallet of three quants moved by one `stock.transfer` (one picking, two moves, three lines, the quants read back as predicted) and put back by `revert`; `action_assign` read back by `state`; a call outside the scope refused at plan. The pre-existing `t/94-stock-live.t` and `t/88-stock-dispatch-live.t` (86 checks) pass on 16, 18 and 19 after the change to `Transfer->apply` and `Validate`.
+
+Findings:
+
+- On 16 a picking made with `immediate_transfer` true and six of ten done was validated with no backorder wizard and no backorder, so a staged picking for the choice is made without the flag.
+- Validating a transfer with the `Odoo::Ops::Stock::Transfer` code never asks about a backorder: it stages the whole demand.
+- The plan-time scope check refused nothing in the offline suite or in the live stock tests: every shipped operation declares what its changes call. The custom changes of other packs declare no `calls` yet, so they are checked at apply and the plan says so.
+
+Left on the instances: the stamped products are archived, the stamped pickings are done or cancelled, the stamped package and quants remain in `WH/Stock` and `WH/Stock/Bay A`.
