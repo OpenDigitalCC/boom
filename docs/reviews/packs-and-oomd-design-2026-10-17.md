@@ -70,6 +70,34 @@ These run through plans, journals and the audit like every write.
 - **Fallback:** every caller can run in-process when oomd is down. That is today's path, made fast by the quick wins.
 - **Packaging:** in `odoo-oom-tools`, with a systemd user unit and a `oomd status` verb.
 
+
+## Starting oomd, and several on one instance (the owner, 2026-10-17)
+
+**Every daemon has a name, and the name keys everything.** `oomd --name <name> --config <file>`.
+- **Its own config:** the instance, the credentials it may hold, `pack_dirs`, the worker count and the audit. One daemon serves one Odoo database. It refuses requests for any other instance, naming both.
+- **Its own socket and files,** all keyed by the name and owner-only:
+  - socket `$XDG_RUNTIME_DIR/oomd/<name>.sock`, or a `socket =` path in its config;
+  - pid file;
+  - log;
+  - cache directory.
+- **Several on one instance.** As many daemons as are wanted can serve the same Odoo instance side by side. For example, one per lazysite site, one for the crm-ops and one for a scheduled job. Each runs as its own Unix user with its own credentials and packs. Nothing is shared between them except Odoo. A daemon never assumes it is the only one: it holds no lock on the instance and no state another daemon needs, so two daemons on one instance behave exactly as two in-process callers do today. Odoo's own concurrency rules, and OOM's stale-plan check, are the arbiters.
+- **Discovery is by name, never by scanning.** A caller is configured with the daemon's name or socket path.
+
+**How the lazysite extension starts it.** lazysite already supervises long-lived services for its extensions. The extension declares oomd as one, per site:
+- **Started in the foreground** by lazysite's supervisor, as the site's own user: `oomd --name <site> --config <site's odoo.conf-derived oomd.conf> --foreground`. It does not daemonise itself under a supervisor.
+- **Readiness:** oomd prints one line, `oomd <name> ready <socket>`, when the socket accepts. The supervisor waits for it. A `--check` form answers the health verb and exits.
+- **Stop:** SIGTERM finishes the requests in hand, removes the socket and exits 0. SIGHUP reloads the config and the packs without dropping the socket.
+- **Restart** is the supervisor's (crash, upgrade). oomd reports its version on the health verb, so the extension can see an OOM upgrade and ask for a restart.
+- **Fallback:** when the socket is absent or the health verb fails, the extension runs the call in-process as today and records that it did.
+- **Config:**
+  - **Generated** by the extension from its own config: the connection, the connection user's key path, the session binding's needs and the site's `pack_dirs`. It is written 0600 beside the extension's other secrets.
+  - **What oomd refuses:** a key value written inline (it takes the path only, as `oom-ops` does).
+  - **Sessions:** a person's session id is never in the config. It comes with each request.
+
+**Outside lazysite,** the same binary runs under a systemd user unit, `oomd@<name>.service`, shipped as a template. Two instances of the template are two daemons. `oomd status [--name]` lists the running daemons of the user by their sockets.
+
+This needs a lazysite filing, L7 (the supervised-service declaration and the fallback), when oomd is specified in 0.31.
+
 # Order
 
 1. **0.29 (no daemon):**
