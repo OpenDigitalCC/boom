@@ -332,6 +332,7 @@ sub _audit_action ($class, $ctx, $c, $entry) {
         $ctx->trail->event( action =>
             op => $c->{handler}, outcome => 'applied', model => $c->{model}, ids => \@ids,
             method => $r->{method} // $v->{method},
+            ( ( $v->{on} // "" ) eq "model" ? ( args_count => scalar @{ $v->{args} // [] } ) : () ),
             ( exists $r->{state_before} ? ( state_before => $r->{state_before} ) : () ),
             ( exists $r->{state_after}  ? ( state_after  => $r->{state_after} )  : () ),
             ( defined $r->{says} ? ( answer => $r->{says} ) : () ),

@@ -52,6 +52,19 @@ shows a record; OOM does not follow it, and when the behaviour file names the
 wizard for the method the line says to use C<core.wizard>. If Odoo refuses, the
 change fails with Odoo's words and C<resume> works as for any failed change.
 
+A listed entry with C<on: model> is an C<@api.model> method: Odoo calls it on the
+model, not on records. C<record> and C<records> are refused C<usage> (it takes
+none); C<args> is a JSON list checked against the entry's C<params> (count and
+type, a mismatch is C<usage> naming the parameter). The plan is one change that
+shows the model, the method and the arguments, and does not predict the result.
+Apply calls C<execute_kw(model, method, args, {context})> with no ids and reports
+Odoo's answer as for a record method; a dict or list answer is kept whole in
+C<returned.value>. A model-level method has no record to read before and after: when
+the entry lists C<creates:> the C<made:> lines are the read-back, otherwise the line
+says C<nothing read back: a model-level method has no record>. C<revert> plans the
+entry's C<undo> (a model-level entry, the same arguments) or is held
+C<irreversible>, naming what was made.
+
 What the method made is named. When the behaviour entry lists C<creates:> (the
 models the method is known to make records in), apply reads the highest id of each
 before the call and, after it, the records above it whose C<create_uid> is the
@@ -75,11 +88,11 @@ sub summary ($class) { 'Plan calling a listed Odoo method (a button\'s action) o
 sub pack    ($class) { undef }
 sub params ($class) {
     {   model   => { type => 'str',  required => 1, help => 'physical model, e.g. hr.leave' },
-        record  => { type => 'str',  help => 'one record: an id, or field=value such as name=X' },
+        record  => { type => 'str',  help => 'one record: an id, or field=value such as name=X (not for an on: model entry)' },
         records => { type => 'list', help => 'comma-separated record ids (instead of record)' },
         method  => { type => 'str',  required => 1, help => 'a public method the model\'s behaviour file lists under actions (oom-ops describe core.action --set model=M)' },
         context => { type => 'json', help => 'the context of the call, a JSON object (merged over the config\'s)' },
-        args    => { type => 'json', help => 'the arguments after the ids: a JSON list (positional) or object (keyword)' },
+        args    => { type => 'json', help => 'the arguments after the ids: a JSON list (positional) or object (keyword); for an on: model entry the whole argument list, checked against the entry\'s params' },
     };
 }
 sub buckets ($class) {
@@ -138,6 +151,31 @@ sub plan ($self) {
             "$me: $model $method is not listed for $model in its behaviour file" . ( $beh->known ? '' : ' (there is none)' ) );
     $AC->refuse_module( $self->ctx, $me, "$model $method", $entry->{module} // $beh->module );
 
+    if ( $beh->on_model($entry) ) {
+        Odoo::Error->throw( kind => 'usage', message => "$me: $model $method is a model-level method: it takes no records, so record and records are not given",
+            fix => "pass the method's arguments as --set args='[...]' (oom-ops describe core.action --set model=$model lists them)" )
+            if ( defined $self->param('record') && length $self->param('record') ) || @{ $self->param('records') // [] };
+        my @params = $beh->params($entry);
+        my @pass   = $AC->check_args( $me, "$model $method", \@params, $self->param('args') );
+        my $m      = eval { $self->client->model($model) };
+        eval { $m->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, $me, $model, $@ );
+        my $creates = $AC->creates_specs( $self->ctx, $entry );
+        my $plan    = $self->new_plan( input_count => 1 );
+        $plan->note("$model $method: $entry->{note}") if length( $entry->{note} // '' );
+        my $shown = $AC->args_text( \@params, \@pass );
+        $plan->add(
+            bucket => 'call', action => 'custom', handler => $me, kind => 'action', key => "$model:$method", model => $model,
+            vals => {
+                on => 'model', method => $method, args => \@pass, kwargs => {}, context => $ctx_in, params => [ map { $_->{name} } @params ],
+                ( defined $entry->{undo} ? ( undo => $entry->{undo} ) : () ),
+                ( @$creates ? ( creates => $creates ) : () ),
+            },
+            line   => "$model: $method(" . $shown . '); no records; ' . $AC->creates_words($creates),
+            reason => "$model: Odoo's model-level $method is called" . ( length $shown ? " with $shown" : ' with no arguments' ),
+        );
+        return $plan;
+    }
+
     my $m      = eval { $self->client->model($model) };
     my $fields = eval { $m->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, $me, $model, $@ );
     my @state = grep { $fields->{$_} } $beh->state_fields;
@@ -189,6 +227,35 @@ sub _read_back ( $client, $model, $id, $fields ) {
     return $rows->[0];
 }
 
+# A model-level method: execute_kw with no ids. There is no record to read, so
+# the made records (when the entry lists creates) are the read-back.
+sub _apply_model_level ( $class, $client, $c ) {
+    my $v      = $c->{vals};
+    my $specs  = $v->{creates} // [];
+    my $before = $AC->creates_before( $client, $specs );
+    my $ret    = $client->execute_kw( $c->{model}, $v->{method}, [ @{ $v->{args} // [] } ],
+        { ( %{ $v->{context} // {} } ? ( context => $v->{context} ) : () ) } );
+    my $ans    = $AC->answer( $ret, undef, $c->{model}, undef );
+    my $found  = $AC->creates_after( $client, $specs, $before, $c->{model}, [] );
+    my $wnote  = $AC->window_note( $ans, $specs, $before );
+    $ans->{says} .= "; $wnote" if length $wnote;
+    my $read = @$specs
+        ? ( @{ $found->{created} } ? '' : '; no record made in ' . join( ', ', map { $_->{model} } @$specs ) . ' by this login while it ran' )
+        : '; nothing read back: a model-level method has no record';
+    my $says = "$c->{model}: $v->{method}; $ans->{says}$read";
+    return {
+        id       => undef,
+        returned => {
+            method => $v->{method}, on => 'model', says => $says, args_count => scalar @{ $v->{args} // [] },
+            ( $ans->{window} ? ( window => $ans->{window} ) : () ),
+            ( defined $ret && ref $ret ? ( value => $ret ) : () ),
+            $AC->found_returned($found),
+        },
+        after => { model => $c->{model}, method => $v->{method} },
+        $AC->found_created($found),
+    };
+}
+
 =head2 apply_custom($class, $client, $change)
 
 Reads the record, calls the method on it with the change's context and arguments,
@@ -204,6 +271,7 @@ sub apply_custom ( $class, $client, $c ) {
     my $v = $c->{vals};
     Odoo::Error->throw( kind => 'usage', message => "$c->{handler}: the change names no public method" )
         if ref $v ne 'HASH' || ( $v->{method} // '' ) !~ /\A[A-Za-z]\w*\z/;
+    return $class->_apply_model_level( $client, $c ) if ( $v->{on} // '' ) eq 'model';
     my $fields = $v->{state_fields} // [];
     my $was    = _read_back( $client, $c->{model}, $c->{id}, $fields );
     my $specs  = $v->{creates} // [];
@@ -246,6 +314,18 @@ sub undo_custom ( $class, $entry ) {
     return ( undef, "$entry->{handler} cannot undo kind '" . ( $entry->{kind} // '' ) . "'" ) if ( $entry->{kind} // '' ) ne 'action';
     my $v   = $entry->{vals} // {};
     my $ret = ref $entry->{returned} eq 'HASH' ? $entry->{returned} : {};
+    if ( ( $v->{on} // '' ) eq 'model' ) {
+        return ( undef, "$entry->{model}: $v->{method} is a model-level method with no undo named in the behaviour file of $entry->{model}, so OOM does not guess one" )
+            if !defined $v->{undo};
+        $AC->add_undo_scope( $entry->{model}, $v->{undo} );
+        return {
+            action => 'custom', handler => 'core.action', kind => 'action', bucket => 'undo-action',
+            model => $entry->{model}, key => "undo:$entry->{model}:$v->{undo}",
+            vals => { on => 'model', method => $v->{undo}, args => $v->{args} // [], kwargs => {}, context => $v->{context} // {}, params => $v->{params} // [] },
+            line   => "$entry->{model}: $v->{undo}(" . scalar( @{ $v->{args} // [] } ) . ' argument' . ( @{ $v->{args} // [] } == 1 ? '' : 's' ) . ' as for ' . $v->{method} . ')',
+            reason => "$entry->{model}: $v->{undo} is called with the arguments of $v->{method} (its undo)",
+        };
+    }
     return ( undef, "$entry->{model} $entry->{id}: $v->{method} has no undo named in the behaviour file of $entry->{model}, so OOM does not guess one" )
         if !defined $v->{undo};
     return ( undef, "$entry->{model} $entry->{id} is gone, so there is nothing to take $v->{method} back from" ) if $ret->{gone};
