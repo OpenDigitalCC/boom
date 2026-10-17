@@ -48,6 +48,8 @@ An operation declares, as class methods:
                  person, each with the cause in one line
     fields       [ { name, meaning } ] for a read: the keys of the
                  descriptors it returns in its C<fields> block
+    immediate    true for an operation applied at once, never planned (it has no
+                 plan, run folder or journal; core.credential), else false
     buckets_from 'dynamic' with a reason, for an operation whose bucket
                  names cannot be listed; no shipped operation needs it
 
@@ -69,6 +71,7 @@ sub params      ($class) { {} }
 sub read_scope  ($class) { {} }
 sub write_scope ($class) { {} }
 sub writes      ($class) { !!%{ $class->write_scope } }
+sub immediate   ($class) { 0 }
 sub buckets     ($class) { [] }
 sub holds       ($class) { [] }
 sub fields      ($class) { [] }

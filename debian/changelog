@@ -2,6 +2,19 @@ libodoo-oom-perl (0.29) UNRELEASED; urgency=medium
 
   * A cold process made fast, one-record primitives for pages, and a credential
     change with nothing stored: docs/specs/perf-1.md, record-1.md, cred-1.md.
+  * `core.credential` (cred-1): your own password changed, or two-factor
+    turned on or off, at once. A new kind of operation, `immediate`
+    (`Odoo::Ops::Operation->immediate`; `oom-ops list` marks it `now`): no
+    plan, run folder, journal or approval, so nothing at rest. Actions
+    `change-password` (Odoo's `res.users.change_password`), `totp-enable`
+    (step one answers the wizard, secret and URI once; step two takes the
+    code and reads `totp_enabled` back) and `totp-disable`. The secrets are
+    given to `perform` in memory or read from standard input by `oom-ops run`,
+    never as `--set` values. The audit has a new `credential` event (action,
+    login, outcome, fault category), never a value or a length. Odoo's words
+    are passed on; the two-factor actions are `refused/needs-session` over an
+    API key and `refused/not-applicable` without `auth_totp`. Live on 16, 18,
+    19 and hr18, `t/65-core-credential-live.t`; offline `t/65-core-credential.t`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 22:00:00 +0100
 

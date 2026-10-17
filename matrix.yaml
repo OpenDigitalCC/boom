@@ -52,6 +52,13 @@ rows:
     18: { grade: live, evidence: "t/89-migration-leftovers-live.t 2026-10-13: 39 checks on each of 16, 18 and 19; docs/examples/configure.yaml through oom-ops on 16 and 19 the same day" }
     19: { grade: live, evidence: "t/89-migration-leftovers-live.t 2026-10-13: 39 checks on each of 16, 18 and 19; docs/examples/configure.yaml through oom-ops on 16 and 19 the same day" }
     20: { grade: not-probed }
+  - name: core.credential
+    kind: operation
+    16: { grade: live, evidence: "t/65-core-credential-live.t 2026-10-17: 47 of 47 on 16 (change-password, two-factor on with a computed code, a sign-in through the TOTP step, two-factor off, the command line with the secrets on standard input; nothing stored or echoed)" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/65-core-credential-live.t 2026-10-17: 47 of 47 on 18 and 47 of 47 on hr18 (as 16)" }
+    19: { grade: live, evidence: "t/65-core-credential-live.t 2026-10-17: 47 of 47 on 19 (as 16; the enable code goes in the call's context)" }
+    20: { grade: not-probed }
   - name: core.doctor
     kind: operation
     16: { grade: live, evidence: "oom-ops doctor, 2026-10-13: run on 16 (exit 1, 2 warnings) and on 19 (exit 1, 1 warning); 18 not run, 17 unreachable" }
