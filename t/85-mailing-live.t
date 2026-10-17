@@ -60,9 +60,9 @@ sub failed_lines ($res) { return grep { ( $_->{outcome} // '' ) eq 'failed' } jo
 # unguarded, for the checks: an operation's client refuses reads outside its scope
 my $odoo = Odoo::Client->new( map { $_ => $cfg->get($_) } grep { defined $cfg->get($_) } qw(url db login api_key_file transport ssl_ca_file) );
 my $series = $odoo->server_series;
-ok( $odoo->uid, "signed in on Odoo $series" );
 my $mods = $odoo->model('ir.module.module')->search_read( [ [ 'name', '=', 'mass_mailing' ], [ 'state', '=', 'installed' ] ], ['name'] );
 plan skip_all => 'mass_mailing is not installed' if !@$mods;
+ok( $odoo->uid, "signed in on Odoo $series" );
 
 my $stamp = 'OOMM' . substr( time, -5 );
 my $lname = "$stamp News";

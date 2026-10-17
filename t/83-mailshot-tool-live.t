@@ -49,8 +49,8 @@ my $cfg = Odoo::Ops::Config->new( %$base_cfg, approval => 'self', mailcatcher =>
 
 my $odoo = Odoo::Client->new( map { $_ => $cfg->get($_) } grep { defined $cfg->get($_) } qw(url db login api_key_file transport ssl_ca_file) );
 my $series = $odoo->server_series;
-ok( $odoo->uid, "signed in on Odoo $series" );
 plan skip_all => 'mass_mailing is not installed' if !@{ $odoo->model('ir.module.module')->search_read( [ [ 'name', '=', 'mass_mailing' ], [ 'state', '=', 'installed' ] ], ['name'] ) };
+ok( $odoo->uid, "signed in on Odoo $series" );
 
 my $stamp = 'OOMS' . substr( time, -5 );
 my $tmp   = tempdir( CLEANUP => 1 );

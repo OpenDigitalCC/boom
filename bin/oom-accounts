@@ -59,10 +59,12 @@ exit $rc;
 END { Odoo::Ops::Trail->finish_command($?) }
 
 sub options ($usage_line, @spec) {
+    # --help prints the usage even when the required options are missing
+    my $req = ( grep { /^(?:-h|--help)\z/ } @ARGV ) ? {} : { required => 1 };
     my ( $opt, $usage ) = describe_options(
         "oom-accounts $usage_line",
-        [ 'conf|c=s',     'ops config of the instance', { required => 1 } ],
-        [ 'accounts|a=s', 'the accounts file',          { required => 1 } ],
+        [ 'conf|c=s',     'ops config of the instance', $req ],
+        [ 'accounts|a=s', 'the accounts file',          $req ],
         @spec, [], [ 'help|h', 'this help' ] );
     if ( $opt->help ) { print $usage->text; exit 0 }
     return $opt;

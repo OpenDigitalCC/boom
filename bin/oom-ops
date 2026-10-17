@@ -669,6 +669,7 @@ sub print_apply_result ($result, $path, $dir, $conf = '<conf>') {
         for my $x ( @{ $h->{custom} } ) {
             say '  ', join( ' ', grep { defined } $x->{key}, $x->{kind} ? "($x->{kind})" : undef ),
                 ': returned ', defined $x->{returned} ? $j->encode( $x->{returned} ) : 'nothing';
+            say $_ for Odoo::Ops::PlanPrint::made_lines( $x->{created}, lead => '    ' );
         }
     }
     print_failed_changes( $h, $conf );
@@ -888,6 +889,10 @@ sub cmd_show () {
         for my $c ( grep { $_->{action} eq 'hold' } @{ $h->{changes} } ) {
             say "  #$c->{seq} $c->{bucket}", ( defined $c->{key} ? " [$c->{key}]" : '' ), ': ', $c->{reason} // '';
         }
+    }
+    if ( -e ( $rec->{paths}{journal} // '' ) ) {
+        my @m = Odoo::Ops::PlanPrint::journal_made_lines( $rec->{paths}{journal} );
+        if (@m) { say 'made by the actions:'; say "  $_" for @m }
     }
     return 0;
 }
