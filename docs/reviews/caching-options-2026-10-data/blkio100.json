@@ -1,0 +1,143 @@
+{
+   "finished" : "Sat Oct 17 13:10:28 2026 UTC",
+   "label" : "blkio100",
+   "options" : {
+      "conf" : "ops-local18",
+      "iters" : 12,
+      "label" : "blkio100",
+      "levels" : "1,4,16",
+      "methods" : "none,ttl",
+      "out" : "/srv/projects/odoo/oom/.claude/worktrees/ca1/scripts/../tmp/results",
+      "phases" : "serial",
+      "secs" : 6,
+      "stale-secs" : 30,
+      "stamp" : "ca1-1018",
+      "ttl" : 15,
+      "warm-iters" : 8,
+      "warm-secs" : 4,
+      "workloads" : "shop"
+   },
+   "serial" : {
+      "shop" : {
+         "none" : {
+            "bytes_per_iteration" : 44256.6666666667,
+            "cache" : {
+               "checks" : 0,
+               "hits" : 0,
+               "live" : 12,
+               "lookups" : 112,
+               "refilled" : 0
+            },
+            "iteration" : {
+               "mean_ms" : 725.188811620077,
+               "median_ms" : 678.518891334534,
+               "n" : 12,
+               "p95_ms" : 1123.36802482605
+            },
+            "reads" : {
+               "countries_states" : {
+                  "bytes_mean" : 26277.9166666667,
+                  "mean_ms" : 135.15051205953,
+                  "median_ms" : 135.026097297668,
+                  "n" : 12,
+                  "p95_ms" : 172.88613319397,
+                  "rpc_mean" : 2.08333333333333
+               },
+               "product_detail" : {
+                  "bytes_mean" : 4577.66666666667,
+                  "mean_ms" : 280.978918075562,
+                  "median_ms" : 251.25789642334,
+                  "n" : 12,
+                  "p95_ms" : 425.493955612183,
+                  "rpc_mean" : 4.58333333333333
+               },
+               "product_list" : {
+                  "bytes_mean" : 12023.8333333333,
+                  "mean_ms" : 88.4502728780111,
+                  "median_ms" : 82.6374292373657,
+                  "n" : 12,
+                  "p95_ms" : 112.135887145996,
+                  "rpc_mean" : 1
+               },
+               "stock_availability" : {
+                  "bytes_mean" : 176.916666666667,
+                  "mean_ms" : 98.5287626584371,
+                  "median_ms" : 80.8010101318359,
+                  "n" : 12,
+                  "p95_ms" : 276.410102844238,
+                  "rpc_mean" : 1
+               },
+               "taxes" : {
+                  "bytes_mean" : 600.166666666667,
+                  "mean_ms" : 61.0014498233795,
+                  "median_ms" : 57.2454929351807,
+                  "n" : 24,
+                  "p95_ms" : 64.0621185302734,
+                  "rpc_mean" : 1.04166666666667
+               }
+            },
+            "rpc_per_iteration" : 10.75
+         },
+         "ttl" : {
+            "bytes_per_iteration" : 2779.75,
+            "cache" : {
+               "checks" : 0,
+               "hits" : 80,
+               "live" : 12,
+               "lookups" : 113,
+               "refilled" : 33
+            },
+            "iteration" : {
+               "mean_ms" : 2342.46261914571,
+               "median_ms" : 365.007638931274,
+               "n" : 12,
+               "p95_ms" : 16585.7799053192
+            },
+            "reads" : {
+               "countries_states" : {
+                  "bytes_mean" : 2230.16666666667,
+                  "mean_ms" : 139.595051606496,
+                  "median_ms" : 24.2329835891724,
+                  "n" : 12,
+                  "p95_ms" : 1341.66097640991,
+                  "rpc_mean" : 0.333333333333333
+               },
+               "product_detail" : {
+                  "bytes_mean" : 358.333333333333,
+                  "mean_ms" : 312.265018622081,
+                  "median_ms" : 189.475893974304,
+                  "n" : 12,
+                  "p95_ms" : 1839.50901031494,
+                  "rpc_mean" : 2.33333333333333
+               },
+               "product_list" : {
+                  "bytes_mean" : 0,
+                  "mean_ms" : 10.6622576713562,
+                  "median_ms" : 9.52053070068359,
+                  "n" : 12,
+                  "p95_ms" : 22.2420692443848,
+                  "rpc_mean" : 0
+               },
+               "stock_availability" : {
+                  "bytes_mean" : 177.5,
+                  "mean_ms" : 739.865978558858,
+                  "median_ms" : 82.5549364089966,
+                  "n" : 12,
+                  "p95_ms" : 3902.14514732361,
+                  "rpc_mean" : 1
+               },
+               "taxes" : {
+                  "bytes_mean" : 6.875,
+                  "mean_ms" : 570.004125436147,
+                  "median_ms" : 0.332951545715332,
+                  "n" : 24,
+                  "p95_ms" : 3.33809852600098,
+                  "rpc_mean" : 0.0416666666666667
+               }
+            },
+            "rpc_per_iteration" : 3.75
+         }
+      }
+   },
+   "started" : "Sat Oct 17 13:09:48 2026 UTC"
+}

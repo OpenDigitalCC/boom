@@ -1,0 +1,6 @@
+product.template median   116 ms  bytes   64548
+product.product  median   139 ms  bytes   85183
+stock.quant      median    78 ms  bytes   21209
+sale.order       median   110 ms  bytes   51796
+res.partner      median   151 ms  bytes  101125
+stock.picking    median   102 ms  bytes   44870
