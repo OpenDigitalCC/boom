@@ -2,6 +2,18 @@ libodoo-oom-perl (0.25) UNRELEASED; urgency=medium
 
   * The owner's rulings of 2026-10-17: a per-config audit trail and the
     records an action made: docs/specs/audit-1.md, actions-2.md.
+  * A required audit trail, set per config (docs/specs/audit-1.md): `audit_log`
+    (one JSON-lines file, 0600, appended to by every command), `audit_syslog`
+    and `audit_syslog_facility`, `audit_level` (`core`: one line per event;
+    `transaction`: and one per RPC call) and `audit_required` (the command does
+    not start, and no further call is made, when a line cannot be written:
+    `refused/audit-unavailable`). Every line says who: `actor` and where it came
+    from (`--actor`, `ODOO_OOM_ACTOR`, the config, `$USER`), the Unix user, the
+    Odoo login and uid, host, pid and instance. The core events are command,
+    plan, read, approve, withdraw, close, apply, revert, resume, action and
+    refused; no value is ever logged. `--actor NAME` is a global option of
+    `oom-ops`, `oom-mailshot` and `oom-accounts`. A Perl program that builds an
+    `Odoo::Ops::Context` is audited the same way (`Odoo::Ops::Trail`).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 09:00:00 +0100
 

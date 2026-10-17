@@ -16,6 +16,7 @@ use Odoo::Ops::Audit;
 use Odoo::Ops::Credential;
 use Odoo::Ops::Guard;
 use Odoo::Ops::Profile;
+use Odoo::Ops::Trail;
 
 =head1 NAME
 
@@ -36,6 +37,15 @@ L<Odoo::Ops::Guard>, credentials from L<Odoo::Ops::Credential>, and an
 L<Odoo::Ops::Audit> sink. With a run directory the audit is written to
 C<audit.jsonl> there; before one exists, records stay in memory and
 are flushed into it when it is created.
+
+The audit of the config (C<audit_log>, C<audit_syslog>, C<audit_level>,
+C<audit_required>; see L<Odoo::Ops::Config> and L<Odoo::Ops::Trail>) belongs to
+this route. A Perl program that builds a Context and uses C<< $ctx->client >>
+goes through the L<Odoo::Ops::Guard>, so its calls and the events it causes are
+audited exactly as the commands' are, at the same level, and with
+C<audit_required> the Context is refused (C<refused/audit-unavailable>) when the
+audit cannot be written. The actor is C<actor> passed to C<new>, else
+C<ODOO_OOM_ACTOR>, the config's C<actor> or C<$USER>.
 
 C<now> (a coderef returning epoch seconds) is injectable so tests are
 deterministic.
@@ -79,8 +89,10 @@ sub new ($class, %args) {
         delete $cred{login};
     }
 
-    my $actor = $args{actor} // $config->get('actor') // $ENV{USER} // 'unknown';
-    my $audit = Odoo::Ops::Audit->new( now => $now );
+    my ( $actor, $actor_from ) = defined $args{actor} ? ( $args{actor}, 'option' ) : Odoo::Ops::Trail->resolve_actor($config);
+    # the shared audit of the config, opened (and, when required, proved writable) before any call
+    my $trail = Odoo::Ops::Trail->for_config( $config, now => $now, actor => $actor, actor_from => $actor_from );
+    my $audit = Odoo::Ops::Audit->new( now => $now, trail => $trail );
     my $guard = Odoo::Ops::Guard->new(
         inner => $inner,
         audit => $audit,
@@ -100,12 +112,14 @@ sub new ($class, %args) {
         context   => \%ctx,
         ( $args{retries} ? ( retries => $args{retries} ) : () ),
     );
+    $trail->set_uid_source($client) if $trail;
 
     my $self = bless {
         config   => $config,
         client   => $client,
         guard    => $guard,
         audit    => $audit,
+        trail    => $trail,
         actor    => $actor,
         now      => $now,
         profiles => {},
@@ -129,6 +143,7 @@ sub config ($self) { $self->{config} }
 sub client ($self) { $self->{client} }
 sub guard  ($self) { $self->{guard} }
 sub audit  ($self) { $self->{audit} }
+sub trail  ($self) { $self->{trail} }
 sub actor  ($self) { $self->{actor} }
 sub now    ($self) { $self->{now}->() }
 
@@ -248,10 +263,11 @@ Adopts an existing run directory (apply writes next to its plan).
 sub use_run_dir ($self, $dir) {
     my $held = $self->{audit}->records;
     my $file = Odoo::Ops::Audit->new(
-        path => File::Spec->catfile( $dir, 'audit.jsonl' ),
-        now  => $self->{now},
+        path  => File::Spec->catfile( $dir, 'audit.jsonl' ),
+        now   => $self->{now},
+        trail => $self->{trail},
     );
-    $file->record(%$_) for @$held;
+    $file->replay(%$_) for @$held;
     $self->{audit} = $file;
     $self->{guard}->set_audit($file);
     $self->{run_dir} = $dir;
