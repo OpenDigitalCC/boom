@@ -43,7 +43,9 @@ traceback text, from which it is recovered. C<fault_category> folds
 it into the distinctions an application acts on:
 
     access      AccessError   - the user lacks rights; do not retry
-    credential  AccessDenied  - login/key refused
+    credential  AccessDenied  - login/key refused (also 'oom.AuthRefused': the
+                login call answered false, which is all Odoo says of an
+                archived login, a deleted or expired key, a wrong secret)
     session     SessionExpiredException - re-authenticate
     second-factor-required  the login and password were right and the user has
                 two-factor on: the sign-in is pending until the authenticator code
@@ -70,6 +72,7 @@ my %CATEGORY = (
     'lazysite'                             => 'lazysite',
     'oom.SecondFactorRequired'             => 'second-factor-required',
     'oom.SecondFactor'                     => 'second-factor',
+    'oom.AuthRefused'                      => 'credential',
 );
 
 sub new ($class, %args) {
@@ -102,8 +105,24 @@ access fault never reads C<fix: null>.
 
 sub fix ($self) {
     return $self->{fix} if defined $self->{fix};
+    return $self->credential_fix if $self->is_invalid_credential;
     return undef if !$self->is_access_denied;
     return $self->access_fix;
+}
+
+=head2 credential_fix
+
+The C<fix> of a credential fault (a refused login, key or password) that has
+none. Odoo gives one answer for an archived login, a key that was deleted or
+has expired, and a wrong secret. The line says so and names what reads the cause
+with an administrator config: C<oom-accounts probe> reads whether the login is
+archived and whether the key is past its date. Nothing is guessed.
+
+=cut
+
+sub credential_fix ($self) {
+    return 'Odoo gives one answer for an archived login, a deleted or expired key and a wrong secret; '
+        . 'with an administrator config, oom-accounts probe reads whether the login is archived or the key expired';
 }
 
 # The model Odoo's access text names ("... (account.move) records"), or undef.

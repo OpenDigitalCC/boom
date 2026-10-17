@@ -17,6 +17,27 @@ libodoo-oom-perl (0.27) UNRELEASED; urgency=medium
     the two-factor step (`second_factor: totp`) and never the code. The
     category `second_factor` of the earlier no-session fault is
     `second-factor-required`.
+  * API keys per person and for scheduled work (docs/specs/keys-1.md): the
+    seven facts of a key proved live on 16, 18, 19 and hr18 with stamped users
+    (`t/62-keys-live.t`; MAPPER-SPEC section 9): an archived login, a login
+    active again, groups removed, two-factor on, expiry and its clean-up,
+    revocation by an administrator and by the user, a session open by
+    password, and what a user and an administrator can read of keys.
+  * A login call Odoo answers with false is a `credential` fault (it was an
+    uncategorised fault), and every `credential` fault carries a `fix:` naming
+    `oom-accounts probe`. `oom-accounts probe` of a refused key says what the
+    config can read: the login archived, the key held, its expiry against the
+    clock (`probe.last.json` keeps it as `because`).
+  * `core.whoami` reports `credential` (`api_key`, `password` or `session`)
+    and `keys`, the login's own keys by name, scope, creation date and expiry
+    where the series has one, never a value; `keys_readable` is 0 where Odoo
+    refuses the read.
+  * A credential given to `Odoo::Ops::Context->new` in memory makes the
+    audit's `login` that person's (it was the config's), and
+    `Context->credential_kind` says which credential is in use. The key is in
+    no audit line, journal or report (`t/62-keys.t`).
+  * docs/OPS.md: "Scheduled runs", the key in memory, and what a key does when
+    its account changes.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 14:00:00 +0100
 

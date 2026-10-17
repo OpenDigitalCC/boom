@@ -177,6 +177,8 @@ sub for_config ($class, $config, %opt) {
     return $CURRENT = undef if !$config || !$config->audit_enabled;
     # one trail per process for a destination set and an instance, whichever Config object asks
     my $key = join "\0", map { $_ // '' } map { $config->get($_) } qw(audit_log audit_syslog audit_syslog_facility audit_level audit_required url db login name);
+    # a credential given in memory names its own login: the trail speaks for that person
+    $key .= "\0" . $opt{login} if defined $opt{login} && $opt{login} ne ( $config->get('login') // '' );
     my $self = $TRAILS{$key};
     if ( !$self ) {
         my ( $actor, $from ) = defined $opt{actor} ? ( $opt{actor}, $opt{actor_from} // 'option' ) : $class->resolve_actor($config);
@@ -195,7 +197,7 @@ sub for_config ($class, $config, %opt) {
                 actor      => $actor,
                 actor_from => $from,
                 os_user    => $class->os_user,
-                login      => $config->get('login'),
+                login      => $opt{login} // $config->get('login'),
                 host       => Sys::Hostname::hostname(),
                 pid        => $$,
                 instance   => $config->get('name') // $url_host,
