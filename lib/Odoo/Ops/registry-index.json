@@ -25,7 +25,7 @@
          }
       },
       "Odoo::Ops::Core" : {
-         "files" : "Access.pm,Action.pm,ActionCommon.pm,Archive.pm,Attach.pm,Check.pm,Configure.pm,Doctor.pm,Fetch.pm,Import.pm,Read.pm,Report.pm,Reports.pm,Rights.pm,Skeleton.pm,Unarchive.pm,User.pm,Whoami.pm,Wizard.pm",
+         "files" : "Access.pm,Action.pm,ActionCommon.pm,Archive.pm,Attach.pm,Check.pm,Configure.pm,Credential.pm,Doctor.pm,Fetch.pm,Get.pm,Import.pm,Make.pm,OneRecord.pm,Read.pm,Report.pm,Reports.pm,Rights.pm,Set.pm,Skeleton.pm,Unarchive.pm,User.pm,Whoami.pm,Wizard.pm",
          "ops" : {
             "core.access" : "Odoo::Ops::Core::Access",
             "core.action" : "Odoo::Ops::Core::Action",
@@ -33,13 +33,17 @@
             "core.attach" : "Odoo::Ops::Core::Attach",
             "core.check" : "Odoo::Ops::Core::Check",
             "core.configure" : "Odoo::Ops::Core::Configure",
+            "core.credential" : "Odoo::Ops::Core::Credential",
             "core.doctor" : "Odoo::Ops::Core::Doctor",
             "core.fetch" : "Odoo::Ops::Core::Fetch",
+            "core.get" : "Odoo::Ops::Core::Get",
             "core.import" : "Odoo::Ops::Core::Import",
+            "core.make" : "Odoo::Ops::Core::Make",
             "core.read" : "Odoo::Ops::Core::Read",
             "core.report" : "Odoo::Ops::Core::Report",
             "core.reports" : "Odoo::Ops::Core::Reports",
             "core.rights" : "Odoo::Ops::Core::Rights",
+            "core.set" : "Odoo::Ops::Core::Set",
             "core.skeleton" : "Odoo::Ops::Core::Skeleton",
             "core.unarchive" : "Odoo::Ops::Core::Unarchive",
             "core.user" : "Odoo::Ops::Core::User",
