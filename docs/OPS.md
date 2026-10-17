@@ -2755,6 +2755,86 @@ catcher at `ODOO_OOM_MAILCATCHER` (default `http://127.0.0.1:8025`). The
 workflow on top of these operations is `oom-mailshot` (see "Tools"): offline
 `t/46-mailshot-tool.t`, live `t/83-mailshot-tool-live.t` (same gates).
 
+## Discuss (`discuss.*`)
+
+Odoo's channels and their messages, worked as the login the config runs as:
+`discuss.channels` lists the channels it belongs to, `discuss.messages` reads one
+channel, `discuss.post` posts or replies, `discuss.seen` marks a channel read,
+`discuss.delete` deletes a message. Messages on a record's chatter (a lead's
+notes) belong to `core.read` and `core.action`; the pack works on channels only.
+Written for Odoo 16 (`profiles/discuss/16.yaml`); 17 to 19 call the models
+`discuss.channel` and `discuss.channel.member`, and each operation refuses those
+series `refused/series`. They are not probed.
+
+A message is posted by the login the config signs in as. With a per-person
+session or key (a config with `credential = password`, or a session carried by
+the caller) it is that person. A write is a plan like any other, approved and
+applied once; a caller that wants chat speed sets `approval = none` on its config.
+
+`discuss.channels` prints one row per channel: `id`, `name`, `type` (`channel`,
+`chat`, `group`), `members`, `unread` (Odoo's own counter for the login),
+`last_message` and `seen` (the last message the login has read). `type=` keeps one type.
+
+`discuss.messages --set channel=ID` prints the newest messages first (`limit`,
+default 20; `since=MESSAGE_ID` keeps the later ones). Each row has `id`, `author`,
+`author_id`, `date`, `body_text`, `body_html`, `parent_id` (the message replied to),
+`attachments` (names), `type` and `seen`. A public channel reads for a login that
+is no member; nothing in it reads as seen. A message Odoo keeps for the system
+(`user_notification`) is left out, as Odoo's client leaves it out.
+
+`discuss.post --set channel=ID --set body=TEXT` posts through Odoo's own
+`message_post` on the channel, as a `comment` with the `mail.mt_comment` subtype.
+`body` is plain text (escaped, line breaks kept); `html=1` sends it as HTML.
+`reply_to` is a message id in the same channel: Odoo drops a parent from another
+channel and posts without it, so that reply is held `reply-elsewhere`.
+`mentions` lists partner ids and logins; each becomes a recipient, and Odoo
+notifies it the way the user's settings say (by email for most). `attachments`
+lists files, put on the channel as `core.attach` puts a file on a record: the plan
+holds the path, size and SHA-1, never the bytes; apply refuses a file that changed
+(`changed-since-plan`); `max_bytes` holds a larger one (`too-large`). The plan line
+names the channel, the reply target, the mentions, the files and the text. Apply
+reads the message back (channel, parent, recipients, attachments) and names it
+(`made: mail.message 11744 (general, comment)`). A post that Odoo refuses removes
+the attachments made for it.
+
+`discuss.seen --set channel=ID [--set message=ID]` marks the channel read up to a
+message (default: the newest). Odoo keeps this on the member's row
+(`seen_message_id`; `fetched_message_id` and the unread counter follow). Its
+client uses the web route `/mail/channel/set_last_seen_message` because the method
+behind it is private, so apply runs that route over a web session as the login
+and reads the member's seen message back. The route moves the seen message
+forward only; a message at or before the current one is planned `already-seen`
+and skipped, and a revert is held `irreversible` with that reason.
+
+`discuss.delete --set message=ID` deletes a channel message the way Odoo 16's
+client does: the web route `/mail/message/update_content` empties the body and
+deletes the attachments, and the message record stays on the channel with its
+author, date and parent. Apply reads it back and says so: `body and attachments
+removed; the message record stays`. Odoo's route answers 404 Not Found unless the
+login wrote the message or holds Access Rights (an administrator), and refuses a
+message that is not a `comment` in its words (`Only messages type comment can have
+their content updated`); the plan names the author and the type and Odoo decides.
+A plain `unlink` or `write` of a channel message over RPC is allowed to any internal
+user who can reach the channel, which is why that path is not used. The
+revert of a delete is held `irreversible` (the text and files are gone for good);
+the revert of a post is a `discuss.delete` of the message it made, and its plan
+says what Odoo leaves.
+
+The two web routes need a web session as the login. A config with
+`credential = password` (or a session the caller carries) has one. A config with
+a key opens one from its login and the key, which works where the key is the
+login's password (the local cluster); an API key is refused by Odoo's web login,
+and the operation says so with a `fix:` line (`use a config with credential =
+password`). The audit names the channel and the message ids and never a body: the
+`action` line of a post carries `model mail.channel`, `ids [channel]` and the
+message id in `answer`; the apply line `touched` lists `mail.channel:ID`.
+
+Live on 16 (demo16, 2026-10-17): `t/64-discuss-live.t`, gated by
+`ODOO_OOM_OPS_CONF` and `ODOO_OOM_LIVE_DISCUSS=1`, with three stamped internal
+users (`ODOO_OOM_STAMP` names the stamp) and a stamped channel; `live-proof.sh 16
+t/64-discuss-live.t` sets the gate. Offline: `t/64-discuss.t` on
+`t/lib/Odoo/Test/DiscussFixture.pm`.
+
 ## Series
 
 Operations speak logical names; `profiles/<pack>/<series>.yaml` maps

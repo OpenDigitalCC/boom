@@ -55,6 +55,12 @@ use_ok($_) for qw(
     Odoo::Ops::Comms::Render
     Odoo::Ops::Comms::Send
     Odoo::Ops::Mailing::Common
+    Odoo::Ops::Discuss::Common
+    Odoo::Ops::Discuss::Channels
+    Odoo::Ops::Discuss::Messages
+    Odoo::Ops::Discuss::Post
+    Odoo::Ops::Discuss::Seen
+    Odoo::Ops::Discuss::Delete
     Odoo::Ops::Mailing::Lists
     Odoo::Ops::Mailing::Contacts
     Odoo::Ops::Mailing::Status

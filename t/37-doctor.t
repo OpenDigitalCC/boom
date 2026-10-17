@@ -46,7 +46,7 @@ my %fields = (
     'ir.model.data'      => { name => { type => 'char', store => 1 } },
     'ir.cron'            => { name => { type => 'char', store => 1 } },
 );
-for my $pack (qw(crm stock mailing sale purchase account)) {
+for my $pack (qw(crm stock mailing sale purchase account discuss)) {
     my $p = Odoo::Ops::Profile->load( pack => $pack, series => 16 );
     for my $lm ( $p->models ) {
         $fields{ $p->model_name($lm) } = { %{ $fields{ $p->model_name($lm) } // {} }, map { $_ => { type => 'char', store => 1 } } @{ $p->physical_fields($lm) } };

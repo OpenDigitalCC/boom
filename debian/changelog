@@ -18,6 +18,26 @@ libodoo-oom-perl (0.28) UNRELEASED; urgency=medium
     user) and ends `LEFT 18: nothing` (F5).
   * `core.doctor` names the newest run by the registry's state and counts
     (`partly-applied (done 1, failed 1, not attempted 5)`) (F6).
+  * Discuss through OOM, first on 16 (the owner's ruling of 2026-10-17;
+    docs/specs/discuss-1.md): `discuss.channels` and `discuss.messages` read the
+    channels a login belongs to and one channel's messages; `discuss.post` posts or
+    replies through Odoo's `message_post` (mentions, files by core.attach's rules,
+    read back and named as `made: mail.message N`); `discuss.seen` marks a channel
+    read and `discuss.delete` deletes a message, both over the web routes Odoo's own
+    client uses (`/mail/channel/set_last_seen_message`,
+    `/mail/message/update_content`) because `_channel_seen` and
+    `_message_update_content` are private; the delete empties the body and removes
+    the attachments and Odoo keeps the record, for the author or an administrator.
+    The survey (MAPPER-SPEC section 9) found that Odoo lets any internal user
+    `unlink` a channel message over RPC, which is why that path is not used; the
+    seen message moves forward only, so a revert of seen is held `irreversible`.
+    Profile `profiles/discuss/16.yaml`; 17 to 19 are refused by name. Live
+    `t/64-discuss-live.t` (three stamped users, a stamped channel), offline
+    `t/64-discuss.t` on `t/lib/Odoo/Test/DiscussFixture.pm`.
+  * `Odoo::Transport::Session->route($path, \%params)` calls a JSON web route of
+    Odoo as the session's user. The runner writes an `action` audit line for the
+    `discuss.*` changes (the channel, the message ids, never a body), and a revert
+    that removes what a change made (`unmakes`) is not told that Odoo made it.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 20:00:00 +0100
 
