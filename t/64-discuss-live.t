@@ -6,7 +6,7 @@ use Test::More;
 use File::Temp qw(tempdir);
 use JSON::PP ();
 
-# Discuss live, on a disposable Odoo 16 (docs/specs/discuss-1.md): three stamped internal users
+# Discuss live, on a disposable Odoo 16, 18 or 19 (docs/specs/discuss-1.md, discuss-2.md): three stamped internal users
 # (ann and bob in a stamped channel, cy in none), the five operations run as each of them over
 # their own web session (credential = password), and as the config's administrator over its key,
 # where the web routes open a session from the login and the key (the local cluster's key is the
@@ -25,6 +25,7 @@ use Odoo::Client;
 use Odoo::Error;
 use Odoo::Ops::Config;
 use Odoo::Ops::Context;
+use Odoo::Ops::Discuss::Common;
 use Odoo::Ops::Journal;
 use Odoo::Ops::PlanPrint;
 use Odoo::Ops::Registry;
@@ -36,44 +37,54 @@ my $cfg = Odoo::Ops::Config->load($conf_path);
 plan skip_all => 'config does not set allow_writes = 1' if !$cfg->allow_writes;
 my $runs = $cfg->get('runs_dir') or plan skip_all => 'config has no runs_dir';
 my %http = map { $_ => $cfg->get($_) } grep { defined $cfg->get($_) } qw(url ssl_ca_file);
-my $odoo = Odoo::Client->new( %http, db => $cfg->get('db'), login => $cfg->get('login'), api_key_file => $cfg->get('api_key_file'),
-    transport => $cfg->get('transport') // 'jsonrpc', retries => [0] );
+# a password config has no key to give a client of its own: the checks ride the admin context's session
+my $ADMIN = Odoo::Ops::Context->new( config => $cfg );
+my $odoo = defined $cfg->get('api_key_file')
+    ? Odoo::Client->new( %http, db => $cfg->get('db'), login => $cfg->get('login'), api_key_file => $cfg->get('api_key_file'),
+        transport => $cfg->get('transport') // 'jsonrpc', retries => [0] )
+    : Odoo::Client->new( %http, db => $cfg->get('db'), transport => $ADMIN->guard->{inner}, retries => [0] );
 my $series = eval { $odoo->uid; $odoo->model('res.users')->fields; $odoo->server_series };
 plan skip_all => 'the instance is not usable: ' . ( $@ ? ( split /\n/, "$@" )[0] : 'no answer' ) if !$series;
-plan skip_all => 'this config signs in with a password, not a key: the key path of the web routes needs the key config' if !defined $cfg->get('api_key_file');
 
 sub caught :prototype(&) ($code) { my $r = eval { $code->(); 1 }; return $r ? undef : $@ }
+sub one ($r) { ref $r eq 'ARRAY' ? $r->[0] : $r }    # 19 answers the posted recordset as a list of ids
 sub slurp ($path) { open my $fh, '<:raw', $path or die "$path: $!"; local $/; my $t = <$fh>; close $fh; $t }
 sub spew ( $path, $text, $mode = 0600 ) { open my $fh, '>:raw', $path or die "$path: $!"; print {$fh} $text; close $fh; chmod $mode, $path }
 sub msg ($e) { my $m = ref $e && $e->can('message') ? $e->message : "$e"; $m =~ s/\s+/ /g; return substr( $m, 0, 260 ) }
 
 my $reg = Odoo::Ops::Registry->new;
+my $CH  = $series >= 17 ? 'discuss.channel'        : 'mail.channel';
+my $MEM = $series >= 17 ? 'discuss.channel.member' : 'mail.channel.member';
+my $private_seen = $series == 16 ? '_channel_seen' : '_mark_as_read';
+my $seen_route = $series == 16 ? '/mail/channel/set_last_seen_message' : '/discuss/channel/mark_as_read';
+
 ok( $odoo->uid, "signed in on Odoo $series" );
 
-if ( $series != 16 ) {
+if ( !grep { $series == $_ } 16, 18, 19 ) {
     for my $op (qw(discuss.channels discuss.messages discuss.post discuss.seen discuss.delete)) {
         my %p = $op eq 'discuss.delete' ? ( message => 1 ) : $op eq 'discuss.channels' ? () : ( channel => 1, ( $op eq 'discuss.post' ? ( body => 'x' ) : () ) );
         my $e = caught { $reg->class_for($op)->new( ctx => Odoo::Ops::Context->new( config => $cfg ), params => \%p )->run };
         is( ref $e && $e->can('code') ? $e->code : '', 'series', "$op is refused by name on $series" );
     }
-    diag "Discuss is probed on 16 only; $series is not probed";
+    diag "Discuss is probed on 16, 18 and 19; $series is not probed";
     done_testing;
     exit;
 }
 
-my $stamp = $ENV{ODOO_OOM_STAMP} // 'oomd' . substr( time, -7 );
+my $stamp = $ENV{ODOO_OOM_STAMP} // 'd2-1018-' . substr( time, -5 );
 mkdir 'tmp' if !-d 'tmp';
 my $work = tempdir( 'discuss-XXXX', DIR => 'tmp', CLEANUP => 1 );
 chmod 0700, $work;
 sub rand_pw () { open my $r, '<', '/dev/urandom' or die; read $r, my $raw, 14; close $r; return 'Dc-' . unpack( 'H*', $raw ) }
 
 # --- three internal users, no other group; a channel with two of them as members ------------------------------------
-my ($gu) = @{ $odoo->execute_kw( 'ir.model.data', 'check_object_reference', [ 'base', 'group_user' ] ) }[1];
+my ($gu) = map { $_->{res_id} } @{ $odoo->model('ir.model.data')->search_read( [ [ 'module', '=', 'base' ], [ 'name', '=', 'group_user' ] ], ['res_id'] ) };
+my $groups_field = $odoo->model('res.users')->fields->{group_ids} ? 'group_ids' : 'groups_id';
 my %u;
 for my $k (qw(ann bob cy)) {
     my $login = lc("$stamp-$k") . '@oom.example';
     my $pw    = rand_pw();
-    my $id    = $odoo->model('res.users')->create( { name => "OOM $stamp $k", login => $login, email => $login, password => $pw, groups_id => [ [ 6, 0, [$gu] ] ] } );
+    my $id    = $odoo->model('res.users')->create( { name => "OOM $stamp $k", login => $login, email => $login, password => $pw, $groups_field => [ [ 6, 0, [$gu] ] ] } );
     my $pf    = "$work/$k.pw";
     spew( $pf, "$pw\n" );
     my $cf = "$work/$k.conf";
@@ -81,15 +92,15 @@ for my $k (qw(ann bob cy)) {
         'allow_writes = 1', "login = $login", 'credential = password', "password_file = $pf" ) . "\n" );
     $u{$k} = { login => $login, id => $id, conf => $cf, partner => $odoo->model('res.users')->read_one( $id, ['partner_id'] )->{partner_id}[0] };
 }
-my $cid = $odoo->model('mail.channel')->create( { name => $stamp, channel_type => 'channel',
+my $cid = $odoo->model($CH)->create( { name => $stamp, channel_type => 'channel',
     channel_member_ids => [ map { [ 0, 0, { partner_id => $u{$_}{partner} } ] } qw(ann bob) ] } );
-my $nid = $odoo->execute_kw( 'mail.channel', 'message_post', [ [$cid] ], { body => "<p>$stamp notice</p>", message_type => 'notification' } );
+my $nid = one $odoo->execute_kw( $CH, 'message_post', [ [$cid] ], { body => "<p>$stamp notice</p>", message_type => 'notification' } );
 ok( $cid && $nid, "the stamped channel $cid is made, with a system notification $nid" );
-diag join ', ', map { "$_: " . join( '|', map { $_->{name} } @{ $odoo->model('res.groups')->search_read( [ [ 'users', 'in', [ $u{$_}{id} ] ] ], ['name'] ) } ) } 'ann';
 
 my %ctx_cache;
 sub ctx_of ($who) {
-    return Odoo::Ops::Context->new( config => $who eq 'admin' ? $cfg : Odoo::Ops::Config->load( $u{$who}{conf} ) );
+    return $ADMIN if $who eq 'admin';
+    return Odoo::Ops::Context->new( config => Odoo::Ops::Config->load( $u{$who}{conf} ) );
 }
 sub run_as ( $who, $op, %p ) { $reg->class_for($op)->new( ctx => ctx_of($who), params => \%p )->run }
 sub apply_as ( $who, $plan ) {
@@ -120,7 +131,7 @@ my $ok = eval {
     is( $r1->verified, 1, 'the message is read back' );
     my $m1 = posted_id($r1);
     my $row1 = msgrow($m1);
-    is_deeply( [ @$row1{qw(res_id model message_type)} ], [ $cid, 'mail.channel', 'comment' ], 'a comment on the channel' );
+    is_deeply( [ @$row1{qw(res_id model message_type)} ], [ $cid, $CH, 'comment' ], 'a comment on the channel' );
     is( $row1->{body}, "<p>Stock count is done<br>second &amp; line</p>", 'the text, escaped, with its break' );
     is( $row1->{author_id}[0], $u{ann}{partner}, 'ann is the author: it is posted as the login' );
     like( join( "\n", Odoo::Ops::PlanPrint::journal_made_lines( $r1->to_hash->{journal} ) ),
@@ -149,14 +160,14 @@ my $ok = eval {
     is_deeply( $row2->{partner_ids}, [ $u{ann}{partner} ], 'ann is a recipient' );
     is( scalar @{ $row2->{attachment_ids} }, 1, 'one attachment' );
     my $att = $odoo->model('ir.attachment')->read_one( $row2->{attachment_ids}[0], [qw(name res_model res_id file_size)] );
-    is_deeply( [ @$att{qw(name res_model res_id file_size)} ], [ 'count.txt', 'mail.channel', $cid, 12 ], 'the file is on the channel with its size' );
+    is_deeply( [ @$att{qw(name res_model res_id file_size)} ], [ 'count.txt', $CH, $cid, 12 ], 'the file is on the channel with its size' );
     is( $att->{res_id}, $cid, 'on the channel' );
 
     # a reply to a message of another channel: held, because Odoo would post it unthreaded
-    my $other = ( @{ $odoo->model('mail.message')->search_read( [ [ 'model', '=', 'mail.channel' ], [ 'res_id', '!=', $cid ] ], ['id'], limit => 1 ) } )[0];
+    my $other = ( @{ $odoo->model('mail.message')->search_read( [ [ 'model', '=', $CH ], [ 'res_id', '!=', $cid ] ], ['id'], limit => 1 ) } )[0];
     if ($other) {
         is_deeply( run_as( ann => 'discuss.post', channel => $cid, body => 'x', reply_to => $other->{id} )->buckets, { 'reply-elsewhere' => 1 }, 'a reply to another channel\'s message is held' );
-        my $raw = $odoo->execute_kw( 'mail.channel', 'message_post', [ [$cid] ], { body => '<p>stray</p>', message_type => 'comment', subtype_xmlid => 'mail.mt_comment', parent_id => $other->{id} } );
+        my $raw = one $odoo->execute_kw( $CH, 'message_post', [ [$cid] ], { body => '<p>stray</p>', message_type => 'comment', subtype_xmlid => 'mail.mt_comment', parent_id => $other->{id} } );
         is( msgrow($raw)->{parent_id}, undef, 'Odoo does drop that parent without a word (message_post, live)' );
     }
     else { pass('no message on another channel to reply to here'); pass('(skipped)') }
@@ -183,11 +194,11 @@ my $ok = eval {
         my $pw = slurp("$work/ann.pw");
         chomp $pw;
         $web->authenticate( $cfg->get('db'), $u{ann}{login}, $pw );
-        my $before = $odoo->model('mail.channel.member')->search_read( [ [ 'channel_id', '=', $cid ], [ 'partner_id', '=', $u{ann}{partner} ] ], ['seen_message_id'] )->[0]{seen_message_id}[0];
-        my $answer = $web->route( '/mail/channel/set_last_seen_message', { channel_id => $cid, last_message_id => $m1 } );
-        my $after = $odoo->model('mail.channel.member')->search_read( [ [ 'channel_id', '=', $cid ], [ 'partner_id', '=', $u{ann}{partner} ] ], ['seen_message_id'] )->[0]{seen_message_id}[0];
+        my $before = $odoo->model($MEM)->search_read( [ [ 'channel_id', '=', $cid ], [ 'partner_id', '=', $u{ann}{partner} ] ], ['seen_message_id'] )->[0]{seen_message_id}[0];
+        my $answer = $web->route( $seen_route, { channel_id => $cid, last_message_id => $m1 } );
+        my $after = $odoo->model($MEM)->search_read( [ [ 'channel_id', '=', $cid ], [ 'partner_id', '=', $u{ann}{partner} ] ], ['seen_message_id'] )->[0]{seen_message_id}[0];
         is( $after, $before, 'Odoo moves the seen message forward only (the route ignores an earlier message)' );
-        diag "set_last_seen_message for message $m1 answered $answer; seen stayed $after";
+        diag "$seen_route for message $m1 answered " . ( $answer // 'nothing' ) . "; seen stayed $after";
         $web->destroy;
     }
     my $undo = Odoo::Ops::Runner->revert_plan( ctx_of('ann'), $sr->to_hash->{journal} );
@@ -199,8 +210,16 @@ my $ok = eval {
     ok( scalar @{ $cym->{rows} }, 'a public channel reads for a login that is no member' );
     ok( !( grep { $_->{seen} } @{ $cym->{rows} } ), '... and nothing is read there' );
     my $cs = apply_as( cy => run_as( cy => 'discuss.seen', channel => $cid ) );
-    ok( !$cs->ok, 'cy cannot mark a channel read' );
-    like( failure($cs), qr/404: Not Found.*no member of the channel/, 'Odoo answers 404 Not Found' ) or diag failure($cs);
+    if ( $series == 16 ) {
+        ok( !$cs->ok, 'cy cannot mark a channel read' );
+        like( failure($cs), qr/404: Not Found.*no member of the channel/, 'Odoo answers 404 Not Found' ) or diag failure($cs);
+    }
+    else {
+        # 18 and 19 return without a word for a login with no member row
+        ok( $cs->ok, 'cy marks a channel read: Odoo answers nothing' ) or diag failure($cs);
+        is( scalar @{ $odoo->model($MEM)->search( [ [ 'channel_id', '=', $cid ], [ 'partner_id', '=', $u{cy}{partner} ] ] ) }, 0, '... and makes no member row' );
+        like( ( ( grep { ( $_->{handler} // '' ) eq 'discuss.seen' } ( Odoo::Ops::Journal->read( $cs->to_hash->{journal} ) )[1] ->@* )[0]{returned}{says} // '' ), qr/no membership row there; Odoo answered and moved nothing/, 'apply says so' );
+    }
     my $cd = apply_as( cy => run_as( cy => 'discuss.delete', message => $m2 ) );
     ok( !$cd->ok, 'cy cannot delete bob\'s message' );
     like( failure($cd), qr/404: Not Found/, 'Odoo answers 404 Not Found' );
@@ -217,8 +236,12 @@ my $ok = eval {
     ok( $dr->ok, 'bob deletes his reply' ) or diag explain $dr->to_hash->{failed_changes};
     is( $dr->verified, 1, 'read back' );
     my $left = msgrow($m2);
-    is_deeply( [ $left->{body}, $left->{attachment_ids}, $left->{res_id}, $left->{parent_id}[0], $left->{author_id}[0] ], [ '', [], $cid, $m1, $u{bob}{partner} ],
-        'the record stays on the channel with its parent and author; body and attachments are gone' );
+    ok( Odoo::Ops::Discuss::Common::emptied( $left->{body} ), 'the body is empty' . ( $left->{body} ne '' ? ' (Odoo leaves only its edited marker)' : '' ) );
+    # Odoo 19 clears the parent of a message it empties (16 and 18 keep it)
+    my $kept_parent = $left->{parent_id} ? 1 : 0;
+    is_deeply( [ $left->{attachment_ids}, $left->{res_id}, $kept_parent, $left->{author_id}[0] ], [ [], $cid, $series == 19 ? 0 : 1, $u{bob}{partner} ],
+        'the record stays on the channel with its author; body and attachments are gone, and the parent link ' . ( $series == 19 ? 'is cleared (19)' : 'stays' ) );
+    like( ( ( grep { ( $_->{handler} // '' ) eq 'discuss.delete' } @{ ( Odoo::Ops::Journal->read( $dr->to_hash->{journal} ) )[1] } )[0]{returned}{says} // '' ), ( $series == 19 ? qr/Odoo also cleared its parent \(message $m1\)/ : qr/stays$/ ), 'apply says whether the parent stayed' );
     is( scalar @{ $odoo->model('ir.attachment')->search_read( [ [ 'id', '=', $att->{id} ] ], ['id'] ) }, 0, 'the attachment record is deleted' );
     my ( undef, $jl ) = Odoo::Ops::Journal->read( $dr->to_hash->{journal} );
     like( ( grep { ( $_->{handler} // '' ) eq 'discuss.delete' } @$jl )[0]{returned}{says}, qr/body and attachments removed; the message record stays/, 'said in Odoo\'s terms' );
@@ -230,7 +253,7 @@ my $ok = eval {
     # the administrator, over the key config (a web session opened from the login and the key), may empty another's message
     my $adm = apply_as( admin => run_as( admin => 'discuss.delete', message => $m1 ) );
     ok( $adm->ok, 'an administrator deletes ann\'s message over the key config' ) or diag failure($adm);
-    is( msgrow($m1)->{body}, '', 'emptied' );
+    ok( Odoo::Ops::Discuss::Common::emptied( msgrow($m1)->{body} ), 'emptied' );
 
     # a system notification is not a comment: Odoo's words
     my $np = run_as( admin => 'discuss.delete', message => $nid );
@@ -251,12 +274,12 @@ my $ok = eval {
     my $rapp = Odoo::Ops::Runner->apply( ctx_of('ann'), $rv, dir => $rdir );
     ok( $rapp->ok, 'the revert applies' ) or diag explain $rapp->to_hash->{failed_changes};
     my $gone = msgrow($m3);
-    is_deeply( [ $gone->{body}, $gone->{res_id} ], [ '', $cid ], 'the unsent message is empty and the record stays' );
+    ok( Odoo::Ops::Discuss::Common::emptied( $gone->{body} ) && $gone->{res_id} == $cid, 'the unsent message is empty and the record stays' );
 
     # --- the facts the survey states --------------------------------------------------------------------------------
-    my $e = caught { $odoo->execute_kw( 'mail.channel', '_channel_seen', [ [$cid] ], { last_message_id => $m1 } ) };
-    like( msg($e), qr/Private methods.*_channel_seen.*cannot be called remotely/, '_channel_seen is private: Odoo refuses it over RPC' );
-    $e = caught { $odoo->execute_kw( 'mail.channel', '_message_update_content', [ [$cid] ], {} ) };
+    my $e = caught { $odoo->execute_kw( $series == 16 ? $CH : $MEM, $private_seen, [ [ $series == 16 ? $cid : $odoo->model($MEM)->search( [ [ 'channel_id', '=', $cid ] ], limit => 1 )->[0] ] ], { last_message_id => $m1 } ) };
+    like( msg($e), qr/Private methods.*\Q$private_seen\E.*cannot be called remotely/, "$private_seen is private: Odoo refuses it over RPC" );
+    $e = caught { $odoo->execute_kw( $CH, '_message_update_content', [ [$cid] ], {} ) };
     like( msg($e), qr/Private methods.*_message_update_content.*cannot be called remotely/, '_message_update_content is private too' );
     1;
 };
@@ -264,14 +287,14 @@ my $err = $@;
 ok( $ok, 'the run went through' ) or diag msg($err);
 
 # --- clean up --------------------------------------------------------------------------------------------------------
-eval { $odoo->model('mail.channel')->unlink( [$cid] ) };
-eval { my @ids = map { $_->{id} } @{ $odoo->model('mail.channel')->search_read( [ [ 'name', 'like', $stamp ] ], ['id'] ) }; $odoo->model('mail.channel')->unlink( \@ids ) if @ids };
-eval { $odoo->model('ir.attachment')->unlink( $odoo->model('ir.attachment')->search( [ [ 'res_model', '=', 'mail.channel' ], [ 'res_id', '=', $cid ] ] ) ) };
+eval { $odoo->model($CH)->unlink( [$cid] ) };
+eval { my @ids = map { $_->{id} } @{ $odoo->model($CH)->search_read( [ [ 'name', 'like', $stamp ] ], ['id'] ) }; $odoo->model($CH)->unlink( \@ids ) if @ids };
+eval { $odoo->model('ir.attachment')->unlink( $odoo->model('ir.attachment')->search( [ [ 'res_model', '=', $CH ], [ 'res_id', '=', $cid ] ] ) ) };
 for my $k (qw(ann bob cy)) {
     eval { $odoo->model('res.users')->unlink( [ $u{$k}{id} ] ) };
     eval { $odoo->model('res.partner')->unlink( [ $u{$k}{partner} ] ) };
 }
 is_deeply( $odoo->model('res.users')->search( [ [ 'login', 'like', lc($stamp) ] ] ), [], 'the stamped users are removed' );
-is_deeply( $odoo->model('mail.channel')->search( [ [ 'name', 'like', $stamp ] ] ), [], 'and the channel' );
+is_deeply( $odoo->model($CH)->search( [ [ 'name', 'like', $stamp ] ] ), [], 'and the channel' );
 
 done_testing;

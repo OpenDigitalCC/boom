@@ -2107,3 +2107,21 @@ Findings:
 - `core.attach` keeps the path, size and SHA-1 of a file and reads the file again at apply, so its plan never held bytes; the blob references serve the plans that do (`core.import`, and a program's own plan such as the lab's receipt create).
 
 Left on the instances: nothing (checked on 16, 18, 19 and hr18 for a `res.partner` or `ir.attachment` named `rn6-1018`).
+
+## 2026-10-17 - Discuss on Odoo 18 and 19 (discuss-2), live on 16, 18, 19 and hr18
+
+From docs/specs/discuss-2.md. Offline: `t/64-discuss-series.t` (new, 8 subtests) runs the five operations on `t/lib/Odoo/Test/DiscussFixture.pm` as Odoo 18 and 19 do them (the models `discuss.channel` and `discuss.channel.member`, a text body escaped unless `body_is_html`, `/discuss/channel/mark_as_read` ignoring a login with no member row, the edited marker left as the body, 19's `update_data` shape, a list-of-ids answer and a cleared parent), and checks that 17 is refused by name; `t/64-discuss.t` keeps the 16 cases and its gate test now uses 17; `t/37-doctor.t` adds the discuss pack to the packs it covers on 18. `t/43-matrix.t` fails 4 checks about `crm-page.*` rows (the `packs/crm-page` operations have no matrix row), none about Discuss.
+
+Live, `./scripts/live-proof.sh SERIES t/64-discuss-live.t` (stamp `d2-1018-N`, three internal users and a stamped channel, all removed at the end; checked after the runs on 16, 18, 19 and hr18: no user, partner or channel left): 16 passes with 76 checks (demo16), 18 with 77 (demo18, key config), 19 with 77 (demo19, key config), hr18 with 77 (a `credential = password` config, which also runs the administrator steps). 17 is not probed (no reachable instance).
+
+What the runs prove (rows of MAPPER-SPEC section 9, columns 18 and 19): the same walk as 16 (post, a reply with a file and a mention, read as the other user, mark read, delete, revert of a post, a member and a non-member refused by Odoo in its words) on `discuss.channel`; the survey answers below.
+
+Findings:
+
+- 18 and 19 escape a text body in `message_post` (`<p>x</p>` read back as `<p>&lt;p&gt;x&lt;/p&gt;</p>`); the public way to send HTML is `body_is_html`, which the post now sends (profile `post_html_flag`; 16 has no such argument). Odoo logs a server warning for it. Odoo's own client posts through `/mail/message/post`, which wraps the body in Markup.
+- 19 answers `message_post` over `/jsonrpc` as a list holding the id (`[8230]`); the pack read the list as an id and failed with `unhashable type: 'list'` until it took the first element.
+- 18 and 19 leave Odoo's edited marker (`<span class="o-mail-Message-edited"></span>`) as the body of an emptied message; the check that the body is empty failed on 18 until the marker counted as empty. 19 also clears the message's `parent_id` (not found in the source read; probed with and without an attachment); apply now reads the parent and says so.
+- 18 and 19 mark a channel read for a login with no member row without a word (16: 404 Not Found). The seen message still moves forward only. The source sets the new-message marker (what the unread counter counts from) to the id after the message asked for even when that message is older than the seen one; that was read in the source and not probed live.
+- 19 takes `/mail/message/update_content` as `message_id` and `update_data` (the flat form is the source's error, not probed live); 18 takes the flat form as 16 does.
+- `res.groups.users` is `user_ids` on 19, and `res.users.groups_id` is `group_ids`: the live test picks the field by what `fields_get` says.
+- `docs/AGENT-GUIDE.md` line 12 still says "Discuss (Odoo 16 only)"; the spec leaves the guide unchanged, so the line is stale for the owner to rule on.

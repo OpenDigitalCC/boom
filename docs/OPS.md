@@ -3044,9 +3044,13 @@ Odoo's channels and their messages, worked as the login the config runs as:
 channel, `discuss.post` posts or replies, `discuss.seen` marks a channel read,
 `discuss.delete` deletes a message. Messages on a record's chatter (a lead's
 notes) belong to `core.read` and `core.action`; the pack works on channels only.
-Written for Odoo 16 (`profiles/discuss/16.yaml`); 17 to 19 call the models
-`discuss.channel` and `discuss.channel.member`, and each operation refuses those
-series `refused/series`. They are not probed.
+The pack serves Odoo 16, 18 and 19, each with a profile (`profiles/discuss/16.yaml`,
+`18.yaml`, `19.yaml`): 16 calls the models `mail.channel` and `mail.channel.member`,
+18 and 19 call them `discuss.channel` and `discuss.channel.member`, and the profile
+also names the two web routes and how the series takes a post's HTML and a
+message's new content. The five operations run unchanged on all three. 17 is not
+probed: each operation refuses it `refused/series`, naming the series the pack
+serves.
 
 A message is posted by the login the config signs in as. With a per-person
 session or key (a config with `credential = password`, or a session carried by
@@ -3066,7 +3070,15 @@ is no member; nothing in it reads as seen. A message Odoo keeps for the system
 
 `discuss.post --set channel=ID --set body=TEXT` posts through Odoo's own
 `message_post` on the channel, as a `comment` with the `mail.mt_comment` subtype.
-`body` is plain text (escaped, line breaks kept); `html=1` sends it as HTML.
+`body` is plain text (escaped, line breaks kept); `html=1` sends it as HTML. On
+18 and 19 Odoo escapes a text body unless the call says it is HTML, so the pack
+sends `body_is_html` (the profile's `post_html_flag`) with the HTML it made; Odoo
+logs a warning for that on the server, and its own client sends the same HTML
+through a web route instead. 19 answers the post as a list holding the new id;
+the pack reads the id from it. On 19, a mention of a partner who has no access to
+the channel (any partner who is no member of a chat or a group, or outside the
+group of a restricted channel) is dropped by Odoo; the read-back then does not
+find the mention and the post is not verified.
 `reply_to` is a message id in the same channel: Odoo drops a parent from another
 channel and posts without it, so that reply is held `reply-elsewhere`.
 `mentions` lists partner ids and logins; each becomes a recipient, and Odoo
@@ -3082,17 +3094,29 @@ the attachments made for it.
 `discuss.seen --set channel=ID [--set message=ID]` marks the channel read up to a
 message (default: the newest). Odoo keeps this on the member's row
 (`seen_message_id`; `fetched_message_id` and the unread counter follow). Its
-client uses the web route `/mail/channel/set_last_seen_message` because the method
-behind it is private, so apply runs that route over a web session as the login
-and reads the member's seen message back. The route moves the seen message
-forward only; a message at or before the current one is planned `already-seen`
-and skipped, and a revert is held `irreversible` with that reason.
+client uses a web route because the method behind it is private
+(`/mail/channel/set_last_seen_message` on 16, `/discuss/channel/mark_as_read` on 18
+and 19), so apply runs that route over a web session as the login and reads the
+member's seen message back. The route moves the seen message forward only; a
+message at or before the current one is planned `already-seen` and skipped, and a
+revert is held `irreversible` with that reason. 16 answers 404 Not Found to a
+login with no member row; 18 and 19 return without a word and change nothing, so
+apply reads the row back, finds none, and says `this login has no membership row
+there; Odoo answered and moved nothing` (the change is not verified). On 18 and 19
+the route also moves the member's new-message marker, which is what Odoo's unread
+counter counts from.
 
-`discuss.delete --set message=ID` deletes a channel message the way Odoo 16's
-client does: the web route `/mail/message/update_content` empties the body and
-deletes the attachments, and the message record stays on the channel with its
-author, date and parent. Apply reads it back and says so: `body and attachments
-removed; the message record stays`. Odoo's route answers 404 Not Found unless the
+`discuss.delete --set message=ID` deletes a channel message the way Odoo's client
+does: the web route `/mail/message/update_content` empties the body and deletes
+the attachments, and the message record stays on the channel with its author and
+date. 16 and 18 take the new content as `message_id`, `body` and
+`attachment_ids`; 19 takes `message_id` and `update_data` holding `body` and
+`attachment_ids` (the profile's `empty_shape`). On 18 and 19 the emptied body is
+Odoo's edited marker (`<span class="o-mail-Message-edited"></span>`) with no text,
+which the pack reads as empty, and 19 also clears the message's parent link. Apply
+reads it back and says so: `body and attachments removed; the message record
+stays`, with `; Odoo also cleared its parent (message N)` on 19 when the message
+had one. Odoo's route answers 404 Not Found unless the
 login wrote the message or holds Access Rights (an administrator), and refuses a
 message that is not a `comment` in its words (`Only messages type comment can have
 their content updated`); the plan names the author and the type and Odoo decides.
@@ -3108,13 +3132,16 @@ a key opens one from its login and the key, which works where the key is the
 login's password (the local cluster); an API key is refused by Odoo's web login,
 and the operation says so with a `fix:` line (`use a config with credential =
 password`). The audit names the channel and the message ids and never a body: the
-`action` line of a post carries `model mail.channel`, `ids [channel]` and the
-message id in `answer`; the apply line `touched` lists `mail.channel:ID`.
+`action` line of a post carries the channel model (`mail.channel` on 16,
+`discuss.channel` on 18 and 19), `ids [channel]` and the
+message id in `answer`; the apply line `touched` lists the channel as `MODEL:ID`.
 
-Live on 16 (demo16, 2026-10-17): `t/64-discuss-live.t`, gated by
-`ODOO_OOM_OPS_CONF` and `ODOO_OOM_LIVE_DISCUSS=1`, with three stamped internal
-users (`ODOO_OOM_STAMP` names the stamp) and a stamped channel; `live-proof.sh 16
-t/64-discuss-live.t` sets the gate. Offline: `t/64-discuss.t` on
+Live on 16 (demo16), 18 (demo18), 19 (demo19) and hr18, 2026-10-17:
+`t/64-discuss-live.t`, gated by `ODOO_OOM_OPS_CONF` and `ODOO_OOM_LIVE_DISCUSS=1`,
+with three stamped internal users (`ODOO_OOM_STAMP` names the stamp) and a stamped
+channel; `live-proof.sh SERIES t/64-discuss-live.t` sets the gate (a key config and
+a password config both run it). 17 is not probed. Offline: `t/64-discuss.t` (16)
+and `t/64-discuss-series.t` (18, 19 and the 17 refusal) on
 `t/lib/Odoo/Test/DiscussFixture.pm`.
 
 ## oomd

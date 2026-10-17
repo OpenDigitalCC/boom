@@ -2,6 +2,19 @@ libodoo-oom-perl (0.33) UNRELEASED; urgency=medium
 
   * Fixes from the 0.32 builds, and Discuss on 18 and 19:
     docs/specs/fixes-33.md, discuss-2.md.
+  * Discuss on Odoo 18 and 19 (docs/specs/discuss-2.md): the five `discuss.*`
+    operations run unchanged on 16, 18 and 19 through the pack's profiles
+    (`profiles/discuss/18.yaml`, `19.yaml`: the models are `discuss.channel`
+    and `discuss.channel.member`, the seen route is
+    `/discuss/channel/mark_as_read`, 19 takes a message's new content as
+    `update_data`). 18 and 19 escape a text body unless `body_is_html` is
+    sent, which the post now sends; 19 answers a post as a list of ids. An
+    emptied message keeps Odoo's edited marker as its body, which counts as
+    empty, and 19 also clears its parent, which apply reads back and says.
+    `discuss.seen` for a login with no member row says nothing moved (18 and
+    19 answer without a word). 17 is refused by name as not probed. Live
+    `t/64-discuss-live.t` on 16, 18 (demo18, hr18) and 19; offline
+    `t/64-discuss-series.t`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sun, 18 Oct 2026 21:00:00 +0100
 

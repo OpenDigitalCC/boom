@@ -579,39 +579,39 @@ rows:
     20: { grade: refused, evidence: "oom-mailshot composes the mailing pack's operations, which Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/20.yaml)" }
   - name: discuss.channels
     kind: operation
-    16: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 74/74 on 16 (demo16, three stamped users): the channels a login belongs to, with Odoo's unread counter" }
-    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/17.yaml)" }
-    18: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/18.yaml)" }
-    19: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/19.yaml)" }
-    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/20.yaml)" }
+    16: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 76/76 on 16 (demo16, three stamped users): the channels a login belongs to, with Odoo's unread counter" }
+    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: not probed on 17 (no profiles/discuss/17.yaml)" }
+    18: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 18 (demo18 and hr18, three stamped users): the channels a login belongs to, with Odoo's unread counter" }
+    19: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 19 (demo19, three stamped users): the channels a login belongs to, with Odoo's unread counter" }
+    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/discuss/20.yaml)" }
   - name: discuss.messages
     kind: operation
-    16: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 74/74 on 16 (demo16, three stamped users): messages newest first, since an id, with a limit, as text and HTML, with replies and attachments" }
-    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/17.yaml)" }
-    18: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/18.yaml)" }
-    19: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/19.yaml)" }
-    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/20.yaml)" }
+    16: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 76/76 on 16 (demo16, three stamped users): messages newest first, since an id, with a limit, as text and HTML, with replies and attachments" }
+    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: not probed on 17 (no profiles/discuss/17.yaml)" }
+    18: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 18 (demo18 and hr18, three stamped users): messages newest first, since an id, with a limit, as text and HTML, with replies and attachments" }
+    19: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 19 (demo19, three stamped users): messages newest first, since an id, with a limit, as text and HTML, with replies and attachments" }
+    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/discuss/20.yaml)" }
   - name: discuss.post
     kind: operation
-    16: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 74/74 on 16 (demo16, three stamped users): a post as the login, a reply with a file and a mention, read back, revert by discuss.delete" }
-    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/17.yaml)" }
-    18: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/18.yaml)" }
-    19: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/19.yaml)" }
-    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/20.yaml)" }
+    16: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 76/76 on 16 (demo16, three stamped users): a post as the login, a reply with a file and a mention, read back, revert by discuss.delete" }
+    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: not probed on 17 (no profiles/discuss/17.yaml)" }
+    18: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 18 (demo18 and hr18, three stamped users): a post as the login (HTML sent with body_is_html), a reply with a file and a mention, read back, revert by discuss.delete" }
+    19: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 19 (demo19, three stamped users): a post as the login (HTML sent with body_is_html), a reply with a file and a mention, read back, revert by discuss.delete" }
+    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/discuss/20.yaml)" }
   - name: discuss.seen
     kind: operation
-    16: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 74/74 on 16 (demo16, three stamped users): marked read over the web route as the login, read back, forward only" }
-    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/17.yaml)" }
-    18: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/18.yaml)" }
-    19: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/19.yaml)" }
-    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/20.yaml)" }
+    16: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 76/76 on 16 (demo16, three stamped users): marked read over the web route as the login, read back, forward only" }
+    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: not probed on 17 (no profiles/discuss/17.yaml)" }
+    18: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 18 (demo18 and hr18, three stamped users): marked read over the web route as the login, read back, forward only; a login with no member row gets no error from Odoo and the pack says nothing moved" }
+    19: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 19 (demo19, three stamped users): marked read over the web route as the login, read back, forward only; a login with no member row gets no error from Odoo and the pack says nothing moved" }
+    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/discuss/20.yaml)" }
   - name: discuss.delete
     kind: operation
-    16: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 74/74 on 16 (demo16, three stamped users): a message emptied over the web route as its author and as an administrator, 404 for anyone else, the record stays" }
-    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/17.yaml)" }
-    18: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/18.yaml)" }
-    19: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/19.yaml)" }
-    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profile for 16 only (no profiles/discuss/20.yaml)" }
+    16: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 76/76 on 16 (demo16, three stamped users): a message emptied over the web route as its author and as an administrator, 404 for anyone else, the record stays" }
+    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: not probed on 17 (no profiles/discuss/17.yaml)" }
+    18: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 18 (demo18 and hr18, three stamped users): a message emptied over the web route as its author and as an administrator, 404 for anyone else, the record stays holding only Odoo's edited marker, which counts as empty" }
+    19: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 19 (demo19, three stamped users): a message emptied over the web route as its author and as an administrator, 404 for anyone else, the record stays holding only Odoo's edited marker, which counts as empty; Odoo also clears the parent" }
+    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/discuss/20.yaml)" }
   - name: behaviours
     kind: feature
     16: { grade: source, evidence: "behaviours/<model>/16.yaml for crm.lead, mail.activity, res.partner, stock.move.line, stock.picking, stock.quant; some effects met live (t/92-partner-behaviour-live.t 28/28 2026-10-13, the no-email probe) but each file mixes live and source rules, so the row takes the weaker grade" }
