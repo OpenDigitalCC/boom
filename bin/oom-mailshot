@@ -11,6 +11,7 @@ use Getopt::Long::Descriptive;
 use JSON::PP ();
 use Scalar::Util qw(blessed);
 
+use Odoo::Ops::Trail;
 use Odoo::Tools::Mailshot;
 
 # Thin front door: parse, dispatch, print. The logic is Odoo::Tools::Mailshot.
@@ -64,12 +65,21 @@ exit status:
   2  usage or configuration
   3  a change failed part-way
 
+--actor NAME (global, before or after the command) names the person the calling program
+serves; it is recorded in the audit trail the config asks for, and ODOO_OOM_ACTOR does the same.
+
 errors print as 'oom-mailshot: kind/code: message' and, when there is one,
 'fix: what to do'; with --json as { "error": { kind, code, message, fix } }.
 code is never null: the kind again when there is no finer code.
 EOT
     return $t;
 }
+
+Odoo::Ops::Trail->program('oom-mailshot');
+eval { Odoo::Ops::Trail->take_actor_option(\@ARGV); 1 } or do {
+    print STDERR 'oom-mailshot: usage: ', $@->message, "\n", ( $@->fix ? 'fix: ' . $@->fix . "\n" : '' );
+    exit 2;
+};
 
 my $WANT_JSON = grep { $_ eq '--json' } @ARGV;
 my $CONF_SEEN;
@@ -83,13 +93,15 @@ my $cmd = shift @ARGV // '';
 if ( $cmd eq '--version' ) { say "oom-mailshot $Odoo::Tools::Mailshot::VERSION"; exit 0 }
 if ( $cmd eq '--help' || $cmd eq 'help' || $cmd eq '-h' ) { print top_help(); exit 0 }
 my $impl = $COMMAND{$cmd};
+Odoo::Ops::Trail->command($cmd) if $impl;
 if ( !$impl ) {
     print STDERR $cmd eq '' ? '' : "oom-mailshot: unknown command '$cmd'\n", top_help();
     exit 2;
 }
 
-my $rc = eval { $impl->() } // do {
+my $rc = eval { Odoo::Ops::Trail->begin(\@ARGV); $impl->() } // do {
     my $err = $@;
+    Odoo::Ops::Trail->command_error($err);
     my $e   = blessed($err) && $err->isa('Odoo::Error') ? $err : undef;
     my $fix = $e ? $e->fix : undef;
     $fix =~ s/<conf>/$CONF_SEEN/g if defined $fix && defined $CONF_SEEN;
@@ -107,6 +119,9 @@ my $rc = eval { $impl->() } // do {
     exit $code;
 };
 exit $rc;
+
+# the closing line of the audit trail, whatever way the command ended
+END { Odoo::Ops::Trail->finish_command($?) }
 
 # Getopt::Long::Descriptive, with the required options checked after --help
 # is handled (so help works with no config) and a bad command line a usage error.

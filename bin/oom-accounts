@@ -10,6 +10,7 @@ use lib "$FindBin::RealBin/../lib";
 use Getopt::Long::Descriptive;
 use Scalar::Util qw(blessed);
 
+use Odoo::Ops::Trail;
 use Odoo::Tools::Accounts;
 
 # Thin front door: parse, dispatch, print. The logic is Odoo::Tools::Accounts.
@@ -27,16 +28,24 @@ my %COMMAND = (
     list      => \&cmd_list,
 );
 
+Odoo::Ops::Trail->program('oom-accounts');
+eval { Odoo::Ops::Trail->take_actor_option(\@ARGV); 1 } or do {
+    print STDERR 'oom-accounts: usage: ', $@->message, "\n";
+    exit 2;
+};
+
 my $cmd = shift @ARGV // '';
 if ( $cmd eq '--version' ) { say "oom-accounts $Odoo::Tools::Accounts::VERSION"; exit 0 }
 my $impl = $COMMAND{$cmd};
+Odoo::Ops::Trail->command($cmd) if $impl;
 if ( !$impl ) {
     print STDERR "usage: oom-accounts {provision|upgrade|probe|rotate|handover|take-reset|list} --conf C --accounts F ...  (oom-accounts <command> --help)\n";
     exit( $cmd eq '--help' || $cmd eq 'help' ? 0 : 2 );
 }
 
-my $rc = eval { $impl->() } // do {
+my $rc = eval { Odoo::Ops::Trail->begin(\@ARGV); $impl->() } // do {
     my $err = $@;
+    Odoo::Ops::Trail->command_error($err);
     if ( blessed($err) && $err->isa('Odoo::Error') ) {
         print STDERR 'oom-accounts: ', $err->kind, ( $err->code ? '/' . $err->code : '' ), ': ', $err->message, "\n";
         exit( $err->kind =~ /^(usage|config)\z/ ? 2 : 1 );
@@ -45,6 +54,9 @@ my $rc = eval { $impl->() } // do {
     exit 1;
 };
 exit $rc;
+
+# the closing line of the audit trail, whatever way the command ended
+END { Odoo::Ops::Trail->finish_command($?) }
 
 sub options ($usage_line, @spec) {
     my ( $opt, $usage ) = describe_options(

@@ -437,6 +437,59 @@ mail; a development aid, never a target. `oom-ops doctor` reports it as
 `config.mailcatcher`. `record_reads` is `1` (default) or `0`: whether
 `oom-ops run` of a read leaves a run folder with its `report.json`. `plan_ttl` is how many seconds a
 plan stays applicable (default 86400).
+ The audit keys (`audit_log`, `audit_syslog`, `audit_syslog_facility`, `audit_level`, `audit_required`) are described under "Audit".
+
+## Audit
+
+A config can ask for one audit trail that every command run with it appends to: a file, syslog, or both. It is set per config, by the config's owner, in these keys:
+
+| Key | Values | Meaning |
+|---|---|---|
+| `audit_log` | a path | One JSON-lines file, appended to. It is created owner-only (0600) when absent. A file other users can write is refused at load, as a key file is. |
+| `audit_syslog` | `0` (default), `1` | Send each line to syslog as well, through `Sys::Syslog`. |
+| `audit_syslog_facility` | `user` (default), `auth`, `authpriv`, `daemon`, `local0` to `local7` | The facility. Anything else is refused at load. |
+| `audit_level` | `core` (default), `transaction` | `core`: one line per event. `transaction`: the core lines and one line per RPC call. |
+| `audit_required` | `0` (default), `1` | A command does not start unless every destination named can be written, and stops before the next call to Odoo if a line cannot be written. |
+
+`audit_required = 1` with neither `audit_log` nor `audit_syslog = 1` is refused at load (`config: audit_required needs audit_log or audit_syslog = 1`). A config with no destination writes the run folder's `audit.jsonl` and nothing else; that file keeps every call, whatever these keys say, so a run folder is complete in itself.
+
+### Who
+
+Every line carries `actor`, the name the calling program gives for the person it serves, and `actor_from`, which of the four sources gave it: `--actor NAME` on the command line (`option`), `ODOO_OOM_ACTOR` in the environment (`env`), the config's `actor` (`config`), or `$USER` (`user`). `--actor` is a global option of `oom-ops`, `oom-mailshot` and `oom-accounts`, and stands before or after the command; `oom-ops runs` keeps its own `--actor` filter (the runs a person planned or approved) after the command, and takes the global one before it. OOM cannot verify a person: the name is the caller's, recorded beside what OOM reads for itself: `os_user`, the Unix user of the process, read from the system and never from the environment; `login` and `uid`, the Odoo login and the Odoo user id once the session has one; `host` and `pid`; `instance`, the config's `name` or else the URL's host; and `db`. A write an administrator makes undoing another login's run also carries `for_login`.
+
+### The core events
+
+One line per event, with `ts`, `event`, the fields above, `op` and `run` where there are one, and `outcome`:
+
+| event | When | Also carries |
+|---|---|---|
+| `command` | every command, when it ends (also when it dies) | `command`, `outcome` (`ok`, `refused`, `fault`, `transport`, `usage`, `config`), `code` for a refusal, `exit`, `ms`, `calls` (RPC calls made), `params` |
+| `plan` | a plan is written | `buckets`, `input_count`, `models`, `params` |
+| `read` | a read operation or `--check` reports | `models`, `rows` (a count), `params` |
+| `approve`, `withdraw`, `close` | the run registry records it | `reason` for `close` |
+| `apply`, `revert`, `resume` | the runner finishes a pass | `outcome` (the run's state), `changes` (done, failed, held), `touched` (each record written as `model:id`; over 200, the first 200 and `touched_count`) |
+| `action` | a `core.action` or `core.wizard` change is applied | `model`, `ids`, `method`, `state_before`, `state_after`, `answer` (one line of what Odoo returned), `created` when the action made records |
+| `refused` | OOM refuses before calling Odoo | `code` |
+
+`list`, `describe`, `guide` and `matrix` without `--conf` make no line, as they touch no instance. A command that ends non-zero with no error of its own (an apply that stopped) is `fault` for exit 3, `refused` for exit 1 and `config` for exit 2; `doctor` is `ok` for exit 1 (a warning in its report) and `fault` for exit 2.
+
+No value is ever logged: no field value, parameter value, row content, password or key. Each event has a fixed set of keys and the trail refuses any other; parameters are logged by name only.
+
+### The transaction level
+
+`audit_level = transaction` adds one line per RPC call, `event: call`, with the fields the run folder's `audit.jsonl` holds (`service`, `model`, `method`, `op`, `outcome`, `fault_category`, `ms`, `fields`, `refused_fields`) and the fields that say who. A report fetched over the web session is a `web` call as in the run folder.
+
+### Syslog
+
+Ident `oom-ops`, `oom-mailshot` or `oom-accounts`, following the program; option `pid`. Priority `info` for outcomes `ok`, `answered` and `applied`, `warning` for `refused`, `err` for `fault` and `transport`. The message is the line's JSON and stays under 4,000 bytes: a `fields` list or a `touched` list that would pass that is replaced in the syslog copy by its count (`fields_count`, `touched_count`); the file keeps the full list. A syslog outside the reach of the user running OOM is what puts the trail beyond that user's power to rewrite it.
+
+### When the audit cannot be written
+
+`refused/audit-unavailable`, naming the destination and the system's words (`cannot open /var/log/oom/hr.jsonl: Permission denied`; `syslog: no connection to /dev/log`). With `audit_required`, it is raised before any call to Odoo when a destination cannot be opened at the start. When a line fails during a command, the change being applied is finished and journalled, the next call is not made, and the run stops as for any failed change; `oom-ops resume` carries on once the audit is writable. The check is made whenever a line is written: at the `transaction` level at each call, at the `core` level at each event (a plain apply writes its line at the end; an `action` change writes one as it is applied). Without `audit_required`, a line that cannot be written is reported once on standard error (`audit: cannot write to <destination>: <reason>`) and the command goes on. Making the destination writable, or taking `audit_required` out, is for the person who owns the config.
+
+### The library route
+
+A Perl program that builds `Odoo::Ops::Context->new( config => ... )` and uses `$ctx->client` goes through the Guard. It gets the same audit, the same levels and the same `audit_required`, and names the person with `actor => ...` passed to `new` (else `ODOO_OOM_ACTOR`, the config's `actor`, `$USER`). `Odoo::Client->new` used directly has no Guard and no audit; the Context is the audited route.
 
 ## Credentials
 

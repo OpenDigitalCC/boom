@@ -99,6 +99,7 @@ sub derive ($self, $inner, %args) {
         login => $args{login} // $self->{login},
     );
     $d->{scope} = $self->{scope};
+    $d->{no_check} = $self->{no_check};
     $d->{op}    = $self->{op};
     return $d;
 }
@@ -110,6 +111,8 @@ sub allows ($self, $model, $method) {
 }
 
 sub call ($self, $service, $method, @params) {
+    # audit_required: once a line could not be written, no further call is made
+    $self->{audit}->ready if $self->{audit} && !$self->{no_check};
     my ( $model, $mmethod );
     if ( $service eq 'object' && $method eq 'execute_kw' ) {
         ( $model, $mmethod ) = @params[ 3, 4 ];

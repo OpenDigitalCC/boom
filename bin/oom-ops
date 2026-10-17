@@ -24,6 +24,7 @@ use Odoo::Ops::PlanPrint;
 use Odoo::Ops::Registry;
 use Odoo::Ops::Runner;
 use Odoo::Ops::Runs;
+use Odoo::Ops::Trail;
 
 # Thin front door: parse, dispatch, print. All logic lives in Odoo::Ops.
 # A subcommand's --help needs no config: the config is loaded only when the
@@ -74,6 +75,10 @@ sub top_help () {
     $t .= sprintf "  %-17s %s\n", @$_ for @SUMMARY;
     $t .= <<'EOT';
 
+the global option --actor NAME (before or after the command) names the person the calling
+program serves; it is recorded in the audit trail and as who planned or approved a run.
+ODOO_OOM_ACTOR does the same from the environment.
+
 where to start:
   oom-ops list                    names the operations
   oom-ops describe <op>           gives an operation's parameters (the --set keys of run),
@@ -98,6 +103,13 @@ EOT
     return $t;
 }
 
+# --actor NAME names the person the calling program serves; it is global, so it is taken off the line first
+Odoo::Ops::Trail->program('oom-ops');
+eval { Odoo::Ops::Trail->take_actor_option( \@ARGV, leading => 1 ); 1 } or do {
+    print STDERR 'oom-ops: usage: ', $@->message, "\n", ( $@->fix ? 'fix: ' . $@->fix . "\n" : '' );
+    exit 2;
+};
+
 # Read the command line once for the two things the error printer needs even
 # when parsing fails: whether JSON was asked for, and which config.
 my $WANT_JSON = grep { $_ eq '--json' } @ARGV;
@@ -112,13 +124,22 @@ my $cmd = shift @ARGV // '';
 if ( $cmd eq '--version' ) { say "oom-ops $Odoo::Ops::VERSION"; exit 0 }
 if ( $cmd eq '--help' || $cmd eq 'help' || $cmd eq '-h' ) { print top_help(); exit 0 }
 my $impl = $COMMAND{$cmd};
+Odoo::Ops::Trail->command($cmd) if $impl;
+# runs filters by --actor itself; after every other command (and after runs close) --actor is the global option
+if ( $impl && ( $cmd ne 'runs' || ( $ARGV[0] // '' ) eq 'close' ) ) {
+    eval { Odoo::Ops::Trail->take_actor_option(\@ARGV); 1 } or do {
+        print STDERR 'oom-ops: usage: ', $@->message, "\n", ( $@->fix ? 'fix: ' . $@->fix . "\n" : '' );
+        exit 2;
+    };
+}
 if ( !$impl ) {
     print STDERR $cmd eq '' ? '' : "oom-ops: unknown command '$cmd'\n", top_help();
     exit 2;
 }
 
-my $rc = eval { $impl->(); } // do {
+my $rc = eval { Odoo::Ops::Trail->begin(\@ARGV); $impl->(); } // do {
     my $err = $@;
+    Odoo::Ops::Trail->command_error($err);
     my $e   = blessed($err) && $err->isa('Odoo::Error') ? $err : undef;
     my $fix = $e ? $e->fix : undef;
     # a transport error has no fix of its own: the instance, the url or the CA is the place to look
@@ -139,6 +160,9 @@ my $rc = eval { $impl->(); } // do {
     exit $code;
 };
 exit $rc;
+
+# the closing line of the audit trail, whatever way the command ended
+END { Odoo::Ops::Trail->finish_command($?) }
 
 our %HELP_AFTER;    # filled in the BEGIN block below, before anything runs
 
@@ -430,6 +454,11 @@ sub plan_json ($plan, %o) {
 # A finished plan: save and index it unless it is only being checked, then print.
 sub emit_plan ($plan, $ctx, $opt, %o) {
     my ( $path, $run_id );
+    if ( $opt->check && $ctx->trail ) {
+        # nothing is recorded, but the config's owner can see a plan was asked for
+        my %models = map { $_->{model} => 1 } grep { defined $_->{model} } @{ $plan->changes };
+        eval { $ctx->trail->event( read => op => $plan->op, outcome => 'ok', models => [ sort keys %models ], rows => $plan->input_count ) };
+    }
     if ( !$opt->check ) {
         my $dir = $o{dir};
         $path   = $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
@@ -468,6 +497,7 @@ sub cmd_run () {
         $schema = 1 if delete( $params->{fields} ) =~ /^(?:1|yes|true)\z/i;
     }
     $params = $class->check_params($params);    # refuse before connecting
+    Odoo::Ops::Trail->note( op => $name, params => [ sort keys %$params ] );
     my $ctx = context( $opt->conf );
     # a read leaves a folder unless --check or the config's record_reads = 0 says not; a write always plans into one
     my $keep = !$opt->check && ( $class->writes || $ctx->config->record_reads );
@@ -700,6 +730,7 @@ sub nothing_to_apply ($dir, $json = 0) {
 # the runs registry needs only the config (runs_dir, plan_ttl, actor), not a connection
 sub registry ($conf_path) {
     my $cfg = Odoo::Ops::Config->load($conf_path);
+    Odoo::Ops::Trail->for_config($cfg);
     my $dir = $cfg->get('runs_dir') or die Odoo::Error->new( kind => 'config', message => 'config has no runs_dir' );
     return ( $cfg, Odoo::Ops::Runs->new( dir => $dir, ttl => $cfg->plan_ttl ) );
 }
@@ -720,7 +751,7 @@ sub cmd_approve () {
         fix => 'approve with the config of the instance the plan was made for, or plan again with this one' )
         if Odoo::Ops::json()->encode( $plan->instance ) ne Odoo::Ops::json()->encode( $cfg->instance );
     my $dir = dirname( File::Spec->rel2abs( $opt->plan ) );
-    my $rec = Odoo::Ops::Runs->approve_plan( $dir, $plan, by => $cfg->get('actor') // $ENV{USER} // 'unknown',
+    my $rec = Odoo::Ops::Runs->approve_plan( $dir, $plan, by => ( Odoo::Ops::Trail->resolve_actor($cfg) )[0],
         note => $opt->note, ttl => $cfg->plan_ttl );
     # stdout carries the answer: the hint line first for a person, the record alone with --json (the guide's stream table)
     say 'approved. Apply with: oom-ops apply --conf ', $opt->conf, ' --plan ', $opt->plan if !$opt->json;
@@ -741,7 +772,7 @@ sub cmd_withdraw () {
     die Odoo::Error->new( kind => 'usage', message => 'withdraw: give --run ID (repeatable, or a comma list)',
         fix => 'oom-ops runs --conf <conf> --state planned lists the runs' ) if !@ids;
     my $single = @ids == 1;
-    my $by = $cfg->get('actor') // $ENV{USER} // 'unknown';
+    my $by = ( Odoo::Ops::Trail->resolve_actor($cfg) )[0];
     my ( @done, $refused );
     for my $id (@ids) {
         my $rec = eval { $runs->withdraw( $id, by => $by, note => $opt->note ) };
@@ -768,6 +799,7 @@ sub _touched_text (@t) {
 }
 
 sub cmd_runs_close () {
+    Odoo::Ops::Trail->command('runs close');
     my $opt = options(
         'runs close %o',
         [ 'conf|c=s',   'connection config (names runs_dir)', { required => 1 } ],
@@ -779,7 +811,7 @@ sub cmd_runs_close () {
     my @ids = grep { length } map { split /,/ } @{ $opt->run // [] };
     die Odoo::Error->new( kind => 'usage', message => 'runs close: give --run ID', fix => 'oom-ops runs close --help' ) if !@ids;
     my $single = @ids == 1;
-    my $by = $cfg->get('actor') // $ENV{USER} // 'unknown';
+    my $by = ( Odoo::Ops::Trail->resolve_actor($cfg) )[0];
     my ( @done, $refused );
     for my $id (@ids) {
         my $rec = eval { $runs->close_run( $id, by => $by, reason => $opt->reason ) };
@@ -930,6 +962,10 @@ mapping written from a model's fields (the C<core.skeleton> operation) as
 plain text, or writes it to C<--set out=FILE> (mode 0600; an existing file is
 C<refused/exists> unless C<--set overwrite=1>); C<--json> prints the report
 instead. C<mapping-skeleton> is the old name, still accepted, not listed.
+The global option C<--actor NAME> names the person the calling program serves
+(C<ODOO_OOM_ACTOR> does the same); a config with C<audit_log> or C<audit_syslog = 1>
+records every command, with that name, in an audit trail (see the Audit section of
+F<OPS.md>). C<oom-ops runs> keeps its own C<--actor> filter after the command.
 The config file (key = value) names the instance, the
 credential file and C<allow_writes = 1> where writes are permitted.
 

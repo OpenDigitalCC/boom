@@ -40,6 +40,9 @@ funnels every call through C<execute_kw> with the default context
 merged in. Transport-kind errors are retried on a ladder (default
 0/2/5/15 seconds); server faults are raised immediately.
 
+A client made with C<new> directly has no guard and no audit; the audited route is
+L<Odoo::Ops::Context>, whose C<client> goes through the guard and the config's audit trail.
+
 The API key is read once and never appears in error messages or logs.
 In Odoo an API key is simply used in place of the password, so
 C<password> is accepted as a synonym for C<api_key>.

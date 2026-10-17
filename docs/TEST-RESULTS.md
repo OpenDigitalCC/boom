@@ -1767,3 +1767,32 @@ Findings:
 - On the plain 18 `doctor` says `info profile.mailing not applicable here: module mass_mailing is not installed`; the series refusal `not covered on 18` is read from the code and was not reached on any instance of the cluster.
 
 Left on hr18 by this run: hr.employee 46 `g11-1016 Employee` (active; the `core.archive` of it was refused by this session's permission check), res.partner 98 and 99 (the contacts of the employee and the candidate), hr.expense.sheet 16 (draft, empty), calendar.event 137, 138 and 139 (archived), mail.mail 210 (outgoing, the appraisal mail; hr18 has no outgoing mail server), and the numbers `SLIP/044` and `EX0016` taken from their sequences.
+
+## 2026-10-17 - the audit trail (audit-1), live on hr18, 16, 18 and 19
+
+From docs/specs/audit-1.md. `t/58-audit-live.t` copies the ops config with `audit_log` (mode 0600, removed at the end) and runs a read, a plan, an approve, an apply, a revert and, where `hr_holidays` is installed, two `core.action` calls through it; it asserts the lines and their counts and that nothing from the rows appears in the file; a second copy at `audit_level = transaction` asserts a line per RPC call. Syslog is not tested live (the host's syslog is not a target); the offline `t/57-audit.t` mocks `Sys::Syslog`.
+
+```datatable
+columns: Instance | t/58 | Other files run | Result
+widths: 2cm | 2cm | X | 2cm
+bold: 1
+---
+hr18 (18) | 40 | t/97-hr-actions-live.t (93) | pass
+16 | 31 | t/83 and t/85 (440), t/84, t/96, t/50 (90) | pass
+18 | 31 | t/84, t/96, t/50 (68) | pass
+19 | 31 | t/84, t/96, t/50 (68) | pass
+17 | not probed | the host's one spare name is shared with 18 | not probed
+```
+
+- Core level on hr18 (session credential, `admin`, uid 2): the import wrote two partners and the apply line named both as `res.partner:ID`; the revert line named the same two; one plan line each for the import and the revert; no line per call. Who: `actor` is the config's (`actor_from: config`), `os_user` is the process's Unix user, `login`, `uid`, `host`, `pid`, `instance` (the config's `name`) and `db` are present.
+- hr18: `core.action` `action_approve` then `action_refuse` on a leave made under the stamp: two `action` lines, the first with `state_before` `confirm`, `state_after` `validate` and the answer `hr.leave 122 (...): action_approve; state confirm -> validate; Odoo answered with true`. On 16, 18 and 19 `hr_holidays` is not installed and that part is not run.
+- Transaction level: a read of `res.partner` is a `call` line with `service`, `model`, `method`, `op`, `outcome`, `ms` and `fields`, and the uid; the core `read` line is written as well.
+- From the command line on hr18: `oom-ops --actor "Ann Lee" run core.read` wrote the `read` line and a `command` line with `actor_from: option`, 3 calls, exit 0; a usage error wrote its `command` line (`outcome: usage`, exit 2); `doctor` wrote its `read` line and a `command` line with 46 calls.
+
+Findings:
+
+- `oom-ops runs --actor X` is a filter that existed before the global option. The global `--actor` is taken before the command for `runs` (and anywhere for every other command), so `runs --actor X` still filters.
+- At the `core` level a plain apply writes its first line at the end, so with `audit_required` a destination that fails during the apply is noticed at the next line written: at the `transaction` level at the next call, at the `core` level at the next event (an `action` change writes one as it is applied). The runner checks between changes, so the change that began is finished and read back.
+- `t/83` and `t/85` on 18 and 19 print `skipped: mass_mailing is not installed` and then fail with `Bad plan. You planned 0 tests but ran 1`: they call `skip_all` after a test has run. Not part of this piece.
+
+Left on the instances by this run's own test: nothing (the partners were reverted; the leave, its type, the employee and the login were deleted).
