@@ -2,6 +2,22 @@ libodoo-oom-perl (0.31) UNRELEASED; urgency=medium
 
   * oomd, a resident OOM: named, several to an instance, started by lazysite or
     systemd: docs/specs/oomd-1.md.
+  * oomd, a resident OOM (bin/oomd, Odoo::Ops::Daemon, Odoo::Ops::Service,
+    Odoo::Ops::Client::Daemon). Daemons are named; the name keys the
+    owner-only socket, pid file, log and cache; any number may serve one
+    instance, and each refuses requests for another. A master hands JSON
+    request lines to a prefork pool of workers, set to match Odoo's.
+  * A worker is replaced after max_requests; one that dies is replaced and its
+    request answered with a transport fault naming the daemon. SIGTERM
+    finishes the requests in hand and exits 0; SIGHUP reloads the config and
+    the workers; a pack whose version changed is reloaded on its next request.
+    The user unit oomd@.service is Type=notify; oomd status and oomd --check.
+  * Odoo::Ops::Client::Daemon gives run, check, apply, approve, revert and
+    resume with in-process answers and an in-process fallback (via). oom-ops
+    --daemon NAME sends those commands to a daemon and prints what they print
+    in-process; oom-ops itself routes them through Odoo::Ops::Service.
+  * A session client's fields_get is cached; a resident program lends the
+    ir.model.fields state between clients (cache_ttl_version).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sun, 18 Oct 2026 10:00:00 +0100
 
