@@ -28,6 +28,24 @@ libodoo-oom-perl (0.26) UNRELEASED; urgency=medium
     settings, DMS files and employee documents, each with the command and
     Odoo's answer from hr18; `docs/MAPPER-SPEC.md` section 9 has a row for each
     fact.
+  * The expense flow and the payroll accounting on 18 (docs/specs/actions-3.md):
+    `hr.expense.sheet` lists the payment wizard (`account.payment.register`,
+    named by `action_register_payment`; it makes the payment, named by
+    `payment_ids`), the exception methods and wizard (`detect_exceptions`,
+    `action_ignore_exceptions`, `expense.sheet.exception.confirm`) and the
+    approval steps (`request_validation`, `validate_tier`, `reject_tier`,
+    `restart_validation`, the `comment.wizard`), each with the module that adds
+    it; `validation_status` is read beside the two states. `hr.expense` lists
+    `action_expense_create_invoice` (the draft bill, named by `invoice_id`).
+    `hr.payslip` names the posted entry `payroll_account` makes at the confirm
+    (`move_id`) and the credit note `refund_sheet` makes. `ir.attachment`
+    lists the payroll send wizard (`hr_payroll_document`). `tier.review` has a
+    behaviour file: its `status` is held by `core.import`, because the
+    validated record's methods change it. The hooks `set_to_paid` and
+    `set_to_posted`, which write the state directly, and the methods that only
+    open a screen are not listed. Proved on hr18 by
+    t/59-hr-expense-flow-live.t (posting and payment with
+    `ODOO_OOM_LIVE_POSTS=1`) and t/59-hr-expense-entries.t.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 09:30:00 +0100
 
