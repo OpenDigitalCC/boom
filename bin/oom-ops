@@ -263,23 +263,42 @@ sub set_params ($opt) {
 # read, write, or now (applied at once, never planned)
 sub kind_of ($class) { $class->immediate ? 'now' : $class->writes ? 'write' : 'read' }
 
+# the packs a --conf names are the ones the registry reads (a config is read here only to name its pack_dirs)
+# the pack an operation comes from, as { name, version }, or undef for a core operation
+sub pack_of_op ($name) {
+    my $reg = Odoo::Ops::Registry->new;
+    my $pk  = $reg->pack_of($name) // return undef;
+    my %p   = $reg->packs;
+    return { name => $pk, version => $p{$pk}{version} };
+}
+
+sub use_conf ($conf_path) {
+    Odoo::Ops::Registry->use_config( defined $conf_path ? Odoo::Ops::Config->load($conf_path) : undef );
+    return;
+}
+
 sub cmd_list () {
     my $opt = options(
         'list %o',
         [ 'conf|c=s', 'a connection config: read the instance\'s installed modules and mark each operation and each core.action method applies or not applicable here (module X)' ],
     );
+    use_conf( $opt->conf );
     my $reg = Odoo::Ops::Registry->new;
     my $ctx = $opt->conf ? context( $opt->conf ) : undef;
     my $v   = $ctx ? Odoo::Ops::Modules->applicability( $ctx, $reg ) : undef;
+    my %packs = $reg->packs;
     for my $name ( $reg->names ) {
         my $class = $reg->class_for($name);
+        my $pk    = $reg->pack_of($name);
+        my $text  = $class->summary . ( $pk ? " (pack $pk $packs{$pk}{version})" : '' );
         if ($v) {
-            printf "%-20s %-5s %-44s %s\n", $name, kind_of($class), $v->{operations}{$name}{text}, $class->summary;
+            printf "%-20s %-5s %-44s %s\n", $name, kind_of($class), $v->{operations}{$name}{text}, $text;
         }
         else {
-            printf "%-20s %-5s %s\n", $name, kind_of($class), $class->summary;
+            printf "%-20s %-5s %s\n", $name, kind_of($class), $text;
         }
     }
+    say "pack refused: $_->{reason}" for $reg->refused;
     if ($v) {
         print "\ncore.action methods (a behaviour file lists them; oom-ops describe core.action --set model=M --conf F)\n";
         printf "  %-48s %s\n", "$_->{model} $_->{method}", $_->{text} for @{ $v->{actions} };
@@ -334,6 +353,7 @@ sub cmd_describe () {
     );
     refuse_stray_pairs(@ARGV);
     my $name  = shift @ARGV // die Odoo::Error->new( kind => 'usage', message => 'describe needs an operation name', fix => 'oom-ops list names the operations' );
+    use_conf( $opt->conf );
     my $class = Odoo::Ops::Registry->new->class_for($name);
     if ( $class->can('describe_model') ) {
         my $params = set_params($opt);
@@ -355,6 +375,7 @@ sub cmd_describe () {
         op          => $name,
         summary     => $class->summary,
         pack        => $class->pack,
+        ( pack_of_op($name) ? ( oom_pack => pack_of_op($name) ) : () ),
         ( $here ? ( here => $here->{text}, ( defined $here->{module} ? ( module => $here->{module} ) : () ) ) : () ),
         writes      => $class->writes ? 1 : 0,
         ( $class->immediate ? ( immediate => 1 ) : () ),
@@ -511,6 +532,7 @@ sub cmd_run () {
     my $name = shift @ARGV // '';
     die Odoo::Error->new( kind => 'usage', message => 'run needs an operation name', fix => 'oom-ops list names the operations' ) if !$name;
     my $params = set_params($opt);
+    use_conf( $opt->conf );
     my $class  = Odoo::Ops::Registry->new->class_for($name);
     # 'fields' asks a read to show its descriptor block; an operation with a parameter of that name keeps it
     my $schema = $opt->schema;
@@ -603,6 +625,8 @@ sub cmd_matrix () {
     );
     require Odoo::Ops::Matrix;
     my $m = Odoo::Ops::Matrix->load;
+    use_conf( $opt->conf );
+    $m->with_packs( Odoo::Ops::Registry->new );    # the loaded packs' operations, ungraded
     my ( $series, $heading, $here ) = ( $opt->series );
     if ( defined $opt->conf ) {
         my $i = Odoo::Ops::Matrix->instance_series( $opt->conf );

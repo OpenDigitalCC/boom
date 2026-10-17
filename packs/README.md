@@ -1,0 +1,71 @@
+# Packs
+
+A pack is a modular library of operations for a kind of app or a customer, loaded by OOM at run time and released on its own. Base OOM stays generic: the mapper, the guard, plans, the runner, the journal, the audit and the primitives (`core.*`) are core's, and a pack composes them. A pack never changes core behaviour, and core never imports a pack.
+
+This directory holds every pack of the OOM repository, each in its own directory. It ships as the package `odoo-oom-packs` in `/usr/share/odoo-oom/packs`, without each pack's `t/`.
+
+## The format
+
+```text
+packs/<name>/
+  pack.yaml                         name, version, oom_min, namespace, series (list), summary
+  lib/Odoo/Pack/<Name>/*.pm         its operations (Odoo::Ops::Operation subclasses)
+  behaviours/<model>/<series>.yaml  optional: models core does not list
+  profiles/<name>/<series>.yaml     optional
+  t/                                its offline tests (OOM's fake) and gated live tests
+  CHANGES                           its own history
+```
+
+`pack.yaml` is checked when the pack is loaded:
+
+- `name` is the directory's name (lower-case letters, digits and hyphens);
+- `version` is dotted numbers (`1.0.0`);
+- `oom_min` is the OOM the pack needs, dotted numbers, and not newer than the OOM running: a pack that needs more is refused by name (`pack crm-page needs OOM 0.31, this is 0.30`);
+- `namespace` is `Odoo::Pack::<Name>`, the name in camel case (`crm-page` is `Odoo::Pack::CrmPage`);
+- `series` is a list of the Odoo series the pack covers.
+
+An operation of a pack is named `<name>.<op>` (`crm-page.lead`), so it never clashes with core's. A name two pack directories share refuses both, naming both. A pack that fails a check is refused and the others load; `oom-ops list` and `oom-ops doctor` say which pack and why, and asking for one of its operations gives the same reason.
+
+A pack's `behaviours/` and `profiles/` are search roots after core's. A behaviour file for a model core lists (or a profile under a name core has) refuses the pack: `core lists hr.leave; a pack may not replace it`. A pack adds models and actions.
+
+## Loading
+
+A config names the directories that hold packs:
+
+```text
+pack_dirs = /srv/site/packs:/usr/share/odoo-oom/packs
+pack = crm-page
+```
+
+`pack_dirs` is a colon list (or `ODOO_OOM_PACK_DIRS`; the default is `/usr/share/odoo-oom/packs` when `odoo-oom-packs` is installed). `pack` is a comma list that limits which packs of those directories load; the default is all. A site that wants one pack points `pack_dirs` at a directory that holds just that one. A pack is replaced or updated by replacing its directory and raising its version; core is not touched.
+
+The registry indexes each pack's operations (kept in the cache directory, checked against the pack's version and files on every start) and loads a pack's modules only when one of its operations is asked for.
+
+## The contract
+
+A pack uses only OOM's public interface; a core release that keeps it cannot break a pack. It is written in the POD of `Odoo::Ops::Pack` (`perldoc Odoo::Ops::Pack`):
+
+- `Odoo::Ops::Operation` and the methods its POD documents;
+- the change kinds of `Odoo::Ops::Plan` (`create`, `write`, `unlink`, `call`, `custom`, `skip`, `hold`), built with `$self->new_plan` and `$plan->add`;
+- `Odoo::Error`;
+- the helpers `json` and `iso_time` of `Odoo::Ops`;
+- `Odoo::Ops::Pack->read($self, 'core.get', %params)`, which runs a core read operation (`core.get`, `core.read`) on the operation's own context and inside its declared scope;
+- the pack's own namespace.
+
+Any other `Odoo::` module, and any call into a core `_private` sub, fails the lint (`t/66-packs.t` reads every `packs/*/lib/**.pm`). A pack's operations declare `read_scope` and `write_scope` honestly: the guard refuses a call outside them, a composed `core.read` included.
+
+## Testing a pack
+
+```bash
+./scripts/run-tests.sh --pack crm-page
+```
+
+runs `packs/crm-page/t/` with OOM's harness against the fake Odoo (`t/lib`); the whole suite runs every pack's offline tests too. A live test in a pack is gated as core's are (`ODOO_OOM_OPS_CONF`, `ODOO_OOM_LIVE_IMPORT=1`) and runs by `./scripts/live-proof.sh 16 packs/<name>/t/<file>`.
+
+## The packs
+
+| Pack | Holds |
+|---|---|
+| `crm-page` | The CRM as a web page needs it: the pipeline (`crm-page.leads`, `crm-page.stages`), one lead (`crm-page.lead`, `crm-page.messages`), move a stage (`crm-page.stage`), a note (`crm-page.note`) and a new lead (`crm-page.create`), by id and plain `str`, `int` and `bool` parameters. |
+
+A pack stays here when it is meant for more than one app. A pack that encodes one customer's rules stays with that app's own tree and is loaded the same way; moving a pack between the two is copying a directory.

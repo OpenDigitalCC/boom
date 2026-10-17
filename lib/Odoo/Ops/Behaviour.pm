@@ -95,13 +95,21 @@ change's context carries the suppressing key, so the person approving
 sees the consequences beside the values.
 
 Roots searched: C<$ENV{ODOO_OOM_BEHAVIOURS}>, the source tree's
-C<behaviours/>, C</usr/share/odoo-oom/behaviours>.
+C<behaviours/>, C</usr/share/odoo-oom/behaviours>, then the C<behaviours/> of
+each loaded pack (L<Odoo::Ops::Pack>), so a pack adds models and never
+shadows core's.
 
 =cut
 
-sub default_dirs ($class, @extra) {
+# core's own roots: what a pack may not replace
+sub core_dirs ($class) {
     my $tree = File::Spec->catdir( dirname(__FILE__), ('..') x 3, 'behaviours' );
-    return grep { defined && -d } @extra, $ENV{ODOO_OOM_BEHAVIOURS}, $tree, '/usr/share/odoo-oom/behaviours';
+    return grep { defined && -d } $ENV{ODOO_OOM_BEHAVIOURS}, $tree, '/usr/share/odoo-oom/behaviours';
+}
+
+sub default_dirs ($class, @extra) {
+    require Odoo::Ops::Pack;
+    return grep { defined && -d } @extra, $class->core_dirs, Odoo::Ops::Pack->roots('behaviours');
 }
 
 # a model with no file: an empty behaviour (nothing known, nothing claimed)

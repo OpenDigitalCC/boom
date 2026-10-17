@@ -1,6 +1,6 @@
 #!/bin/bash
 # Close the changelog's top entry (UNRELEASED -> trixie), set every module's
-# $VERSION to that version, build both debs into dist/ and prove them in a
+# $VERSION to that version, build the three debs into dist/ and prove them in a
 # clean container. Commit afterwards by hand ("Package <V>").
 # Usage: release.sh            (version from debian/changelog line 1)
 set -euo pipefail

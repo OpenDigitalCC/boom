@@ -62,6 +62,9 @@ line, C<#> comments, blank lines ignored. Recognised keys:
                           in the cache directory, so a new process does not ask Odoo again; 0: remember nothing
     cache_dir             where the cache lives, default $XDG_CACHE_HOME/oom or ~/.cache/oom (owner-only)
     cache_ttl_version     seconds a remembered server version is used, default 300 (0: always ask)
+    pack_dirs             a colon list of directories that hold packs (docs/OPS.md, Packs); default
+                          $ODOO_OOM_PACK_DIRS, else /usr/share/odoo-oom/packs when odoo-oom-packs is installed
+    pack                  a comma list limiting which packs of those directories load; default all
 
 An unknown key is refused, so a typo in C<allow_writes> can never
 silently read as "writes off" or "writes on".
@@ -78,6 +81,7 @@ my %KNOWN = map { $_ => 1 } qw(
     approval plan_ttl mailcatcher record_reads
     audit_log audit_syslog audit_syslog_facility audit_level audit_required
     cache cache_dir cache_ttl_version
+    pack_dirs pack
 );
 
 sub load ($class, $path) {
@@ -127,6 +131,10 @@ sub new ($class, %conf) {
         if defined $conf{cache} && $conf{cache} !~ /^[01]\z/;
     Odoo::Error->throw( kind => q(config), message => "cache_ttl_version must be a whole number of seconds, not '$conf{cache_ttl_version}'" )
         if defined $conf{cache_ttl_version} && $conf{cache_ttl_version} !~ /^\d+\z/;
+    Odoo::Error->throw( kind => q(config), message => 'pack_dirs must be a colon list of directories, not empty' )
+        if defined $conf{pack_dirs} && $conf{pack_dirs} !~ /[^:\s]/;
+    Odoo::Error->throw( kind => q(config), message => "pack must be a comma list of pack names, not '$conf{pack}'" )
+        if defined $conf{pack} && $conf{pack} !~ /\A\s*[a-z][a-z0-9-]*(?:\s*,\s*[a-z][a-z0-9-]*)*\s*\z/;
     Odoo::Error->throw( kind => q(config), message => 'cache_dir must be a path, not empty' )
         if defined $conf{cache_dir} && $conf{cache_dir} eq '';
     Odoo::Error->throw( kind => q(config), message => "audit_syslog must be 0 or 1, not '$conf{audit_syslog}'" )
@@ -177,6 +185,17 @@ sub record_reads ($self) { ( $self->{record_reads} // 1 ) eq '1' }
 sub cache_enabled     ($self) { ($self->{cache} // 1) eq '1' }
 sub cache_dir         ($self) { $self->{cache_dir} }
 sub cache_ttl_version ($self) { $self->{cache_ttl_version} // 300 }
+
+# the directories that hold packs: this config's pack_dirs, else $ODOO_OOM_PACK_DIRS, else the installed ones
+sub pack_dirs ($self) {
+    my $v = $self->{pack_dirs};
+    $v = $ENV{ODOO_OOM_PACK_DIRS} if !defined $v || !length $v;
+    return grep { length } split /:/, $v if defined $v && length $v;
+    return grep { -d } '/usr/share/odoo-oom/packs';
+}
+
+# the packs that may load (empty: every pack of the directories)
+sub pack_only ($self) { return grep { length } map { s/^\s+|\s+\z//gr } split /,/, $self->{pack} // '' }
 
 # the audit a config asks for: a file, syslog, or both
 sub audit_enabled  ($self) { defined $self->{audit_log} || ( $self->{audit_syslog} // 0 ) eq '1' }

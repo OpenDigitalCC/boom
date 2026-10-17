@@ -1,0 +1,20 @@
+crm-page 1.0.0
+  First release, from the OOM lab's LzLab::Ops::Crm (lab.crm.*), rewritten to stand
+  on the pack contract (Odoo::Ops::Pack):
+  - crm-page.lead and crm-page.leads compose core.get and core.read; crm-page.messages
+    composes core.read.
+  - crm-page.stages, crm-page.stage, crm-page.note and crm-page.create are the
+    CRM-page-shaped part: the stage counts, a move by stage name, a note, a lead from
+    a form's plain fields.
+  - crm-page.note creates a mail.message (subtype Note, internal) as crm.note does, where
+    the lab's called the lead's message_post. message_post refuses a sender with no email
+    address on 16 and 18, and on 19 it escapes a body given as a string, so a note posted
+    that way showed its own tags (live 2026-10-18 on 19). The note can be reverted.
+  - Names are crm-page.<op> (the lab's were lab.crm.<op>).
+  - Reads answer text for html (a description, a chatter body) and the empty string
+    for an empty text, date or selection, as a page draws them; a monetary field
+    carries digits 16 and places 2 where Odoo states none.
+  - A missing lead is count 0, not a refusal.
+  - crm-page.create states probability 10 and is not judged by the crm pack's
+    probability-manual invariant, which judges the writes of the crm pack's own
+    operations.

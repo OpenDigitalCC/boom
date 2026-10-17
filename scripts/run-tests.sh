@@ -3,6 +3,8 @@
 # Extra arguments go to prove (e.g. a single test file, or -v).
 # `--summary` as the first argument keeps the full output in tmp/test-log.txt
 # and prints only the closing lines (the whole log when a test fails).
+# `--pack <name>` (before or after --summary) runs that pack's own t/ with this
+# harness and fake (packs/<name>/t); the whole suite runs every pack's offline tests too.
 # A live config is ignored unless ODOO_OOM_TEST_CONF is set by the caller.
 set -euo pipefail
 
@@ -15,8 +17,16 @@ if [[ ${1:-} == --summary ]]; then
     shift
 fi
 
-if [[ $# -eq 0 ]]; then
-    set -- t/
+if [[ ${1:-} == --pack ]]; then
+    pack=${2:-}
+    if [[ -z $pack || ! -d packs/$pack/t ]]; then
+        echo "run-tests: no pack '$pack' under packs/ with a t/ directory" >&2
+        exit 2
+    fi
+    shift 2
+    set -- "packs/$pack/t/" "$@"
+elif [[ $# -eq 0 ]]; then
+    set -- t/ packs/*/t/
     # every plan the suite makes is noted here, for t/99-declared-buckets.t to
     # check against what each operation declares (only a whole-suite run)
     export OOM_PLAN_OBSERVE="$repo/tmp/observed-plans.jsonl"

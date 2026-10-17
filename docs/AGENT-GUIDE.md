@@ -12,7 +12,7 @@ How to read this guide. The commands below were run on Odoo 16 (the disposable i
 - OOM is a mapper for Odoo (`libodoo-oom-perl`) and a set of operations over it, run with `oom-ops`. An operation is one named primitive on a model (`mailing.create`, `crm.tag`, `core.user`); `oom-ops list` names them. Discuss (Odoo 16 only): `discuss.channels` and `discuss.messages` read a login's channels and one channel's messages, `discuss.post` posts or replies, `discuss.seen` marks a channel read and `discuss.delete` empties a message (Odoo keeps the record; only its author or an administrator may, and anyone else gets `404 Not Found`); those two run over a web session, so use a `credential = password` config (`docs/OPS.md`, Discuss). `core.credential` changes your own password or turns two-factor on or off at once, with nothing planned, stored or echoed: the secrets go in memory or on standard input, never as `--set` values (`docs/OPS.md`, Credential changes).
 - OOM's operations follow the modules the server has. What needs a module the server lacks (a pack, a model, an action) is refused `not-applicable` with `not applicable here: module X is not installed`, and everything else works. `oom-ops list --conf $C` marks each operation and each `core.action` method `applies` or `not applicable here (module X)`: read it to see what applies, and do not plan around what it marks absent.
 - A read operation prints rows. A write operation plans: it prints what it would change and writes nothing. A person or a tool approves the plan; `apply` then writes it once, through a journal, reads each write back and reports `verified` or `not_verified`.
-- A tool composes primitives into a workflow and carries the rules around it: `oom-mailshot` (a mailing from contacts to progress) and `oom-accounts` (accounts and roles for an external application) are in the package `odoo-oom-tools`. Every write a tool makes is still a plan in the run registry, with a journal; `oom-ops runs` shows it.
+- A tool composes primitives into a workflow and carries the rules around it: `oom-mailshot` (a mailing from contacts to progress) and `oom-accounts` (accounts and roles for an external application) are in the package `odoo-oom-tools`. Every write a tool makes is still a plan in the run registry, with a journal; `oom-ops runs` shows it. A pack (the package `odoo-oom-packs`, named by `pack_dirs` in the config; `docs/OPS.md`, Packs) adds operations named `<pack>.<op>` for a kind of app, such as `crm-page`; `oom-ops list` marks them with their pack and a refused pack with its reason.
 - A plan is a proposal and a result is a fact. Never report a write from a plan (it says `applied: 0`); report it from the apply result, and check it with a read when it matters.
 - Never work around a refusal. A refusal names the thing and a `fix:` line; do what the fix says or stop and report. Do not edit `plan.json` (its fingerprint refuses an edited plan), do not look for another route to the same write, do not ask Odoo directly for what an operation refused.
 - A hold is information, not a failure: it names a row that waits for a person and says why (`exists`, `sent-kept`, `blacklisted`). Read the reason and act on it or report it.
@@ -969,7 +969,7 @@ The installed package has no scripts. These live in the repository (`/srv/projec
 
 | Script | What it does |
 |---|---|
-| `run-tests.sh [--summary] [t/file]` | the offline suite; `--summary` keeps the log in `tmp/test-log.txt` and prints the closing lines |
+| `run-tests.sh [--summary] [--pack name] [t/file]` | the offline suite (core and every pack's `t/`); `--pack` runs one pack's tests; `--summary` keeps the log in `tmp/test-log.txt` and prints the closing lines |
 | `live-proof.sh [16] [t/file...]` | `t/83` and `t/85` against the local series, every live gate set |
 | `live-series.sh <S>` | the whole live suite on one series |
 | `worktree-add.sh <name>` | a worktree on branch `build/<name>` for a spec-driven build |
@@ -978,7 +978,7 @@ The installed package has no scripts. These live in the repository (`/srv/projec
 | `oca <verb> ...` | OCA on GitHub, read-only but for `clone`: `repos [filter]`, `branches <repo>`, `modules <repo> <branch>`, `count`, `matrix <repo>...`, `readme`, `manifest <repo> <branch> <module>`, `search <words>`, `clone <repo> <branch> <stack>` (into the cluster's `custom/<stack>/`), `cloned <stack>`; answers cached a day under `tmp/oca-cache/`; this one reaches the network |
 | `cluster.sh <verb> ...` | the development cluster in one call each: `instances`, `hosts`, `modules <domain>`, `has <domain> <module>...`, `install <domain> <mod,...>`, `instance-add`, `admin-password <domain>` (rotates it, never printed), `restart`, `custom <stack>`, `container <series>`, `src <series> <path> [pattern]` (the Odoo source inside the container), `find <series> <pattern>` |
 | `worktree-rm.sh <name>` | remove the worktree and the branch |
-| `build-deb.sh` | both debs into `dist/`, lintian, older versions pruned |
+| `build-deb.sh` | the three debs into `dist/`, lintian, older versions pruned |
 | `check-deb.sh` | install the debs in a clean container and smoke test them |
 | `release.sh` | close the changelog, set every `$VERSION`, build, check; the `Package N` commit is by hand |
 
