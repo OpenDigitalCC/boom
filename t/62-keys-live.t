@@ -186,9 +186,10 @@ my $partner_read = sub ($c) { $c->model('res.partner')->search_read( [], ['name'
     is( $c->uid, $uid{tfa}, '4: the key of a user with two-factor on connects' );
     ok( eval { $partner_read->($c) }, '4: and reads' ) or diag "$@";
     my $t = Odoo::Transport::Session->new(%http);
-    my $e = caught { $t->authenticate( $db, $L{tfa}, $pw->('tfa') ) };
-    ok( ref $e && $e->is_no_session, '4: the password of the same user opens no web session (second_factor)' ) or diag "$e";
-    fact( '4 two-factor on', 'the key works for RPC; a password gets no web session' );
+    my $ans = eval { $t->authenticate( $db, $L{tfa}, $pw->('tfa') ) };
+    ok( ref $ans eq 'HASH' && ( $ans->{second_factor} // '' ) eq 'totp' && $t->pending,
+        '4: the password of the same user opens no web session until the code (second_factor totp)' ) or diag $@ || explain $ans;
+    fact( '4 two-factor on', 'the key works for RPC; a password gets no web session until the TOTP code' );
 }
 
 # ---- 5: expiry --------------------------------------------------------------------------------------------------------------
