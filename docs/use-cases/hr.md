@@ -10,6 +10,8 @@ A program has to do what an HR officer does in Odoo: add an employee, book a lea
 
 All the commands below were run on hr18 on 2026-10-16: Odoo 18 with the HR modules installed (the Odoo HR apps, the OCA payroll, appraisal, timesheet sheet, course and shift modules), a screenshot demo whose existing records were not changed. Every record the runs made carries the stamp `g11-1016` and was reverted. `C` is the ops config. Ids are the ones that instance gave. Output is trimmed to the lines that matter.
 
+The steps for public holidays, accrual plans, resume lines, shift plans, candidate skills and surveys, timers, autodraft sheets, attendance, a contract's renewal and overtime, HR settings and files were run on hr18 on 2026-10-17 under the stamp `hx2-1017`, with the same `C`; the records they made were taken away at the end. The HR behaviour files exist for Odoo 18 only: on another series `core.action` finds no HR method listed and refuses it by name, while reads, imports and attachments work as on any model.
+
 # Three things serve every area
 
 - **Reads.** `core.read` takes `model`, a JSON `domain`, `fields`, `ids`, `limit`, `order` and `archived=1`. A many2one is its id and `<field>_name`. An empty value is `null`. A boolean is `1` or `0`.
@@ -120,6 +122,46 @@ hr.leave.allocation 41 (Allocation of Compensatory Days: 2.00 days to g11-1016 E
 
 Approving a leave makes a resource leave and a calendar event, and refusing it archives the event. The revert of the approve is the refuse (`action_refuse`, from the file's `undo`). A revert of a leave import plans the delete of a leave in `refuse` with the note `hr.leave 114 is in state refuse; Odoo deletes a time off only from confirm or cancel; state operations for hr.leave: core.action`, and an allocation in `validate` with `Odoo deletes an allocation only from confirm or refuse`: run `action_reset_confirm` or `action_refuse` first, then the revert.
 
+## Public holidays, time-off types and accrual plans
+
+On 18 the public holidays of a year are a `calendar.public.holiday` record, a year and a country with dated lines (`hr_holidays_public` builds on `calendar_public_holiday`; hr18 has no model `hr.holidays.public`). The model has no state and no validate method. Import the year (key `year,country_id`, the country by `code`) and its lines (key `public_holiday_id,date`, the year by `id`); Odoo makes a calendar event for every line. A second run of the lines is `unchanged`.
+
+```bash
+oom-ops run core.import --conf $C --set model=calendar.public.holiday --set key=year,country_id --set rows=years.jsonl --set 'lookup={"country_id":"code"}'
+oom-ops run core.import --conf $C --set model=calendar.public.holiday.line --set key=public_holiday_id,date --set rows=lines.jsonl --set 'lookup={"public_holiday_id":"id"}'
+```
+
+The one public method that makes records is the wizard that copies a year forward, `calendar.public.holiday.next.year` (`create_public_holidays`, values `public_holiday_ids` and `year`). It is run for the template year:
+
+```bash
+oom-ops run core.wizard --conf $C --set model=calendar.public.holiday.next.year --set for=calendar.public.holiday --set records=139 --set 'values={"public_holiday_ids":[[6,0,[139]]],"year":2088}' --set method=create_public_holidays
+```
+
+```text
+calendar.public.holiday.next.year 82: create_public_holidays; calendar.public.holiday 139 (2087 (Iceland)); Odoo answered with a window: calendar.public.holiday (list,form)
+  made: calendar.public.holiday 141 (2088 (Iceland))
+  made: calendar.public.holiday.line 175 (hx2-1017 24128 spring)
+  made: calendar.public.holiday.line 176 (hx2-1017 24128 national)
+  made: calendar.event 346 (hx2-1017 24128 spring (Iceland))
+  made: calendar.event 347 (hx2-1017 24128 national (Iceland))
+```
+
+Odoo refuses a template with a line on 29 February (`You cannot use as template the public holidays of a year that includes public holidays on 29th of February (2016, 2020...), please select a template from another year.`) and a year that exists already (`You can't create duplicate public holiday per year and/or country`); either makes nothing. The wizard has no undo, so a revert names the five records and holds `irreversible`. To take a year away, delete its lines first (each line's delete takes its event with it), then the year.
+
+A time-off type and its settings are an `hr.leave.type` row (key `name`; the selections are given by value: `leave_validation_type` `hr`, `requires_allocation` `yes`, `allocation_validation_type` `hr`, `request_unit` `day`). An accrual plan is an `hr.leave.accrual.plan` (key `name`; `transition_mode` `immediately`, `accrued_gain_time` `end`, `carryover_date` `year_start`) with levels in `hr.leave.accrual.level` (key `accrual_plan_id,start_count`, the plan by `name`; a row names `start_type`, `added_value`, `added_value_type`, `frequency`, `week_day`, `accrual_validity_type` and `action_with_unused_accruals`). An allocation that follows the plan has `allocation_type` `accrual` and `accrual_plan_id`, and is approved like any allocation:
+
+```bash
+oom-ops run core.import --conf $C --set model=hr.leave.type --set key=name --set rows=type.jsonl
+oom-ops run core.import --conf $C --set model=hr.leave.accrual.plan --set key=name --set rows=plan.jsonl
+oom-ops run core.import --conf $C --set model=hr.leave.accrual.level --set key=accrual_plan_id,start_count --set rows=level.jsonl --set 'lookup={"accrual_plan_id":"name"}'
+oom-ops run core.import --conf $C --set model=hr.leave.allocation --set key=name --set rows=accrual.jsonl --set 'lookup={"employee_id":"name","holiday_status_id":"name","accrual_plan_id":"name"}'
+oom-ops run core.action --conf $C --set model=hr.leave.allocation --set 'record=name=hx2-1017 24128 allocation' --set method=action_approve
+```
+
+```text
+hr.leave.allocation 61 (Allocation of hx2-1017 24128 Accrued Type: 0.00 days to hx2-1017 24128 Employee): action_approve; state confirm -> validate; Odoo answered with true
+```
+
 # Attendance
 
 Import: key `employee_id,check_in`, the employee named by `name`. A row is `{"employee_id":"g11-1016 Employee","check_in":"2027-03-01 08:00:00","check_out":"2027-03-01 16:30:00"}`; times are UTC. A check-in with no check-out reads `check_out` as `null`.
@@ -136,6 +178,8 @@ hr.attendance 317 (08:30 (03:00:00-11:30:00)): action_approve_overtime; overtime
 ```
 
 `action_approve_overtime` and `action_refuse_overtime` write `overtime_status` (each is the other's undo). The status is a plain field, so the file says `written_by: write` and an import may write it too. On a new attendance it reads `approved` already, and the call changes nothing.
+
+Checking in and out has no listed method. Odoo's own `hr_attendance` changes an attendance only through `_attendance_action_change`, a private method that the kiosk and the systray reach over HTTP, so `core.action` refuses it (`refused/unlisted-action`, `is private`). The OCA `hr_attendance_rfid` adds a public `register_attendance(card_code)`, but it is a model-level method: it finds the employee by `rfid_card_code` and checks them in, or out when they are in. `core.action` calls a method on record ids, and Odoo hands the ids to a model-level method as its first argument. Run on hr18, the call with the ids answered `register_attendance() takes 2 positional arguments but 3 were given`, and the call with the card code alone returned `"action":"check_in"` and then, the second time, `"action":"check_out"`. So the method is not listed. A program that needs an attendance made records it with the import above (`check_in`, `check_out`); the overtime of an attendance is `action_approve_overtime` and `action_refuse_overtime`, run on 2026-10-17 (`overtime_status approved -> refused`, and back by the revert).
 
 # Timesheets
 
@@ -157,6 +201,43 @@ hr_timesheet.sheet 13 (Week 18, 2027 (Alice Archer)): action_timesheet_draft; st
 ```
 
 The methods are `action_timesheet_confirm` (undo `action_timesheet_refuse`), `action_timesheet_done` (records the acting user's employee as the reviewer; undo `action_timesheet_draft`), `action_timesheet_refuse` and `action_timesheet_draft`. Review needs the rights of the policy's reviewer; Odoo answers if the user lacks them.
+
+A timer is a timesheet line with a start (`date_time`) and no hours (`unit_amount` 0); `button_end_work` gives it the hours between its start and now. With the OCA `project_timesheet_time_control` the buttons are listed on `project.task` (`button_start_work`, `button_end_work`) and on `account.analytic.line` (`button_end_work`, `button_resume_work`). Start and resume answer with a window on the wizard `hr.timesheet.switch`; the timer is started by that wizard, through `core.wizard` with `action_switch`. The listed wizard makes a line, so the result names it.
+
+```bash
+oom-ops run core.action --conf $C --set model=project.task --set record=30 --set method=button_start_work
+oom-ops run core.wizard --conf $C --set model=hr.timesheet.switch --set for=project.task --set records=30 --set 'values={"name":"hx2-1017 24128 timer","project_id":40,"task_id":30,"date_time":"2031-03-04 15:00:00","analytic_line_id":387,"running_timer_id":false}' --set method=action_switch
+oom-ops run core.action --conf $C --set model=project.task --set record=30 --set method=button_end_work --set 'context={"stop_dt":"2031-03-04 17:00:00"}'
+```
+
+```text
+project.task 30 (hx2-1017 24128 Task): button_start_work; Odoo answered with a window: hr.timesheet.switch (form); it is a wizard: use core.wizard --set model=hr.timesheet.switch --set for=project.task --set method=action_switch
+hr.timesheet.switch 54: action_switch; project.task 30 (hx2-1017 24128 Task); Odoo answered with nothing
+  made: account.analytic.line 388 (hx2-1017 24128 Project - hx2-1017 24128 Task)
+project.task 30 (hx2-1017 24128 Task): button_end_work; Odoo answered with true
+```
+
+The context `stop_dt` ends the timer at that moment (it is how a program stops a timer at a time it chooses; without it the end is the moment of the call). Three answers of Odoo on hr18 matter to a caller:
+
+- The acting user's employee has two placeholder timers on hr18, and the wizard looks for "the" running timer to stop: `2 running timers found. Cannot know which one to stop. Please stop them manually.` Giving `running_timer_id` as `false` in the values skips that search.
+- With no line to copy (`analytic_line_id` absent), `hr_timesheet_time_control_begin_end` (installed on hr18) makes Odoo answer `unsupported operand type(s) for +: 'dict_keys' and 'list'` and nothing is made. With a line to copy (any stopped line of the task) the timer starts as a copy of it.
+- `button_end_work` on a task with no timer running is refused (`No running timer found in Task X. Refresh the page and check again.`), and on a line that has hours, `Cannot stop timer 388 because it is not running. Refresh the page and check again.`
+
+`button_resume_work` on a stopped line answers with the same wizard window; the wizard run for that line (`for=account.analytic.line`, `analytic_line_id` the line) starts a copy, and `button_end_work` with `stop_dt` on the copy gave it 1.5 hours. The wizard has no undo: the revert names the line it made and holds `irreversible`.
+
+A sheet for lines that are on none is made by the company setting `timesheet_sheets_autodraft` when a line is made or changed, and on request by `action_autodraft_timesheet_sheets` on the lines (`hr_timesheet_sheet_autodraft`). With the setting off Odoo makes no sheet; with it on, two lines of one week got one draft sheet, named in the result:
+
+```bash
+oom-ops run core.action --conf $C --set model=account.analytic.line --set records=390,391 --set method=action_autodraft_timesheet_sheets
+```
+
+```text
+account.analytic.line 390 (hx2-1017 24128 Autodraft Project): action_autodraft_timesheet_sheets; Odoo answered with nothing
+  made: hr_timesheet.sheet 41 (Week 15, 2031 (hx2-1017 24128 Employee), draft)
+account.analytic.line 391 (hx2-1017 24128 Autodraft Project): action_autodraft_timesheet_sheets; Odoo answered with nothing
+```
+
+The first line's change made the sheet, which took both lines, so the second made nothing; a second call over the same lines makes nothing either. The sheet covers the company's period (2031-04-07 to 2031-04-13 here). The setting itself is changed through `core.configure` (the section on settings below).
 
 # Expenses
 
@@ -248,6 +329,24 @@ hr.applicant 37 (act-1016 19569 Candidate): create_employee_from_applicant; Odoo
 
 `docs/TEST-RESULTS.md` has the live record of the hire and the refusal (`t/97-hr-actions-live.t`).
 
+A candidate's skills are `hr.candidate.skill` rows (`hr_recruitment_skills`): key `candidate_id,skill_id`, the candidate named by `partner_name`, the skill, its level and its type by `id` (the levels share names across types, as in the next section but one). The candidate's `skill_ids` reads them, and a second run is `unchanged`. A job carries its interview survey in `survey_id` (`hr_recruitment_survey`; the survey by its `title`), and an application for the job reads it back. Two methods of the application are listed: `action_print_survey` answers with an `ir.actions.act_url`, and `action_send_survey` answers with a window on the `survey.invite` wizard and sends nothing (the invitation is that wizard, which mails the applicant). Odoo refuses to send a survey that has no questions.
+
+```bash
+oom-ops run core.import --conf $C --set model=hr.candidate.skill --set key=candidate_id,skill_id --set rows=cskill.jsonl --set 'lookup={"candidate_id":"partner_name","skill_id":"id","skill_level_id":"id","skill_type_id":"id"}'
+oom-ops run core.import --conf $C --set model=hr.job --set key=name --set rows=job.jsonl --set 'lookup={"survey_id":"title"}'
+oom-ops run core.action --conf $C --set model=hr.applicant --set record=57 --set method=action_send_survey
+```
+
+```text
+created:
+  hr.candidate.skill: 14
+created:
+  hr.job: 40
+hr.applicant 57 (hx2-1017 24128 Candidate): action_send_survey; Odoo answered with a window: survey.invite (form)
+```
+
+With a survey that has no questions the same call fails in Odoo's words: `You cannot send an invitation for a survey that has no questions.`
+
 # Contracts
 
 Import: key `name`, the employee and the structure type named by `name`. A row is `{"name":"g11-1016 contract","employee_id":"g11-1016 Employee","wage":3000,"date_start":"2027-01-01","structure_type_id":"Employee"}`. The contract has a state (`draft`, `open`, `close`, `cancel`) that Odoo's status bar writes. Its file says `written_by: write` and lists no method, so an import may set `state`:
@@ -267,6 +366,21 @@ written:
 ```
 
 `contract-open.jsonl` is `{"name":"g11-1016 contract","state":"open"}`. The revert of the second import writes the state back, and the revert of the first deletes the contract.
+
+Two OCA modules add to the contract. `action_update_overtime` (`hr_contract_update_overtime`) recomputes the overtime of the employee's attendances that fall within the contract's dates and posts `Overtime updated` on the contract; a contract that is not `open` or `close` is skipped without a word. The renew wizard `hr.contract.renew.wizard` (`hr_contract_renew`, `action_renew_contract`, values `contract_id` and `date_end`) copies the contract into a new draft contract that starts on `date_end` and sets the old contract's end date to the day before. It acts on one contract, so it takes `records` of one id, and the new contract is named in the result. The copy keeps the old contract's end date, so Odoo refuses the renewal when that date is before `date_end` (`start date (2032-01-01) must be earlier than contract end date (2031-01-01)`).
+
+```bash
+oom-ops run core.action --conf $C --set model=hr.contract --set record=110 --set method=action_update_overtime
+oom-ops run core.wizard --conf $C --set model=hr.contract.renew.wizard --set for=hr.contract --set records=110 --set 'values={"contract_id":110,"date_end":"2032-01-01"}' --set method=action_renew_contract
+```
+
+```text
+hr.contract 110 (hx2-1017 24128 contract): action_update_overtime; state open -> open; Odoo answered with nothing
+hr.contract.renew.wizard 31: action_renew_contract; hr.contract 110 (hx2-1017 24128 contract): state open -> open; Odoo answered with a window: hr.contract (form)
+  made: hr.contract 111 (Extend Contract for hx2-1017 24128 Employee, draft)
+```
+
+The state of a contract is moved by a write, as above, and by the cron method `update_state`, which is a model method with no record, so `core.action` lists it nowhere (`refused/unlisted-action`, the fix names `behaviours/hr.contract/18.yaml`). A write of `close` gave a contract that had no end date the end date 2031-01-01 (its start date); clear the end date before renewing it. The renew wizard has no undo, so a revert names the new contract and holds `irreversible`.
 
 # Payroll
 
@@ -319,6 +433,17 @@ oom-ops run core.import --conf $C --set model=hr.employee.skill --set key=employ
 ```text
 created:
   hr.employee.skill: 124
+```
+
+A resume line is `hr.resume.line`: key `employee_id,name`, the employee and the line type (`Experience`, `Education`, ...) named by `name`. A row is `{"employee_id":"hx2-1017 24128 Employee","name":"hx2-1017 24128 Analyst","date_start":"2020-01-06","date_end":"2022-06-30","line_type_id":"Experience","description":"Stamped by the coverage test"}`. A second run is `unchanged`, and the revert of the import deletes the line.
+
+```bash
+oom-ops run core.import --conf $C --set model=hr.resume.line --set key=employee_id,name --set rows=resume.jsonl --set 'lookup={"employee_id":"name","line_type_id":"name"}'
+```
+
+```text
+created:
+  hr.resume.line: 237
 ```
 
 # Courses
@@ -380,10 +505,94 @@ The other listed models, each read with `core.read` and described by `describe c
 - `slide.channel`: `action_channel_enroll` and `action_channel_invite` answer with the invite wizard's window (`slide.channel.invite`).
 - `survey.survey`: `action_send_survey` answers with the invite wizard's window (`survey.invite`).
 
+A shift planning has no name field. It is one week of one year, unique on `year,week_number`, so the key is those two integers: a row is `{"year":2088,"week_number":17}`, and a run that wants to find its own plan again reads `year=2088` first. The planning is made `new`; `generate_shifts` makes a shift for every employee marked for shift planning (nine on hr18) and moves it to `assignment`, `regenerate_shifts` deletes and makes them again. A shift has no name either, so Odoo names it `hr.shift.planning.shift,277`; the result lists the shifts by id.
+
+```bash
+oom-ops run core.import --conf $C --set model=hr.shift.planning --set key=year,week_number --set rows=plan.jsonl
+oom-ops run core.action --conf $C --set model=hr.shift.planning --set record=18 --set method=generate_shifts
+```
+
+```text
+created:
+  hr.shift.planning: 18
+hr.shift.planning 18 (2088 Week 17 (2088-04-19 - 2088-04-25)): generate_shifts; Odoo answered with nothing
+  made: hr.shift.planning.shift 277 (hr.shift.planning.shift,277)
+  ... (nine shifts)
+```
+
+A resource booking (`resource_booking`, `resource.booking`) is scheduled by writing its `start` (Odoo makes or moves its calendar meeting), and its state is computed: `pending` with no meeting, `scheduled` with one, `confirmed` when the requester has accepted it, `canceled` when it is archived. A row sets no state, and one that does is held `state-field`, naming `core.action`. The four methods are listed:
+
+```bash
+oom-ops run core.import --conf $C --set model=resource.booking --set key=name --set rows=booking.jsonl --set 'lookup={"type_id":"name","partner_ids":"name"}'
+oom-ops run core.action --conf $C --set model=resource.booking --set record=41 --set method=action_confirm
+oom-ops run core.action --conf $C --set model=resource.booking --set record=41 --set method=action_unschedule
+oom-ops run core.action --conf $C --set model=resource.booking --set record=41 --set method=action_cancel
+```
+
+```text
+created:
+  resource.booking: 41
+resource.booking 41 (hx2-1017 24128 booking): action_confirm; state scheduled -> confirmed; Odoo answered with nothing
+resource.booking 41 (hx2-1017 24128 booking): action_unschedule; state confirmed -> pending; Odoo answered with nothing
+resource.booking 41 (hx2-1017 24128 booking): action_cancel; state scheduled -> canceled; Odoo answered with nothing
+```
+
+`action_schedule` answers with a window on `calendar.event` and changes nothing (the state stays `pending`). `action_confirm` makes the requester and the resources' users attendees of the meeting and accepts the requester's attendance; `action_unschedule` deletes the meeting and leaves the booking, to be scheduled again by writing `start`; `action_cancel` deletes the meeting and archives the booking, and `core.unarchive` brings the booking back as `pending`, without its meeting. The working hours are the type's calendar in its time zone (America/New_York on hr18), so a start at 15:00 UTC is inside them and one at 10:00 UTC is not: Odoo answers `Cannot schedule these bookings because no resources are selected for them`.
+
+# Settings and files
+
+HR settings are `res.config.settings` fields, set with `core.configure` (the `settings:` section of its file); the plan compares them with what the server holds and applies the difference as the Settings page would. A setting that belongs to the company (`timesheet_sheets_autodraft` is a field of the company) is read from the company, so the plan for `false` while the company has it on is a change and not `unchanged`. `hr_employee_self_edit` moves the config parameter `hr.hr_employee_self_edit`, which was absent, `True` while the setting was on, and absent again after. A second plan of the same file is `unchanged`. Both settings were read first and put back.
+
+```bash
+oom-ops run core.configure --conf $C --set file=settings-on.yaml
+oom-ops approve --conf $C --plan $RUN/plan.json
+oom-ops apply --conf $C --plan $RUN/plan.json
+oom-ops run core.configure --conf $C --set file=settings-on.yaml --check
+oom-ops run core.read --conf $C --set model=ir.config_parameter --set 'domain=[["key","=","hr.hr_employee_self_edit"]]' --set fields=key,value
+```
+
+`settings-on.yaml` is `settings:` with `hr_employee_self_edit: true` under it. The plan, the apply and the second plan:
+
+```text
+plan 20261017080402-core.configure  (core.configure on hr18)
+  will write  1    settings: 1
+  skip        0
+  hold        0
+apply 20261017080402-core.configure  (core.configure)
+  done          1    verified: 1  not verified: 0
+custom:
+  settings (settings): returned nothing
+plan (not recorded)  (core.configure on hr18)
+  will write  0
+  skip        1    unchanged: 1
+```
+
+A settings change has no revert (the journal says so); putting it back is the same file with `false`.
+
+Files go in by two routes. A file in the DMS is a `dms.file`, loaded by `core.import` with the `content` field given as base64 text (key `directory_id,name`, the directory by `id`); `content` reads back as it was written. A file on an employee's documents (`hr_employee_document`) is an attachment on the employee, made by `core.attach` (a row `{"model":"hr.employee","record":153,"file":"/path/passport.txt","name":"hx2-1017 passport.txt"}`); the employee's `document_count` reads 1 and a second run is `unchanged`. `core.attach` defines no inverse, so its revert is held `irreversible`, saying the attachment goes when the employee is deleted. With `hr_dms_field`, a `dms.field.template` for `hr.employee` gives every new employee a directory in its storage; the directory is visible to the acting user only through a `dms.access.group` the template names, and a file goes into it with the same import. While such a template exists every employee anyone creates gets a directory, so a program keeps the template for as long as it needs and deletes it (its directories go with it).
+
+```bash
+oom-ops run core.import --conf $C --set model=dms.file --set key=directory_id,name --set rows=file.jsonl --set 'lookup={"directory_id":"id"}'
+oom-ops run core.attach --conf $C --set rows=docs.jsonl
+```
+
+```text
+created:
+  dms.file: 29
+plan 20261017080359-core.attach  (core.attach on hr18)
+  will write  1    attach: 1
+  skip        0
+  hold        0
+apply 20261017080359-core.attach  (core.attach)
+  done          1    verified: 1  not verified: 0
+custom:
+  src:row1 (attach): returned {"checksum":"7ec5d00cef5c702aa6bcab0698cb144fd3383bf5","file_size":23,"id":2942}
+```
+
 # Taking the trial data away
 
-Revert each import run in the reverse of the order they were made, each a plan that is approved and applied. A record Odoo holds in a state it will not delete from is a note on the plan, not a hold: run the action the note names (`action_reset_confirm` for a leave in `refuse`, `action_refuse` for an allocation in `validate`), apply it, and plan the revert again. A payslip in `verify` goes back with `action_payslip_draft`. What Odoo made beside the records stays, because no journal holds it: the contact of an employee or a candidate, the report an expense opened, the calendar event of an approved leave (archived by the refuse), a queued mail, and a number taken from a sequence. `core.archive` archives a contact or an employee a revert holds. The end of a trial is those records, archived or left, and the consumed numbers; say it in the report.
+Revert each import run in the reverse of the order they were made, each a plan that is approved and applied. A record Odoo holds in a state it will not delete from is a note on the plan, not a hold: run the action the note names (`action_reset_confirm` for a leave in `refuse`, `action_refuse` for an allocation in `validate`), apply it, and plan the revert again. A payslip in `verify` goes back with `action_payslip_draft`. What Odoo made beside the records stays, because no journal holds it: the contact of an employee or a candidate, the report an expense opened, the calendar event of an approved leave (archived by the refuse), a queued mail, and a number taken from a sequence. `core.archive` archives a contact or an employee a revert holds. The records a wizard made (the years, lines and events of a public-holiday copy, the shifts of a plan, the contract of a renewal, the timer line of a switch) are named in the result and stay until the caller removes them: a year's lines go first, because each line's delete takes its calendar event with it. The end of a trial is those records, archived or left, and the consumed numbers; say it in the report.
 
 # Proof
 
-The commands above were run on hr18 on 2026-10-16 under the stamp `g11-1016`. `t/97-hr-actions-live.t` proves the actions of the HR models on hr18 (96 checks), and `t/52-core-action.t` proves `core.action` and `core.wizard` offline; both are in `docs/TEST-RESULTS.md`. Plain 18 is not an HR server: `t/97` records the refusal `not-applicable` there. 17 and 19 are not probed.
+The commands above were run on hr18 on 2026-10-16 under the stamp `g11-1016`. `t/97-hr-actions-live.t` proves the actions of the HR models on hr18 (96 checks), and `t/52-core-action.t` proves `core.action` and `core.wizard` offline; both are in `docs/TEST-RESULTS.md`. Plain 18 is not an HR server: `t/97` records the refusal `not-applicable` there. 17 and 19 are not probed. The public-holiday, accrual, resume, shift, candidate-skill, survey, timer, autodraft, attendance, contract-renewal, booking, settings and file steps were run on 2026-10-17 under the stamp `hx2-1017` by `t/60-hr-coverage-live.t` on hr18 (177 checks), and `t/60-hr-coverage.t` proves their behaviour files and refusals offline (61 checks); both are in `docs/TEST-RESULTS.md`. Every record the live run made was removed, and the two settings it changed were read first and put back.

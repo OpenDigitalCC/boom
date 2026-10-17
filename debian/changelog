@@ -2,6 +2,32 @@ libodoo-oom-perl (0.26) UNRELEASED; urgency=medium
 
   * HR coverage on 18: the remaining Odoo actions in the installed HR
     modules and the functions not yet tried: docs/specs/actions-3.md.
+  * HR behaviour files for contracts, public holidays, resource bookings,
+    timesheet timers and autodraft, and a shift planning that makes shifts
+    (docs/specs/actions-3.md, part B): `hr.contract` lists
+    `action_update_overtime` and the renew wizard; `calendar.public.holiday`
+    (the 18 model of public holidays) lists the next-year wizard;
+    `resource.booking` lists `action_schedule`, `action_confirm`,
+    `action_unschedule` and `action_cancel`; `project.task` and
+    `account.analytic.line` list the timer buttons and the `hr.timesheet.switch`
+    wizard; `account.analytic.line` lists `action_autodraft_timesheet_sheets`;
+    `hr.applicant` lists `action_print_survey` and `action_send_survey`. Each
+    entry cites its source and the live run on hr18 (`t/60-hr-coverage-live.t`),
+    and each that makes records lists `creates:`. Check in and check out have no
+    listed method: core Odoo's is private and the OCA `register_attendance` is a
+    model-level method, which `core.action` (it calls a method on record ids)
+    cannot call; the files say so.
+  * `core.configure` reads a settings field that is related to the company from
+    the company: `res.config.settings.default_get` leaves such a field out, so a
+    company that had `timesheet_sheets_autodraft` on planned `false` as
+    `unchanged`. The value is read from a new unsaved settings record
+    (`onchange`).
+  * `docs/use-cases/hr.md` covers the public holidays, accrual plans, resume
+    lines, shift plans, candidate skills and interview surveys, timers,
+    autodraft sheets, contract renewal and overtime, resource bookings, HR
+    settings, DMS files and employee documents, each with the command and
+    Odoo's answer from hr18; `docs/MAPPER-SPEC.md` section 9 has a row for each
+    fact.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 09:30:00 +0100
 

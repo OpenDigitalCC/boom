@@ -683,8 +683,9 @@ is the difference from the live instance, one apply:
     oom-ops apply --conf site.conf --plan runs/<stamp>-core.configure/plan.json
 
 Sections: `modules.install`, `params`, `settings` (the Settings page's
-switches, compared through `default_get` and applied as one executed
-`res.config.settings` record), `company` (plain fields, `country` and
+switches, compared through `default_get` - a field related to the company,
+which `default_get` leaves out, is read from a new unsaved settings record
+(`onchange`) - and applied as one executed `res.config.settings` record), `company` (plain fields, `country` and
 `currency` by code, `chart: generic` to load a chart where there is
 none - a module on 16, a template on 17+), `users` (login, name,
 groups by xml id, `active: false` to deactivate; created without a

@@ -1,6 +1,14 @@
 # hr.employee, Odoo 18 (hr). Read from the 18.0 source (addons/hr/models/hr_employee.py,
 # addons/hr/wizard/hr_departure_wizard.py). An employee is archived through core.archive and a login is made through
 # core.user, so the only thing listed here is the departure wizard.
+# Checking in and out: hr_attendance changes an employee's attendance only through _attendance_action_change, a private
+# method (the kiosk and the systray reach it by HTTP routes), so nothing is listed for it. The one public method that
+# does it is register_attendance(card_code) of the OCA module hr_attendance_rfid: a model-level method (@api.model) that
+# finds the employee by rfid_card_code and checks them in, or out when they are in. core.action calls a method on record
+# ids, and Odoo passes the ids to a model-level method as its first argument: live 2026-10-17 (t/60-hr-coverage-live.t,
+# hr18) the call with the ids answered "register_attendance() takes 2 positional arguments but 3 were given", while the call
+# with the card code alone checked the employee in, and the same call again checked them out. So it is not listed, and an
+# attendance is made through core.import (hr.attendance, key employee_id,check_in) with the overtime actions of hr.attendance.
 model: hr.employee
 series: 18
 module: hr
