@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.28) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.28) trixie; urgency=medium
 
   * Follow-ups F1 to F6 from the 0.25 to 0.27 builds: docs/specs/cleanup-1.md.
   * Timers on `project.project` (F1): `button_start_work` and `button_end_work`
