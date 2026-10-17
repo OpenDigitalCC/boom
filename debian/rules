@@ -10,7 +10,7 @@ VERSION := $(shell dpkg-parsechangelog -SVersion)
 # developer's tmp/live-test.conf can never leak network calls into a
 # package build.
 override_dh_auto_test:
-	ODOO_OOM_TEST_CONF=/nonexistent prove -l t/ packs/*/t/
+	ODOO_OOM_TEST_CONF=/nonexistent ODOO_OOM_PACK_DIRS=/nonexistent prove -l t/ packs/*/t/
 
 override_dh_auto_build:
 	perl scripts/build-registry-index.pl
