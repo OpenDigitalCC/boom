@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.27) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.27) trixie; urgency=medium
 
   * Odoo-centric sign-in (the owner's ruling of 2026-10-17): Odoo's two-factor
     step through the session transport, and API keys per person and for
