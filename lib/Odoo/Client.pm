@@ -292,8 +292,9 @@ sub _authenticate ($self) {
     );
     if (!defined $uid || !looks_like_number($uid) || !$uid) {
         Odoo::Error->throw(
-            kind    => 'fault',
-            message => "authentication failed for '$self->{login}' on '$self->{db}'",
+            kind        => 'fault',
+            fault_class => 'oom.AuthRefused',
+            message     => "authentication failed for '$self->{login}' on '$self->{db}' (Odoo answered false and gave no reason)",
         );
     }
     return $uid;

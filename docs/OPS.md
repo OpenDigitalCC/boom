@@ -514,6 +514,86 @@ journal names the file. A user with two-factor authentication gets no
 session (`is_no_session`). `oom-ops doctor` shows the file on
 `credential.password_file` and the opened session on `transport.session`.
 
+### A key in memory
+
+A calling program that holds a person's API key builds the context with it and
+no key file:
+
+    my $ctx = Odoo::Ops::Context->new(
+        config     => $config,    # url, db, login (the service's), audit_log ...
+        credential => { login => 'jane@example.com', api_key => $key },
+        actor      => 'jane@example.com',
+    );
+
+The context authenticates as `login` with `api_key`, and every operation, guard
+decision and audit line is that person's: the audit's `login` is
+`jane@example.com`, and `actor` is whatever the program passes. The key stays in
+the hash and the client. It is in no error message, audit line, plan, journal
+or report (`t/62-keys.t` searches the audit, the run folder and the reports
+for it). `$ctx->credential_kind` says which credential the context uses:
+`api_key`, `password` or `session`. This is the route a lazysite sign-in takes
+when it keeps the person's key for the session.
+
+### What a key does when its account changes
+
+Odoo checks an API key on every call: the key belongs to a user, and the user's
+own state decides. The facts below were proved with stamped users on a
+disposable instance (live 2026-10-17, `t/62-keys-live.t`; Odoo's
+`res.users.apikeys` read in the images of 16, 17, 18 and 19). 17 is not probed:
+its source for each fact is the 16 source.
+
+| Fact | What Odoo does |
+|---|---|
+| The user is archived | The key is refused. A login call answers false (OOM raises a `credential` fault: `authentication failed for 'L' on 'DB' (Odoo answered false and gave no reason)`); a client already signed in is answered `Odoo Server Error: Access Denied` on its next call. Odoo's check joins `res_users` on `active` (16 to 19). |
+| The user is active again | The same key works again. |
+| The user's groups are removed | The key still authenticates; every model refuses it by its rights (`You are not allowed to access 'Contact' (res.partner) records.`), including the user's own key rows. |
+| Two-factor is on | The key works for RPC. A password gets no web session (`second_factor`). |
+| Expiry | 16 and 17 keys carry none. From 18 a key has `expiration_date`; the wizard's one day is the next UTC midnight. An expired key is refused as above, with no word of the expiry. Odoo deletes expired keys on a schedule: the daily cron "Base: Auto-vacuum internal data" runs `_gc_user_apikeys` (18, 19), so an expired key is still in the table until the cron runs; run on hr18 (18) with no other expired key present, the cron deleted the expired key. A system user can make a key whose date is already past. |
+| An administrator deletes the key | Odoo takes the removal only as `res.users.apikeys.remove` over a web session with the identity check; `unlink` over RPC is refused for everyone (access). A new sign-in is refused at once. A client already signed in is refused at once on 19. On 16 and 18 a worker that has already checked that key goes on answering until Odoo's caches clear, so the same client is answered on some calls and refused on others: on 16, of eight keys deleted after a warm-up, five were answered on all six calls straight after and three on some of them; one key was answered ten of ten at 0 s and at 20 s and refused ten of ten at 40 s; on 18, of six, four were answered on all six calls and two on five of six; on 19 all six were refused on every call. Archiving the user clears the caches at once on 16 and 18. |
+| The user deletes their own key | The same as an administrator's deletion. |
+| A session opened by password | Unaffected by the deletion of a key: it goes on answering. |
+| What a user may read of keys | Their own rows: `name`, `scope` (empty for a key that serves any RPC), `create_date`, and from 18 `expiration_date`. There is no field that holds the key. A user sees no one else's rows; an administrator sees everyone's. A user with no group at all may not read the table. |
+
+Revoking a person's access at once therefore archives the login; deleting the key
+stops new sign-ins and, on 19, every call. `oom-accounts rotate --api-key`
+removes the old key as the user over the web session, and it stops as above.
+
+## Scheduled runs
+
+OOM runs no timer. A scheduler the caller owns (cron, a systemd timer, a CI job) calls `oom-ops`; the config below makes each call run as a login of its own and leave a trail. The caller decides what to run, when to stop, whether to retry and whom to tell.
+
+    # /etc/oom/nightly.conf, mode 600
+    url = https://odoo.example
+    db = main
+    login = svc-nightly@example.com
+    api_key_file = /etc/oom/secrets/svc-nightly@example.com.key
+    allow_writes = 1
+    approval = none
+    runs_dir = /var/lib/oom/runs
+    audit_log = /var/log/oom/audit.jsonl
+    audit_required = 1
+
+- **A login of its own.** An internal user made for the job (`oom-accounts provision`), holding only the groups the job's operations need. The job reaches what that user's rights reach and no more. Its key is the key of that user.
+- **A key file with a duration.** The accounts file gives the account `api_key: { name: nightly, duration: 90 }` and provision writes `<secrets_dir>/<login>.key`, mode 600. On 18 and later the key carries the expiry date; on 16 and 17 a key has none, and `duration` has nothing to set.
+- **`approval = none`, with a trail.** `apply` needs no approval, so one scheduled command plans and the next applies. The plan, its fingerprint, the journal and the read-back stay as for any run, and `revert` is the way back. `approval = self` serves the workflow tools; `oom-ops` treats it as `required`.
+- **`audit_log` and `audit_required = 1`.** The job starts only when the trail can be written (`refused/audit-unavailable` otherwise). See "Audit".
+- **The actor.** `--actor scheduled:<job>` before the command, or `ODOO_OOM_ACTOR=scheduled:<job>`. Every audit line then carries `actor` (`scheduled:<job>`), `actor_from` (`option` or `env`), the job's `login`, `os_user` and `host`. The run registry records the same name as planner and approver.
+
+A job is two commands (the `run` prints the path of the `plan.json` it wrote):
+
+    oom-ops --actor scheduled:nightly run core.import --conf /etc/oom/nightly.conf --set model=res.partner --set key=ref --set rows=/var/lib/oom/in/today.jsonl
+    oom-ops --actor scheduled:nightly apply --conf /etc/oom/nightly.conf --plan /var/lib/oom/runs/<run>/plan.json
+
+What the caller checks afterwards:
+
+- **The exit status** of each command: 0 done; 1 refused or failed; 2 usage or config; 3 the apply stopped before the end.
+- **`oom-ops runs --conf C --state applied`** (and `failed`, `partly-applied`) for the runs of the registry; `oom-ops show <run>` for one, with its held rows.
+- **The audit lines** of the job: `command` (outcome, exit, calls), `plan`, `apply` (the run state, the counts, the records touched) and `revert`. A line is written for a refusal too.
+
+Before the key expires, `oom-accounts rotate --conf C --accounts F --login L --api-key` (the account keeps a password file: the key is minted over a web session as the user) mints a new key into `<login>.key` (the old one is kept as `.previous`) and removes the older keys of that description. Run it from a schedule at a fraction of the duration (60 days for a 90-day key, say); `oom-accounts probe` prints `key expiry:` for each account, which the caller reads. Only the caller knows how long the key must outlive a slow run.
+
+When the key has expired, or the login is archived, or the key was deleted, the next command ends with `fault: authentication failed for '<login>' on '<db>' (Odoo answered false and gave no reason)`, a `fix:` line naming `oom-accounts probe`, and exit 1, before any write. Odoo gives one answer for the three, and an administrator's `oom-accounts probe` reads which: the login archived, no key of that description held, or the key's expiry against the clock. A plan already made stays applicable for `plan_ttl` seconds; once the key is rotated the caller applies it, or plans again. The live proof is `t/62-keys-live.t`, scheduled section: a stamped login with a key file and `approval = none` plans, applies and reverts an import through `oom-ops --actor scheduled:...`, and the audit lines carry that actor and login.
+
 ## Operations
 
 | Op | Kind | What |
@@ -1209,7 +1289,19 @@ fault (any other fault still dies). `xmlid` is present only for a user
 who may read `ir.model.data`, which a person is not: the key is left out,
 never guessed. `core.whoami` (`oom-ops run core.whoami --conf C`) is the
 same read as an operation under its declared scope: `uid`, `login`,
-`name`, `groups`, `groups_readable`, `groups_field`.
+`name`, `credential`, `groups`, `groups_readable`, `groups_field`, `keys_readable`
+and `keys`.
+
+`credential` is the credential the context uses: `api_key`, `password` or
+`session`, never its value. `keys` lists the login's own API keys as Odoo holds
+them: `name`, `scope` (undef for a key that serves any RPC), `create_date` and,
+on 18 and later, `expiration_date` (undef for a key with none). The key itself is
+held by Odoo as a hash and is in no report. A user reads their own rows and an
+administrator everyone's; `core.whoami` asks for the login's own. Where Odoo
+refuses the read (a user with no group at all) `keys_readable` is 0 and `keys`
+is empty, an answer and not a fault. The list holds every key of the login; the
+report names none as the one in use. Probed live on 16, 18, 19 and hr18
+(`t/62-keys-live.t`, 2026-10-17); 17 not probed.
 
 `core.rights` (`oom-ops run core.rights --conf C [--set model=M] [--set groups=base.group_user]`)
 explains where those groups come from. `roots` are the groups no other group

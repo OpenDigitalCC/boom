@@ -50,6 +50,26 @@ C<ODOO_OOM_ACTOR>, the config's C<actor> or C<$USER>.
 C<now> (a coderef returning epoch seconds) is injectable so tests are
 deterministic.
 
+=head2 A key in memory
+
+    my $ctx = Odoo::Ops::Context->new(
+        config     => $config,      # url, db, login (the service's own), audit_*
+        credential => { login => 'jane@example.com', api_key => $key },
+        actor      => 'jane@example.com',
+    );
+
+This is how a calling program runs as a person whose API key it holds, with
+no key file: a lazysite sign-in that keeps the person's key for the session
+is the case. The context authenticates as C<login> with C<api_key>, and every
+operation, guard decision and audit line is that person's: the audit's C<login>
+is C<jane@example.com> and the config's C<login> is left out of it. The key
+stays in this hash and in the client; it is in no error message, audit line,
+plan, journal or report (C<t/62-keys.t> searches for it). C<core.whoami> run on
+the context reports C<login>, C<< credential => 'api_key' >> and the key's
+name, scope and expiry, never its value. Odoo refuses the key when its login is
+archived, when the key was deleted or has expired; the refusal is a
+C<credential> fault whose C<fix> names C<oom-accounts probe>.
+
 =cut
 
 sub new ($class, %args) {
@@ -58,6 +78,9 @@ sub new ($class, %args) {
     my $now = $args{now} // sub { time };
 
     my %cred = $args{credential} ? %{ $args{credential} } : Odoo::Ops::Credential->resolve($config);
+    # who the context runs as: the login of a credential given in memory, else the config's
+    my $login = defined $cred{login} && length $cred{login} ? $cred{login} : $config->get('login');
+    my $kind  = $cred{session} ? 'session' : defined $cred{password} ? 'password' : 'api_key';
     # the password strategy: login and password become a web session
     my $password  = delete $cred{password};
     my $pw_file   = delete $cred{password_file};
@@ -91,13 +114,13 @@ sub new ($class, %args) {
 
     my ( $actor, $actor_from ) = defined $args{actor} ? ( $args{actor}, 'option' ) : Odoo::Ops::Trail->resolve_actor($config);
     # the shared audit of the config, opened (and, when required, proved writable) before any call
-    my $trail = Odoo::Ops::Trail->for_config( $config, now => $now, actor => $actor, actor_from => $actor_from );
+    my $trail = Odoo::Ops::Trail->for_config( $config, now => $now, actor => $actor, actor_from => $actor_from, login => $login );
     my $audit = Odoo::Ops::Audit->new( now => $now, trail => $trail );
     my $guard = Odoo::Ops::Guard->new(
         inner => $inner,
         audit => $audit,
         actor => $actor,
-        login => $config->get('login'),
+        login => $login,
     );
 
     my %ctx;
@@ -125,7 +148,8 @@ sub new ($class, %args) {
         profiles => {},
         profile_dirs => $args{profile_dirs} // [ grep {defined} $config->get('profile_dir') ],
         password_file => $pw_file,
-        login         => $config->get('login'),
+        login         => $login,
+        credential_kind => $kind,
     }, $class;
     # a session that expires mid-run is opened again, once, for the call that met it
     if ( $by_login && $inner->can('set_reauth') ) {
@@ -146,6 +170,16 @@ sub audit  ($self) { $self->{audit} }
 sub trail  ($self) { $self->{trail} }
 sub actor  ($self) { $self->{actor} }
 sub now    ($self) { $self->{now}->() }
+
+=head2 credential_kind
+
+Which credential this context uses: C<api_key> (a key, from C<api_key_file> or
+given in memory), C<password> (a login and a password file, exchanged for a web
+session) or C<session> (a web session id the caller holds). Never the value.
+
+=cut
+
+sub credential_kind ($self) { $self->{credential_kind} }
 
 =head2 session_transport
 
