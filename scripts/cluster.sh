@@ -71,7 +71,7 @@ case $verb in
         # admin-password step's trace carries the generated password: drop
         # every trace line, keep the notes
         [[ $# -ge 3 ]] || { echo "usage: cluster.sh instance-add <domain> <stack> <db> [mod,...]" >&2; exit 2; }
-        "$odoo_cluster" instance-add "$@" 2>&1 | grep -v '^+ ' | tail -8
+        "$odoo_cluster" instance-add "$@" 2>&1 | grep -v -e '^+ ' -e '^| ' -e 'password' | tail -8
         ;;
     admin-password)
         [[ $# -eq 1 ]] || { echo "usage: cluster.sh admin-password <domain>" >&2; exit 2; }
