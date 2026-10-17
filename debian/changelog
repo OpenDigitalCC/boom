@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.33) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.33) trixie; urgency=medium
 
   * Fixes from the 0.32 builds, and Discuss on 18 and 19:
     docs/specs/fixes-33.md, discuss-2.md.
