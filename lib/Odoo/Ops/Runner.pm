@@ -692,12 +692,13 @@ sub _stale_changes ($class, $client, $changes, $ctx = undef) {
     return sort { $a <=> $b } keys %{ $class->_stale_detail( $client, $changes, $ctx ) };
 }
 
-# Comparable form of a read value: many2one [id, label] -> id (labels
-# drift without the record changing); id lists sorted; empties equal.
+# Comparable form of a read value: many2one [id, label] -> its id, the same
+# as a bare id (labels drift without the record changing, and a plan may hold
+# either form); id lists sorted; empties equal.
 sub _norm ($v) {
     return '' if _blank($v);
     if ( ref $v eq 'ARRAY' ) {
-        return "m2o:$v->[0]" if @$v == 2 && !ref $v->[0] && defined $v->[1] && $v->[1] !~ /^-?\d+\z/;
+        return "$v->[0]" if @$v == 2 && !ref $v->[0] && defined $v->[1] && $v->[1] !~ /^-?\d+\z/;
         return 'ids:' . join ',', sort { $a <=> $b } grep { !ref } @$v;
     }
     return Odoo::Ops::json()->encode($v) if ref $v;

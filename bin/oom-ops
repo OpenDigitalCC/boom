@@ -663,6 +663,11 @@ sub print_apply_result ($result, $path, $dir, $conf = '<conf>') {
         say "$sect:";
         say "  $_: ", join( ' ', @{ $m->{$_} } ) for sort keys %$m;
     }
+    # core.make makes one record and names it
+    if ( ( $h->{op} // '' ) eq 'core.make' ) {
+        my $made = $h->{created} // {};
+        say "made: $_ $made->{$_}[0]" for grep { @{ $made->{$_} } } sort keys %$made;
+    }
     if ( @{ $h->{custom} // [] } ) {
         say 'custom:';
         my $j = JSON::PP->new->canonical->allow_nonref;

@@ -66,12 +66,26 @@ rows:
     18: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
     19: { grade: live, evidence: "t/36-core-attach-live.t 2026-10-13: files fetched back byte for byte, checksum compared, on 16, 18 and 19" }
     20: { grade: not-probed }
+  - name: core.get
+    kind: operation
+    16: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner and a lead read by id, a many2one as id and label with its text type, a missing id refused)" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner read by id; a plain crm.lead create faults on the demo18 instance, so no lead was read there)" }
+    19: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner and a lead read by id, a many2one as id and label with its text type, a missing id refused)" }
+    20: { grade: not-probed }
   - name: core.import
     kind: operation
     16: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
     17: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
     18: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
     19: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
+    20: { grade: not-probed }
+  - name: core.make
+    kind: operation
+    16: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner and a lead made, named, read back and reverted away; the lead is not judged by the CRM pack's probability-manual)" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner made, named, read back and reverted away; a plain crm.lead create faults on the demo18 instance by RPC as well)" }
+    19: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner and a lead made, named, read back and reverted away; the lead is not judged by the CRM pack's probability-manual)" }
     20: { grade: not-probed }
   - name: core.read
     kind: operation
@@ -100,6 +114,13 @@ rows:
     17: { grade: not-probed }
     18: { grade: live, evidence: "t/54-empty-values-live.t 2026-10-16: 36 of 36 on 18 and 59 of 59 on hr18 (as 16)" }
     19: { grade: not-probed }
+    20: { grade: not-probed }
+  - name: core.set
+    kind: operation
+    16: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner written in four typed fields, read back, reverted; a lead moved to another stage with priority, number and date set, reverted)" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner written in four typed fields, read back, reverted; no lead on the demo18 instance to write)" }
+    19: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner written in four typed fields, read back, reverted; a lead moved to another stage with priority, number and date set, reverted)" }
     20: { grade: not-probed }
   - name: core.skeleton
     kind: operation

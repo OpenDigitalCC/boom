@@ -318,6 +318,8 @@ invocation: `fields (what each row key means): oom-ops run <op> --schema
 printing it once per run directory, which needs state kept between calls and
 still surprises the second reader); `--json` never prints it.
 
+`oom-ops run` of a write prints the plan as text, and `--json` gives it as JSON for a script to parse; a read prints its rows as JSON either way.
+
 Which stream carries what: `run` of a write, `revert` and `resume` print the
 plan summary (or, with `--json`, one object) on stdout; a read prints its
 rows there. `apply` prints the result on stdout and `applied. Verify ...` and
@@ -609,6 +611,9 @@ When the key has expired, or the login is archived, or the key was deleted, the 
 | `core.action` | write | one of Odoo's own methods (a button's action) called on records of any model, as the model's behaviour file lists it; the state before and after and Odoo's answer reported (see "Odoo's own actions") |
 | `core.wizard` | write | what a button's wizard does: the transient record created with values and the button's context, its method called, the target records read back |
 | `core.read` | read | records of any model read back (`search_read`), a many2one as id and label; the plain read, which an import's `--check` is not |
+| `core.get` | read | one record by id with plain parameters, a many2one as id and label (see "One record") |
+| `core.set` | write | fields of one record, each `set.<field>` typed from `fields_get`; the plan shows before and after |
+| `core.make` | write | one record created from `set.<field>` pairs; a required field with no default is refused by name |
 | `core.user` | write | users and portal users through Odoo's flows: create, password and API key from files, reset, reset-take (a reset link becomes a password), activate, groups |
 | `core.access` | write | an app's groups, model access and record rules from its role file (see "Roles"), the stage 0 of `oom-accounts provision` |
 | `core.whoami` | read | the identity the connection acts as and the groups that user holds, by name (see "The groups a session holds") |
@@ -1712,7 +1717,8 @@ has one); `ids` narrows to those ids; `limit` defaults to 80 and the report
 says `limit_reached` when the rows ran out of limit, not of records; `order` is
 Odoo's order string; `archived=1` includes inactive records. Rows are as Odoo
 returns them, except a many2one, which is its id under the field's name and its
-label under `<field>_name` (both null when empty). `--schema` prints the
+label under `<field>_name` (both null when empty; the label is
+`portable_type: text`). `--schema` prints the
 `fields` block for the fields asked: type, portable type, label, comodel,
 selection values. An unknown model or field is a `usage` error naming it, with
 the fix `oom-ops describe core.read` and `fields_get`. The read scope is the
@@ -1720,6 +1726,67 @@ model's `search_read` and `fields_get`, nothing else.
 
 Series: probed live on 16, 18 and 19 (`t/50-core-archive-read-live.t`,
 2026-10-16); 17 not probed.
+
+## One record (`core.get`, `core.set`, `core.make`)
+
+Three operations take one record and nothing but strings and whole numbers, so
+a page binding (lazysite feeds only `str`, `int` and `bool` from a request) can
+call them. Each value is typed from the model's `fields_get`.
+
+```bash
+oom-ops run core.get  --conf C --set model=crm.lead --set id=12 --set fields=name,stage_id,expected_revenue
+oom-ops run core.set  --conf C --set model=crm.lead --set id=12 --set set.stage_id=3 --set set.priority=2
+oom-ops run core.make --conf C --set model=crm.lead --set set.name='Expo enquiry' --set set.type=opportunity
+```
+
+`core.get` (`model`, `id`, `fields`) reads one record, an archived one too.
+The row has the fields asked, a many2one as its id under the field and its
+label under `<field>_name`; `fields` in the report gives every field its type
+and portable type (the label is `text`, a many2one's id `integer`, a selection
+`enum` with its keys). An id no record has is `refused/missing`, naming the
+model and the id.
+
+`core.set` (`model`, `id`, and one `set.<field>` for each field) and
+`core.make` (`model` and the `set.<field>` pairs) plan one `write` or one
+`create` and go through the plan, the journal, the read-back, `revert` and the
+audit like every write. The audit holds the model, the method and the outcome,
+never a value. A value is read as its field's type:
+
+| Field type | The value |
+|---|---|
+| integer, float, monetary | a number |
+| boolean | `1 0 true false yes no` |
+| date, datetime | `YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS` |
+| selection | the key |
+| many2one | an id |
+| char, text | the text |
+| html | text that starts with a tag is kept; other text becomes paragraphs |
+
+An empty value clears a char, text, html, date, datetime, selection or
+many2one, and is refused for a number or a boolean. The plan of `core.set`
+carries the before-image of the fields that differ, and a line for each
+(`crm.lead 12: stage_id 1 -> 3; priority 1 -> 2`, a value over 40 characters
+cut for the line); a field already holding its value is left out, and a record
+that holds every value is `unchanged`. The apply is refused `stale` when the
+record changed between the plan and the apply. `core.make` names the record it
+made (`created:` and `made:` on `oom-ops apply`, `created` in `--json`); a
+revert removes it.
+
+A usage error with a `fix:` line names the field: a field the model does not have,
+a value that is not the field's type, a one2many or many2many field (a later
+piece, as are binary, reference, json and properties), and for `core.make` a
+required, stored field that nothing sets and `default_get` gives no value for
+(every such field is named). Held:
+`unknown-record` (`core.set`, no record has that id) and `state-field` (the pair
+sets the state of a model whose behaviour file says Odoo changes it by its own
+actions, as `core.import` holds it; the reason names the operation). Odoo's own
+rules, a constraint or an access rule, are Odoo's to refuse, and its answer is
+reported as it gave it. A model whose required field Odoo fills through
+inheritance (`res.users` and its `partner_id`) is refused by name for that field.
+
+A binding that passes `set.*` pairs gives each as a parameter whose name starts
+with `set.` and whose value is the field's text. `oom-ops describe core.set`
+lists the parameters.
 
 ## What the installed modules decide (`not-applicable`)
 
@@ -2202,7 +2269,11 @@ rows read, and is refused under `|` or `!`. Records are read with
 `search_read` and totalled here, whatever the series. An invariant
 already broken before the apply and left as it was shows as `ok: 0,
 preexisting: 1` and does not fail the run: a default CRM has leads
-whose probability equals their automated score. A plan saved before
+whose probability equals their automated score. An invariant with a `pack` (`pack: crm` on `probability-manual`) is a rule of that pack:
+it judges only the writes of an operation of that pack (its `pack`, or the packs
+its `invariant_packs` names), and a `core.make` of a lead is not judged by it. An
+invariant with no `pack` judges every write to its model. The plan lists the
+invariants it will check in a note, `invariants checked at apply: ...`. A plan saved before
 its scope named the read is applied and its invariants are marked
 `skipped`. The sum is instance-wide unless the domain narrows it, so a
 stock move made by someone else between the two reads is reported as
