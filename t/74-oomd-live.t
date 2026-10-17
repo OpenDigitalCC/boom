@@ -5,6 +5,7 @@ no warnings 'experimental::signatures';
 use Test::More;
 use JSON::PP ();
 use Time::HiRes ();
+use File::Path qw(make_path);
 use lib 't/lib';
 
 # oomd live (docs/specs/oomd-1.md) on a disposable Odoo (16, 18, 19, hr18): a read, and a plan, approval, apply and
@@ -148,6 +149,33 @@ SKIP: {
         like( qx($^X bin/oomd status 2>&1), qr/^live pid=$pid ok /m, 'oomd status lists daemon A' );
     }
     oomd_stop( $w2, 'liveb' );
+}
+
+# ---- an explicit socket, a daemon named for a site (docs/specs/oomd-2.md) -------------------------------------------
+{
+    my $w3 = oomd_live_world($conf_path);
+    my $sdir = "$w3->{dir}/site/lazysite";
+    make_path($sdir);
+    chmod 0700, $sdir;
+    my $sock = "$sdir/oomd.sock";
+    oomd_start( $w3, name => 'site.example.org', extra => "workers = 1\nsocket = $sock\n" );
+    is( $w3->{socket}{'site.example.org'}, $sock, 'a daemon with a socket of its own in the site\'s directory' ) or BAIL_OUT('no daemon');
+    local %ENV = ( %ENV, %{ $w3->{env} } );
+    my $out = qx($^X bin/oomd --check --socket $sock 2>&1);
+    is( $? >> 8, 0, 'oomd --check --socket PATH answers' );
+    like( qx($^X bin/oomd status 2>&1), qr/^site\.example\.org pid=\d+ ok .* \Q$sock\E$/m, 'oomd status lists it with that socket' );
+    my $c = Odoo::Ops::Client::Daemon->new( socket => $sock );
+    my $res = $c->run( 'core.get', { model => 'res.partner', id => 1, fields => 'name,email,is_company' } );
+    is( $res->{via}, 'daemon', 'the client with socket => PATH reads through it' );
+    is_deeply( $res->{report}{rows}, $viaop->{rows}, 'and the rows are the library\'s' );
+    my $t0 = Time::HiRes::time();
+    $c->run( 'core.get', { model => 'res.partner', id => 1, fields => 'name' } );
+    fact( 'explicit socket, warm read ms', sprintf( '%.0f', ( Time::HiRes::time() - $t0 ) * 1000 ) );
+    is( $c->health->{version}, do { require Odoo::Ops::Version; $Odoo::Ops::Version::VERSION }, 'health reports the installed version string' );
+    is( oomd_stop( $w3, 'site.example.org' ), 0, 'SIGTERM: exit 0' );
+    ok( !-e $sock && !-e "$w3->{dir}/xdg/oomd/site.example.org.pid", 'the socket and the record are gone' );
+    my $e = eval { $c->run( 'core.get', { model => 'res.partner', id => 1 } ); undef } // $@;
+    is( ref $e && $e->code, 'daemon-down', 'a client without fallback is refused with daemon-down once it has stopped' );
 }
 
 # ---- the log and the cache ----------------------------------------------------------------------------------------------
