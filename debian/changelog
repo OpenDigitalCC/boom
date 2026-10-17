@@ -1,3 +1,9 @@
+libodoo-oom-perl (0.28) UNRELEASED; urgency=medium
+
+  * Follow-ups F1 to F6 from the 0.25 to 0.27 builds: docs/specs/cleanup-1.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 20:00:00 +0100
+
 libodoo-oom-perl (0.27) trixie; urgency=medium
 
   * Odoo-centric sign-in (the owner's ruling of 2026-10-17): Odoo's two-factor
