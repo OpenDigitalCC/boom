@@ -1,3 +1,10 @@
+libodoo-oom-perl (0.25) UNRELEASED; urgency=medium
+
+  * The owner's rulings of 2026-10-17: a per-config audit trail and the
+    records an action made: docs/specs/audit-1.md, actions-2.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 09:00:00 +0100
+
 libodoo-oom-perl (0.24) trixie; urgency=medium
 
   * Odoo's HR modules through OOM (docs/reviews/hr18-survey-2026-10-16.md):
