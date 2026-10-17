@@ -200,7 +200,100 @@ oom-ops revert --conf $C --journal $J
 hr.expense.sheet 16 (EX0016): action_reset_expense_sheets; approval_state approve -> none, state approve -> draft; Odoo answered with nothing
 ```
 
-The next steps are in the file and were not run here. `action_sheet_move_post` (to `post`) makes the journal entries when there are none and posts them, which takes numbers from the journal's sequence for good; its undo is `action_reset_expense_sheets`, which reverses the entries, and Odoo keeps both. The refusal is a wizard, `hr.expense.refuse.wizard` (`action_refuse`, value `reason`), reached by `core.wizard` after `action_refuse_expense_sheets` answers with its window. `action_cancel` (module `hr_expense_cancel`) deletes the entries and sets the report back to `submit`. `docs/TEST-RESULTS.md` has the live record of the post and its reset (`t/97-hr-actions-live.t`, 2026-10-16). The report that `action_submit_expenses` opened is in no journal: the revert of the expense import removes the expense and leaves the report, which the apply result of the submit named.
+The rest of the report's life is its own methods and, where Odoo asks for one, a wizard. The commands below were run on hr18 on 2026-10-17 under the stamp `hx1-1017` (`t/59-hr-expense-flow-live.t`; the posting and the payment with `ODOO_OOM_LIVE_POSTS=1`), and the ids are that run's. Each answer is the line `core.action` or `core.wizard` printed after the apply, with the `made:` lines under it.
+
+**Post and pay.** `action_sheet_move_post` (to `post`) makes the journal entries when there are none and posts them, which takes numbers from the journal's sequence for good. Its undo is `action_reset_expense_sheets`, which reverses the entries; Odoo keeps both. Paying is the wizard. `action_register_payment` answers with the payment wizard's window and changes nothing, and the window carries the context the button sets: `active_model` `account.move`, `active_ids` the report's `account_move_ids`, and with the OCA `hr_expense_payment` the report in `expense_sheet_ids`. `core.wizard` takes that context from the caller:
+
+```bash
+oom-ops run core.action --conf $C --set model=hr.expense.sheet --set record=169 --set method=action_sheet_move_post
+oom-ops run core.action --conf $C --set model=hr.expense.sheet --set record=169 --set method=action_register_payment
+oom-ops run core.wizard --conf $C --set model=account.payment.register --set for=hr.expense.sheet --set records=169 --set method=action_create_payments --set 'context={"active_model":"account.move","active_ids":[94],"expense_sheet_ids":[169]}'
+oom-ops run core.read --conf $C --set model=hr.expense.sheet --set ids=169 --set fields=state,payment_state,payment_ids,account_move_ids
+```
+
+```text
+hr.expense.sheet 169 (EX0169): action_sheet_move_post; approval_state approve -> approve, state approve -> post, validation_status no -> no; Odoo answered with nothing
+  made: account.move 94 (BILL/2026/10/0019 (hx1-1017 24155 post and pay), posted)
+hr.expense.sheet 169 (EX0169): action_register_payment; approval_state approve -> approve, state post -> post, validation_status no -> no; Odoo answered with a window: account.payment.register (form); it is a wizard: use core.wizard --set model=account.payment.register --set for=hr.expense.sheet --set method=action_create_payments
+account.payment.register 11: action_create_payments; hr.expense.sheet 169 (EX0169): approval_state approve -> approve, state post -> done, validation_status no -> no; Odoo answered with a window: account.payment (form)
+  made: account.payment 11 (PBNK1/2026/00001)
+  made: account.move 95 (PBNK1/2026/00001 (hx1-1017 24155 post and pay), posted)
+{ "rows" : [ { "account_move_ids" : [ 94 ], "id" : 169, "payment_ids" : [ 11 ], "payment_state" : "paid", "state" : "done" } ], ... }
+```
+
+A report paid by the company (`payment_mode` `company_account`) is refused at the approve on hr18, in Odoo's words: `A default outstanding account must be defined in the settings for company-paid expenses. Or specify one in the Journal for the Manual Payment (Bank) payment method.` The post makes the payment itself for such a report once that setting exists; that case is not run here.
+
+**Cancel.** `action_cancel` (the OCA `hr_expense_cancel`) sets the report's `state` back to `submit` and takes the entries away. On the paid report above it deleted the bill, cancelled the payment and left it in `payment_ids`, and `payment_state` went from `paid` to `not_paid`. On an approved report with no entries it only moves the state. It has no `undo`, so its revert is held `irreversible`.
+
+```bash
+oom-ops run core.action --conf $C --set model=hr.expense.sheet --set record=169 --set method=action_cancel
+```
+
+```text
+hr.expense.sheet 169 (EX0169): action_cancel; approval_state approve -> approve, state done -> submit, validation_status no -> no; Odoo answered with nothing
+```
+
+**A bill from an expense.** With the OCA `hr_expense_invoice`, `action_expense_create_invoice` on an expense makes a draft vendor bill for it (one line, the untaxed amount) and sets it as the expense's `invoice_id`. The expense must be in a report: for one in none Odoo refuses with `Vendor bill state must be Posted`, because the bill is in draft. The bill is posted by its own action (`account.post`). When every expense of a report carries a posted bill, the report's post makes a transfer entry in a general journal instead of a bill, and `action_cancel` deletes that entry and cancels the bill.
+
+```bash
+oom-ops run core.action --conf $C --set model=hr.expense --set record=213 --set method=action_expense_create_invoice
+```
+
+```text
+hr.expense 213 (hx1-1017 24155 invoice): action_expense_create_invoice; state reported -> reported; Odoo answered with true
+  made: account.move 93 (Draft Bill, draft)
+```
+
+```bash
+oom-ops run core.action --conf $C --set model=hr.expense.sheet --set record=170 --set method=action_sheet_move_post
+```
+
+```text
+hr.expense.sheet 170 (EX0170): action_sheet_move_post; approval_state approve -> approve, state approve -> post, validation_status no -> no; Odoo answered with nothing
+  made: account.move 97 (MISC/2026/10/0001 (hx1-1017 24155 bill linked), posted)
+```
+
+**Approval steps.** With the OCA `base_tier_validation` and `hr_expense_tier_validation` a report can be held until reviewers approve it. A tier definition (the model, a domain, the reviewer) is data the server holds; the report's `validation_status` is `no` until `request_validation` makes the reviews, `pending` while one waits, then `validated` or `rejected`. `core.action` shows it beside the two states. While a review is pending Odoo refuses the approve in its words, `A validation process is still open for at least one record.`, and approves once the reviews are. The methods are not `action_*`: `request_validation` makes a `tier.review` (named, and read back through `review_ids`), `validate_tier` and `reject_tier` act as the reviewer the acting user is, and `restart_validation` deletes the reviews. A definition that asks for a comment makes `validate_tier` and `reject_tier` answer with the comment wizard's window, and `core.wizard` finishes it. A review's `status` is never written: `core.import` holds a row that sets it, `state-field`.
+
+```bash
+oom-ops run core.action --conf $C --set model=hr.expense.sheet --set record=164 --set method=request_validation
+oom-ops run core.action --conf $C --set model=hr.expense.sheet --set record=164 --set method=action_approve_expense_sheets
+oom-ops run core.action --conf $C --set model=hr.expense.sheet --set record=164 --set method=validate_tier
+oom-ops run core.action --conf $C --set model=hr.expense.sheet --set record=166 --set method=validate_tier
+oom-ops run core.wizard --conf $C --set model=comment.wizard --set for=hr.expense.sheet --set records=166 --set method=add_comment --set 'values={"res_model":"hr.expense.sheet","res_id":166,"review_ids":[[6,0,[74]]],"validate_reject":"validate","comment":"fine"}'
+oom-ops run core.action --conf $C --set model=hr.expense.sheet --set record=166 --set method=restart_validation
+```
+
+```text
+hr.expense.sheet 164 (EX0164): request_validation; approval_state submit -> submit, state submit -> submit, validation_status no -> pending; Odoo answered: tier.review(71,)
+  made: tier.review 71 (hx1-1017 24155 tier, pending)
+failed: hr.expense.sheet 164: A validation process is still open for at least one record.
+hr.expense.sheet 164 (EX0164): validate_tier; approval_state submit -> submit, state submit -> submit, validation_status pending -> validated; Odoo answered with nothing
+hr.expense.sheet 166 (EX0166): validate_tier; approval_state submit -> submit, state submit -> submit, validation_status pending -> pending; Odoo answered with a window: comment.wizard (form); it is a wizard: use core.wizard --set model=comment.wizard --set for=hr.expense.sheet --set method=add_comment
+comment.wizard 18: add_comment; hr.expense.sheet 166 (EX0166): approval_state submit -> submit, state submit -> submit, validation_status pending -> validated; Odoo answered with nothing
+```
+
+The revert of `request_validation` is `restart_validation` (its `undo`), as long as nothing moved the status on since; a plan made before a rejection is refused as stale. Once a validation is done and the report is still submitted, `action_reset_expense_sheets` is refused (`You are not allowed to write those fields under validation.`): `restart_validation` first, then the reset.
+
+**Exceptions.** With the OCA `hr_expense_exception` and `base_exception`, an active exception rule that fails a report makes the submit fail. Odoo's answer is `{"src_model": "hr.expense.sheet", "target_model": "hr.expense.sheet"}`; the exception is stored on the report (`exception_ids`) in a transaction of its own, so the report is not submitted and the exception stays. `action_ignore_exceptions` sets `ignore_exception` on the report (Odoo refuses it for a blocking rule), and the submit that follows goes through. `detect_exceptions` runs the rules and stores what they find; it answers with the same error when it finds one. The wizard `expense.sheet.exception.confirm` (`action_confirm`, value `ignore`) resets the report, ignores the exception and submits again, and on hr18 Odoo raises the exception once more inside that call, so it is refused and changes nothing. The way past is the two actions.
+
+```bash
+oom-ops run core.action --conf $C --set model=hr.expense.sheet --set record=163 --set method=action_submit_sheet
+oom-ops run core.wizard --conf $C --set model=expense.sheet.exception.confirm --set for=hr.expense.sheet --set records=163 --set method=action_confirm --set 'values={"ignore":true}'
+oom-ops run core.action --conf $C --set model=hr.expense.sheet --set record=163 --set method=action_ignore_exceptions
+oom-ops run core.action --conf $C --set model=hr.expense.sheet --set record=163 --set method=action_submit_sheet
+```
+
+```text
+failed: hr.expense.sheet 163: {"src_model": "hr.expense.sheet", "target_model": "hr.expense.sheet"}
+failed: expense.sheet.exception.confirm expense.sheet.exception.confirm:163: {"src_model": "hr.expense.sheet", "target_model": "hr.expense.sheet"}
+hr.expense.sheet 163 (EX0163): action_ignore_exceptions; approval_state none -> none, state draft -> draft, validation_status no -> no; Odoo answered with true
+hr.expense.sheet 163 (EX0163): action_submit_sheet; approval_state none -> submit, state draft -> submit, validation_status no -> no; Odoo answered with nothing
+```
+
+**Petty cash and advances.** `petty.cash` is a holder with an account and a limit; it has no method that changes state. A report whose expenses are paid from petty cash (`payment_mode` `petty_cash`, `petty_cash_id`) makes and posts its entry at the approve (`made: account.move 99 (BILL/2026/10/0019 (hx1-1017 24155 petty), posted)`, state `post`), so `action_sheet_move_post` after it is refused in Odoo's words, `The entry BILL/2026/10/0019 (id 99) must be in draft.`, and the reset reverses the entry. The holder's balance is what its account holds from posted entries, funded by a vendor bill marked petty cash. A report for more than the balance is refused when the report is made: `Not enough money in petty cash holder. You are requesting 900.00$, but the balance is 200.00$.` An advance (`hr_expense_advance_clearing`) adds no method either: an advance and its clearing are reports like any other, posted by `action_sheet_move_post`, and the clearing report (`advance_sheet_id`) reconciles against the advance when it is posted (read from the module's source, not run on hr18). The advance product needs a payable account, and on hr18 it has none, so Odoo refuses an advance expense (`Employee advance product has no payable account`); that path is not run here.
+
+The methods that only open a screen (`action_open_account_moves`, `action_view_invoices`, `open_clear_advance`, `action_popup_exceptions`) and the hooks `set_to_paid` and `set_to_posted`, which write the state directly, are not listed, so `core.action` refuses them (`refused/unlisted-action`). The refusal of the expense report is a wizard, `hr.expense.refuse.wizard` (`action_refuse`, value `reason`), reached by `core.wizard` after `action_refuse_expense_sheets` answers with its window. `docs/TEST-RESULTS.md` has the live record of the post and its reset (`t/97-hr-actions-live.t`, 2026-10-16). The report that `action_submit_expenses` opened is in no journal: the revert of the expense import removes the expense and leaves the report, which the apply result of the submit named.
 
 # Recruitment
 
@@ -287,7 +380,46 @@ hr.payslip 45 (g11-1016 payslip): compute_sheet; state draft -> verify; Odoo ans
 hr.payslip 45 (g11-1016 payslip): action_payslip_draft; state verify -> draft; Odoo answered with true
 ```
 
-The other methods are in the file and were not run here. `action_payslip_done` computes the sheet first (unless the company sets `prevent_compute_on_confirm`), `action_payslip_cancel` is refused by Odoo for a done payslip unless the company allows it, and `refund_sheet` copies the payslip as a credit note, confirms it and answers with a window. A batch is `hr.payslip.run`: `close_payslip_run` and `draft_payslip_run` are each other's undo, and the wizard `hr.payslip.employees` (`compute_sheet`, value `employee_ids`, the batch from `active_id`) makes and computes a payslip for each employee in it, which takes a number for each. `docs/TEST-RESULTS.md` has the live record of the confirm, the cancel and the batch (`t/97-hr-actions-live.t`). A payslip prints with `core.reports --set model=hr.payslip` (`payroll.report_payslip`) and `core.report`, as `docs/use-cases/documents.md` shows for an invoice.
+The other methods are in the file. `action_payslip_done` computes the sheet first (unless the company sets `prevent_compute_on_confirm`), `action_payslip_cancel` is refused by Odoo for a done payslip unless the company allows it, and `refund_sheet` copies the payslip as a credit note, confirms it and answers with a window. A batch is `hr.payslip.run`: `close_payslip_run` and `draft_payslip_run` are each other's undo, and the wizard `hr.payslip.employees` (`compute_sheet`, value `employee_ids`, the batch from `active_id`) makes and computes a payslip for each employee in it, which takes a number for each. `docs/TEST-RESULTS.md` has the live record of the confirm, the cancel and the batch (`t/97-hr-actions-live.t`). A payslip prints with `core.reports --set model=hr.payslip` (`payroll.report_payslip`) and `core.report`, as `docs/use-cases/documents.md` shows for an invoice.
+
+**Payroll accounting.** With the OCA `payroll_account`, confirming a payslip makes its journal entry from the debit and credit accounts of its salary rules, writes it as the payslip's `move_id` and posts it, in the contract's journal; a payslip none of whose rules carries an account makes no entry (the demo rules carry none). Posting takes a number from that journal for good. Run on hr18 on 2026-10-17 under the stamp `hx1-1017` (`t/59-hr-expense-flow-live.t` with `ODOO_OOM_LIVE_POSTS=1`; the ids are that run's) on a payslip whose rule carries two accounts:
+
+```bash
+oom-ops run core.action --conf $C --set model=hr.payslip --set record=71 --set method=compute_sheet
+oom-ops run core.action --conf $C --set model=hr.payslip --set record=71 --set method=action_payslip_done
+oom-ops run core.action --conf $C --set model=hr.payslip --set record=71 --set method=refund_sheet
+oom-ops run core.action --conf $C --set model=hr.payslip --set record=71 --set method=action_payslip_cancel
+oom-ops run core.read --conf $C --set model=hr.payslip --set ids=71 --set fields=state,move_id,refunded_id
+```
+
+```text
+hr.payslip 71 (hx1-1017 24155 payslip): compute_sheet; state draft -> verify; Odoo answered with true
+hr.payslip 71 (hx1-1017 24155 payslip): action_payslip_done; state verify -> done; Odoo answered with true
+  made: account.move 101 (MISC/2031/02/0001 (SLIP/070), posted)
+hr.payslip 71 (hx1-1017 24155 payslip): refund_sheet; state done -> done; Odoo answered with a window: hr.payslip (list, form)
+  made: hr.payslip 72 (Refund: hx1-1017 24155 payslip, done)
+  made: hr.payslip.line 677 (hx1-1017 24155 rule)
+  made: account.move 102 (MISC/2031/02/0002 (SLIP/071), posted)
+failed: hr.payslip 71: Cannot cancel a payslip that is done.
+```
+
+The refund is a credit note, confirmed, with its own posted entry; the original's `refunded_id` names it, and Odoo will not cancel the original until the credit note is cancelled. The cancel of a done payslip is refused in Odoo's words, and the refusal rolls back what `payroll_account` had begun: the entry is still there. `action_payslip_draft`, the undo of the confirm, brings the payslip back and leaves the entry in place (`move_id` still names it); the cancel of that draft payslip then deletes the entry, and `move_id` reads `null`. So the revert of a confirm leaves a posted entry that the cancel removes, and the revert plan says so (`Odoo made account.move 101 ... when it ran; the revert does not remove it`).
+
+**Sending payslips out.** With the OCA `hr_payroll_document` the wizard `payroll.management.wizard` (`send_payrolls`, values `subject` and `payrolls`, the attachments to split) reads the employee identification numbers out of the text of the PDFs, makes one PDF for each employee found (encrypted with the number, unless the employee opts out), stores it on the employee as a payroll attachment and sends it with a mail template. No action opens it (it is a menu window), so it is listed under `ir.attachment` and driven with the PDF attachments as the records:
+
+```bash
+oom-ops run core.wizard --conf $C --set model=payroll.management.wizard --set for=ir.attachment --set records=2929 --set method=send_payrolls --set 'values={"subject":"June","payrolls":[[6,0,[2929]]]}'
+```
+
+```text
+payroll.management.wizard 7: send_payrolls; ir.attachment 2929 (hx1-1017 24155 payrolls.pdf); Odoo answered with an action: ir.actions.client (display_notification)
+  made: ir.attachment 2930 (Payroll_hx1-1017 24155 June_hx1-1017 24155 Employee.pdf)
+  made: ir.attachment 2931 (Payroll_hx1-1017 24155 June_hx1-1017 24155 Employee.pdf)
+  made: ir.attachment.payroll.custom 37 (ir.attachment.payroll.custom,37)
+  made: mail.mail 449 (Payroll hx1-1017 24155 June)
+```
+
+hr18 has no mail server, so the mail was made and its state is `exception` with the reason `-2 Name or service not known`: the wizard runs, the payroll attachment and the payroll record stay, and nothing was delivered. The `made:` lines also list the employee's avatar images (`image_1920` and the smaller sizes), which Odoo stored for the first time while the wizard read the employee. The wizard gives the mail template the attachment, and writes the PDF under `/tmp` of the Odoo server. The company needs a country, and an employee is found by `identification_id`.
 
 # Appraisals
 
