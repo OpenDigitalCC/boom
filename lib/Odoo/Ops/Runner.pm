@@ -204,7 +204,7 @@ sub apply ($class, $ctx, $plan, %opts) {
             }
             $entry->{outcome} = $outcome;
             # the audit trail names every button pressed, and what Odoo answered
-            $class->_audit_action( $ctx, $c, $entry ) if $c->{action} eq 'custom' && ( $c->{handler} // '' ) =~ /\Acore\.(?:action|wizard)\z/;
+            $class->_audit_action( $ctx, $c, $entry ) if $c->{action} eq 'custom' && ( $c->{handler} // '' ) =~ /\A(?:core\.(?:action|wizard)|discuss\.\w+)\z/;
             $journal->change(%$entry);
             $counts{$outcome}++;
             $by_bucket{ $c->{bucket} }{$outcome}++;
@@ -839,7 +839,8 @@ sub revert_plan ($class, $ctx, $journal_path) {
         elsif ( $c->{action} eq 'custom' ) {
             my ( $undo, $why, $handler ) = $class->_undo_custom($c);
             # what the action made is named on the revert's line; the revert never plans a change to it
-            my @made = ref $c->{created} eq 'ARRAY' ? @{ $c->{created} } : ();
+            # an undo that removes what the change made (unmakes) is not told that Odoo made it
+            my @made = ref $c->{created} eq 'ARRAY' && !( $undo && $undo->{unmakes} ) ? @{ $c->{created} } : ();
             if (@made) {
                 my $words = 'Odoo made ' . join( ', ', map { Odoo::Ops::PlanPrint::made_text($_) } @made ) . ' when it ran; the revert does not remove it';
                 push @{ $made_by{ $_->{model} } }, $_->{id} for @made;
