@@ -2,6 +2,23 @@ libodoo-oom-perl (0.32) UNRELEASED; urgency=medium
 
   * Repeat-safe requests, attachment bytes out of plans, a declared rows
     parameter and inline reports: docs/specs/runs-6.md, params-2.md.
+  * A declared rows parameter and core.report inline: docs/specs/params-2.md.
+    A parameter of type rows declares a list of small rows (each field str,
+    int or bool, `?` for optional, `max` required); describe prints the
+    declaration. Odoo::Ops::Operation->check_rows($decl, $value) is the one
+    rule, refusing in usage a value that is not an array of at most max rows
+    or a row with another key, a missing required key, a wrong type, a
+    nested value or a control character, naming the row and the key. On the
+    command line `--set lines=JSON` or `--rows lines=FILE`.
+  * core.make takes lines.<field>: the lines of a one2many created in the
+    same create, each key checked against the comodel's fields_get and typed
+    like a set.<field>; reverting the record removes its lines.
+  * core.report inline=1 returns the document as content_base64 with name,
+    mimetype and bytes instead of writing a file (dir and inline are
+    exclusive); max_inline_bytes (config, default 10 MiB) refuses a larger
+    one as refused/too-large. Odoo::Ops::Pack->read reads core.report, and
+    the audit line of the read records the report name and the bytes, never
+    the content.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sun, 18 Oct 2026 14:00:00 +0100
 

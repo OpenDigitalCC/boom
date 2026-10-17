@@ -87,7 +87,8 @@ ok( $reg->class_for($_), "$_ is registered" ) for qw(core.get core.set core.make
 ok( !$reg->class_for('core.get')->writes && $reg->class_for('core.set')->writes && $reg->class_for('core.make')->writes, 'get reads; set and make write' );
 is_deeply( [ map { $reg->class_for($_)->params->{$_ eq 'core.get' ? 'fields' : 'model'}{type} } qw(core.get core.set) ], [qw(str str)], 'every parameter is a str, int or bool' );
 for my $op (qw(core.get core.set core.make)) {
-    is_deeply( [ grep { !/\A(?:str|int|bool)\z/ } map { $_->{type} } values %{ $reg->class_for($op)->params } ], [], "$op takes only str, int and bool" );
+    my $ps = $reg->class_for($op)->params;
+    is_deeply( [ grep { !/\A(?:str|int|bool)\z/ } map { $ps->{$_}{type} } grep { $_ ne 'lines.<field>' } keys %$ps ], [], "$op takes only str, int and bool, bar the declared rows of lines.<field>" );
 }
 
 # ---- core.get -------------------------------------------------------------------------

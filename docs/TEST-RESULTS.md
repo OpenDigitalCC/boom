@@ -2066,3 +2066,16 @@ Findings:
 - The client's weight was the `use` of `Odoo::Ops::Service` (for `error_from_wire`, `from_wire` and the `Calls` base class) and of `Odoo::Ops::Daemon`: both moved to small modules.
 
 Left on the instances: nothing (checked on 16, 18, 19 and hr18 for a `res.partner` named `od1-1018`).
+
+## 2026-10-18 - A declared rows parameter, core.make lines and core.report inline (params-2), live on 16, 18, 19 and hr18
+
+From docs/specs/params-2.md. Offline: `./scripts/run-tests.sh --summary` passes (115 files, 8980 tests). `t/76-rows-params.t` (new, 103 checks) runs every rows check with its row number and key, a bad declaration, `check_params`, `describe core.make`, `--rows`, and `core.make` with `lines.order_line` on the fake (typing, refusals, apply, revert); `t/48-core-report.t` gained the inline block (bytes, base64 round trip, name, html, stored copy, the cap, exclusivity, `Pack->read`, the audit holding the report and the bytes and no content).
+
+Live, `./scripts/live-proof.sh <S> t/76-params-live.t` (new, stamp `pa2-1018`: a partner, two products, a quotation with two lines, all removed): 20/20 on 16, 18, 19 and hr18. A quotation made by `core.make` from `lines.order_line`, its two lines read back, an inline `sale.report_saleorder` whose bytes start `%PDF` (24001 bytes, one page on hr18), a bad row refused by row and key, and `revert` removing the order and its lines. `t/48-core-report-live.t` and `t/65-core-one-record-live.t` pass on 16, 18 and 19; `t/48` on hr18 exits at once (`one of api_key, password, api_key_file required`: that instance has only a password config, and it does the same without this change).
+
+Findings:
+
+- `core.make` refused `sale.order` for `partner_invoice_id`, `partner_shipping_id`, `pricelist_id` and `warehouse_id` as "required, and Odoo gives no default". They are stored, computed fields that Odoo fills at create (`fields_get` gives them `depends`). The plan no longer lists a field that has `depends`.
+- The plain `str` parameter has no length or control-character rule; the rows type applies 4096 characters and no control character to a row's `str`.
+
+Left on the instances: nothing.
