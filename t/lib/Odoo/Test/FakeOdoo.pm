@@ -478,7 +478,7 @@ sub authenticate ($self, $db, $login, $password) {
     my ($user) = grep { $_->{login} eq $login } values %{ $fake->{data}{'res.users'} // {} };
     my $pw_ok = $user && ( $fake->{pw}{$login} // '' ) eq ( $password // '' );
     # the web login route: a right password with two-factor on opens no session
-    Odoo::Error->throw( kind => 'fault', message => 'authentication did not establish a session', fault_class => 'oom.NoSession' )
+    return { second_factor => 'totp', pending => 1 }
         if $pw_ok && $user->{active} && $user->{totp_enabled};
     my $uid = $user && $user->{active} && ( $pw_ok || $fake->{keys}{$login}{ $password // '' } ) ? $user->{id} : 0;
     Odoo::Error->throw( kind => 'fault', message => 'authentication failed', fault_class => 'odoo.exceptions.AccessDenied' ) if !$uid;

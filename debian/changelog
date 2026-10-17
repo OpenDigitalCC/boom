@@ -3,6 +3,20 @@ libodoo-oom-perl (0.27) UNRELEASED; urgency=medium
   * Odoo-centric sign-in (the owner's ruling of 2026-10-17): Odoo's two-factor
     step through the session transport, and API keys per person and for
     scheduled work: docs/specs/session-2.md, keys-1.md.
+  * Odoo's two-factor step through the session transport
+    (docs/specs/session-2.md): `authenticate` of a user with `auth_totp` answers
+    `{ second_factor => 'totp', pending => 1 }` and keeps the half-open
+    session; `complete_totp($code, remember => 0|1)` posts the code at
+    `/web/login/totp` and returns the identity; a wrong code is a fault of
+    category `second-factor` and the sign-in stays open; `remember` returns
+    Odoo's trusted-device cookie as `trusted_device`, which a later
+    `authenticate(..., trusted_device => $value)` sends; `resume_pending`
+    builds a transport from a carried session id. A session Context for such a
+    user dies `fault/second-factor-required` with a `fix:` line, and
+    `Odoo::Ops::Context->complete_totp` finishes the sign-in. The audit records
+    the two-factor step (`second_factor: totp`) and never the code. The
+    category `second_factor` of the earlier no-session fault is
+    `second-factor-required`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 14:00:00 +0100
 

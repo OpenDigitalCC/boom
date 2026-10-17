@@ -7,6 +7,7 @@ no warnings 'experimental::signatures';
 
 use Scalar::Util qw(blessed looks_like_number);
 
+use Odoo::Transport::Session ();
 use Odoo::Error;
 use Odoo::Model;
 use Odoo::Portable;
@@ -254,7 +255,7 @@ sub own_web_session ($self) {
     Odoo::Error->throw( kind => 'usage', message => 'this client holds no login and key to open a web session with' )
         if !defined $self->{login} || !defined $self->{key} || $self->{key} eq '';
     my $web = $self->web_session;
-    $web->authenticate( $self->{db}, $self->{login}, $self->{key} );
+    Odoo::Transport::Session::require_signed_in( $web, $web->authenticate( $self->{db}, $self->{login}, $self->{key} ) );
     return $web;
 }
 

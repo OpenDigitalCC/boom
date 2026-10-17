@@ -75,7 +75,7 @@ my %EVENT = (
     resume   => [qw(changes touched touched_count)],
     action   => [qw(model ids method args_count state_before state_after answer created)],
     refused  => [qw(code)],
-    call     => [qw(service model method fault_category ms fields refused_fields for_login)],
+    call     => [qw(service model method fault_category ms fields refused_fields for_login second_factor)],
 );
 my %ALLOWED = map { my $e = $_; $e => { map { $_ => 1 } @COMMON, @{ $EVENT{$e} } } } keys %EVENT;
 
