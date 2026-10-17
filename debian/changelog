@@ -2,6 +2,11 @@ libodoo-oom-perl (0.29) UNRELEASED; urgency=medium
 
   * A cold process made fast, one-record primitives for pages, and a credential
     change with nothing stored: docs/specs/perf-1.md, record-1.md, cred-1.md.
+  * A cold process made fast (perf-1): the registry loads only the operation it
+    runs, from an index shipped with the package; the uid of an API key, the
+    server version and `fields_get` are remembered in an owner-only cache
+    directory (`cache`, `cache_dir`, `cache_ttl_version`; `cache = 0` turns it
+    off); `oom-ops doctor` reports it as `config.cache`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 22:00:00 +0100
 

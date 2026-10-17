@@ -438,6 +438,19 @@ mail; a development aid, never a target. `oom-ops doctor` reports it as
 `oom-ops run` of a read leaves a run folder with its `report.json`. `plan_ttl` is how many seconds a
 plan stays applicable (default 86400).
  The audit keys (`audit_log`, `audit_syslog`, `audit_syslog_facility`, `audit_level`, `audit_required`) are described under "Audit".
+ The cache keys (`cache`, `cache_dir`, `cache_ttl_version`) are described under "Speed".
+
+## Speed: what a cold process pays
+
+A program that starts a new process for each call (a web page, a cron job, `oom-ops` itself) pays for everything OOM would otherwise keep: loading the operation modules, the version probe, `authenticate`, TLS and `fields_get`. Odoo checks an API key with a deliberately slow hash, so `authenticate` is the largest single item. OOM remembers what it can between processes and asks Odoo again only when the answer may have changed.
+
+- **The operations.** `Odoo::Ops::Registry` reads an index of operation name to module (`lib/Odoo/Ops/registry-index.json`, written when the package is built by `scripts/build-registry-index.pl`) and loads only the module of the operation it runs. `oom-ops list`, `describe` and `matrix` load them all. A namespace the shipped index does not cover (`ODOO_OPS_NAMESPACES`, a function pack) is scanned once and its index kept in the cache directory; it is checked against the modules' names and times on every start, so an added or changed module is seen. A name no index holds is looked for by scanning every namespace, and `oom: operation index does not hold the name asked for; scanning every namespace (slow once)` is printed once on standard error.
+- **The uid.** The uid of an API key is kept per url, db, login and a SHA-256 fingerprint of the key (the key itself is never stored, and neither is anything that gives it back short of guessing it). A new client uses it and skips `authenticate`. The first call Odoo refuses for credentials, access or a missing user record (Odoo's answer to a uid it does not know, read on 16, 18 and 19), while the uid is only remembered, authenticates once and keeps the uid it learns; when that is another uid the call is made again once, and when it is the same the refusal is the call's own and is raised as Odoo gave it. A wrong key has no remembered uid, so `authenticate` refuses it in Odoo's words as before, and a key revoked since is refused the same way at that second step. Only RPC transports with a key do this: a web session carries its own identity, so a `credential = password` or `session` context remembers no uid.
+- **The version and the fields.** The server version is kept per url for `cache_ttl_version` seconds (default 300; `0` keeps nothing). `fields_get` is kept per url, db, model, login and language, and used while the state of `ir.model.fields` is the one it was kept at: its newest row (a module installed or a field made adds rows), its number of rows (an uninstall removes them) and its newest `write_date` (an upgrade changes rows in place). The state is three cheap reads, made once per process for every model together, because a read per model would cost what the `fields_get` it saves costs. `write_date` alone cannot serve: Odoo leaves it empty on the rows a module loads (read on 16, 18 and 19, 2026-10-17). When the state moves, each model is read again when next used. A session keeps the fields of the login it signed in as. A login that may not read `ir.model.fields` keeps nothing, and reads `fields_get` each time. The files hold field definitions only, which are the same for every login of a model in practice but are kept per login all the same.
+- **The directory.** `cache_dir` (default `$XDG_CACHE_HOME/oom`, else `~/.cache/oom`) is made mode 0700 and each file in it 0600; a file that is not the caller's, or that group or other can read, is not read. It holds `registry-index.json`, `uid.json`, `version.json` and `fields-<model>-<digest>.json`: ids, names, definitions and dates, never a key, a password, a session id or the value of a field. `cache = 0` in a config turns off the uid, the version and the fields for it (the operation index is not a credential and stays); delete the directory at any time and the next process fills it again. `oom-ops doctor` reports it as `config.cache` (the directory, its mode and the file names, never what is in them) and asks Odoo for the login and the version itself, whatever is remembered.
+- **A long-running caller** keeps one client (one `Odoo::Ops::Context`) for its calls: the connection stays open and it signs in once, where a new client for each call signs in each time and, with the cache, only skips that work.
+
+Measured times for a cold and a warm read are in `docs/TEST-RESULTS.md` (`scripts/perf-cold.pl`).
 
 ## Audit
 
@@ -554,6 +567,10 @@ its source for each fact is the 16 source.
 | A session opened by password | Unaffected by the deletion of a key: it goes on answering. |
 | What a user may read of keys | Their own rows: `name`, `scope` (empty for a key that serves any RPC), `create_date`, and from 18 `expiration_date`. There is no field that holds the key. A user sees no one else's rows; an administrator sees everyone's. A user with no group at all may not read the table. |
 
+A process that remembers the uid ("Speed") is a client already signed in: it makes no new sign-in, so
+a deleted key does not stop it on 16 to 18 until Odoo's caches clear. A config that must notice a deleted key
+at once says `cache = 0`, which signs in on every process.
+
 Revoking a person's access at once therefore archives the login; deleting the key
 stops new sign-ins and, on 19, every call. `oom-accounts rotate --api-key`
 removes the old key as the user over the web session, and it stops as above.
@@ -572,10 +589,12 @@ OOM runs no timer. A scheduler the caller owns (cron, a systemd timer, a CI job)
     runs_dir = /var/lib/oom/runs
     audit_log = /var/log/oom/audit.jsonl
     audit_required = 1
+    cache = 0
 
 - **A login of its own.** An internal user made for the job (`oom-accounts provision`), holding only the groups the job's operations need. The job reaches what that user's rights reach and no more. Its key is the key of that user.
 - **A key file with a duration.** The accounts file gives the account `api_key: { name: nightly, duration: 90 }` and provision writes `<secrets_dir>/<login>.key`, mode 600. On 18 and later the key carries the expiry date; on 16 and 17 a key has none, and `duration` has nothing to set.
 - **`approval = none`, with a trail.** `apply` needs no approval, so one scheduled command plans and the next applies. The plan, its fingerprint, the journal and the read-back stay as for any run, and `revert` is the way back. `approval = self` serves the workflow tools; `oom-ops` treats it as `required`.
+- **`cache = 0`.** Each command signs in with the key, so a key deleted or expired is refused by the next command and not answered from a remembered uid ("What a key does when its account changes", "Speed").
 - **`audit_log` and `audit_required = 1`.** The job starts only when the trail can be written (`refused/audit-unavailable` otherwise). See "Audit".
 - **The actor.** `--actor scheduled:<job>` before the command, or `ODOO_OOM_ACTOR=scheduled:<job>`. Every audit line then carries `actor` (`scheduled:<job>`), `actor_from` (`option` or `env`), the job's `login`, `os_user` and `host`. The run registry records the same name as planner and approver.
 

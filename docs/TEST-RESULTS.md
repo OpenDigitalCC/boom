@@ -1914,3 +1914,27 @@ Findings:
 - A post by a login that is no member of a `chat` or `group` channel is refused by Odoo (offline fixture, from the source); only the public `channel` type was probed live.
 
 Left on the instances: nothing (the three stamped users, their partners, the channel, the attachments and the config copies were removed; the first probe runs of the survey left a stamped chat and users, removed by hand through Odoo's own calls).
+
+## 2026-10-17 - a cold process made fast (perf-1), live on 16, 18, 19 and hr18
+
+Offline, `./scripts/run-tests.sh --summary`: 102 files, 8160 checks, all pass. New: `t/70-perf-cache.t` (104 checks) on a fake: the shipped registry index agrees with the modules; names need no module loaded and `class_for` loads one; a namespace outside the index is scanned once and kept 0600 in a 0700 directory; a stale index falls back to a full scan said once on stderr; the remembered uid (used with no `authenticate`; a wrong remembered uid costs one `authenticate` and the call is made again; a refusal that was the call's own is raised as it came; a revoked key is refused by `authenticate`; a wrong key is refused); the version life; `fields_get` kept and read again when the newest row, the row count or the newest date moves; no key, password, digest of the key or record value in any file; `cache = 0`; `config.cache` of doctor.
+
+Live, `t/71-perf-cache-live.t` (new, 25 checks) passes on 16, 18 and 19 (hr18 skips: its config is a password): a new client uses the remembered uid with no `authenticate`; a wrong remembered uid costs one; a wrong key is refused; a manual field made on `res.partner` refills the fields and holds it, and removing it refills them again (`LEFT: nothing`). The usual files, `./scripts/live-proof.sh <S> t/89 t/96 t/48 t/49 t/50 t/58 t/87 t/35 t/60 t/62-keys-live t/71`: 16 passes (t/62 after the finding below; 687 + 75 checks), 18 passes (700), 19 passes (680). hr18, `t/58 t/59 t/60 t/97 t/35 t/87`: 483 checks pass.
+
+Timing on demo16 (this host: about 50 ms for each round trip to Odoo), `scripts/perf-cold.pl crm.export`, a fresh process each time, three runs, milliseconds for the registry, context and run (module loading, about 150, comes before):
+
+| | before | after, empty cache | after, cache filled |
+|---|---|---|---|
+| cold, API key | 1770 to 1855 (registry 240 to 290, run 1510 to 1570) | 1520 to 1640 (registry 5) | 395 to 440 |
+| cold, session (`credential = password`) | 1680 to 1800 (registry 220 to 300, sign-in 700, run 745 to 885) | 1450 to 1665 | 955 to 1030 |
+| warm (same process) | 120 to 135 | the same | the same |
+
+The key's `authenticate` (600 ms) and the version probe (100 ms) are gone from the filled run, as are ten `fields_get` calls (50 ms each) that are replaced by three reads of `ir.model.fields`. What remains of the 400 ms is the operation's own reads (installed modules 100 ms, the lead read, the tag read) and the state reads. A session pays its web sign-in (700 ms, Odoo's password hash) in every process.
+
+Findings:
+
+- `write_date` cannot stand alone as the signal the spec names: the rows a module loads have it empty (all rows on 16), and a descending order puts the empty ones first. The state is the newest row id, the row count and the newest dated row (three reads, once per process for every model). A read per model cost as much as the `fields_get` it saves (measured: 400 ms in 10 models), so the state is read once for all models.
+- Odoo answers an unknown uid with a `MissingError` on `res.users`, not an `AccessDenied` (16, 18, 19), so that category also meets the `authenticate`-once path.
+- A remembered uid is a client already signed in: on 16 a key deleted mid-schedule is still answered (Odoo's `check` cache), where a new process used to be refused at the sign-in. `t/62-keys-live.t` failed on 16 on this (the scheduled fact); the scheduled config now says `cache = 0`, and OPS.md says so under "What a key does when its account changes" and "Scheduled runs". For the owner: a lifetime on the remembered uid is the alternative (not built).
+- The guard's base scope now allows `ir.model.fields` `search_read` and `search_count` (field definitions, no records).
+- `Odoo::Tools::Accounts` relied on the registry having loaded `Core::Doctor`; it now requires it. Any other caller that used a class only because the registry loaded it would fail the same way: the suite found this one.

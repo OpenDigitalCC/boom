@@ -75,6 +75,10 @@ Checks, in order, and what a failure in each one skips:
                    C<ok> with the login when the credential is password and
                    its web session opened; C<info> for any other credential
                    (core.report render needs a web session).
+    config.cache   C<info>: the cache directory, its mode and the file names in it
+                   (C<warn> when the mode lets others in); C<cache = 0> says so.
+                   The login and version checks ask Odoo for real, whatever is
+                   remembered.
     server.wkhtmltopdf
                    the state Odoo reports for its pdf renderer
                    (C<get_wkhtmltopdf_state>): C<ok> for ok and upgrade,
@@ -179,7 +183,7 @@ sub examine ($class, $path, %opts) {
 # placeholder keeps the unauthenticated checks (TLS, version) runnable
 sub _context ($class, $config, %opts) {
     # a password credential opens its web session in the report, not here: a refused login is a line of it
-    my %extra = ( defer_login => 1, ($opts{now} ? ( now => $opts{now} ) : ()), ($opts{transport} ? ( transport => $opts{transport} ) : ()) );
+    my %extra = ( defer_login => 1, cache => 0, ($opts{now} ? ( now => $opts{now} ) : ()), ($opts{transport} ? ( transport => $opts{transport} ) : ()) );
     my $ctx = eval { Odoo::Ops::Context->new( config => $config, %extra ) };
     return $ctx if $ctx;
     my $err = $@;
@@ -218,6 +222,7 @@ sub report ($self) {
     my $config = $ctx->config;
     my @c      = $self->_static_checks($config);
     push @c, $self->_catcher_check($config);
+    push @c, $self->_cache_check($config);
     push @c, $self->_tls_chain($config);
 
     my $cred_ok     = !( grep { $_->{name} =~ /^credential\./ && $_->{status} eq 'fail' } @c );
@@ -295,6 +300,22 @@ sub report ($self) {
 
     push @c, $self->_runs_check($config);
     return _finish( \@c, $series, $uid, $config );
+}
+
+# The cache directory (docs/OPS.md, Speed): where it is, its mode and the file names in it. The
+# contents are not read out: the report names what is held, never a value. The checks above ask
+# Odoo for real (the context is made with cache => 0), so a remembered answer never stands for one.
+sub _cache_check ($self, $config) {
+    require Odoo::Cache;
+    return _check( 'config.cache', 'info', 'cache = 0: nothing is remembered between processes' ) if !$config->cache_enabled;
+    my $d = Odoo::Cache->new( dir => $config->cache_dir // Odoo::Cache->default_dir )->describe;
+    my $shown = _scrub( $d->{dir} );
+    return _check( 'config.cache', 'info', "$shown does not exist yet; the first cold process makes it (mode 0700)" ) if !$d->{exists};
+    my $held = @{ $d->{files} } ? join( ', ', map { "$_->{name} ($_->{mode})" } @{ $d->{files} } ) : 'nothing yet';
+    return _check( 'config.cache', 'warn', "$shown is mode $d->{mode}; it should be 0700 (chmod 700); holds $held" ) if $d->{mode} ne '0700';
+    my @loose = grep { $_->{mode} ne '0600' } @{ $d->{files} };
+    return _check( 'config.cache', 'warn', "$shown holds files that are not 0600: " . join( ', ', map { $_->{name} } @loose ) . '; they are not read' ) if @loose;
+    return _check( 'config.cache', 'info', "$shown, mode $d->{mode}; holds $held" );
 }
 
 # The one config key a mailshot trial depends on. Absent is information, not a

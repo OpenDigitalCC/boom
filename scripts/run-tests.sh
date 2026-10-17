@@ -23,6 +23,8 @@ if [[ $# -eq 0 ]]; then
     rm -f -- "$OOM_PLAN_OBSERVE"
 fi
 export ODOO_OOM_TEST_CONF=${ODOO_OOM_TEST_CONF:-/nonexistent}
+# the offline suite remembers nothing in the user's own cache directory
+export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$repo/tmp/test-cache}
 
 if [[ $summary -eq 0 ]]; then
     exec prove -l "$@"
