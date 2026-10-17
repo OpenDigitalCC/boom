@@ -2125,3 +2125,26 @@ Findings:
 - 19 takes `/mail/message/update_content` as `message_id` and `update_data` (the flat form is the source's error, not probed live); 18 takes the flat form as 16 does.
 - `res.groups.users` is `user_ids` on 19, and `res.users.groups_id` is `group_ids`: the live test picks the field by what `fields_get` says.
 - `docs/AGENT-GUIDE.md` line 12 still says "Discuss (Odoo 16 only)"; the spec leaves the guide unchanged, so the line is stale for the owner to rule on.
+
+## 2026-10-18 - core.has_groups (groups-1), live on 16, 18, 19 and hr18
+
+From docs/specs/groups-1.md. Offline: `t/79-core-has-groups.t` (8 subtests: the answer shape, the per-series call of `has_group`, an unknown id told from a group not held, a portal user refused the group itself, faults that are not the not-found answer, usage, the declared scope, the audit). Live, `./scripts/live-proof.sh SERIES t/79-core-has-groups-live.t` (stamp `gr1-1018-N`, a stamped internal user in `base.group_user` and `sales_team.group_sale_salesman` and a stamped portal user, each signing in with their own password over a web session; both removed at the end, checked after the runs on 16, 18, 19 and hr18: none left):
+
+```datatable
+columns: Series | Tests | Result
+widths: 3cm | 3cm | 3cm
+bold: 1
+---
+16 | 6 (26 assertions) | pass
+18 | 6 (26 assertions) | pass
+19 | 6 (26 assertions) | pass
+hr18 | 6 (26 assertions) | pass
+17 | - | not probed
+```
+
+Findings (MAPPER-SPEC section 9 rows):
+
+- `res.users.has_group` is callable over RPC by an internal and a portal user on every series probed, over JSON-RPC and over the web session. It is a model method before 18 (`[xmlid]`) and a record method from 18 (`[[uid], xmlid]`); a portal user is refused another user's record on 18 and 19.
+- Odoo answers false for an xml id that does not exist and does not raise (16 raises only for an id without a dot). The operation tells an unknown id from a group not held with `ir.model.data.check_object_reference`, which an internal and a portal user may call, for the ids answered 0.
+- `has_groups` (18 and 19) answers one boolean for a list, so the operation makes one `has_group` call for each id: about 46 ms each, 4 ids in 0.25 to 0.34 s and 50 unknown ids in 4.7 to 4.9 s.
+- `base.group_no_one` answers 0 on 18 and 19 outside debug mode.

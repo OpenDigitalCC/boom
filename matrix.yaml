@@ -80,6 +80,13 @@ rows:
     18: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner read by id; a plain crm.lead create faults on the demo18 instance, so no lead was read there)" }
     19: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner and a lead read by id, a many2one as id and label with its text type, a missing id refused)" }
     20: { grade: not-probed }
+  - name: core.has_groups
+    kind: operation
+    16: { grade: live, evidence: "t/79-core-has-groups-live.t 2026-10-18: 6 of 6 (26 assertions): a stamped internal and a stamped portal user, each on their own session" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/79-core-has-groups-live.t 2026-10-18: 6 of 6 on 18 and on hr18 (as 16)" }
+    19: { grade: live, evidence: "t/79-core-has-groups-live.t 2026-10-18: 6 of 6 (as 16)" }
+    20: { grade: not-probed }
   - name: core.import
     kind: operation
     16: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }

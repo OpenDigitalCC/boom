@@ -514,7 +514,7 @@ One line per event, with `ts`, `event`, the fields above, `op` and `run` where t
 |---|---|---|
 | `command` | every command, when it ends (also when it dies) | `command`, `outcome` (`ok`, `refused`, `fault`, `transport`, `usage`, `config`), `code` for a refusal, `exit`, `ms`, `calls` (RPC calls made), `params`, `idem` and `repeat` when the request had a key |
 | `plan` | a plan is written | `buckets`, `input_count`, `models`, `params`, `idem` |
-| `read` | a read operation or `--check` reports | `models`, `rows` (a count), `params`; `report` and `bytes` for `core.report` (the report name and the bytes returned or written, never the content) |
+| `read` | a read operation or `--check` reports | `models`, `rows` (a count), `params`; `report` and `bytes` for `core.report` (the report name and the bytes returned or written, never the content); `groups_asked` for `core.has_groups` (the count of groups asked, not which) |
 | `approve`, `withdraw`, `close` | the run registry records it | `reason` for `close`; `idem` for `approve` |
 | `apply`, `revert`, `resume` | the runner finishes a pass | `outcome` (the run's state), `changes` (done, failed, held), `touched` (each record written as `model:id`; over 200, the first 200 and `touched_count`), `idem` for `apply` |
 | `action` | a `core.action` or `core.wizard` change is applied | `model`, `ids`, `method`, `args_count` (a model-level call), `state_before`, `state_after`, `answer` (one line of what Odoo returned), `created` when the action made records |
@@ -671,6 +671,7 @@ When the key has expired, or the login is archived, or the key was deleted, the 
 | `core.user` | write | users and portal users through Odoo's flows: create, password and API key from files, reset, reset-take (a reset link becomes a password), activate, groups |
 | `core.access` | write | an app's groups, model access and record rules from its role file (see "Roles"), the stage 0 of `oom-accounts provision` |
 | `core.whoami` | read | the identity the connection acts as and the groups that user holds, by name (see "The groups a session holds") |
+| `core.has_groups` | read | whether the login the context carries holds each of up to 50 groups, by xml id, as `{ groups, unknown }` (see "Whether the person holds a group") |
 | `core.credential` | now | your own password changed, or two-factor turned on or off, at once, with nothing planned, stored or echoed (see "Credential changes") |
 | `core.attach` | write | files onto any record (path and checksum in the plan, never the bytes); `replace` swaps one of the same name |
 | `core.fetch` | read | a record's attachments written to files (0600), checksums compared |
@@ -1378,6 +1379,46 @@ user may read it:
 A group nothing implies is its own chain. What the user may not read is
 reported unreadable, never guessed. Probed live on 16 and 18
 (`t/54-empty-values-live.t`); 17 and 19 not probed.
+
+## Whether the person holds a group (`core.has_groups`)
+
+`core.has_groups` (`oom-ops run core.has_groups --conf C --set groups=base.group_user,sales_team.group_sale_salesman`)
+asks Odoo whether the login the context carries holds each of a list of groups.
+A program that serves a person gives its context that person's credential (their
+session, password or API key), so the answer is the person's, and never the connection
+user's. It needs no administrator right and reads no `ir.model.data` row, and a portal
+user may ask it as well as an internal one.
+
+`groups` is a comma list of group xml ids, `module.name`, at most 50. An id that is not
+exactly `module.name`, an empty list and a list over 50 are `usage` errors, raised
+before Odoo is asked. Duplicates are asked once. The answer is:
+
+```
+{ "groups": { "base.group_user": 1, "x_none.group_x": 0 }, "unknown": [ "x_none.group_x" ] }
+```
+
+`1` is held and `0` is not held. An id Odoo has no group for is answered `0` and is
+also listed in `unknown`, so a caller can tell "not held" from "no such group"; Odoo's
+`has_group` answers false for it and does not raise. An id answered `0` is looked up with
+`ir.model.data.check_object_reference`, which any user may call: Odoo answers
+`External ID not found in the system` for an id it does not have, and that answer alone
+lists an id as unknown. A portal user is refused the group itself, which says it exists.
+Any other fault of either call is raised.
+
+Odoo's own method is used as the series gives it. Before 18 `res.users.has_group(xmlid)`
+is a model method that answers for the calling user. From 18 it is a record method called
+on the user's own id (`[[uid], xmlid]`); an internal user may ask about another user's
+record there and a portal user is refused. The `has_groups` method of 18 and 19 takes one
+comma spec and answers one boolean for all of it, so it cannot say which group is held, and
+the operation makes one `has_group` call for each id (about 50 ms each on the local
+cluster: 4 ids in about 0.3 s; 50 unknown ids, which need a second call each, in about
+4.8 s). `base.group_no_one` answers `0` on 18 and 19 outside debug mode, which an RPC call
+never is.
+
+The audit line of the read records the operation and `groups_asked`, the count; the groups
+are not recorded. A read; nothing is written. Offline: `t/79-core-has-groups.t`; live:
+`t/79-core-has-groups-live.t` on 16, 18, 19 and hr18 (2026-10-18), with a stamped internal
+user and a stamped portal user each on their own session; 17 not probed.
 
 ## Two-factor sign-in through the session transport
 
