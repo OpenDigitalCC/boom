@@ -1,3 +1,10 @@
+libodoo-oom-perl (0.31) UNRELEASED; urgency=medium
+
+  * oomd, a resident OOM: named, several to an instance, started by lazysite or
+    systemd: docs/specs/oomd-1.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Sun, 18 Oct 2026 10:00:00 +0100
+
 libodoo-oom-perl (0.30) trixie; urgency=medium
 
   * Packs as modular libraries loaded from pack_dirs, shipped as odoo-oom-packs,
