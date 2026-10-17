@@ -79,6 +79,10 @@ Checks, in order, and what a failure in each one skips:
                    (C<warn> when the mode lets others in); C<cache = 0> says so.
                    The login and version checks ask Odoo for real, whatever is
                    remembered.
+    pack.*         one line for each pack the config's C<pack_dirs> hold (L<Odoo::Ops::Pack>):
+                   C<ok> with its version, C<oom_min> and series; a pack that was refused
+                   is C<warn> with the reason, C<fail> when the config's C<pack> names it.
+                   Nothing is reported when no pack is configured.
     server.wkhtmltopdf
                    the state Odoo reports for its pdf renderer
                    (C<get_wkhtmltopdf_state>): C<ok> for ok and upgrade,
@@ -223,6 +227,7 @@ sub report ($self) {
     my @c      = $self->_static_checks($config);
     push @c, $self->_catcher_check($config);
     push @c, $self->_cache_check($config);
+    push @c, $self->_pack_dir_checks($config);
     push @c, $self->_tls_chain($config);
 
     my $cred_ok     = !( grep { $_->{name} =~ /^credential\./ && $_->{status} eq 'fail' } @c );
@@ -316,6 +321,24 @@ sub _cache_check ($self, $config) {
     my @loose = grep { $_->{mode} ne '0600' } @{ $d->{files} };
     return _check( 'config.cache', 'warn', "$shown holds files that are not 0600: " . join( ', ', map { $_->{name} } @loose ) . '; they are not read' ) if @loose;
     return _check( 'config.cache', 'info', "$shown, mode $d->{mode}; holds $held" );
+}
+
+# The packs the config's pack_dirs hold: each loaded one with its version, each refused one with the reason
+sub _pack_dir_checks ($self, $config) {
+    require Odoo::Ops::Registry;
+    my $reg = Odoo::Ops::Registry->new( config => $config );
+    my %packs = $reg->packs;
+    my %named = map { $_ => 1 } $config->pack_only;
+    my @c;
+    for my $n ( sort keys %packs ) {
+        my $p = $packs{$n};
+        push @c, _check( "pack.$n", 'ok', "version $p->{version}, needs OOM $p->{oom_min}, series " . join( ' ', @{ $p->{series} } )
+            . ', operations ' . join( ' ', grep { ( $reg->pack_of($_) // '' ) eq $n } $reg->names ) );
+    }
+    for my $r ( $reg->refused ) {
+        push @c, _check( "pack.$r->{name}", $named{ $r->{name} } ? 'fail' : 'warn', 'refused: ' . _scrub( $r->{reason} ) );
+    }
+    return @c;
 }
 
 # The one config key a mailshot trial depends on. Absent is information, not a

@@ -441,6 +441,7 @@ mail; a development aid, never a target. `oom-ops doctor` reports it as
 plan stays applicable (default 86400).
  The audit keys (`audit_log`, `audit_syslog`, `audit_syslog_facility`, `audit_level`, `audit_required`) are described under "Audit".
  The cache keys (`cache`, `cache_dir`, `cache_ttl_version`) are described under "Speed".
+ The pack keys (`pack_dirs`, `pack`) are described under "Packs".
 
 ## Speed: what a cold process pays
 
@@ -3002,6 +3003,19 @@ users (`ODOO_OOM_STAMP` names the stamp) and a stamped channel; `live-proof.sh 1
 t/64-discuss-live.t` sets the gate. Offline: `t/64-discuss.t` on
 `t/lib/Odoo/Test/DiscussFixture.pm`.
 
+## Packs
+
+A pack is a directory of operations for a kind of app or a customer, loaded at run time and released on its own, so base OOM stays generic: the mapper, the guard, plans, the runner, the journal, the audit and the primitives (`core.*`) are core's, and a pack composes them. `packs/README.md` (installed in `/usr/share/odoo-oom/packs/README.md` by the package `odoo-oom-packs`) states the format and the contract; this section is what a person running OOM needs.
+
+- **Naming a pack.** `pack_dirs` in the ops config is a colon list of directories that hold pack directories (or `ODOO_OOM_PACK_DIRS`; the default is `/usr/share/odoo-oom/packs` when `odoo-oom-packs` is installed, and nothing else). `pack = a,b` limits which packs of those directories load; the default is all. A site that wants one pack points `pack_dirs` at a directory that holds just it.
+- **What a pack is.** `packs/<name>/` holds `pack.yaml` (`name`, `version`, `oom_min`, `namespace`, `series`, `summary`), `lib/Odoo/Pack/<Name>/*.pm` (its operations, named `<name>.<op>`), optionally `behaviours/` and `profiles/`, its tests in `t/` and its own `CHANGES`. `oom-ops list` shows its operations with `(pack <name> <version>)`, `oom-ops describe <op>` has `oom_pack` with the name and version, and `oom-ops matrix` has a row for each, graded `not-probed` on every series (the matrix file grades what OOM proved; a pack's own tests hold its evidence).
+- **What is refused.** A pack is refused, by name, when its `pack.yaml` is wrong (the name is not the directory's, the version is not dotted numbers, the namespace is not `Odoo::Pack::<Name>`, `series` is not a list), when its `oom_min` is newer than the OOM running (`pack crm-page needs OOM 0.31, this is 0.30`), when one of its operations is not named `<pack>.<op>`, when two pack directories hold the same name (both are refused, naming both), and when its `behaviours/` or `profiles/` hold what core already has (`core lists hr.leave; a pack may not replace it`). The other packs and core load as usual. `oom-ops list` prints `pack refused: <reason>`, `oom-ops doctor` has a line `pack.<name>` for each pack (`ok` with its version, `oom_min`, series and operations; `warn` with the reason for a refused one, `fail` when the config's `pack` names it), and asking for an operation of a refused pack answers with its reason.
+- **Behaviours and profiles.** A pack's `behaviours/` and `profiles/` are search roots after core's: a pack adds models and actions for models core does not list.
+- **Loading.** The registry keeps its scan of a pack in `pack-index.json` in the cache directory (0600), checked on every start against the pack's version and its files' names, sizes and times, so a new version or a changed file is seen on the next start. A pack's `lib/` joins `@INC` and its module loads only when one of its operations is asked for. A replaced pack directory with a higher version is the whole of an update; core is untouched.
+- **The contract.** A pack uses `Odoo::Ops::Operation`, the change kinds of `Odoo::Ops::Plan`, `Odoo::Error`, the helpers of `Odoo::Ops` and `Odoo::Ops::Pack->read`, which runs a core read operation (`core.get`, `core.read`) on the operation's own context. `t/66-packs.t` reads every `packs/*/lib/**.pm` and fails on any other `Odoo::` module and on a call into a core `_private` sub.
+- **Testing.** `./scripts/run-tests.sh --pack <name>` runs `packs/<name>/t/` with the fake Odoo of `t/lib`; the whole suite runs every pack's offline tests. A pack's live tests are gated like core's and run by `./scripts/live-proof.sh <series> packs/<name>/t/<file>`.
+- **crm-page.** The CRM as a web page needs it, by id and plain `str`, `int` and `bool` parameters. Reads: `crm-page.leads` (the pipeline: `kind`, `stage` by name, `q`, `mine`, `limit`), `crm-page.stages` (the stages in order with the opportunities in each), `crm-page.lead` (one lead by `id`; none is `count` 0) and `crm-page.messages` (its notes and messages, newest first). Writes: `crm-page.stage` (`id`, `stage` by name; held `lead-gone` or `no-stage`), `crm-page.note` (`id`, `body`; an internal note created as a `mail.message` on the lead, as `crm.note` does, because the lead's `message_post` refuses a sender with no email address on 16 and 18 and escapes a string body on 19; `revert` removes it; held `empty` or `lead-gone`) and `crm-page.create` (`name`, `contact`, `company`, `email`, `phone`, `website`, `notes`, `source`, `kind`; an opportunity with a stated probability of 10, held `empty` when nothing names it). Its reads give html as text and an empty text, date or selection as the empty string, a many2one as its id and its label under `<field>_name` (`text`), and a monetary field with `digits` 16 and `places` 2 where Odoo states none. Its operations take no profile, so the invariants of the `crm` pack, which judge the writes of the `crm` pack's own operations, do not judge them (the plan of `crm-page.create` names none to check). Series 16, 18 and 19 are proved live by `packs/crm-page/t/20-crm-page-live.t` (`docs/TEST-RESULTS.md`).
+
 ## Series
 
 Operations speak logical names; `profiles/<pack>/<series>.yaml` maps
@@ -3013,7 +3027,7 @@ refuses on a series nobody has probed.
 
 ## Adding a function pack
 
-A namespace of `Odoo::Ops::Operation` subclasses (registered by
+For a kind of app, or a customer's rules, a pack (see "Packs") is released on its own. A function pack of OOM itself is a namespace of `Odoo::Ops::Operation` subclasses (registered by
 `Odoo::Ops::Registry`; add it to `ODOO_OPS_NAMESPACES` if outside the
 defaults), a profile under `profiles/<pack>/`, tests against
 `t/lib/Odoo/Test/FakeOdoo.pm`. Declare `read_scope`/`write_scope`

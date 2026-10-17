@@ -78,6 +78,9 @@ sub new ($class, %args) {
     my $config = $args{config}
         or Odoo::Error->throw( kind => 'config', message => 'context needs config' );
     my $now = $args{now} // sub { time };
+    # the operations of this config's packs are found by every registry this process makes from here on
+    require Odoo::Ops::Registry;
+    Odoo::Ops::Registry->use_config($config);
 
     my %cred = $args{credential} ? %{ $args{credential} } : Odoo::Ops::Credential->resolve($config);
     # who the context runs as: the login of a credential given in memory, else the config's

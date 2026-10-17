@@ -2,6 +2,41 @@ libodoo-oom-perl (0.30) UNRELEASED; urgency=medium
 
   * Packs as modular libraries loaded from pack_dirs, shipped as odoo-oom-packs,
     with the first pack, crm-page: docs/specs/packs-1.md.
+  * Packs (`packs/<name>/`: `pack.yaml`, `lib/Odoo/Pack/<Name>/`, optional
+    `behaviours/` and `profiles/`, `t/`, `CHANGES`). A config names the
+    directories that hold them with `pack_dirs` (a colon list, or
+    `ODOO_OOM_PACK_DIRS`; the installed `/usr/share/odoo-oom/packs` by
+    default) and limits them with `pack`. The registry (`Odoo::Ops::Registry`)
+    indexes each pack's operations as `<pack>.<op>`, keeps the scan in
+    `pack-index.json` in the cache directory, and loads a pack module (and puts
+    its `lib/` on `@INC`) only when one of its operations is asked for. A pack
+    whose `pack.yaml` is wrong, whose `oom_min` is newer than the OOM running
+    (`pack crm-page needs OOM 0.31, this is 0.30`), that names an operation
+    outside `<pack>.`, that shares its name with another (both refused, naming
+    both) or that carries a behaviour file or profile for what core already has
+    (`core lists hr.leave; a pack may not replace it`) is refused by name; the
+    rest load. A pack's `behaviours/` and `profiles/` are search roots after
+    core's. `oom-ops list` marks a pack's operations `(pack <name> <version>)`
+    and prints a refused pack's reason, `describe` has `oom_pack`, `matrix`
+    has an ungraded row for each operation, and `doctor` has a `pack.<name>`
+    line for each pack.
+  * `Odoo::Ops::Pack` states the contract a pack stands on (the documented
+    methods of `Odoo::Ops::Operation`, the change kinds of
+    `Odoo::Ops::Plan`, `Odoo::Error`, the helpers of `Odoo::Ops`, and
+    `Odoo::Ops::Pack->read` to run a core read operation inside the
+    operation's scope). A lint in `t/66-packs.t` reads every
+    `packs/*/lib/**.pm` and fails on any other `Odoo::` module and on a call
+    into a core `_private` sub. `run-tests.sh --pack <name>` runs one pack's
+    `t/`; the whole suite runs every pack's offline tests.
+  * `odoo-oom-packs`, a third binary package that installs `packs/*` (without
+    each pack's `t/`) to `/usr/share/odoo-oom/packs/`, with
+    `packs/README.md`; it depends on `libodoo-oom-perl` at the same version or
+    newer. `build-deb.sh`, `release.sh` and the clean-container smoke test
+    build, check and install all three.
+  * `crm-page` (pack 1.0.0): the lab's CRM pages as `crm-page.leads`,
+    `.stages`, `.lead`, `.messages`, `.stage`, `.note` and `.create`, on the
+    pack contract and composing `core.get` and `core.read`. Live on 16, 18
+    and 19 (`packs/crm-page/t/20-crm-page-live.t`).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 23:30:00 +0100
 

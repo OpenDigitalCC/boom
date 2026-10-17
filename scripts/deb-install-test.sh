@@ -1,13 +1,13 @@
 #!/bin/sh
 # Runs INSIDE a clean debian:trixie container with the worktree at /deb.
-# Proves both Depends lists: both debs install together, every module loads
+# Proves the Depends lists: the three debs install together, every module loads
 # (the Odoo::Accounts stub warns once, which is expected), the three
 # commands run, and the registry scan requires every pack.
 set -e
 V=$(sed -n '1s/^libodoo-oom-perl (\([^)]*\)).*/\1/p' /deb/debian/changelog)
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends /deb/dist/libodoo-oom-perl_${V}_all.deb /deb/dist/odoo-oom-tools_${V}_all.deb > /tmp/apt.log 2>&1 || { tail -20 /tmp/apt.log; exit 1; }
-echo "installed: $(dpkg-query -W -f='${Package} ${Version}\n' libodoo-oom-perl odoo-oom-tools | tr '\n' ';')"
+apt-get install -y -qq --no-install-recommends /deb/dist/libodoo-oom-perl_${V}_all.deb /deb/dist/odoo-oom-tools_${V}_all.deb /deb/dist/odoo-oom-packs_${V}_all.deb > /tmp/apt.log 2>&1 || { tail -20 /tmp/apt.log; exit 1; }
+echo "installed: $(dpkg-query -W -f='${Package} ${Version}\n' libodoo-oom-perl odoo-oom-tools odoo-oom-packs | tr '\n' ';')"
 n=0
 for f in $(find /usr/share/perl5/Odoo -name '*.pm' | sort); do
     m=$(echo "$f" | sed 's|/usr/share/perl5/||; s|/|::|g; s|\.pm$||')
@@ -29,3 +29,11 @@ test -f /usr/share/man/man1/oom-mailshot.1.gz && test -f /usr/share/man/man1/oom
 dpkg -L libodoo-oom-perl | grep -E 'Odoo/Tools|Odoo/Accounts.pm|oom-accounts|oom-mailshot' && { echo "library package owns a tools file"; exit 1; }
 dpkg -L odoo-oom-tools | grep -q 'usr/bin/oom-mailshot' && echo "ownership: ok"
 ls /usr/share/odoo-oom/profiles/crm/
+# the packs: owned by odoo-oom-packs alone, without their tests, found with no configuration, listed by oom-ops
+dpkg -L odoo-oom-packs | grep -q 'usr/share/odoo-oom/packs/crm-page/pack.yaml' || { echo "odoo-oom-packs lacks crm-page"; exit 1; }
+dpkg -L odoo-oom-packs | grep -q '/crm-page/t/' && { echo "odoo-oom-packs ships a pack's tests"; exit 1; }
+dpkg -L libodoo-oom-perl | grep -q 'odoo-oom/packs' && { echo "library package owns a pack file"; exit 1; }
+echo "ownership of the packs: ok"
+oom-ops list | grep '^crm-page\.' | sed 's/ .*//' | tr '\n' ' '; echo
+oom-ops describe crm-page.lead > /dev/null || { echo "oom-ops describe crm-page.lead failed"; exit 1; }
+echo "packs: crm-page listed and described from the installed default directory"

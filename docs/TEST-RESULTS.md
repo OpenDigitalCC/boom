@@ -1971,3 +1971,38 @@ Findings:
 - A remembered uid is a client already signed in: on 16 a key deleted mid-schedule is still answered (Odoo's `check` cache), where a new process used to be refused at the sign-in. `t/62-keys-live.t` failed on 16 on this (the scheduled fact); the scheduled config now says `cache = 0`, and OPS.md says so under "What a key does when its account changes" and "Scheduled runs". For the owner: a lifetime on the remembered uid is the alternative (not built).
 - The guard's base scope now allows `ir.model.fields` `search_read` and `search_count` (field definitions, no records).
 - `Odoo::Tools::Accounts` relied on the registry having loaded `Core::Doctor`; it now requires it. Any other caller that used a class only because the registry loaded it would fail the same way: the suite found this one.
+
+## 2026-10-17 - Packs and the first pack, crm-page (packs-1), live on 16, 18, 19 and hr18
+
+From docs/specs/packs-1.md. Offline: `./scripts/run-tests.sh --summary` passes (109 files, 8521 tests, the pack's `t/` included). `t/66-packs.t` (new, 98 checks) holds the manifest checks, the loading and every refusal (oom_min, a bad `pack.yaml`, a name two directories share, a behaviour file or a profile core has, an operation outside `<pack>.`), the lazy load (a child process: with the scan kept, asking for `alpha.hello` loads that module and puts that `lib/` on `@INC` and nothing of the other pack), the kept index (0600 in a 0700 directory, no secret, a new module and a new version seen), `pack_dirs` and `pack` in a config and in `ODOO_OOM_PACK_DIRS`, `doctor`, `oom-ops list` and `describe` run as commands, `matrix`, the lint and `run-tests.sh --pack`. `packs/crm-page/t/10-crm-page.t` (new, 91 checks) runs the seven operations on the fake.
+
+The lint's sabotage proof: a `use Odoo::Ops::Runner;` and a call `Odoo::Ops::Registry::_scan_all(1)` added to `packs/crm-page/lib/Odoo/Pack/CrmPage/Lead.pm` gave three violations (the `use`, the module named in code, the private sub) and failed `t/66-packs.t` at "every shipped pack calls only the public contract"; the file put back gave none. A sabotaged temporary pack in the test fails it for a `use`, a `require`, a fully qualified name, a private sub by `::` and by `->`, and `SUPER::_x`, and passes with comments, POD, the contract's modules and the pack's own namespace.
+
+Packages: `./scripts/build-deb.sh` builds `libodoo-oom-perl_0.30_all.deb`, `odoo-oom-tools_0.30_all.deb` and `odoo-oom-packs_0.30_all.deb` and `lintian` is clean (no error, no warning); `./scripts/check-deb.sh` installs the three in a clean `debian:trixie` container: 118 modules load, the registry holds 74 operations, the library package owns no pack file, `odoo-oom-packs` owns `crm-page/pack.yaml` and ships no pack `t/`, and `oom-ops list` with no configuration lists `crm-page.create`, `.lead`, `.leads`, `.messages`, `.note`, `.stage` and `.stages` from `/usr/share/odoo-oom/packs`.
+
+Live, `./scripts/live-proof.sh <S> packs/crm-page/t/20-crm-page-live.t` (new, stamp `pk1-1018`, a lead per run, all removed at the end; nothing on the lab's lzs16):
+
+```datatable
+columns: Series | Checks | Result
+widths: 2.5cm | 2.5cm | X
+bold: 1
+---
+16 | 43 | the lead made, read, found on the pipeline, moved and put back, noted and read back, the note and the lead reverted away
+18 | 6 (1 subtest skipped) | the stages read; the lead round trip is not proven: a plain `crm.lead` create faults on the demo18 instance (`county_id`), as `t/65-core-one-record-live.t` recorded
+19 | 43 | as 16
+hr18 | 43 | as 16 (the HR 18 instance makes a lead; the lead round trip is proven on 18 there)
+```
+
+- Created by `crm-page.create`: an opportunity named by the stamp with probability 10, applied with `invariants_failed 0` and no invariant of the CRM pack read (the lab's O-4 case through the pack). Read back by `crm-page.lead` with the description as text, an empty date and website as the empty string, `stage_id_name` typed `text`, `expected_revenue` `decimal` with places.
+- Found by `crm-page.leads` by its text and its stage, not among `kind=lead`; `mine` found it (Odoo assigns a new lead to the creator). `crm-page.stages` counted it in its stage and in the stage it was moved to; `crm-page.stage` is `unchanged` the second time, `no-stage` and `lead-gone` for a stage and a lead that are not there, and reverts.
+- `crm-page.note` then `crm-page.messages` returned the note as text with subtype Note; the revert removed it.
+- The core files around the change, `./scripts/live-proof.sh <S> t/65-core-one-record-live.t t/65-core-credential-live.t t/71-perf-cache-live.t t/50-core-archive-read-live.t t/96-core-import-live.t t/84-runner-fixes-live.t`: 202 checks on 16, 180 on 18, 180 on 19 (`t/84` is 16 only), all passing. On hr18 (a password credential) `t/65-core-one-record-live.t` (40) and `t/65-core-credential-live.t` (47) pass; the others need an API key and do not run on that config.
+
+Findings:
+
+- `message_post` on 19 escapes a body given as a string: the lab's note (`message_post` with `<p>...</p>`) read back as `<p>... &lt;Ann&gt; ...</p>`, its tags shown as text. On 16 and 18 the same call refuses a sender with no email address (recorded 2026-10-13). `crm-page.note` therefore creates a `mail.message` as `crm.note` does, which also makes it revertable. MAPPER-SPEC section 9 has both rows.
+- Every `revert` prints `oom: operation index does not hold the name asked for; scanning every namespace (slow once)`: the revert plan's operation is named `revert`, which the registry does not hold, and `Odoo::Ops::Invariant` asks for it. It was so before packs and is noise only; a registry that answers "not an operation" for `revert` without the scan would remove it.
+- A pack that fails its checks is refused and the others load, so one bad pack directory cannot take `oom-ops` down; the reason is printed by `list`, held by `doctor` and given again when its operation is asked for.
+- The core `FakeOdoo` sorts `search_read` by any modelled field now (`create_date desc, id desc` was ignored before); an order on a field the fake does not model still leaves the ids as they are.
+
+Left on the instances: nothing (checked on 16, 18, 19 and hr18 for a `crm.lead` or `res.partner` named `pk1-1018`).

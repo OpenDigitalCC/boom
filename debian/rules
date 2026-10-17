@@ -10,7 +10,7 @@ VERSION := $(shell dpkg-parsechangelog -SVersion)
 # developer's tmp/live-test.conf can never leak network calls into a
 # package build.
 override_dh_auto_test:
-	ODOO_OOM_TEST_CONF=/nonexistent prove -l t/
+	ODOO_OOM_TEST_CONF=/nonexistent prove -l t/ packs/*/t/
 
 override_dh_auto_build:
 	perl scripts/build-registry-index.pl
@@ -18,12 +18,15 @@ override_dh_auto_build:
 	pod2man --section=1 --center="odoo-oom-tools" --release="$(VERSION)" bin/oom-accounts debian/oom-accounts.1
 	pod2man --section=1 --center="odoo-oom-tools" --release="$(VERSION)" bin/oom-mailshot debian/oom-mailshot.1
 
-# Two binary packages from one tree: the tools' modules (lib/Odoo/Tools and
-# the Odoo::Accounts compatibility stub) go to odoo-oom-tools only, and
-# everything else under lib/Odoo stays in the library.
+# Three binary packages from one tree: the tools' modules (lib/Odoo/Tools and
+# the Odoo::Accounts compatibility stub) go to odoo-oom-tools only, packs/ goes
+# to odoo-oom-packs without each pack's tests, and everything else under
+# lib/Odoo stays in the library.
 override_dh_install:
 	dh_install -plibodoo-oom-perl --exclude=Odoo/Tools --exclude=Odoo/Accounts.pm
 	dh_install -podoo-oom-tools
+	dh_install -podoo-oom-packs
+	rm -rf debian/odoo-oom-packs/usr/share/odoo-oom/packs/*/t
 
 override_dh_auto_clean:
 	rm -f debian/oom-ops.1 debian/oom-accounts.1 debian/oom-mailshot.1
