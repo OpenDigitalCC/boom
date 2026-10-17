@@ -2,6 +2,22 @@ libodoo-oom-perl (0.32) UNRELEASED; urgency=medium
 
   * Repeat-safe requests, attachment bytes out of plans, a declared rows
     parameter and inline reports: docs/specs/runs-6.md, params-2.md.
+  * An idempotency key on any write: --idem KEY on oom-ops run, apply and
+    approve, idem => KEY in the library and the daemon client, idem in a daemon
+    request (up to 128 printable characters, the caller's own, never derived).
+    A repeat of the same request is answered with the first run (its plan
+    while open, its result once applied, repeat: 1, nothing sent to Odoo); the
+    same key with another operation or parameters is refused/idem-mismatch,
+    naming the run. Keys are per (instance, login), kept in the runs_dir's
+    .idem folder under a lock so two requests at once make one run, and freed
+    when the run is closed, withdrawn or removed. The audit names the key.
+  * Attachment bytes out of plans and journals: a value over blob_min (config,
+    default 64 KiB) and every datas and raw of an ir.attachment is held once in
+    the run folder's blobs/<sha256> (0600) and plan.json and the journal carry
+    { "blob": "sha256:...", "bytes": N, "type": "base64" }. Apply reads each
+    blob back and refuses a missing or changed one (refused/blob); revert of a
+    write puts a large old value back from its blob; oom-ops show lists blobs
+    by digest and size; runs close --purge removes them. Odoo::Ops::Blob.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sun, 18 Oct 2026 14:00:00 +0100
 

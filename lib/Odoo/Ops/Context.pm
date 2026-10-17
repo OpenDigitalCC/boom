@@ -195,6 +195,14 @@ sub guard  ($self) { $self->{guard} }
 sub audit  ($self) { $self->{audit} }
 sub trail  ($self) { $self->{trail} }
 sub actor  ($self) { $self->{actor} }
+
+=head2 login
+
+The login the context runs as (the credential's, else the config's).
+
+=cut
+
+sub login  ($self) { $self->{login} }
 sub now    ($self) { $self->{now}->() }
 
 =head2 credential_kind

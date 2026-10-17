@@ -84,7 +84,7 @@ When to approve: when the summary is what you meant, the notes say nothing you d
 
 Where ids appear. The ids Odoo gave to what you made are in the `created` block of the apply result, per model, in journal order (`written` and `unlinked` likewise; `custom` holds what a custom change returned). `mailing.blacklist` reports its `mail.blacklist` row there (`created` when Odoo made it, `written` when an archived row was made active again; `remove` names the row it archived). The same is in `result.json` of the run. Reads give `id` on every row. `oom-ops runs --record mailing.mailing:545` finds the runs that touched a record.
 
-`apply` stops at the first failed change; the rest are `not_attempted` and the exit code is 3. `oom-ops resume --journal J` plans the rest. A failed change is not retried by running `apply` again: a run applies once.
+`apply` stops at the first failed change; the rest are `not_attempted` and the exit code is 3. `oom-ops resume --journal J` plans the rest. A failed change is not retried by running `apply` again: a run applies once. A caller that may send a request twice (an offline queue flushing on reconnect, a retried job) gives its own key, `--idem KEY` on `run`, `apply` and `approve` (`idem => KEY` in the library and the daemon): the same key with the same operation and parameters is answered with the first run, its plan while it is open and its result once applied (`repeat: 1`, nothing sent to Odoo again), and with another operation or other parameters it is `refused/idem-mismatch`; the key guards the request and says nothing about Odoo's data, so a record made outside OOM is not found by it and `unique_by` is still the guard on a field. Keep a key at least as long as you may retry: `runs close`, `withdraw` and removing the run free it.
 
 ## Machine-readable output
 
@@ -137,7 +137,7 @@ any command that fails        nothing; --json: { "error": ... }               'o
 
 ## The run registry
 
-Every `run`, `apply`, `revert` is a folder under the config's `runs_dir`, with `run.json`, `plan.json`, the approval, `journal.jsonl` and `result.json`. It is the memory you can rely on between calls: a plan path or a run id found there is still good until it expires (24 hours after planning, or `plan_ttl` seconds). Two plans of one operation made in the same second get ids that differ by a suffix: the second is `20261016113855-core.import-2`.
+Every `run`, `apply`, `revert` is a folder under the config's `runs_dir`, with `run.json`, `plan.json`, the approval, `journal.jsonl` and `result.json`. It is the memory you can rely on between calls: a plan path or a run id found there is still good until it expires (24 hours after planning, or `plan_ttl` seconds). Two plans of one operation made in the same second get ids that differ by a suffix: the second is `20261016113855-core.import-2`. A value over 64 KiB (`blob_min`) and every `datas` or `raw` of an `ir.attachment` is kept once in the run's `blobs/<sha256>` (0600), and the plan and journal hold `{ "blob": "sha256:...", "bytes": N, "type": "base64" }` in its place: `apply` reads it back and refuses a missing or changed one (`refused/blob`), `oom-ops show` lists the digests and sizes, and `runs close --purge` or removing the run folder removes them. The copy at rest is what lets an approved plan be applied later; a caller that wants none uses `approval = none` and removes the run after the apply.
 
 ```bash
 oom-ops runs --conf $C --record mailing.mailing:545
@@ -451,6 +451,8 @@ refused/plan        resume: the journal is not of this plan.json    resume from 
 refused/exists      a journal for this run is already there, or an oomd of this name is running (the message names its pid)  plan again; stop that daemon or name another
 refused/not-a-plan  the file is a result, not a plan                give the plan.json
 refused/changed-since-plan  an attached file changed after planning  plan again
+refused/blob        a large value the plan holds by reference (blobs/ in its run folder) is missing or changed  plan again
+refused/idem-mismatch  the idem key belongs to a run made by another request (other operation, parameters or run)  give this request a key of its own
 refused/scope       an operation reached outside its declared scope a defect: report it, do not work around it
 refused/profile     the profile does not match this server          oom-ops doctor; the series is not probed
 refused/max         comms.send: more messages than max              raise max deliberately, naming the number
@@ -463,8 +465,7 @@ refused/unlisted-action  core.action: the method is private or not in the model'
 refused/unlisted-wizard  core.wizard: the wizard model and method are not in the target model's behaviour file  the fix names the file; oom-ops describe core.wizard --set for=M lists the wizards
 refused/not-applicable  an operation, a model, a core.action method or a core.wizard entry whose module is not installed on this server (the message names the module)  install the module on this server, or leave the call to a server that has it
 refused/no-recipients  nobody on the lists can be mailed           oom-mailshot audience --list L
-refused/redirect    the server answered a redirect; OOM follows none  correct the url in the config
-refused/oversize    the response is over the size cap               none: narrow the read
+refused/redirect    the server answered a redirect, which OOM follows none of, or the response is over the size cap (refused/oversize)  correct the url in the config; for the size, narrow the read
 refused/http-<status>  a lazysite manager answered that HTTP status  read the message (401: the token expired)
 refused/needs-approval  the tool may not approve (cleanup)          --yes, or approval = self; --check lists first
 refused/untested    send: no applied test since the mailing was last written  oom-mailshot test, then send; --force-untested only when told
@@ -496,8 +497,7 @@ hold/unknown-account.move   account.post, account.cancel or account.draft: no su
 refused/conf-differs  take-reset: the config already holds another url, db, login, credential or password_file than the link and form give  correct that line, or give the config of the instance the link is for; nothing was used up
 hold/invalid-token  take-reset or core.user reset-take: Odoo says the signup token is invalid (used, expired or unknown; its page does not say which)  ask for a new link (core.user action=reset)
 hold/not-a-reset-form  reset-take: the URL is not the reset page (a signup link, a login URL)  give the /web/reset_password link
-hold/needs-login    reset-take on 19: the form names no user  give --login
-hold/login-mismatch  reset-take: --login is not the user the form names  give the login the form names
+hold/login-mismatch  reset-take: --login is not the user the form names, or (hold/needs-login, on 19) the form names no user  give the login the form names; on 19 give --login
 hold/db-mismatch    reset-take: the link names another database or instance (url-mismatch)  use the config of the instance the link is for
 refused/archived    the mailing is archived                         oom-mailshot status ... --archived
 refused/not-recipient  the address has no trace of the mailing     oom-mailshot status ... --traces

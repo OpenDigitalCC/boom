@@ -56,7 +56,16 @@ C<< { session => $id } >>, daemon mode), C<actor>, C<plan> or C<journal> (a
 path, or a run id for a plan), C<check> (on revert and resume), C<options>
 (apply: C<continue_on_error batch stop_after only>), C<note> (approve),
 C<secrets> (an operation applied at once, C<core.credential>), C<instance>
-(C<< { url, db } >> the caller means) and C<id> (the caller's request id).
+(C<< { url, db } >> the caller means), C<idem> and C<id> (the caller's request id).
+
+C<idem> is the caller's key for the request (up to 128 printable characters, made
+by the caller, never by OOM) on C<run>, C<apply> and C<approve>. A request with a
+key that already made a run is answered with that run, C<< repeat => 1 >> in the
+answer beside C<< idem => KEY >>: the plan while the run is open, the result once
+it was applied (nothing is sent to Odoo again). The same key with another
+operation or other parameters is refused C<refused/idem-mismatch>, naming the
+run; a key from another login never answers this one; a key is free again when
+its run is closed, withdrawn or removed. See L<Odoo::Ops::Runs>, C<idem_claim>.
 
 C<execute> answers a hash whose C<kind> says what it is (C<plan>, C<report>,
 C<now>, C<needs-secrets>, C<result>, C<approved>, C<nothing>) and dies with an
@@ -223,6 +232,14 @@ sub execute ($self, $req) {
     my $phase = $req->{phase} // 'run';
     Odoo::Error->throw( kind => 'usage', message => "unknown phase '$phase'", fix => 'phase is one of run, check, apply, revert, resume, approve' )
         if !$PHASE{$phase};
+    my $idem = $req->{idem};
+    if ( defined $idem ) {
+        Odoo::Error->throw( kind => 'usage', message => 'idem: the key is up to 128 printable characters',
+            fix => 'give a key you made for the request, such as a UUID' ) if ref $idem || $idem !~ /\A[\x20-\x7e]{1,128}\z/;
+        Odoo::Error->throw( kind => 'usage', message => "idem is for run, apply and approve; a $phase has no repeat to guard",
+            fix => 'send the key with the run, apply or approve of the request' ) if $phase !~ /\A(?:run|apply|approve)\z/;
+        Odoo::Ops::Trail->note( idem => $idem );
+    }
     $self->_instance_ok($req) if $self->{mode} ne 'local';
     # the operations of this config's packs are found by every registry this process makes from here on
     Odoo::Ops::Registry->use_config( $self->{config} );
@@ -379,14 +396,35 @@ sub _run ($self, $req, %o) {
     $params = $class->check_params($params);    # refuse before connecting
     Odoo::Ops::Trail->note( op => $name, params => [ sort keys %$params ] );
     return $self->_now( $class, $params, $req, $check ) if $class->immediate;
+    Odoo::Error->throw( kind => 'usage', message => "idem: $name " . ( $class->immediate ? 'is applied at once' : 'is a read' ) . ' and makes no run to hold a key',
+        fix => 'send idem with a write operation' ) if defined $req->{idem} && !$class->writes;
+    Odoo::Error->throw( kind => 'usage', message => 'idem: --check records no run, so it holds no key', fix => 'send the key with the run, not the check' )
+        if defined $req->{idem} && $check;
     my $ctx = $self->context($req);
+    my ( $claim, $idem );
+    if ( defined $req->{idem} ) {
+        my $digest = Odoo::Ops::Runs->request_digest( $name, $params );
+        $claim = Odoo::Ops::Runs->idem_claim( $self->_runs_root, instance => $ctx->instance, owner => $self->_owner( $req, $ctx ), key => $req->{idem} );
+        if ( my $run = $claim->run ) {
+            Odoo::Error->throw( kind => 'refused', code => 'idem-mismatch',
+                message => "idem '$req->{idem}' belongs to run $run->{id} ($run->{op}), which was a different request",
+                fix => 'a key means one request: give this request a key of its own, or repeat the first one exactly' )
+                if ( $claim->request // '' ) ne $digest;
+            return $self->_idem_answer( $ctx, $run, $req->{idem} );
+        }
+        $idem = { key => $req->{idem}, owner => $claim->owner, request => $digest };
+    }
     # a read leaves a folder unless --check or the config's record_reads = 0 says not; a write always plans into one
     my $keep = !$check && ( $class->writes || $ctx->config->record_reads );
     my $dir  = $keep ? $ctx->run_dir($name) : undef;
     my $op   = $class->new( ctx => $ctx, params => $params );
     my $out  = $op->run;
 
-    return $self->_emit_plan( $out, $ctx, $check, $dir ) if blessed($out) && $out->isa('Odoo::Ops::Plan');
+    if ( blessed($out) && $out->isa('Odoo::Ops::Plan') ) {
+        my $res = $self->_emit_plan( $out, $ctx, $check, $dir, ( $idem ? ( idem => $idem ) : () ) );
+        $claim->bind( $res->{run_id}, $idem->{request} ) if $claim && defined $res->{run_id};
+        return $res;
+    }
 
     my $path;
     if ($dir) {
@@ -426,9 +464,75 @@ sub _emit_plan ($self, $plan, $ctx, $check, $dir, %o) {
         $path   = $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
         $run_id = basename($dir);
         Odoo::Ops::Runs->index_plan( $dir, $plan, now => $ctx->now, ttl => $ctx->plan_ttl, by => $ctx->actor,
-            ( defined $o{reverts} ? ( reverts => $o{reverts} ) : () ) );
+            ( defined $o{reverts} ? ( reverts => $o{reverts} ) : () ), ( $o{idem} ? ( idem => $o{idem} ) : () ) );
     }
-    return { kind => 'plan', plan => $plan, path => $path, run_id => $run_id, check => $check, approval => $ctx->approval };
+    return { kind => 'plan', plan => $plan, path => $path, run_id => $run_id, check => $check, approval => $ctx->approval,
+        ( $o{idem} ? ( idem => $o{idem}{key} ) : () ) };
+}
+
+# ---- the idempotency key ---------------------------------------------------------------------------------
+
+sub _runs_root ($self) {
+    return $self->{config}->get('runs_dir') // Odoo::Error->throw( kind => 'config', message => 'config has no runs_dir' );
+}
+
+# whose key it is: the login the request runs as (a session's, the user it belongs to)
+sub _owner ($self, $req, $ctx = undef) {
+    my $c = $req->{credential};
+    if ( $self->{mode} ne 'local' && ref $c eq 'HASH' && defined $c->{session} ) {
+        $ctx //= $self->context($req);
+        my $uid = $ctx->client->uid;
+        return "uid:$uid";
+    }
+    if ( $self->{mode} ne 'local' && ref $c eq 'HASH' && defined $c->{label} && $self->{credentials}{ $c->{label} } ) {
+        return $self->{credentials}{ $c->{label} }{login} // $self->{config}->get('login');
+    }
+    return $ctx ? $ctx->login : $self->{config}->get('login');
+}
+
+# The key of an apply or an approve: it belongs to the run being worked on. A key bound to another run is a
+# different request; a key not yet bound is bound here. Returns the claim, which holds the key until it is dropped.
+sub _idem_bind ($self, $req, $ctx, $dir) {
+    my $key   = $req->{idem};
+    my $claim = Odoo::Ops::Runs->idem_claim( $self->_runs_root, instance => $self->{config}->instance, owner => $self->_owner( $req, $ctx ), key => $key );
+    my $id    = basename($dir);
+    if ( my $run = $claim->run ) {
+        Odoo::Error->throw( kind => 'refused', code => 'idem-mismatch',
+            message => "idem '$key' belongs to run $run->{id} ($run->{op}); this request is for run $id",
+            fix => 'a key means one request: give this request a key of its own' )
+            if $run->{id} ne $id;
+        return $claim;
+    }
+    my $mine = Odoo::Ops::Runs->new( dir => dirname($dir) )->peek($id);
+    my $has  = $mine && ref $mine->{idem} eq 'HASH' ? $mine->{idem} : undef;
+    Odoo::Error->throw( kind => 'refused', code => 'idem-mismatch',
+        message => "run $id was made with another idem key; '$key' is not its key",
+        fix => 'send the key the run was made with, or none' )
+        if $has && $has->{key} ne $key;
+    $claim->bind( $id, $has ? $has->{request} : undef );
+    Odoo::Ops::Runs->set_idem( $dir, { key => $key, owner => $claim->owner, request => ( $has ? $has->{request} : undef ) } ) if !$has;
+    return $claim;
+}
+
+# The first answer again, from the run the key belongs to: its result once applied, else its plan. Nothing is sent to Odoo.
+sub _idem_answer ($self, $ctx, $run, $key) {
+    Odoo::Ops::Trail->note( repeat => 1 );
+    my $dir = File::Spec->catdir( $self->_runs_root, $run->{id} );
+    if ( ref $run->{result} ) {
+        my $rf = File::Spec->catfile( $dir, 'result.json' );
+        my $h;
+        if ( -e $rf && open my $fh, '<', $rf ) {
+            $h = eval { Odoo::Ops::json()->decode( do { local $/; <$fh> } ) };
+            close $fh;
+        }
+        $h ||= { applied => 1, op => $run->{op}, plan_fingerprint => $run->{fingerprint}, total => $run->{changes}, counts => $run->{result}{counts} // {},
+            by_bucket => {}, verified => 0, not_verified => 0, journal => $run->{result}{journal}, created => {}, written => {}, unlinked => {},
+            custom => [], failed_changes => [], invariants => [], invariants_failed => 0 };
+        return { kind => 'result', result => bless( {%$h}, 'Odoo::Ops::Result' ), path => $rf, dir => $dir, run_id => $run->{id}, idem => $key, repeat => 1 };
+    }
+    my $path = File::Spec->catfile( $dir, 'plan.json' );
+    my $plan = Odoo::Ops::Plan->load($path);
+    return { kind => 'plan', plan => $plan, path => $path, run_id => $run->{id}, check => 0, approval => $ctx->approval, idem => $key, repeat => 1 };
 }
 
 # ---- paths -----------------------------------------------------------------------------------------
@@ -474,6 +578,10 @@ sub _apply ($self, $req) {
     return { kind => 'nothing', dir => $dir, run_id => basename($dir) } if _is_nothing($dir);
     Odoo::Ops::Trail->note( op => $plan->op, run => basename($dir) ) if $self->{mode} eq 'daemon';
     my $ctx = $self->context($req);
+    my $claim = defined $req->{idem} ? $self->_idem_bind( $req, $ctx, $dir ) : undef;
+    if ( $claim && ( my $run = $claim->run ) ) {
+        return $self->_idem_answer( $ctx, $run, $req->{idem} ) if ref $run->{result};
+    }
     $ctx->use_run_dir($dir);
     my $o = ref $req->{options} eq 'HASH' ? $req->{options} : {};
     my $result = Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir,
@@ -481,7 +589,7 @@ sub _apply ($self, $req) {
         ( $o->{stop_after} ? ( stop_after => $o->{stop_after} ) : () ),
         ( ref $o->{only} eq 'ARRAY' ? ( only => [ @{ $o->{only} } ] ) : () ) );
     my $saved = $result->save( File::Spec->catfile( $dir, 'result.json' ) );
-    return { kind => 'result', result => $result, path => $saved, dir => $dir };
+    return { kind => 'result', result => $result, path => $saved, dir => $dir, ( defined $req->{idem} ? ( idem => $req->{idem} ) : () ) };
 }
 
 sub _approve ($self, $req) {
@@ -496,9 +604,16 @@ sub _approve ($self, $req) {
         message => 'plan was made against a different instance than this config',
         fix => 'approve with the config of the instance the plan was made for, or plan again with this one' )
         if Odoo::Ops::json()->encode( $plan->instance ) ne Odoo::Ops::json()->encode( $cfg->instance );
+    my $claim = defined $req->{idem} ? $self->_idem_bind( $req, undef, $dir ) : undef;
+    if ( $claim && ( my $run = $claim->run ) ) {
+        # approved already (or carried on from there): the first answer again
+        Odoo::Ops::Trail->note( repeat => 1 );
+        return { kind => 'approved', idem => $req->{idem}, repeat => 1, record => { id => $run->{id}, state => $run->{state}, approval => $run->{approval}, expires => $run->{expires} } }
+            if $run->{approval};
+    }
     my $rec = Odoo::Ops::Runs->approve_plan( $dir, $plan, by => ( Odoo::Ops::Trail->resolve_actor($cfg) )[0],
         note => $req->{note}, ttl => $cfg->plan_ttl );
-    return { kind => 'approved', record => { id => $rec->{id}, state => $rec->{state}, approval => $rec->{approval}, expires => $rec->{expires} } };
+    return { kind => 'approved', ( defined $req->{idem} ? ( idem => $req->{idem} ) : () ), record => { id => $rec->{id}, state => $rec->{state}, approval => $rec->{approval}, expires => $rec->{expires} } };
 }
 
 sub _journal ($self, $req) {
