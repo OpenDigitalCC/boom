@@ -222,6 +222,7 @@ like( $out, qr/^  and 2 more \(oom-ops show \S+-core\.import\S* --conf \Q$conf\E
     like( $out, qr/\A\{\n  "rows" : \[/, '... leaving the rows on stdout' );
     ( $out, $rc, $err ) = oom( 'run', 'test.echo', '--conf', $conf, '--json' );
     unlike( $err, qr/fields \(what each row key means\)/, 'with --json the fields hint is never printed' );
+    is_deeply( json($out)->{fields}, { n => { portable_type => 'integer', string => 'Row number' } }, 'with --json the fields block is in the document (stock-6 O-18)' );
     is_deeply( [ grep { !{ map { $_ => 1 } @before }->{$_} } run_dirs() ] > 0 ? [1] : [0], [1], 'a read is recorded by default (record_reads defaults to 1)' );
 
     my $conf0 = "$tmp/ops-noreads.conf";

@@ -2125,3 +2125,17 @@ Findings:
 - 19 takes `/mail/message/update_content` as `message_id` and `update_data` (the flat form is the source's error, not probed live); 18 takes the flat form as 16 does.
 - `res.groups.users` is `user_ids` on 19, and `res.users.groups_id` is `group_ids`: the live test picks the field by what `fields_get` says.
 - `docs/AGENT-GUIDE.md` line 12 still says "Discuss (Odoo 16 only)"; the spec leaves the guide unchanged, so the line is stale for the owner to rule on.
+
+## 2026-10-18 - Stock pieces the lab lacked (stock-6), live on 16, 18, 19 and hr18
+
+From docs/specs/stock-6.md. Offline: `t/80-stock-6.t` (77 checks: numeric-string ids and the access-fault wording, the backorder choice through `Validate` and through the runner as a held change, a three-line `stock.transfer` with its revert and its row errors, the state read back after a call, the scope refused at plan, `revert: none`), a `--json` check in `t/44`; the whole suite 121 files, 9279 tests, PASS.
+
+Live, `./scripts/live-proof.sh SERIES t/81-stock-6-live.t` (stamp `st6-1018-N`): 36/36 on 16, 36/36 on 18, 36/36 on 19, 36/36 on hr18. A string id read; the backorder choice both ways (no choice held with the move short named and the picking left staged; `create` leaves the picking done and a backorder of the four short; `cancel` leaves it done with none); a pallet of three quants moved by one `stock.transfer` (one picking, two moves, three lines, the quants read back as predicted) and put back by `revert`; `action_assign` read back by `state`; a call outside the scope refused at plan. The pre-existing `t/94-stock-live.t` and `t/88-stock-dispatch-live.t` (86 checks) pass on 16, 18 and 19 after the change to `Transfer->apply` and `Validate`.
+
+Findings:
+
+- On 16 a picking made with `immediate_transfer` true and six of ten done was validated with no backorder wizard and no backorder, so a staged picking for the choice is made without the flag.
+- Validating a transfer with the `Odoo::Ops::Stock::Transfer` code never asks about a backorder: it stages the whole demand.
+- The plan-time scope check refused nothing in the offline suite or in the live stock tests: every shipped operation declares what its changes call. The custom changes of other packs declare no `calls` yet, so they are checked at apply and the plan says so.
+
+Left on the instances: the stamped products are archived, the stamped pickings are done or cancelled, the stamped package and quants remain in `WH/Stock` and `WH/Stock/Bay A`.

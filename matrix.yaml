@@ -297,6 +297,13 @@ rows:
     18: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: relocate, net and reverse 31/31 on each of 16, 18 and 19" }
     19: { grade: live, evidence: "t/94-stock-live.t 2026-10-13: relocate, net and reverse 31/31 on each of 16, 18 and 19" }
     20: { grade: not-probed }
+  - name: stock.transfer
+    kind: operation
+    16: { grade: live, evidence: "t/81-stock-6-live.t 2026-10-18: 36/36 on each of 16, 18 and 19 (and hr18): a pallet of three quants moved by one transfer and put back by revert" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/81-stock-6-live.t 2026-10-18: 36/36 on each of 16, 18 and 19 (and hr18): a pallet of three quants moved by one transfer and put back by revert" }
+    19: { grade: live, evidence: "t/81-stock-6-live.t 2026-10-18: 36/36 on each of 16, 18 and 19 (and hr18): a pallet of three quants moved by one transfer and put back by revert" }
+    20: { grade: not-probed }
   - name: mailing.lists
     kind: operation
     16: { grade: live, evidence: "t/85-mailing-live.t 2026-10-15: 142/142 on 16 (demo16, mail catcher), second pass" }
