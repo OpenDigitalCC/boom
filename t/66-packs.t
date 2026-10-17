@@ -79,9 +79,9 @@ PM
         like( msg_of($e), qr/\Apack \Q$name\E: /, "$why: names the pack" );
         like( msg_of($e), $re, "$why: and the line" );
     }
-    my $e = caught { Odoo::Ops::Pack->manifest( make_pack( $root, 'future', oom_min => '0.31' ) ) };
-    is( msg_of($e), 'pack future needs OOM 0.31, this is 0.30', 'an oom_min newer than the running OOM is refused by name' );
-    ok( !caught { Odoo::Ops::Pack->manifest( make_pack( $root, 'same', oom_min => '0.30' ) ) }, 'the running version itself is enough' );
+    my $e = caught { Odoo::Ops::Pack->manifest( make_pack( $root, 'future', oom_min => '99.0' ) ) };
+    is( msg_of($e), "pack future needs OOM 99.0, this is $Odoo::Ops::VERSION", 'an oom_min newer than the running OOM is refused by name' );
+    ok( !caught { Odoo::Ops::Pack->manifest( make_pack( $root, 'same', oom_min => $Odoo::Ops::VERSION ) ) }, 'the running version itself is enough' );
     ok( !caught { Odoo::Ops::Pack->manifest( make_pack( $root, 'older', oom_min => '0.9' ) ) }, 'dotted numbers compare by component: 0.9 is older than 0.30' );
     is( Odoo::Ops::Pack->version_cmp( '0.30', '0.4' ), 1, '0.30 is newer than 0.4' );
     like( msg_of( caught { Odoo::Ops::Pack->manifest("$root/nothing-here") } ), qr/pack nothing-here: .*pack\.yaml is missing/, 'a directory with no pack.yaml' );
@@ -131,16 +131,16 @@ PL
 {
     my $root = "$tmp/r";
     make_pack( $root, 'fine' );
-    make_pack( $root, 'toonew', oom_min => '0.31' );
+    make_pack( $root, 'toonew', oom_min => '99.0' );
     make_pack( $root, 'wrongop', op => 'other.hello' );
     make_pack( $root, 'mangled', y => { name => 'mangled', version => 'x' } );
     my $reg = Odoo::Ops::Registry->new( pack_dirs => [$root], cache_dir => $cache );
     is_deeply( [ sort keys %{ { $reg->packs } } ], ['fine'], 'only the good pack loads' );
     my %why = map { $_->{name} => $_->{reason} } $reg->refused;
-    is( $why{toonew}, 'pack toonew needs OOM 0.31, this is 0.30', 'oom_min' );
+    is( $why{toonew}, "pack toonew needs OOM 99.0, this is $Odoo::Ops::VERSION", 'oom_min' );
     like( $why{wrongop}, qr/operation 'other\.hello' is not named wrongop\.<op>/, 'an operation outside the pack\'s name' );
     like( $why{mangled}, qr/pack mangled: pack\.yaml has no oom_min/, 'a bad pack.yaml' );
-    like( msg_of( caught { $reg->class_for('toonew.hello') } ), qr/pack toonew needs OOM 0.31/, 'asking for a refused pack\'s operation gives the reason' );
+    like( msg_of( caught { $reg->class_for('toonew.hello') } ), qr/pack toonew needs OOM 99\.0/, 'asking for a refused pack\'s operation gives the reason' );
     ok( $reg->class_for('fine.hello'), 'the good pack is unaffected' );
     ok( $reg->class_for('core.get'), 'and so is core' );
     like( msg_of( caught { $reg->class_for('nope.thing') } ), qr/no operation 'nope\.thing'/, 'an unknown name is still unknown' );
@@ -261,14 +261,14 @@ PM
 {
     my $root = "$tmp/d";
     make_pack( $root, 'seen' );
-    make_pack( $root, 'toonew', oom_min => '0.31' );
+    make_pack( $root, 'toonew', oom_min => '99.0' );
     my %base = ( url => 'https://odoo.example', db => 'd', login => 'l' );
     my $doc = bless {}, 'Odoo::Ops::Core::Doctor';
     my %line = map { $_->{name} => $_ } $doc->_pack_dir_checks( Odoo::Ops::Config->new( %base, pack_dirs => $root ) );
     is( $line{'pack.seen'}{status}, 'ok', 'doctor: a loaded pack is ok' );
     like( $line{'pack.seen'}{detail}, qr/version 1\.0\.0, needs OOM 0\.30, series 16 18, operations seen\.hello/, 'with its version, oom_min, series and operations' );
     is( $line{'pack.toonew'}{status}, 'warn', 'a refused pack is a warning' );
-    like( $line{'pack.toonew'}{detail}, qr/refused: pack toonew needs OOM 0\.31, this is 0\.30/, 'with the reason' );
+    like( $line{'pack.toonew'}{detail}, qr/refused: pack toonew needs OOM 99\.0, this is \Q$Odoo::Ops::VERSION\E/, 'with the reason' );
     my %named = map { $_->{name} => $_ } $doc->_pack_dir_checks( Odoo::Ops::Config->new( %base, pack_dirs => $root, pack => 'toonew' ) );
     is( $named{'pack.toonew'}{status}, 'fail', 'and a failure when the config\'s pack names it' );
     is_deeply( [ $doc->_pack_dir_checks( Odoo::Ops::Config->new( %base, pack_dirs => "$tmp/empty-dir" ) ) ], [], 'nothing is said when no pack is configured' );
@@ -281,7 +281,7 @@ PM
         <$ph>;
     };
     like( $out, qr/^seen\.hello\s+read\s+says hello \(pack seen 1\.0\.0\)$/m, 'oom-ops list shows a pack operation with its pack and version' );
-    like( $out, qr/^pack refused: pack toonew needs OOM 0\.31, this is 0\.30$/m, 'and a refused pack with its reason' );
+    like( $out, qr/^pack refused: pack toonew needs OOM 99\.0, this is \Q$Odoo::Ops::VERSION\E$/m, 'and a refused pack with its reason' );
     $out = do {
         local $ENV{ODOO_OOM_PACK_DIRS} = $root;
         local $ENV{XDG_CACHE_HOME} = "$tmp/xdg";

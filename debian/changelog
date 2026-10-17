@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.31) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.31) trixie; urgency=medium
 
   * oomd, a resident OOM: named, several to an instance, started by lazysite or
     systemd: docs/specs/oomd-1.md.
