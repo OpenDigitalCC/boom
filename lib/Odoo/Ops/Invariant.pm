@@ -169,6 +169,8 @@ sub for_plan ($class, $ctx, $plan) {
 # The packs an operation answers for, as a set: none for a name the registry
 # does not know (a revert, a resume), which no pack's rules judge.
 sub _packs_of ($class, $reg, $op) {
+    # every operation name has a dot (core.read, crm-page.lead); a revert or resume plan's does not, and asking the registry for it would scan every namespace
+    return {} if !defined $op || $op !~ /\./;
     my $cls = eval { $reg->class_for($op) } or return {};
     return { map { $_ => 1 } $cls->invariant_packs };
 }
