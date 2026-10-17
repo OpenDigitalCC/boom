@@ -17,6 +17,7 @@ override_dh_auto_build:
 	pod2man --section=1 --center="libodoo-oom-perl" --release="$(VERSION)" bin/oom-ops debian/oom-ops.1
 	pod2man --section=1 --center="odoo-oom-tools" --release="$(VERSION)" bin/oom-accounts debian/oom-accounts.1
 	pod2man --section=1 --center="odoo-oom-tools" --release="$(VERSION)" bin/oom-mailshot debian/oom-mailshot.1
+	pod2man --section=1 --center="odoo-oom-tools" --release="$(VERSION)" bin/oomd debian/oomd.1
 
 # Three binary packages from one tree: the tools' modules (lib/Odoo/Tools and
 # the Odoo::Accounts compatibility stub) go to odoo-oom-tools only, packs/ goes
@@ -29,7 +30,7 @@ override_dh_install:
 	rm -rf debian/odoo-oom-packs/usr/share/odoo-oom/packs/*/t
 
 override_dh_auto_clean:
-	rm -f debian/oom-ops.1 debian/oom-accounts.1 debian/oom-mailshot.1
+	rm -f debian/oom-ops.1 debian/oom-accounts.1 debian/oom-mailshot.1 debian/oomd.1
 
 # The agent guide and the documents use case stay readable as installed (cat,
 # grep, oom-ops guide prints the guide's path; the guide points at the use

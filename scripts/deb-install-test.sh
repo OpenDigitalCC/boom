@@ -37,3 +37,26 @@ echo "ownership of the packs: ok"
 oom-ops list | grep '^crm-page\.' | sed 's/ .*//' | tr '\n' ' '; echo
 oom-ops describe crm-page.lead > /dev/null || { echo "oom-ops describe crm-page.lead failed"; exit 1; }
 echo "packs: crm-page listed and described from the installed default directory"
+# oomd: its help and man page, the unit template shipped and not enabled, then a daemon started, asked for its health and
+# stopped (the instance behind it is not needed for that: the config only has to load)
+oomd --help > /dev/null || { echo "oomd --help failed"; exit 1; }
+test -f /usr/share/man/man1/oomd.1.gz || { echo "oomd man page missing"; exit 1; }
+dpkg -L odoo-oom-tools | grep -q 'usr/lib/systemd/user/oomd@.service' || { echo "odoo-oom-tools lacks the oomd@.service template"; exit 1; }
+ls /etc/systemd/user/*.wants/oomd@* > /dev/null 2>&1 && { echo "an oomd unit is enabled"; exit 1; }
+mkdir -p /tmp/oomd-smoke/run /tmp/oomd-smoke/runs
+chmod 700 /tmp/oomd-smoke/run
+echo k > /tmp/oomd-smoke/key
+chmod 600 /tmp/oomd-smoke/key
+printf 'url = https://odoo.invalid\ndb = d\nlogin = u\napi_key_file = /tmp/oomd-smoke/key\nruns_dir = /tmp/oomd-smoke/runs\nworkers = 2\n' > /tmp/oomd-smoke/oomd.conf
+export XDG_RUNTIME_DIR=/tmp/oomd-smoke/run XDG_STATE_HOME=/tmp/oomd-smoke/state XDG_CACHE_HOME=/tmp/oomd-smoke/cache
+oomd --name smoke --config /tmp/oomd-smoke/oomd.conf --foreground > /tmp/oomd-smoke/ready.txt 2>&1 &
+pid=$!
+i=0
+while [ $i -lt 100 ] && ! grep -q '^oomd smoke ready ' /tmp/oomd-smoke/ready.txt 2>/dev/null; do sleep 0.1; i=$((i+1)); done
+grep -q '^oomd smoke ready ' /tmp/oomd-smoke/ready.txt || { echo "oomd did not become ready"; cat /tmp/oomd-smoke/ready.txt; exit 1; }
+oomd --check --name smoke || { echo "oomd --check failed"; exit 1; }
+oomd status | grep -q '^smoke pid=' || { echo "oomd status does not list the daemon"; exit 1; }
+kill -TERM $pid
+wait $pid || { echo "oomd did not exit 0 on SIGTERM"; exit 1; }
+test ! -S /tmp/oomd-smoke/run/oomd/smoke.sock || { echo "oomd left its socket"; exit 1; }
+echo "oomd: started, health answered, stopped on SIGTERM with the socket removed; unit template shipped and not enabled"

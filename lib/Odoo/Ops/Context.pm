@@ -90,27 +90,9 @@ sub new ($class, %args) {
     my $password  = delete $cred{password};
     my $pw_file   = delete $cred{password_file};
     my $by_login  = defined $password;
-    my $inner = $args{transport} // do {
-        my %backend = (
-            jsonrpc => 'Odoo::Transport::JSONRPC',
-            xmlrpc  => 'Odoo::Transport::XMLRPC',
-            json2   => 'Odoo::Transport::JSON2',
-            session => 'Odoo::Transport::Session',
-        );
-        # a session credential selects the session transport
-        my $name = $cred{session} || $by_login ? 'session' : ( $config->get('transport') // 'jsonrpc' );
-        my $pkg  = $backend{$name}
-            or Odoo::Error->throw( kind => 'config', message => "unknown transport '$name'" );
-        require( $pkg =~ s{::}{/}gr . '.pm' );
-        $pkg->new(
-            url                => $config->get('url'),
-            timeout            => $config->get('timeout') // 120,
-            max_response_bytes => $config->get('max_response_bytes'),
-            ssl_ca_file        => $config->get('ssl_ca_file'),
-            ssl_verify         => $config->get('ssl_verify'),
-            ( $cred{session} ? ( session => $cred{session} ) : () ),
-        );
-    };
+    # a session credential selects the session transport
+    my $inner = $args{transport} // $class->build_transport(
+        $config, ( $cred{session} || $by_login ? 'session' : undef ), ( $cred{session} ? ( session => $cred{session} ) : () ) );
     delete $cred{session};
     if ($by_login) {
         # the session answers who is calling; no login or key rides the calls
@@ -143,7 +125,7 @@ sub new ($class, %args) {
         url       => $config->get('url'),
         db        => $config->get('db'),
         %cred,
-        ( $cache ? ( cache => $cache, cache_ttl_version => $config->cache_ttl_version ) : () ),
+        ( $cache ? ( cache => $cache, cache_ttl_version => $config->cache_ttl_version, ( $args{stamp_memory} ? ( stamp_memory => $args{stamp_memory} ) : () ) ) : () ),
         transport => $guard,
         context   => \%ctx,
         ( $args{retries} ? ( retries => $args{retries} ) : () ),
@@ -175,6 +157,36 @@ sub new ($class, %args) {
     $self->open_session($password)
         if $by_login && !$args{defer_login} && !( $inner->can('session_id') && defined $inner->session_id );
     return $self;
+}
+
+=head2 build_transport($config, $name, %opts)
+
+The transport this config's connection uses: C<$name> is C<session> for a web
+session (C<< session => $id >> may be given), else the config's C<transport>
+(C<jsonrpc> by default). A resident program that keeps one connection open for
+a key credential builds it here once and hands it to C<new> as C<transport>.
+
+=cut
+
+sub build_transport ($class, $config, $name = undef, %opts) {
+    my %backend = (
+        jsonrpc => 'Odoo::Transport::JSONRPC',
+        xmlrpc  => 'Odoo::Transport::XMLRPC',
+        json2   => 'Odoo::Transport::JSON2',
+        session => 'Odoo::Transport::Session',
+    );
+    $name //= $config->get('transport') // 'jsonrpc';
+    my $pkg = $backend{$name}
+        or Odoo::Error->throw( kind => 'config', message => "unknown transport '$name'" );
+    require( $pkg =~ s{::}{/}gr . '.pm' );
+    return $pkg->new(
+        url                => $config->get('url'),
+        timeout            => $config->get('timeout') // 120,
+        max_response_bytes => $config->get('max_response_bytes'),
+        ssl_ca_file        => $config->get('ssl_ca_file'),
+        ssl_verify         => $config->get('ssl_verify'),
+        ( $opts{session} ? ( session => $opts{session} ) : () ),
+    );
 }
 
 sub config ($self) { $self->{config} }

@@ -344,6 +344,33 @@ sub count_fields_get ($fake) { scalar grep { $_->[1] eq 'execute_kw' && $_->[6] 
     ok( !defined $plain->cache, 'a context given a transport remembers nothing unless told where' );
 }
 
+# ---- a resident program lends the state of ir.model.fields from one client to the next (oomd) ----------------------------
+{
+    my $dir = "$tmp/mem";
+    my $now = 1_000_000;
+    my %mem;
+    my $reads = sub ($fake) { scalar grep { $_->[6] eq 'search_read' } @{ $fake->object_calls } };
+    my $f1 = fake( wd => '2026-10-01 10:00:00' );
+    client( $f1, $dir, stamp_memory => \%mem, now => sub { $now } )->model('res.partner')->fields;
+    is( $reads->($f1), 2, 'the first client reads the state of ir.model.fields (the newest row and the newest date)' );
+    my $f2 = fake( wd => '2026-10-01 10:00:00' );
+    my $c2 = client( $f2, $dir, stamp_memory => \%mem, now => sub { $now + 10 } );
+    $c2->model('res.partner')->fields;
+    is( $reads->($f2), 0, 'the next client, within cache_ttl_version, reads none: the memory is lent' );
+    is( count_fields_get($f2), 0, '... and the fields come from the cache directory' );
+    my $f3 = fake( wd => '2026-10-01 10:00:00' );
+    client( $f3, $dir, stamp_memory => \%mem, now => sub { $now + 400 } )->model('res.partner')->fields;
+    is( $reads->($f3), 2, 'after cache_ttl_version seconds (300) it is read again' );
+    my $f4 = fake( wd => '2026-10-01 10:00:00' );
+    client( $f4, $dir, stamp_memory => \%mem, now => sub { $now + 401 }, cache_ttl_version => 0 )->model('res.partner')->fields;
+    is( $reads->($f4), 2, 'with cache_ttl_version = 0 it is read for every client' );
+    my $f5 = fake( wd => '2026-10-01 10:00:00' );
+    client( $f5, $dir, now => sub { $now + 402 } )->model('res.partner')->fields;
+    is( $reads->($f5), 2, 'a client given no memory reads it, as before' );
+    is_deeply( [ sort keys %mem ], ['tester'], 'the memory is kept per login' );
+    unlike( JSON::PP->new->encode( \%mem ), qr/\Q$KEY\E|DISTINCTIVE/, '... and holds no key and no value' );
+}
+
 # ---- doctor names the directory and the files, never what is in them ----------------------------------------------------
 {
     require Odoo::Ops::Core::Doctor;

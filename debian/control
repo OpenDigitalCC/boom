@@ -55,9 +55,11 @@ Replaces: libodoo-oom-perl (<< 0.13)
 Description: workflow tools over the Odoo object mapper (OOM)
  Command-line tools that compose OOM's operations into workflows and
  carry the rules a business wants around them: oom-accounts
- (accounts and roles for an external application) and oom-mailshot
- (a mailing from contacts to progress). OOM itself stays the mapper
- and the primitives; what a tool decides, a tool says.
+ (accounts and roles for an external application), oom-mailshot
+ (a mailing from contacts to progress) and oomd (a resident OOM that
+ serves the operations over a unix socket, named, several to an Odoo
+ instance, with a systemd user unit template). OOM itself stays the
+ mapper and the primitives; what a tool decides, a tool says.
 
 Package: odoo-oom-packs
 Architecture: all

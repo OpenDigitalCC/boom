@@ -1,3 +1,5 @@
+bin/oomd usr/bin/
+debian/oomd@.service usr/lib/systemd/user/
 bin/oom-accounts usr/bin/
 bin/oom-mailshot usr/bin/
 lib/Odoo/Tools usr/share/perl5/Odoo/

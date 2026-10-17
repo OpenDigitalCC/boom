@@ -1,0 +1,25 @@
+# A template for a user unit: one instance is one named daemon, oomd@NAME.service reading
+# ~/.config/oomd/NAME.conf. Two instances are two daemons, each with its own socket, files and credentials.
+# Nothing enables it: the owner of the account does, with
+#   systemctl --user enable --now oomd@NAME.service
+# oomd tells systemd (sd_notify, READY=1) when its socket accepts, and prints the same fact as a line on stdout.
+[Unit]
+Description=oomd %i, a resident OOM serving one Odoo database
+Documentation=man:oomd(1)
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/oomd --name %i --config %h/.config/oomd/%i.conf --foreground
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+# SIGTERM finishes the requests in hand (up to shutdown_deadline in the config), removes the socket and exits 0
+KillSignal=SIGTERM
+TimeoutStopSec=45
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target
