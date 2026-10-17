@@ -1914,3 +1914,18 @@ Findings:
 - A post by a login that is no member of a `chat` or `group` channel is refused by Odoo (offline fixture, from the source); only the public `channel` type was probed live.
 
 Left on the instances: nothing (the three stamped users, their partners, the channel, the attachments and the config copies were removed; the first probe runs of the survey left a stamped chat and users, removed by hand through Odoo's own calls).
+
+## 2026-10-17 - a credential change with nothing stored (cred-1), live on 16, 18, 19 and hr18
+
+From docs/specs/cred-1.md. Offline: `./scripts/run-tests.sh --summary` passes (102 files, 8097 checks); `t/65-core-credential.t` (new, 40 checks) runs `core.credential` on the accounts fixture with a stamped ordinary user on 16, 18 and 19: each action, each refusal (wrong old password, a password the policy refuses, a wrong code, a wrong identity-check password, a missing secret named, an unknown action, `needs-session` over a key, `not-applicable` without `auth_totp`), the audit (one `credential` event for each attempt, outcome and fault category, no value and no length), and that nothing is written (the runs folder and the whole temporary tree hold only the audit file). The command line runs through `bin/oom-ops` against the same fake: the secrets on standard input, a `--set` secret refused by name, `--check` refused, no run folder, no secret in standard output, standard error or the audit.
+
+Live, `./scripts/live-proof.sh <S> t/65-core-credential-live.t` (new, stamp `cr1-1018`, one internal user per run, deleted at the end; the TOTP secret in a 0600 file under the runs directory, removed): 47 of 47 on 16, 47 of 47 on 18, 47 of 47 on 19 and 47 of 47 on hr18. 17 not probed (it shares the host's one spare name with 18). `t/62-session-totp-live.t` and `t/58-audit-live.t` pass on 16 beside it (105 checks together). The run: the user changes their password (the new one signs in, the old one is a `credential` fault and Odoo's own authenticate refuses it), a wrong old password and a blank new one are refused in Odoo's words, a one-character password is accepted and changed back, two-factor goes on in Odoo's wizard (a wrong code first, then the computed one), the password alone then answers `second_factor`, the TOTP step opens the session, that session turns two-factor off, and `oom-ops run core.credential` changes the password once more with both passwords on standard input. Every secret, code and the URI is searched for in the audit and in every answer, error and output: none is there.
+
+Findings:
+
+- Odoo ends the session a password was changed on, on 16, 18, 19 and hr18: a second call on it is refused, and the Context's reopening finds no password to open one with (`refused/needs-session`). The person signs in again with the new password. OOM does not open it for them.
+- Odoo's words: a wrong old password `Access Denied` (category `credential`); a blank new password `Setting empty passwords is not allowed for security reasons!`; a wrong enable code `Verification failed, please double-check the 6-digit code` (category `validation`); a wrong password at the identity check `Incorrect Password, try again or click on Forgot Password to reset your password.` (category `validation`). The same on all four.
+- None of the instances has a password policy that refuses a one-character password (no `auth_password_policy`); a refusal by a policy is not probed.
+- On 19 the enable code travels in the call's context, and a code used as a number was sent to Odoo as a number (`expected string or bytes-like object, got 'int'`); the operation now sends it as the string it is.
+
+Left on the instances: nothing (each run's user was deleted by `unlink`; none was archived).

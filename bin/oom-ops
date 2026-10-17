@@ -215,6 +215,10 @@ it prints the rows and keeps no report.json. The config key record_reads = 0 doe
 the same for every read.
 --json prints the same as one object. A read prints its rows; the descriptor
 block 'fields' is printed with --schema (or --set fields=1).
+
+An operation marked 'now' by oom-ops list (core.credential) is applied at once and
+keeps nothing: no plan, no run folder. Its secrets are read from standard input, one
+per line, never given as --set values.
 EOT
         describe => "\nBuckets are the groups a plan sorts rows into; holds are the buckets whose rows\nwait for a person. oom-ops list names the operations.\n",
     );
@@ -256,6 +260,9 @@ sub set_params ($opt) {
     return \%params;
 }
 
+# read, write, or now (applied at once, never planned)
+sub kind_of ($class) { $class->immediate ? 'now' : $class->writes ? 'write' : 'read' }
+
 sub cmd_list () {
     my $opt = options(
         'list %o',
@@ -267,10 +274,10 @@ sub cmd_list () {
     for my $name ( $reg->names ) {
         my $class = $reg->class_for($name);
         if ($v) {
-            printf "%-20s %-5s %-44s %s\n", $name, ( $class->writes ? 'write' : 'read' ), $v->{operations}{$name}{text}, $class->summary;
+            printf "%-20s %-5s %-44s %s\n", $name, kind_of($class), $v->{operations}{$name}{text}, $class->summary;
         }
         else {
-            printf "%-20s %-5s %s\n", $name, ( $class->writes ? 'write' : 'read' ), $class->summary;
+            printf "%-20s %-5s %s\n", $name, kind_of($class), $class->summary;
         }
     }
     if ($v) {
@@ -350,10 +357,11 @@ sub cmd_describe () {
         pack        => $class->pack,
         ( $here ? ( here => $here->{text}, ( defined $here->{module} ? ( module => $here->{module} ) : () ) ) : () ),
         writes      => $class->writes ? 1 : 0,
+        ( $class->immediate ? ( immediate => 1 ) : () ),
         params      => $class->params,
         read_scope  => $class->read_scope,
         write_scope => $class->write_scope,
-        ( $class->writes ? ( buckets => $class->buckets, holds => $class->holds ) : ( fields => $class->fields ) ),
+        ( $class->immediate ? () : $class->writes ? ( buckets => $class->buckets, holds => $class->holds ) : ( fields => $class->fields ) ),
         ( $class->buckets_from ? ( buckets_from => $class->buckets_from ) : () ),
     } );
     return 0;
@@ -475,6 +483,19 @@ sub emit_plan ($plan, $ctx, $opt, %o) {
     return 0;
 }
 
+# An operation applied at once (core.credential): no plan, no run folder, no journal. The secrets
+# come from standard input, one per line, and are used and dropped; the answer is printed as JSON.
+sub run_immediate ($class, $params, $opt) {
+    die Odoo::Error->new( kind => 'usage', message => $class->op_name . ' is applied at once; --check has nothing to plan',
+        fix => 'oom-ops describe ' . $class->op_name . ' says what it does' ) if $opt->check;
+    my %secret = $class->read_secrets( $params, \*STDIN );
+    my $ctx = context( $opt->conf );
+    my $op  = $class->new( ctx => $ctx, params => $params );
+    my $out = $op->perform(%secret);
+    print $PRETTY->encode($out);
+    return 0;
+}
+
 sub cmd_run () {
     my $opt = options(
         'run <op> %o',
@@ -498,6 +519,7 @@ sub cmd_run () {
     }
     $params = $class->check_params($params);    # refuse before connecting
     Odoo::Ops::Trail->note( op => $name, params => [ sort keys %$params ] );
+    return run_immediate( $class, $params, $opt ) if $class->immediate;
     my $ctx = context( $opt->conf );
     # a read leaves a folder unless --check or the config's record_reads = 0 says not; a write always plans into one
     my $keep = !$opt->check && ( $class->writes || $ctx->config->record_reads );

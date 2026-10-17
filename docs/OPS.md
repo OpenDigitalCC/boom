@@ -470,6 +470,7 @@ One line per event, with `ts`, `event`, the fields above, `op` and `run` where t
 | `apply`, `revert`, `resume` | the runner finishes a pass | `outcome` (the run's state), `changes` (done, failed, held), `touched` (each record written as `model:id`; over 200, the first 200 and `touched_count`) |
 | `action` | a `core.action` or `core.wizard` change is applied | `model`, `ids`, `method`, `args_count` (a model-level call), `state_before`, `state_after`, `answer` (one line of what Odoo returned), `created` when the action made records |
 | `refused` | OOM refuses before calling Odoo | `code` |
+| `credential` | a `core.credential` action ends | `action`, `outcome`, `fault_category` for a fault; never a value, nor the length of one |
 
 `list`, `describe`, `guide` and `matrix` without `--conf` make no line, as they touch no instance. A command that ends non-zero with no error of its own (an apply that stopped) is `fault` for exit 3, `refused` for exit 1 and `config` for exit 2; `doctor` is `ok` for exit 1 (a warning in its report) and `fault` for exit 2.
 
@@ -612,6 +613,7 @@ When the key has expired, or the login is archived, or the key was deleted, the 
 | `core.user` | write | users and portal users through Odoo's flows: create, password and API key from files, reset, reset-take (a reset link becomes a password), activate, groups |
 | `core.access` | write | an app's groups, model access and record rules from its role file (see "Roles"), the stage 0 of `oom-accounts provision` |
 | `core.whoami` | read | the identity the connection acts as and the groups that user holds, by name (see "The groups a session holds") |
+| `core.credential` | now | your own password changed, or two-factor turned on or off, at once, with nothing planned, stored or echoed (see "Credential changes") |
 | `core.attach` | write | files onto any record (path and checksum in the plan, never the bytes); `replace` swaps one of the same name |
 | `core.fetch` | read | a record's attachments written to files (0600), checksums compared |
 | `core.reports` | read | the reports an instance has for a model, with the `report_name` core.report takes (see "Documents") |
@@ -1368,6 +1370,81 @@ and the trusted-device value are never in it.
 Probed live on 16, 18, 19 and hr18, 2026-10-17 (`t/62-session-totp-live.t`):
 the route is `/web/login/totp` and the fields `csrf_token`, `totp_token`,
 `remember` on each; 17 not probed.
+
+## Credential changes (`core.credential`)
+
+A plan and its journal are files, so a password given to one would be kept at
+rest. `core.credential` is the operation that changes a person's own
+credential and keeps nothing: it is `immediate`, a kind of its own. It has no
+plan, no run folder, no journal and no approval; it does the action at once, as
+the person whose credential the context holds, and answers what is now true.
+`oom-ops list` marks it `now`, where an operation is otherwise `read` or
+`write`, and `oom-ops describe core.credential` says `immediate`. Password
+change and two-factor only; it changes your own login, never another's.
+
+| Action | Takes | Does |
+|---|---|---|
+| `change-password` | `old`, `new` | Odoo's `res.users.change_password(old, new)` as the user. Answers Odoo's answer (`answer: 1`); the password is not read back. |
+| `totp-enable` | step one: `password`; step two (`wizard=N`): `password`, `code` | Odoo's own enable wizard. Step one answers `wizard`, `secret` and `uri` once, to the caller only, for the person to scan. Step two gives the authenticator's code and reads `totp_enabled` back. |
+| `totp-disable` | `password` | `action_totp_disable` through Odoo's identity check; reads `totp_enabled` back. |
+
+The secrets are not parameters. A Perl program gives them to `perform` in
+memory:
+
+    my $op = Odoo::Ops::Core::Credential->new( ctx => $ctx, params => { action => 'change-password' } );
+    my $now = $op->perform( old => $old, new => $new );
+    # { action => 'change-password', answer => 1 }
+
+`oom-ops run core.credential --set action=change-password --conf F` reads them
+from standard input, one per line (`old` then `new`; `password` then, for step
+two, `code`), and asks for them without echo when standard input is a terminal.
+A secret given as `--set old=...` is refused by name (it would sit in shell
+history), `--check` has nothing to plan, and a line missing from standard input
+is refused naming it. The answer is printed as JSON; with `totp-enable` step
+one it holds the secret and the URI, and nothing else the command prints holds
+a secret.
+
+The context's credential is the person's: a `password` or `session` credential
+(`Odoo::Ops::Context->new( config => $c, credential => { login => $l, session => $sid } )`),
+or a key given in memory for `change-password`. The two-factor actions need a
+web session, because Odoo's identity check belongs to one: over an API key they
+are `refused/needs-session`, and on an instance without the `auth_totp` module
+`refused/not-applicable`.
+
+What Odoo answers is passed on in Odoo's words, with its category: a wrong old
+password is the `credential` fault `Access Denied`; a blank new password is
+`Setting empty passwords is not allowed for security reasons!`; a wrong code is
+a `validation` fault, `Verification failed, please double-check the 6-digit
+code`, and the wizard stays so the code can be given again; a wrong password at
+the identity check is `Incorrect Password, try again or click on Forgot Password
+to reset your password.` A password policy the instance has is Odoo's to
+enforce and arrives the same way.
+
+Odoo ends the session a password was changed on: the next call on it is
+refused, and the person signs in with the new password (and, with two-factor
+on, the code, through the session transport's `complete_totp`).
+
+The audit holds one `credential` event for each action, whatever its outcome:
+the `action`, the login (who), the `outcome` and, for a fault, its
+`fault_category`. No password, code, secret or URI is in it, and no length of
+one; the command line's `command` event names `action` among the parameters
+and gives no value. The answers, the errors and the output carry none either.
+
+The Odoo path on every series probed (16, 18, 19 and hr18; 17 not probed) is
+the same calls, as the user: `res.users.change_password` (a model method;
+`@api.model`); `res.users.action_totp_enable_wizard`, then the wizard's
+`secret` and `url` read from `auth_totp.wizard`; `auth_totp.wizard.enable`
+(16 and 18 read the code from the wizard's `code`, written first; 19 from
+the call's `context.code`); `res.users.action_totp_disable`; each of the last
+three answers `res.users.identitycheck` when the session has not just been
+checked, and `run_check` finishes it (16 and 18 read the password from the
+wizard's `password`; 19 from `context.password`); `totp_enabled` read back
+from `res.users`. Proved 2026-10-17 by `t/65-core-credential-live.t`: 47
+checks on each of 16, 18, 19 and hr18, with a stamped user who changes the
+password (the new one signs in, the old one does not), turns two-factor on with
+a computed code, signs in through the TOTP step, turns it off and changes the
+password again through `oom-ops` with the secrets on standard input; the
+instances have no password policy that refuses a one-character password.
 
 ## Files on records (`core.attach`, `core.fetch`)
 

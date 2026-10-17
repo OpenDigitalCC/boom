@@ -34,7 +34,7 @@ Every line is one JSON object with C<ts>, C<event>, the fields that say who
 (C<actor>, C<actor_from>, C<os_user>, C<login>, C<uid>, C<host>, C<pid>,
 C<instance>, C<db>) and the fields of its event. At the C<core> level the
 events are C<command plan read approve withdraw close apply revert resume
-action refused>; at the C<transaction> level every RPC call is a line as well
+action refused credential>; at the C<transaction> level every RPC call is a line as well
 (C<event: call>, the record L<Odoo::Ops::Audit> writes). No value is ever
 logged: each event has a fixed set of keys and the trail refuses any other.
 Parameters are named, never given.
@@ -75,6 +75,7 @@ my %EVENT = (
     resume   => [qw(changes touched touched_count)],
     action   => [qw(model ids method args_count state_before state_after answer created)],
     refused  => [qw(code)],
+    credential => [qw(action fault_category)],
     call     => [qw(service model method fault_category ms fields refused_fields for_login second_factor)],
 );
 my %ALLOWED = map { my $e = $_; $e => { map { $_ => 1 } @COMMON, @{ $EVENT{$e} } } } keys %EVENT;
