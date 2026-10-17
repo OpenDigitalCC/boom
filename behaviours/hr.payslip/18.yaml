@@ -15,11 +15,17 @@ unlink_requires:
   noun: payslip
 actions:
 - method: compute_sheet
+  creates:
+  - model: hr.payslip.line
+  creates_evidence: 'source OCA payroll hr_payslip.compute_sheet (it deletes the old lines and writes new ones); live 2026-10-17 (t/97-hr-actions-live.t on hr18): 6 lines made'
   to: [verify]
   undo: action_payslip_draft
   note: rebuilds the lines and takes a number from the salary.slip sequence when the payslip has none (a number taken stays taken)
   evidence: source OCA payroll hr_payslip.compute_sheet; live 2026-10-16 t/97-hr-actions-live.t on hr18 (draft -> verify; Odoo took a number and made 6 lines)
 - method: action_payslip_done
+  creates:
+  - model: hr.payslip.line
+  creates_evidence: 'source OCA payroll hr_payslip.action_payslip_done (it computes the sheet first); live 2026-10-17 (t/97-hr-actions-live.t on hr18): 6 lines made again'
   to: [done]
   undo: action_payslip_draft
   note: computes the sheet first unless the company sets prevent_compute_on_confirm or the context carries without_compute_sheet

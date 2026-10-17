@@ -24,6 +24,7 @@ use Odoo::Ops::Registry;
 use Odoo::Ops::Runner;
 use Odoo::Ops::Runs;
 use Odoo::Ops::Journal;
+use Odoo::Ops::PlanPrint;
 
 my $cfg = Odoo::Ops::Config->load($conf_path);
 plan skip_all => 'config does not set allow_writes = 1' if !$cfg->allow_writes;
@@ -66,12 +67,19 @@ sub hold ( $plan, $bucket ) { return ( grep { $_->{bucket} eq $bucket && $_->{ac
 sub fact ( $what, $value ) { ( my $v = $value ) =~ s/[^\x00-\x7f]/'/g; diag "FACT $what: $v" }
 sub says ($res) { return $res->to_hash->{custom}[0]{returned}{says} }
 sub ret ($res)  { return $res->to_hash->{custom}[0]{returned} }
+# what Odoo made as a side effect of the change (docs/specs/actions-2.md): [ { model, id, name, state } ]
+sub madeof ($res) { return $res->to_hash->{custom}[0]{created} // [] }
+sub of_model ($list, $m) { return grep { $_->{model} eq $m } @$list }
+sub madefact ($what, $res) { fact( $what, join( '; ', Odoo::Ops::PlanPrint::made_lines( madeof($res) ) ) || 'made: nothing' ) }
+# the revert plan of a done change, not applied
+sub revplan ($res) { return Odoo::Ops::Runner->revert_plan( $ctx, $res->to_hash->{journal} ) }
 sub failmsg ($res) { return join ' | ', map { $_->{message} } @{ $res->to_hash->{failed_changes} } }
 # the action on the model's record: plan, apply, the result
 sub act ( $model, $id, $method, %more ) { return go( 'core.action', model => $model, record => $id, method => $method, %more ) }
 sub st ( $model, $id, $f = 'state' ) { return rd( $model, $id, $f )->{$f} }
 
 my $series = $ctx->client->server_series;
+plan skip_all => "the HR behaviour files are for Odoo 18; this server is $series" if $series !~ /\A18/;
 ok( $ctx->client->uid, "signed in on Odoo $series" );
 
 # ---- a module that is not here: the one refusal that needs a plain 18 ---------------------------------------------------
@@ -84,6 +92,37 @@ if ( installed('hr_expense') && !installed('hr_expense_cancel') ) {
     is( $x->{here}, 'not applicable here (module hr_expense_cancel)', 'describe lists it as not applicable here' );
     fact( 'not-applicable', $e->message );
 }
+# ---- core hr_expense without the OCA hr_expense_invoice: the draft journal entry is made at approve (docs/specs/actions-2.md) ----
+# On a plain 18 the report's approve makes one draft vendor bill (account_move_ids); its reset deletes it. Nothing is posted.
+if ( installed('hr_expense') && !installed('hr_expense_invoice') && !installed('hr_holidays') ) {
+    my $tg   = 'act-1016 ' . substr( time, -5 );
+    my $emp  = mk( 'hr.employee', { name => "$tg Employee" } );
+    my $prod = rpc( 'product.product', 'search', [ [ [ 'can_be_expensed', '=', 1 ] ] ], { limit => 1 } )->[0];
+    my $ex   = mk( 'hr.expense', { name => "$tg expense", employee_id => $emp, product_id => $prod, total_amount_currency => 25 } );
+    my ( undef, $sub ) = act( 'hr.expense', $ex, 'action_submit_expenses' );
+    my $sheet = rd( 'hr.expense', $ex, 'sheet_id' )->{sheet_id}[0];
+    my ($ms) = of_model( madeof($sub), 'hr.expense.sheet' );
+    ok( $ms && $ms->{id} == $sheet, 'plain 18: action_submit_expenses names the report Odoo made' ) or diag explain madeof($sub);
+    act( 'hr.expense.sheet', $sheet, 'action_submit_sheet' );
+    my ( $plan, $ap ) = act( 'hr.expense.sheet', $sheet, 'action_approve_expense_sheets' );
+    like( $plan->changes->[0]{line}, qr/; creates: account\.move$/, '... the approve plan says which model is looked in' );
+    ok( $ap->ok, '... approve applied' ) or diag failmsg($ap);
+    my @mv  = of_model( madeof($ap), 'account.move' );
+    my $ids = rd( 'hr.expense.sheet', $sheet, 'account_move_ids' )->{account_move_ids};
+    is_deeply( [ map { $_->{id} } @mv ], $ids, '... the draft journal entry Odoo made is named, and account_move_ids of the report agrees' ) or diag explain madeof($ap);
+    is( $mv[0]{state}, 'draft', '... in draft' ) if @mv;
+    ok( ( grep { $_->{field} eq 'account_move_ids' && $_->{made} } @{ ret($ap)->{links} // [] } ), '... and the link reads back as made' );
+    madefact( 'plain 18 hr.expense.sheet action_approve_expense_sheets made', $ap );
+    act( 'hr.expense.sheet', $sheet, 'action_reset_expense_sheets' );
+    ok( !@{ rd( 'hr.expense.sheet', $sheet, 'account_move_ids' )->{account_move_ids} }, '... the reset took the draft entry away' );
+    my @gone;
+    for ( [ 'hr.expense.sheet', $sheet ], [ 'hr.expense', $ex ], [ 'hr.employee', $emp ] ) {
+        eval { rpc( $_->[0], 'unlink', [ [ $_->[1] ] ] ) };
+        push @gone, "$_->[0] $_->[1]" if !gone( $_->[0], $_->[1] );
+    }
+    diag 'LEFT ' . $series . ': ' . ( join( '; ', @gone ) || 'nothing' );
+}
+
 if ( !( installed('hr_holidays') && installed('hr_expense') && installed('payroll') && installed('hr_timesheet_sheet') ) ) {
     diag 'hr_holidays, hr_expense, payroll and hr_timesheet_sheet are needed for the rest: not run here';
     done_testing;
@@ -195,7 +234,7 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
     is( st( 'hr.leave', $leave ), 'confirm', 'a leave is made in confirm' );
     my $plan = run_op( 'core.action', model => 'hr.leave', record => $leave, method => 'action_approve' );
     is_deeply( $plan->buckets, { call => 1 }, 'core.action: one call change' );
-    like( $plan->changes->[0]{line}, qr/action_approve; state confirm$/, '... the plan shows the state as read now, and no prediction' );
+    like( $plan->changes->[0]{line}, qr/action_approve; state confirm; creates: [^;]*$/, '... the plan shows the state as read now, and no prediction' );
     is( st( 'hr.leave', $leave ), 'confirm', '... planning wrote nothing' );
     my $res = apply($plan);
     ok( $res->ok, 'action_approve applied' ) or diag failmsg($res);
@@ -207,6 +246,16 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
     my $rl = rd( 'hr.leave', $leave, 'meeting_id', 'first_approver_id' );
     fact( 'hr.leave after approve', 'meeting_id ' . ( $rl->{meeting_id} ? 'set' : 'none' ) . ', first_approver_id ' . ( $rl->{first_approver_id} ? 'set' : 'none' ) );
 
+    my @rcl = of_model( madeof($res), 'resource.calendar.leaves' );
+    ok( scalar(@rcl) >= 1, 'action_approve: Odoo made the resource leave as the acting user, and the result names it' ) or diag explain madeof($res);
+    ok( ( grep { $_->{model} eq 'account.analytic.line' } @{ madeof($res) } ) || !installed('project_timesheet_holidays'), '... and the timesheet line, where project_timesheet_holidays is installed' );
+    if ( $rl->{meeting_id} ) {
+        my ($mt) = grep { $_->{field} eq 'meeting_id' } @{ ret($res)->{links} // [] };
+        ok( $mt && !$mt->{made} && $mt->{id} == $rl->{meeting_id}[0], '... the calendar event meeting_id names is linked, not made in this call: the employee\'s own login made it' ) or diag explain ret($res)->{links};
+        ok( !( grep { $_->{model} eq 'calendar.event' } @{ madeof($res) } ), '... and it is not in what the acting user made' );
+    }
+    madefact( 'hr.leave action_approve made', $res );
+
     # Odoo decides what a state allows
     my ( undef, $again ) = act( 'hr.leave', $leave, 'action_approve' );
     is( $again->to_hash->{counts}{failed}, 1, 'approving a validated leave: Odoo refuses' );
@@ -215,6 +264,7 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
     is( st( 'hr.leave', $leave ), 'validate', '... nothing changed' );
 
     # revert: action_refuse is the undo named for action_approve
+    like( revplan($res)->changes->[0]{line}, qr/: action_refuse; Odoo made .*resource\.calendar\.leaves \d+.* when it ran; the revert does not remove it$/, 'the revert plan of the approve names what Odoo made' );
     my ( $rp, $rr ) = revert($res);
     is_deeply( $rp->buckets, { 'undo-action' => 1 }, 'revert of action_approve plans the named undo' );
     ok( $rr->ok, '... and applies' ) or diag failmsg($rr);
@@ -236,7 +286,7 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
     fact( 'hr.leave action_cancel', says($win) );
     is( st( 'hr.leave', $leave ), 'validate', '... OOM did not follow the window' );
     my $wplan = run_op( 'core.wizard', model => 'hr.holidays.cancel.leave', for => 'hr.leave', records => $leave, values => '{"reason":"act-1016 booked in error"}', method => 'action_cancel_leave' );
-    like( $wplan->changes->[0]{line}, qr/values \{"reason":"act-1016 booked in error"\}; context \{.*"default_leave_id":$leave.*\}; $leave: state validate$/, 'core.wizard plans the values, the context and the record with its state' );
+    like( $wplan->changes->[0]{line}, qr/values \{"reason":"act-1016 booked in error"\}; context \{.*"default_leave_id":$leave.*\}; $leave: state validate; creates: [^;]*$/, 'core.wizard plans the values, the context and the record with its state' );
     my $wres = apply($wplan);
     is( $wres->to_hash->{counts}{failed}, 1, 'the cancel wizard: Odoo refuses (the leave is not the acting user\'s own)' );
     like( failmsg($wres), qr/This time off cannot be cancelled/, '... in its own words' );
@@ -272,11 +322,32 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
     fact( 'hr.expense action_submit_expenses', says($sub) );
     my $sheet = rd( 'hr.expense', $ex, 'sheet_id' )->{sheet_id}[0];
     made( 'hr.expense.sheet', $sheet );
+    my ($msheet) = of_model( madeof($sub), 'hr.expense.sheet' );
+    ok( $msheet && $msheet->{id} == $sheet && length( $msheet->{name} ), "action_submit_expenses: the result names the report Odoo made (hr.expense.sheet $sheet)" ) or diag explain madeof($sub);
+    is( $msheet->{state}, 'draft', '... with its state' );
+    ok( ( grep { $_->{field} eq 'sheet_id' && $_->{made} && $_->{id} == $sheet } @{ ret($sub)->{links} // [] } ), '... and sheet_id read back names the same report' );
+    madefact( 'hr.expense action_submit_expenses made', $sub );
+    {
+        my $rv = revplan($sub);
+        like( hold( $rv, 'irreversible' )->{reason}, qr/^hr\.expense \d+: action_submit_expenses has no undo named in the behaviour file of hr\.expense, so OOM does not guess one; Odoo made hr\.expense\.sheet $sheet \(.*\) when it ran; the revert does not remove it$/, 'the revert plan of the submit holds irreversible and names the report' );
+        like( join( "\n", @{ $rv->to_hash->{notes} } ), qr/Odoo made hr\.expense\.sheet $sheet while the run's actions ran; the revert plans no change to them/, '... the notes list the id' );
+        ok( !( grep { ( $_->{model} // '' ) eq 'hr.expense.sheet' } @{ $rv->changes } ), '... and plans no change to the report' );
+        fact( 'hr.expense revert plan', hold( $rv, 'irreversible' )->{reason} );
+    }
     my ( undef, $s1 ) = act( 'hr.expense.sheet', $sheet, 'action_submit_sheet' );
     is( st( 'hr.expense.sheet', $sheet, 'approval_state' ), 'submit', 'action_submit_sheet: approval_state submit' );
     like( says($s1), qr/approval_state none -> submit, state draft -> submit/, '... both state fields are reported' );
     my ( undef, $s2 ) = act( 'hr.expense.sheet', $sheet, 'action_approve_expense_sheets' );
     ok( $s2->ok, 'action_approve_expense_sheets applied' ) or diag failmsg($s2);
+    {
+        my @mv = of_model( madeof($s2), 'account.move' );
+        # core hr_expense makes the draft vendor bill at approve; the OCA hr_expense_invoice module, installed on hr18, leaves it to the post
+        if ( installed('hr_expense_invoice') ) { is( scalar @mv, 0, 'action_approve_expense_sheets: hr_expense_invoice leaves the journal entry to the post, so none is reported' ) or diag explain madeof($s2) }
+        else { ok( scalar(@mv) >= 1, 'action_approve_expense_sheets: the draft journal entry Odoo made is named' ) }
+        my $ids = rd( 'hr.expense.sheet', $sheet, 'account_move_ids' )->{account_move_ids};
+        is( scalar @$ids, scalar @mv, '... the sheet\'s account_move_ids agree with what is reported' );
+        madefact( 'hr.expense.sheet action_approve_expense_sheets made', $s2 );
+    }
     is( st( 'hr.expense.sheet', $sheet ), 'approve', '... the report reads approve' );
     # posting makes journal entries Odoo never deletes (a posted entry and its reversal stay), so on a
     # shared demo it runs only when asked: ODOO_OOM_LIVE_POSTS=1
@@ -324,6 +395,11 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
     my $after = rd( 'hr.payslip', $ps, 'number', 'line_ids', 'state' );
     is( $after->{state}, 'verify', '... the payslip reads verify' );
     ok( $after->{number} && @{ $after->{line_ids} } > 0, '... Odoo took number ' . $after->{number} . ' and made ' . scalar( @{ $after->{line_ids} } ) . ' lines' );
+    {
+        my @pl = of_model( madeof($c1), 'hr.payslip.line' );
+        is( scalar @pl, scalar @{ $after->{line_ids} }, 'compute_sheet: the lines Odoo made are named, one for each line the payslip now holds' ) or diag explain madeof($c1);
+        madefact( 'hr.payslip compute_sheet made', $c1 );
+    }
     fact( 'hr.payslip compute_sheet', says($c1) . "; number $after->{number}, " . scalar( @{ $after->{line_ids} } ) . ' lines' );
     my ( undef, $x ) = act( 'hr.payslip', $ps, 'action_payslip_cancel' );
     is( st( 'hr.payslip', $ps ), 'cancel', 'action_payslip_cancel from verify: cancel' );
@@ -349,6 +425,13 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
     my $slips = rd( 'hr.payslip.run', $run, 'slip_ids' )->{slip_ids};
     is( scalar(@$slips), 1, '... the batch has one payslip for the employee' );
     made( 'hr.payslip', $_ ) for @$slips;
+    {
+        my @ps = of_model( madeof($wres), 'hr.payslip' );
+        is_deeply( [ sort { $a <=> $b } map { $_->{id} } @ps ], [ sort { $a <=> $b } @$slips ], 'the batch wizard: the payslips Odoo made are named, and slip_ids of the batch names them' ) or diag explain madeof($wres);
+        ok( ( grep { $_->{field} eq 'slip_ids' && $_->{made} } @{ ret($wres)->{links} // [] } ), '... as made in this call' );
+        ok( scalar( of_model( madeof($wres), 'hr.payslip.line' ) ) > 0, '... with their lines' );
+        madefact( 'hr.payslip.employees compute_sheet made', $wres );
+    }
     fact( 'hr.payslip.employees compute_sheet', says($wres) . '; payslips ' . join( ',', @$slips ) );
     my ( undef, $cl ) = act( 'hr.payslip.run', $run, 'close_payslip_run' );
     is( st( 'hr.payslip.run', $run ), 'close', 'close_payslip_run: close' );
@@ -392,6 +475,14 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
     my $hired = rd( 'hr.applicant', $app, 'employee_id', 'application_status' );
     ok( $hired->{employee_id}, 'Odoo made employee ' . ( $hired->{employee_id} ? $hired->{employee_id}[0] : '-' ) . ' from the applicant' );
     made( 'hr.employee', $hired->{employee_id}[0] ) if $hired->{employee_id};
+    {
+        my ($me) = of_model( madeof($res), 'hr.employee' );
+        ok( $me && $hired->{employee_id} && $me->{id} == $hired->{employee_id}[0], 'create_employee_from_applicant: the result names the employee Odoo made' ) or diag explain madeof($res);
+        ok( ( grep { $_->{field} eq 'employee_id' && $_->{made} } @{ ret($res)->{links} // [] } ), '... and employee_id read back names it' );
+        unlike( ret($res)->{says}, qr/Odoo's answer names/, '... the window on the employee, a model the search covered, adds no more' );
+        like( hold( revplan($res), 'irreversible' )->{reason}, qr/Odoo made hr\.employee $me->{id} \(.*\) when it ran; the revert does not remove it/, 'the revert plan names the employee' ) if $me;
+        madefact( 'hr.applicant create_employee_from_applicant made', $res );
+    }
     like( says($res), qr/Odoo answered with a window: hr\.employee/, '... and answered with the window on it' );
     fact( 'hr.applicant create_employee_from_applicant', says($res) . "; application_status $hired->{application_status}" );
     my ( undef, $w ) = act( 'hr.applicant', $app, 'archive_applicant' );
@@ -405,6 +496,25 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
     my $ra = rd( 'hr.applicant', $app, 'active', 'refuse_reason_id' );
     ok( !$ra->{active} && $ra->{refuse_reason_id}, '... the application is refused and archived' );
     fact( 'applicant.get.refuse.reason action_refuse_reason_apply', failmsg($bad) . ' / ' . says($ok) );
+}
+
+# ---- hr.candidate with no contact: Odoo makes the contact as well as the employee (docs/specs/actions-2.md) ---------------------
+{
+    my $cand = seed( 'hr.candidate', { partner_name => "$tag Candidate Two", email_from => "act-1016-cand2-$tail\@example.invalid" } );
+    rpc( 'hr.candidate', 'write', [ [$cand], { partner_id => $F } ] );
+    ok( !rd( 'hr.candidate', $cand, 'partner_id' )->{partner_id}, 'a candidate with its contact taken off' );
+    my ( $plan, $res ) = act( 'hr.candidate', $cand, 'create_employee_from_candidate' );
+    like( $plan->changes->[0]{line}, qr/; creates: hr\.employee, res\.partner$/, 'the plan line says which models are looked in' );
+    ok( $res->ok, 'create_employee_from_candidate applied' ) or diag failmsg($res);
+    my $c = rd( 'hr.candidate', $cand, 'employee_id', 'partner_id' );
+    made( 'hr.employee', $c->{employee_id}[0] ) if $c->{employee_id};
+    push @partners, $c->{partner_id}[0] if $c->{partner_id};
+    my ($me) = of_model( madeof($res), 'hr.employee' );
+    my ($mp) = of_model( madeof($res), 'res.partner' );
+    ok( $me && $c->{employee_id} && $me->{id} == $c->{employee_id}[0], 'the employee Odoo made is named' ) or diag explain madeof($res);
+    ok( $mp && $c->{partner_id} && $mp->{id} == $c->{partner_id}[0], '... and the contact it made for the candidate' ) or diag explain madeof($res);
+    ok( 2 == scalar( grep { $_->{made} } @{ ret($res)->{links} // [] } ), '... both links (employee_id, partner_id) read back as made' ) or diag explain ret($res)->{links};
+    madefact( 'hr.candidate create_employee_from_candidate made', $res );
 }
 
 $cleanup->();

@@ -181,6 +181,15 @@ hr.expense.sheet 16 (EX0016): action_approve_expense_sheets; approval_state subm
 { "rows" : [ { "account_move_ids" : [], "approval_state" : "approve", "id" : 16, "name" : "g11-1016 lunch", "state" : "approve" } ], ... }
 ```
 
+Apply names what Odoo made. The submit of an expense made the report, which is in no journal, so the line is what a caller has to act on (live 2026-10-17, `t/97-hr-actions-live.t` on hr18, stamp `act-1016`; the ids are that run's):
+
+```text
+hr.expense 43 (act-1016 19569 expense): action_submit_expenses; state draft -> reported; Odoo answered with a window: hr.expense.sheet (form)
+  made: hr.expense.sheet 20 (EX0020, draft)
+```
+
+`--json` carries it as `created: [ { "model": "hr.expense.sheet", "id": 20, "name": "EX0020", "state": "draft" } ]` on the change, and the link `sheet_id` read back names the same report. The revert plan of the submit holds `irreversible` (the file names no undo) and says `Odoo made hr.expense.sheet 20 (EX0020, draft) when it ran; the revert does not remove it`; its notes end with `Odoo made hr.expense.sheet 20 while the run's actions ran; the revert plans no change to them`. Whether to keep the report or reset and remove it is the caller's. The approve makes a draft journal entry on a plain 18 (`made: account.move 143 (Draft Bill (act-1016 19644 expense), draft)`, named by `account_move_ids`, live 2026-10-17 on the plain 18) and the reset deletes it; hr18 has the OCA `hr_expense_invoice`, which leaves the entry to the post, so the approve there says nothing was made.
+
 The revert of the approve is `action_reset_expense_sheets` (the file's `undo`), and the report reads `draft` again:
 
 ```bash
@@ -191,7 +200,7 @@ oom-ops revert --conf $C --journal $J
 hr.expense.sheet 16 (EX0016): action_reset_expense_sheets; approval_state approve -> none, state approve -> draft; Odoo answered with nothing
 ```
 
-The next steps are in the file and were not run here. `action_sheet_move_post` (to `post`) makes the journal entries when there are none and posts them, which takes numbers from the journal's sequence for good; its undo is `action_reset_expense_sheets`, which reverses the entries, and Odoo keeps both. The refusal is a wizard, `hr.expense.refuse.wizard` (`action_refuse`, value `reason`), reached by `core.wizard` after `action_refuse_expense_sheets` answers with its window. `action_cancel` (module `hr_expense_cancel`) deletes the entries and sets the report back to `submit`. `docs/TEST-RESULTS.md` has the live record of the post and its reset (`t/97-hr-actions-live.t`, 2026-10-16). The report that `action_submit_expenses` opened is in no journal: the revert of the expense import removes the expense and leaves the report.
+The next steps are in the file and were not run here. `action_sheet_move_post` (to `post`) makes the journal entries when there are none and posts them, which takes numbers from the journal's sequence for good; its undo is `action_reset_expense_sheets`, which reverses the entries, and Odoo keeps both. The refusal is a wizard, `hr.expense.refuse.wizard` (`action_refuse`, value `reason`), reached by `core.wizard` after `action_refuse_expense_sheets` answers with its window. `action_cancel` (module `hr_expense_cancel`) deletes the entries and sets the report back to `submit`. `docs/TEST-RESULTS.md` has the live record of the post and its reset (`t/97-hr-actions-live.t`, 2026-10-16). The report that `action_submit_expenses` opened is in no journal: the revert of the expense import removes the expense and leaves the report, which the apply result of the submit named.
 
 # Recruitment
 
@@ -221,12 +230,21 @@ oom-ops run core.wizard --conf $C --set model=applicant.get.refuse.reason --set 
 
 ```text
 changes:
-  hr.applicant 33 (g11-1016 Candidate): create_employee_from_applicant
+  hr.applicant 33 (g11-1016 Candidate): create_employee_from_applicant; creates: hr.employee, res.partner
 checked only: no run was recorded and nothing was written
 changes:
   applicant.get.refuse.reason action_refuse_reason_apply for hr.applicant 33 (g11-1016 Candidate); values {"applicant_ids":[[6,0,[33]]],"refuse_reason_id":1,"send_mail":false}; context {"active_id":33,"active_ids":[33],"active_model":"hr.applicant","active_test":false}
 checked only: no run was recorded and nothing was written
 ```
+
+Apply names the employee (live 2026-10-17, `t/97-hr-actions-live.t` on hr18; the hire of an applicant whose candidate had a contact):
+
+```text
+hr.applicant 37 (act-1016 19569 Candidate): create_employee_from_applicant; Odoo answered with a window: hr.employee (form,list)
+  made: hr.employee 63 (act-1016 19569 Candidate)
+```
+
+`employee_id` read back names it. A candidate with no contact gets one from Odoo, and both are named: `create_employee_from_candidate` on such a candidate printed `made: hr.employee 64 (act-1016 19569 Candidate Two)` and `made: res.partner 136 (act-1016 19569 Candidate Two)`. Odoo also makes the employee's resource, resume line and calendar; they belong to the employee and are not listed. The window on the employee adds nothing, because `hr.employee` is a model the search covered. The revert plan of the hire says `Odoo made hr.employee 63 (...) when it ran; the revert does not remove it`.
 
 `docs/TEST-RESULTS.md` has the live record of the hire and the refusal (`t/97-hr-actions-live.t`).
 

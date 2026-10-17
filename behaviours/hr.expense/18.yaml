@@ -10,6 +10,10 @@ state:
   - core.action
 actions:
 - method: action_submit_expenses
+  creates:
+  - model: hr.expense.sheet
+    link: sheet_id
+  creates_evidence: 'source 18.0 hr_expense hr_expense.action_submit_expenses (_create_sheets_from_expense makes one report per payer); live 2026-10-17 (t/97-hr-actions-live.t on hr18): Odoo made the report, named by sheet_id; the same on the plain 18 (local18)'
   from: [draft]
   to: [reported]
   note: makes a draft expense report for the expenses (one per payer) and answers with a window on it; the expenses must have no report and be editable by the acting user

@@ -20,6 +20,10 @@ actions:
   note: schedules an approval activity for the responsible user
   evidence: source 18.0 hr_expense hr_expense_sheet.action_submit_sheet; live 2026-10-16 t/97-hr-actions-live.t on hr18 (approval_state none -> submit, state draft -> submit)
 - method: action_approve_expense_sheets
+  creates:
+  - model: account.move
+    link: account_move_ids
+  creates_evidence: 'source 18.0 hr_expense hr_expense_sheet._do_approve (_do_create_moves makes the vendor bill in draft for an own-account report); live 2026-10-17 on the plain 18 (local18, probe of this spec): one draft account.move, create_uid the acting user, named by account_move_ids, and its reset deleted it. On hr18 nothing is made at approve: the OCA module hr_expense_invoice (installed there) bypasses _do_create_moves for an own-account report, so the move is made at post. A company-paid report makes an account.payment as well (source only; local18 refused the approve for want of a payment method, so it is not listed)'
   from: [submit]
   to: [approve]
   undo: action_reset_expense_sheets
@@ -31,6 +35,10 @@ actions:
   note: answers with the refuse wizard window and changes nothing; the refusal is the wizard's
   evidence: source 18.0 hr_expense hr_expense_sheet.action_refuse_expense_sheets; live 2026-10-16 t/97-hr-actions-live.t on hr18 (answered with the refuse wizard window)
 - method: action_sheet_move_post
+  creates:
+  - model: account.move
+    link: account_move_ids
+  creates_evidence: 'source 18.0 hr_expense hr_expense_sheet.action_sheet_move_post (_do_create_moves when the report has no move); live 2026-10-16 (t/97-hr-actions-live.t with ODOO_OOM_LIVE_POSTS=1 on hr18, the 0.24 run): approve -> post made and posted a vendor bill. Not run on 2026-10-17: posting stays behind ODOO_OOM_LIVE_POSTS'
   from: [approve]
   to: [post]
   undo: action_reset_expense_sheets

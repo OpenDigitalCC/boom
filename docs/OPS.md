@@ -1622,7 +1622,7 @@ arguments after the ids (a JSON list, or an object for keywords). One change per
 record, in bucket `call`, a `custom` change. The plan line is the record, the
 method and the state as read now:
 
-    hr.leave 101 (Name): action_approve; state confirm
+    hr.leave 101 (Name): action_approve; state confirm; creates: account.analytic.line, resource.calendar.leaves, calendar.event
 
 The plan does not say what the method will do. `from` and `to` in the behaviour
 file are for `describe` and the reader; Odoo decides what a state allows, and a
@@ -1665,7 +1665,7 @@ read:
   not let the user read the module table is not asked: the call is planned.
 
 `describe` prints the behaviour file's state block and each entry with its
-`from`, `to`, `undo`, `wizard`, `note` and `evidence`. With `--conf` the server's
+`from`, `to`, `undo`, `wizard`, `creates`, `note` and `evidence`. With `--conf` the server's
 series picks the file and each entry carries `here`: `applies`, or `not applicable
 here (module X)` when its module is not installed; a model the server does not
 have is refused `not-applicable`. Without it the newest file is read and
@@ -1677,6 +1677,67 @@ that action on the record, as bucket `undo-action`, compared against the state
 the run left. An entry with none is held `irreversible`, naming the method; OOM
 does not guess an inverse. A wizard's `undo` is an action of the target model
 and is planned for a wizard that acted on one record.
+
+### What an action made
+
+Some of Odoo's methods make records as a side effect: `hr.expense`
+`action_submit_expenses` makes an `hr.expense.sheet`, `create_employee_from_applicant`
+an `hr.employee`. A revert cannot take those back, so OOM names them and the caller
+decides what to do with them. An entry of `actions:` or `wizards:` lists the models
+the method is known to make records in, with `creates_evidence` saying how that was
+shown:
+
+```yaml
+- method: create_employee_from_applicant
+  creates:
+  - model: hr.employee
+    link: employee_id        # optional: the field of the record acted on that names what was made
+  creates_evidence: source 18.0 ...; live <date> <test>
+```
+
+The plan line ends with what is looked for, `creates: hr.employee`, or `creates: not
+listed` when the entry names nothing, so a caller can tell "nothing listed" from
+"nothing made". At apply, for each listed model that is not transient (`ir.model`
+says), OOM reads the highest id before the call, with `active_test` off; after the
+call it searches that model for ids above it with `create_uid` equal to the session's
+uid, and reads their `display_name` and the first non-empty state field of the model's
+behaviour file. Those are reported as **made by this login in M while the action ran**
+and no more: a record another process made as the same login in the same moment would
+match, and a record made by another login does not. The result of the change carries
+them as `created: [ { model, id, name, state } ]` (in the apply result's `custom`
+entry, in the change's `returned` block and in the journal), and the printed result
+shows one line each:
+
+    made: hr.expense.sheet 20 (EX0020, draft)
+
+When the entry names a `link`, the acted-on record's value of that field is read back
+and reported beside them (`returned.links`, `{ field, model, id, name, made }`): the
+record it names that the search found is `employee_id set to hr.employee 63`; one it
+names that the search did not find is `meeting_id names calendar.event 12 (...):
+linked, not made in this call (it is not among the records this login made while the
+action ran)`. Odoo makes a leave's calendar event as the employee's own login, so that
+is the line a leave approved by another login gets. A window answer that names a
+`res_id` in a model the search did not cover adds `Odoo's answer names M <id>` to the
+`says` line; it does not say the record was made. An action with no `creates:` entry
+reports nothing new. A model that could not be read before or after the call is
+named in `returned.unread` with Odoo's words; the call is not undone by it.
+
+A revert of a change that made records says so on the line it plans, whether it plans
+the named `undo` or holds `irreversible`: `irreversible: hr.expense 43:
+action_submit_expenses has no undo named in the behaviour file of hr.expense, so OOM
+does not guess one; Odoo made hr.expense.sheet 20 (EX0020, draft) when it ran; the
+revert does not remove it`. The revert plan's notes end with one line per model
+(`Odoo made hr.expense.sheet 20 while the run's actions ran; the revert plans no
+change to them`), and no change to those records is ever planned. `oom-ops show`
+lists them under the change. Whether to keep them, cancel them through their own
+action (`core.action`) or archive them (`core.archive`) is the caller's choice; Odoo
+refuses to delete some of them, such as a posted journal entry.
+
+`creates:` lists the records a caller would act on. It does not list chatter
+messages, tracking values, activities, outgoing mail or login logs, nor the rows a
+listed record owns (an employee's resource, resume line and calendar). Which records
+exist depends on the modules installed: with the OCA `hr_expense_invoice` an
+own-account report makes its journal entry at post, not at approve.
 
 ### The behaviour file's keys
 
@@ -1697,6 +1758,10 @@ actions:
   to: [validate1, validate]
   undo: action_refuse
   wizard: hr.holidays.cancel.leave   # the wizard a window answer means
+  creates:                    # the models the method makes records in (see "What an action made")
+  - model: calendar.event
+    link: meeting_id           # optional: the field of the record acted on that names what was made
+  creates_evidence: source 18.0 ...; live <date> <test>
   note: needs the acting user to be an employee   # printed on the plan
   evidence: source 18.0 ...; live <date> <test>
 wizards:

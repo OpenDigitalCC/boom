@@ -52,6 +52,16 @@ shows a record; OOM does not follow it, and when the behaviour file names the
 wizard for the method the line says to use C<core.wizard>. If Odoo refuses, the
 change fails with Odoo's words and C<resume> works as for any failed change.
 
+What the method made is named. When the behaviour entry lists C<creates:> (the
+models the method is known to make records in), apply reads the highest id of each
+before the call and, after it, the records above it whose C<create_uid> is the
+session's uid: they are reported as made by this login in that model while the
+action ran, in C<created> (C<< { model, id, name, state } >>) of the change's
+C<returned> block, of the result's C<custom> entry and of the journal. A C<link>
+field of the record acted on is read back beside them (C<links>; a record it names
+that the search did not find is "linked, not made in this call"). The plan line ends
+C<creates: M> or C<creates: not listed>. See L<Odoo::Ops::Core::ActionCommon/creates_after>.
+
 C<revert> of a change: when the behaviour file names an C<undo> action for the
 method, the revert plans that action; otherwise it is held C<irreversible>,
 naming the method.
@@ -88,6 +98,11 @@ sub scope_for ( $self, $phase ) {
     if ( defined $model ) {
         $s{$model}{$_} = 1 for qw(search_read read);
         $s{$model}{ $self->param('method') } = 1 if $phase eq 'apply' && defined $self->param('method');
+    }
+    if ( $phase eq 'apply' && defined $model && defined $self->param('method') && $self->ctx ) {
+        my $entry = eval { $self->ctx->behaviour($model)->action( $self->param('method') ) };
+        my %c = $AC->creates_scope($entry);
+        for my $m ( keys %c ) { $s{$m}{$_} = 1 for @{ $c{$m} } }
     }
     if ( $phase eq 'apply' ) {
         my $u = $AC->undo_scope;
@@ -128,6 +143,7 @@ sub plan ($self) {
     my @state = grep { $fields->{$_} } $beh->state_fields;
     my @read  = ( 'id', 'display_name', @state );
 
+    my $creates = $AC->creates_specs( $self->ctx, $entry );
     my ( $want, $by_id ) = $AC->resolve_records( $self->client, $me, $model, $fields, $self->param('record'), $self->param('records'), \@read );
     my $plan = $self->new_plan( input_count => scalar @$want );
     $plan->note("$model $method: $entry->{note}") if length( $entry->{note} // '' );
@@ -151,9 +167,10 @@ sub plan ($self) {
                 method => $method, args => $args, kwargs => $kwargs, context => $ctx_in, state_fields => \@state,
                 name => ( $row->{display_name} // '' ),
                 ( defined $entry->{undo}   ? ( undo   => $entry->{undo} ) : () ),
+                ( @$creates ? ( creates => $creates ) : () ),
                 ( defined $entry->{wizard} ? ( wizard => $entry->{wizard}, ( $wiz ? ( wizard_method => $wiz->{method} ) : () ) ) : () ),
             },
-            line   => "$what: $method$sline",
+            line   => "$what: $method$sline; " . $AC->creates_words($creates),
             reason => "$what: Odoo's $method is called" . ( @state ? '; ' . join( ', ', map { "$_ reads " . $AC->state_text( $row->{$_} ) } @state ) . ' now' : '' ),
         );
     }
@@ -189,10 +206,15 @@ sub apply_custom ( $class, $client, $c ) {
         if ref $v ne 'HASH' || ( $v->{method} // '' ) !~ /\A[A-Za-z]\w*\z/;
     my $fields = $v->{state_fields} // [];
     my $was    = _read_back( $client, $c->{model}, $c->{id}, $fields );
+    my $specs  = $v->{creates} // [];
+    my $before = $AC->creates_before( $client, $specs );
     my $ret    = $client->execute_kw( $c->{model}, $v->{method}, [ [ $c->{id} ], @{ $v->{args} // [] } ],
         { %{ $v->{kwargs} // {} }, ( %{ $v->{context} // {} } ? ( context => $v->{context} ) : () ) } );
     my $now = _read_back( $client, $c->{model}, $c->{id}, $fields );
     my $ans = $AC->answer( $ret, $v->{wizard}, $c->{model}, $v->{wizard_method} );
+    my $found = $AC->creates_after( $client, $specs, $before, $c->{model}, [ $c->{id} ] );
+    my $wnote = $AC->window_note( $ans, $specs, $before );
+    $ans->{says} .= "; $wnote" if length $wnote;
 
     my $swas = $was ? _states( $was, $fields ) : {};
     my $snow = $now ? _states( $now, $fields ) : {};
@@ -205,9 +227,11 @@ sub apply_custom ( $class, $client, $c ) {
             method => $v->{method}, says => $says,
             ( @$fields ? ( state_before => $swas, state_after => $snow ) : () ),
             ( $ans->{window} ? ( window => $ans->{window} ) : () ),
+            $AC->found_returned($found),
             ( $now ? () : ( gone => JSON::PP::true ) ),
         },
         after => !$now ? undef : @$fields ? $snow : { id => $c->{id} },
+        $AC->found_created($found),
     };
 }
 
