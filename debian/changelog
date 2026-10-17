@@ -1,5 +1,9 @@
 libodoo-oom-perl (0.32) UNRELEASED; urgency=medium
 
+  * The test CLI fake (t/lib/Odoo/Test/CliFake.pm) writes its shared state
+    file whole and renames it into place: two oomd workers at once no longer
+    read it half-written, which made one request in three of the nine-at-once
+    test come back as a fault.
   * Repeat-safe requests, attachment bytes out of plans, a declared rows
     parameter and inline reports: docs/specs/runs-6.md, params-2.md.
   * A declared rows parameter and core.report inline: docs/specs/params-2.md.
