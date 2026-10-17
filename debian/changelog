@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.32) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.32) trixie; urgency=medium
 
   * The test CLI fake (t/lib/Odoo/Test/CliFake.pm) writes its shared state
     file whole and renames it into place: two oomd workers at once no longer
