@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.30) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.30) trixie; urgency=medium
 
   * Packs as modular libraries loaded from pack_dirs, shipped as odoo-oom-packs,
     with the first pack, crm-page: docs/specs/packs-1.md.
