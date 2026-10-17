@@ -74,6 +74,25 @@ error. Under the operations layer, pass `credential => 'session'` and
 `session => $sid` to `Odoo::Ops::Config->new` (in memory; a config
 file may not carry a session).
 
+A user with Odoo's two-factor authentication is signed in in two steps.
+`authenticate` answers `{ second_factor => 'totp', pending => 1 }` and keeps
+the half-open session; the application asks the person for their authenticator
+code and calls `complete_totp`:
+
+```perl
+my $r = $t->authenticate( $db, $login, $password );
+if ( $r->{pending} ) {
+    my $sid = $t->session_id;                      # carry it, with the pending flag, to the next request
+    my $t3  = $t->resume_pending( session => $sid );
+    my $id  = $t3->complete_totp( $code, remember => 1 );   # the identity; $id->{trusted_device} if remembered
+}
+```
+
+A wrong code dies as `is_wrong_code` (category `second-factor`) and the pending
+sign-in stays open for another try. A later `authenticate( ..., trusted_device
+=> $value )` skips the code while Odoo still trusts the device. OPS.md, "Two-factor
+sign-in through the session transport", has the whole account.
+
 ## Worked use cases
 
 `t/95-usecases.t` is a runnable, live walk through the headless-ERP

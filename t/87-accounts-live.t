@@ -197,9 +197,11 @@ ok( scalar( grep { $_->{xmlid} } @{ $who->{groups} } ), 'core.whoami: an adminis
 # is_no_session against the two-factor account
 {
     my $t = Odoo::Transport::Session->new(%http);
-    my $e = caught { $t->authenticate( $cfg->get('db'), $logins[2], first_line("$dir/$logins[2].password") ) };
+    my $r = $t->authenticate( $cfg->get('db'), $logins[2], first_line("$dir/$logins[2].password") );
+    is_deeply( $r, { second_factor => 'totp', pending => 1 }, 'the two-factor account: the sign-in is pending' );
+    my $e = caught { Odoo::Transport::Session::require_signed_in( $t, $r ) };
     ok( ref $e && $e->is_no_session, 'the two-factor account: is_no_session' ) or diag "$e";
-    is( $e->fault_category, 'second_factor', 'category second_factor' );
+    is( $e->fault_category, 'second-factor-required', 'category second-factor-required' );
     ok( !$e->is_invalid_credential, 'not a credential fault' );
     $e = caught { $t->authenticate( $cfg->get('db'), $logins[2], 'a wrong password' ) };
     ok( ref $e && $e->is_invalid_credential && !$e->is_no_session, 'a wrong password for the same account: credential' );

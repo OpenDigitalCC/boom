@@ -682,6 +682,9 @@ sub probe ($self) {
             else {
                 my $web = $client->web_session;
                 my $id  = eval { $web->authenticate( $client->db, $a->{login}, $pw ) };
+                # right password, two-factor on: Odoo opened no session and waits for a code
+                my $no_session = $id && $id->{pending};
+                if ( $no_session ) { eval { $web->destroy }; $id = undef }
                 if ($id) {
                     my $t = Odoo::Client->new( url => $client->url, db => $client->db, transport => $web, retries => [0] );
                     my $g = eval { $t->session_groups_report( xmlids => 0 ) };
@@ -701,8 +704,8 @@ sub probe ($self) {
                 }
                 else {
                     my $err = $@;
-                    my $cat = ref $err && $err->can('fault_category') ? ( $err->fault_category // $err->kind ) : 'error';
-                    $self->_p( "   sign-in: refused ($cat)" . ( ref $err && $err->can('is_no_session') && $err->is_no_session
+                    my $cat = $no_session ? 'second_factor' : ref $err && $err->can('fault_category') ? ( $err->fault_category // $err->kind ) : 'error';
+                    $self->_p( "   sign-in: refused ($cat)" . ( $no_session
                         ? ' - the password was accepted and no session was opened: two-factor' : '' ) );
                     $r{signin} = { result => 'refused', category => $cat };
                     push @wrong, 'the password does not sign in' if $a->{active} && !$a->{two_factor};

@@ -1224,13 +1224,55 @@ A group nothing implies is its own chain. What the user may not read is
 reported unreadable, never guessed. Probed live on 16 and 18
 (`t/54-empty-values-live.t`); 17 and 19 not probed.
 
-## The no-session fault (`Odoo::Error->is_no_session`)
+## Two-factor sign-in through the session transport
 
-`Odoo::Transport::Session->authenticate` throws one error when Odoo
-accepted the login and password and opened no session, which is what a
-user with two-factor gets. `$err->is_no_session` is true for exactly that
-error and its `fault_category` is `second_factor`; a wrong password stays
-`credential`. Test the flag or the category, not the message.
+A user with Odoo's two-factor authentication (`auth_totp`) is signed in in two
+steps, the two Odoo's own login page takes.
+
+    my $r = $t->authenticate( $db, $login, $password );
+    # { second_factor => 'totp', pending => 1 }   the password was right; Odoo wants a code
+    my $id = $t->complete_totp( $code, remember => 1 );   # the identity, as for any user
+
+`authenticate` keeps the half-open session's cookies. A wrong password stays a
+`credential` fault. Until the code is given a call over the transport dies as
+a fault of category `second-factor-required`, with a `fix:` line that says to ask the
+person for their Odoo authenticator code and complete the sign-in with
+`complete_totp`. `$err->is_no_session` is true for that category.
+
+`complete_totp` reads the form Odoo serves at `/web/login/totp`, posts
+`csrf_token`, `totp_token` (the code) and, with `remember`, `remember=1`, then
+reads the session back and returns the identity. A wrong code is a fault of
+category `second-factor` (`$err->is_wrong_code`), in Odoo's own words, and the
+pending sign-in stays open for another try. Odoo's rate limit on codes is
+Odoo's: it answers in the same words, and OOM counts nothing. A pending
+sign-in that Odoo does not know dies as category `session` and is forgotten.
+A caller that asks for the code in a later request carries `session_id`
+and builds the transport with `$t->resume_pending( session => $sid )`, which
+takes `complete_totp`; nothing is kept by the transport itself.
+
+With `remember => 1` Odoo sets its trusted-device cookie `td_id`. The identity
+carries it as `trusted_device => { name, value }` and the transport does not
+keep it. A later `authenticate( $db, $login, $password, trusted_device => $value )`
+sends it: if Odoo still trusts the device it opens the session without a code and
+the identity comes back as for any user; if not, the answer is
+`second_factor => 'totp'` again. Whether to offer `remember` on a device other
+people use is the caller's decision. Odoo names the device after the browser and
+platform of the request's User-Agent and fails with HTTP 500 for one it cannot
+place, so with `remember` the code is posted with `user_agent => $ua` (the
+person's own browser, when the caller has it) or a generic browser string.
+
+A session `Odoo::Ops::Context` for a user with two-factor on dies at
+`open_session` with `kind fault`, category `second-factor-required` and the `fix:`
+line; with `defer_login => 1` the caller then calls `$ctx->complete_totp($code)`,
+or passes `open_session( $password, trusted_device => $value )`. The audit
+records the sign-in that needed a code and each code step as `web` calls
+(`session.authenticate`, `session.totp`) with `second_factor: totp`, the outcome
+and, for a refused code, `fault_category: second-factor`. The password, the code
+and the trusted-device value are never in it.
+
+Probed live on 16, 18, 19 and hr18, 2026-10-17 (`t/62-session-totp-live.t`):
+the route is `/web/login/totp` and the fields `csrf_token`, `totp_token`,
+`remember` on each; 17 not probed.
 
 ## Files on records (`core.attach`, `core.fetch`)
 

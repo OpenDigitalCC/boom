@@ -16,7 +16,7 @@ use Odoo::Test::AccountsFixture qw(make_instance);
 use Odoo::Transport::Session;
 
 # The two session asks: the groups of the user a session carries, and a named
-# fault (category second_factor) for a login that was accepted and opened no session.
+# fault (category second-factor-required) for a login that was accepted and opened no session.
 
 sub caught :prototype(&) ($code) { my $r = eval { $code->(); 1 }; return $r ? undef : $@ }
 
@@ -35,17 +35,20 @@ package FakeHTTP {
     my $info = { uid => 7, username => 'jane@example.com', name => 'Jane', partner_id => 12, db => 'demo' };
     my $session = sub ($answer) { Odoo::Transport::Session->new( url => 'https://odoo.example/', http => FakeHTTP->new($answer) ) };
 
-    # two-factor: the route answers, with no uid and no cookie
-    my $e = caught { $session->( { rpc => { result => { uid => JSON::PP::false } } } )->authenticate( 'demo', 'jane@example.com', 'right' ) };
-    ok( ref $e && $e->isa('Odoo::Error'), 'two-factor: an Odoo::Error' );
-    ok( $e->is_no_session, 'is_no_session' );
-    is( $e->fault_category, 'second_factor', 'fault_category second_factor' );
+    # two-factor: the route answers with no uid; the sign-in is pending, not a fault
+    my $e = $session->( { headers => { 'set-cookie' => 'session_id=pre; Path=/' }, rpc => { result => { uid => JSON::PP::false } } } );
+    my $r = $e->authenticate( 'demo', 'jane@example.com', 'right' );
+    is_deeply( $r, { second_factor => 'totp', pending => 1 }, 'two-factor: the answer is second_factor totp, pending' );
+    ok( $e->pending, 'and the transport is pending' );
+    $e = caught { Odoo::Transport::Session::require_signed_in( $e, $r ) };
+    ok( ref $e && $e->isa('Odoo::Error') && $e->is_no_session, 'require_signed_in: is_no_session' );
+    is( $e->fault_category, 'second-factor-required', 'fault_category second-factor-required' );
     ok( !$e->is_invalid_credential, 'and it is not a credential fault' );
     is( $e->kind, 'fault', 'kind fault' );
 
-    # the same when the answer has a uid and no cookie
+    # an answer with no session cookie at all is not a pending sign-in
     $e = caught { $session->( { rpc => { result => $info } } )->authenticate( 'demo', 'jane@example.com', 'right' ) };
-    ok( $e && $e->is_no_session, 'a uid and no session cookie is the same fault' );
+    ok( $e && $e->kind eq 'fault' && !$e->is_no_session, 'a uid and no session cookie is a plain fault' );
 
     # a wrong password
     $e = caught { $session->( { rpc => { error => { code => 200, message => 'Odoo Server Error',
@@ -65,8 +68,8 @@ package FakeHTTP {
     is( $ok->authenticate( 'demo', 'jane@example.com', 'right' )->{uid}, 7, 'a good login is unaffected' );
 
     # the wording is free: the category is what a consumer tests
-    my $x = Odoo::Error->new( kind => 'fault', message => 'any words at all', fault_class => 'oom.NoSession' );
-    ok( $x->is_no_session && $x->fault_category eq 'second_factor', 'the class, not the message, makes it' );
+    my $x = Odoo::Error->new( kind => 'fault', message => 'any words at all', fault_class => 'oom.SecondFactorRequired' );
+    ok( $x->is_no_session && $x->fault_category eq 'second-factor-required', 'the class, not the message, makes it' );
 }
 
 # --- session_groups -------------------------------------------------------------------------------------------

@@ -27,6 +27,10 @@ this user may not compute, the first, refused call's record carries
 C<refused_fields>: the names only, never a value. A write an administrator
 makes undoing another login's run also carries C<for_login>, that login
 (the other is C<login>, the one the calls are made as).
+A sign-in that needs the second factor and the code step that follows it are
+recorded as C<web> calls (C<session.authenticate>, C<session.totp>) carrying
+C<second_factor: totp>; the code, the password and the trusted-device value
+are never in a record.
 
 Outcomes: C<answered>, C<refused> (by scope or HTTP policy, before or
 instead of an answer), C<fault> (Odoo said no), C<transport> (no usable
@@ -44,7 +48,7 @@ kept in memory (C<records>) - which is what the tests use.
 
 =cut
 
-my @FIELDS = qw(ts actor login for_login service model method op outcome fault_category ms fields refused_fields);
+my @FIELDS = qw(ts actor login for_login service model method op outcome fault_category ms fields refused_fields second_factor);
 my %FIELD  = map { $_ => 1 } @FIELDS;
 
 sub new ($class, %args) {

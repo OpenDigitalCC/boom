@@ -482,6 +482,7 @@ refused/needs-session  core.report render needs a web session, and the connectio
 refused/unknown-report  core.report: no report has that report_name or xml id  oom-ops run core.reports lists them
 refused/no-stored-copy  core.report: source=attachment, and the report has no attachment expression or the record holds no attachment (the message says which)  source=render, or source=auto
 transport/session-lost  core.report: the web session was lost, and opening it again did not help  the server needs a sticky session cookie or a shared session directory
+fault/second-factor-required  a session sign-in: the password was right and the user has two-factor on  ask the person for their Odoo authenticator code, then Odoo::Transport::Session complete_totp (OPS.md, two-factor sign-in)
 hold/already        sale.confirm and the other state operations, core.archive, core.unarchive: the record is in the target state already  none: nothing to do
 hold/unknown-record core.archive, core.unarchive, core.action or core.wizard: no record has that id or field value  core.read finds it (archived=1 for an inactive one)
 hold/no-active-field  core.archive or core.unarchive: the model has no active field  none: the model cannot be archived

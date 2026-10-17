@@ -8,6 +8,7 @@ no warnings 'experimental::signatures';
 use File::Path qw(make_path);
 use File::Spec;
 use Scalar::Util ();
+use Time::HiRes ();
 
 use Odoo::Client;
 use Odoo::Error;
@@ -171,16 +172,26 @@ again from the password file.
 
 sub can_reopen_session ($self) { defined $self->{password_file} }
 
-=head2 open_session($password)
+=head2 open_session($password, %opts)
 
 Authenticates the session transport with the login and the password (read
 again from C<password_file> when not given) and returns the identity.
 Called at start by a C<password> context, and again by an operation that
 meets a lost session. The password is not kept.
 
+When Odoo wants the second factor (the user has two-factor on) the call dies
+with C<kind =E<gt> 'fault'>, category C<second-factor-required> and a C<fix:>
+line: ask the person for their Odoo authenticator code and complete the
+sign-in with L</complete_totp>. The half-open session is kept on the
+transport. C<trusted_device =E<gt> VALUE> is passed on to
+L<Odoo::Transport::Session/authenticate>; a device Odoo still trusts signs in
+without a code. The sign-in is recorded in the audit as a C<web> call
+carrying C<second_factor: totp>; the password, the code and the trusted-device
+value are not.
+
 =cut
 
-sub open_session ($self, $password = undef) {
+sub open_session ($self, $password = undef, %opts) {
     my $t = $self->session_transport
         or Odoo::Error->throw( kind => 'usage', message => 'this connection has no web session to open' );
     $password //= Odoo::Ops::Credential->secret_file( $self->{password_file}, 'password_file' )
@@ -188,7 +199,40 @@ sub open_session ($self, $password = undef) {
     Odoo::Error->throw( kind => 'refused', code => 'needs-session', message => 'no password to open a web session with',
         fix => 'a config whose credential is password (login and password_file)' )
         if !defined $password;
-    return $t->authenticate( $self->{config}->get('db'), $self->{login}, $password );
+    my $id = $t->authenticate( $self->{config}->get('db'), $self->{login}, $password,
+        ( defined $opts{trusted_device} ? ( trusted_device => $opts{trusted_device} ) : () ) );
+    return $id if !$id->{pending};
+    $self->{guard}->audit_web( 'session.authenticate', 'answered', 0, second_factor => 'totp' );
+    Odoo::Error->throw( kind => 'fault', message => "this user's sign-in needs the second factor (Odoo's authenticator code)",
+        fault_class => 'oom.SecondFactorRequired',
+        fix => 'ask the person for their Odoo authenticator code and complete the sign-in with complete_totp' );
+}
+
+=head2 complete_totp($code, remember =E<gt> 0|1)
+
+Finishes a sign-in that C<open_session> left waiting for the code
+(L<Odoo::Transport::Session/complete_totp>) and returns the identity. A wrong
+code dies as category C<second-factor> and the sign-in stays open. Recorded
+in the audit as a C<web> call C<session.totp> carrying C<second_factor: totp>
+and its outcome (C<answered>, or C<fault> with the category); the code is not
+in the record.
+
+=cut
+
+sub complete_totp ($self, $code, %opts) {
+    my $t = $self->session_transport
+        or Odoo::Error->throw( kind => 'usage', message => 'this connection has no web session to complete' );
+    my $t0 = Time::HiRes::time();
+    my $id = eval { $t->complete_totp( $code, %opts ) };
+    my $err = $@;
+    my $ms = int( ( Time::HiRes::time() - $t0 ) * 1000 );
+    if ($err) {
+        my $cat = ref $err && $err->can('fault_category') ? $err->fault_category : undef;
+        $self->{guard}->audit_web( 'session.totp', 'fault', $ms, second_factor => 'totp', ( defined $cat ? ( fault_category => $cat ) : () ) );
+        die $err;
+    }
+    $self->{guard}->audit_web( 'session.totp', 'answered', $ms, second_factor => 'totp' );
+    return $id;
 }
 
 sub approval     ($self) { $self->{config}->approval }
