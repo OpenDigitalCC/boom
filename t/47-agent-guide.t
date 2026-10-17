@@ -26,6 +26,7 @@ like( $text, qr/^\| `run-tests\.sh/m, 'section 10 tables the repository scripts'
 for my $s ( glob 'scripts/*' ) {
     my ($n) = $s =~ m{([^/]+)\z};
     next if $n =~ /^(?:deb-install-test\.sh|keep-both\.pl|changelog-fix\.pl)\z/;    # called by check-deb.sh and worktree-merge.sh
+    next if $n =~ /^cache-(?:bench\.pl|bench-fields\.pl|window\.sh)\z/;    # caching-1 measurement prototype: not shipped, not a repository script to document
     like( $text, qr/^\| `\Q$n\E/m, "the guide tables scripts/$n" );
 }
 

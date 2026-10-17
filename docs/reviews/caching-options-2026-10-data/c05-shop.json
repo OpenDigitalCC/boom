@@ -1,0 +1,773 @@
+{
+   "conc" : {
+      "shop" : {
+         "none" : {
+            "1" : {
+               "bytes_per_iteration" : 52312.1428571429,
+               "cache" : {
+                  "checks" : 0,
+                  "hits" : 0,
+                  "live" : 7,
+                  "lookups" : 67,
+                  "refilled" : 0
+               },
+               "callers" : "1",
+               "hit_rate" : 0,
+               "iteration" : {
+                  "mean_ms" : 725.000994546073,
+                  "median_ms" : 692.445993423462,
+                  "n" : 7,
+                  "p95_ms" : 1088.80209922791
+               },
+               "iterations" : 7,
+               "rate_per_s" : 1.37930275046615,
+               "rpc_per_iteration" : 11.5714285714286
+            },
+            "16" : {
+               "bytes_per_iteration" : 107895.388888889,
+               "cache" : {
+                  "checks" : 0,
+                  "hits" : 0,
+                  "live" : 18,
+                  "lookups" : 166,
+                  "refilled" : 0
+               },
+               "callers" : "16",
+               "hit_rate" : 0,
+               "iteration" : {
+                  "mean_ms" : 10436.95113394,
+                  "median_ms" : 10833.9483737945,
+                  "n" : 18,
+                  "p95_ms" : 18599.011182785
+               },
+               "iterations" : 18,
+               "rate_per_s" : 1.53301391022179,
+               "rpc_per_iteration" : 15
+            },
+            "4" : {
+               "bytes_per_iteration" : 55639.3157894737,
+               "cache" : {
+                  "checks" : 0,
+                  "hits" : 0,
+                  "live" : 19,
+                  "lookups" : 178,
+                  "refilled" : 0
+               },
+               "callers" : "4",
+               "hit_rate" : 0,
+               "iteration" : {
+                  "mean_ms" : 1110.91825836583,
+                  "median_ms" : 797.990083694458,
+                  "n" : 19,
+                  "p95_ms" : 3349.28393363953
+               },
+               "iterations" : 19,
+               "rate_per_s" : 3.60061588180954,
+               "rpc_per_iteration" : 11.7368421052632
+            }
+         },
+         "sig" : {
+            "1" : {
+               "bytes_per_iteration" : 2479,
+               "cache" : {
+                  "checks" : 63,
+                  "hits" : 44,
+                  "live" : 7,
+                  "lookups" : 65,
+                  "refilled" : 21
+               },
+               "callers" : "1",
+               "hit_rate" : 0.676923076923077,
+               "iteration" : {
+                  "mean_ms" : 729.678664888655,
+                  "median_ms" : 762.259960174561,
+                  "n" : 7,
+                  "p95_ms" : 853.718996047974
+               },
+               "iterations" : 7,
+               "rate_per_s" : 1.37046083505138,
+               "rpc_per_iteration" : 13
+            },
+            "16" : {
+               "bytes_per_iteration" : 1507.44444444444,
+               "cache" : {
+                  "checks" : 324,
+                  "hits" : 252,
+                  "live" : 36,
+                  "lookups" : 332,
+                  "refilled" : 80
+               },
+               "callers" : "16",
+               "hit_rate" : 0.759036144578313,
+               "iteration" : {
+                  "mean_ms" : 2422.86593384213,
+                  "median_ms" : 2425.30655860901,
+                  "n" : 36,
+                  "p95_ms" : 3010.33306121826
+               },
+               "iterations" : 36,
+               "rate_per_s" : 6.60373895609656,
+               "rpc_per_iteration" : 12.2222222222222
+            },
+            "4" : {
+               "bytes_per_iteration" : 1588.61290322581,
+               "cache" : {
+                  "checks" : 279,
+                  "hits" : 223,
+                  "live" : 31,
+                  "lookups" : 288,
+                  "refilled" : 65
+               },
+               "callers" : "4",
+               "hit_rate" : 0.774305555555556,
+               "iteration" : {
+                  "mean_ms" : 678.724681177447,
+                  "median_ms" : 751.984119415283,
+                  "n" : 31,
+                  "p95_ms" : 855.664014816284
+               },
+               "iterations" : 31,
+               "rate_per_s" : 5.89338206644876,
+               "rpc_per_iteration" : 12.0967741935484
+            }
+         },
+         "sigg" : {
+            "1" : {
+               "bytes_per_iteration" : 2141.875,
+               "cache" : {
+                  "checks" : 48,
+                  "hits" : 43,
+                  "live" : 8,
+                  "lookups" : 73,
+                  "refilled" : 30
+               },
+               "callers" : "1",
+               "hit_rate" : 0.589041095890411,
+               "iteration" : {
+                  "mean_ms" : 632.333010435105,
+                  "median_ms" : 647.558093070984,
+                  "n" : 8,
+                  "p95_ms" : 712.089061737061
+               },
+               "iterations" : 8,
+               "rate_per_s" : 1.58143773999743,
+               "rpc_per_iteration" : 10.75
+            },
+            "16" : {
+               "bytes_per_iteration" : 1130.56818181818,
+               "cache" : {
+                  "checks" : 264,
+                  "hits" : 323,
+                  "live" : 44,
+                  "lookups" : 407,
+                  "refilled" : 84
+               },
+               "callers" : "16",
+               "hit_rate" : 0.793611793611794,
+               "iteration" : {
+                  "mean_ms" : 2155.35032749176,
+                  "median_ms" : 1816.21897220611,
+                  "n" : 44,
+                  "p95_ms" : 2825.54602622986
+               },
+               "iterations" : 44,
+               "rate_per_s" : 7.42337503554731,
+               "rpc_per_iteration" : 8.90909090909091
+            },
+            "4" : {
+               "bytes_per_iteration" : 1211.22857142857,
+               "cache" : {
+                  "checks" : 210,
+                  "hits" : 236,
+                  "live" : 35,
+                  "lookups" : 321,
+                  "refilled" : 85
+               },
+               "callers" : "4",
+               "hit_rate" : 0.735202492211838,
+               "iteration" : {
+                  "mean_ms" : 615.861136572702,
+                  "median_ms" : 677.842140197754,
+                  "n" : 35,
+                  "p95_ms" : 747.101068496704
+               },
+               "iterations" : 35,
+               "rate_per_s" : 6.49493874260857,
+               "rpc_per_iteration" : 9.42857142857143
+            }
+         },
+         "sigs" : {
+            "1" : {
+               "bytes_per_iteration" : 732.4375,
+               "cache" : {
+                  "checks" : 19,
+                  "hits" : 102,
+                  "live" : 16,
+                  "lookups" : 147,
+                  "refilled" : 45
+               },
+               "callers" : "1",
+               "hit_rate" : 0.693877551020408,
+               "iteration" : {
+                  "mean_ms" : 336.922138929367,
+                  "median_ms" : 365.496039390564,
+                  "n" : 16,
+                  "p95_ms" : 495.673894882202
+               },
+               "iterations" : 16,
+               "rate_per_s" : 2.96801460123379,
+               "rpc_per_iteration" : 5
+            },
+            "16" : {
+               "bytes_per_iteration" : 726.245901639344,
+               "cache" : {
+                  "checks" : 141,
+                  "hits" : 445,
+                  "live" : 61,
+                  "lookups" : 564,
+                  "refilled" : 119
+               },
+               "callers" : "16",
+               "hit_rate" : 0.789007092198582,
+               "iteration" : {
+                  "mean_ms" : 1436.08424702629,
+                  "median_ms" : 1403.94401550293,
+                  "n" : 61,
+                  "p95_ms" : 2484.28416252136
+               },
+               "iterations" : 61,
+               "rate_per_s" : 11.1413818342452,
+               "rpc_per_iteration" : 5.26229508196721
+            },
+            "4" : {
+               "bytes_per_iteration" : 650.794520547945,
+               "cache" : {
+                  "checks" : 41,
+                  "hits" : 548,
+                  "live" : 73,
+                  "lookups" : 676,
+                  "refilled" : 128
+               },
+               "callers" : "4",
+               "hit_rate" : 0.810650887573965,
+               "iteration" : {
+                  "mean_ms" : 283.85668911346,
+                  "median_ms" : 210.599899291992,
+                  "n" : 73,
+                  "p95_ms" : 562.671899795532
+               },
+               "iterations" : 73,
+               "rate_per_s" : 14.0914901333939,
+               "rpc_per_iteration" : 3.32876712328767
+            }
+         },
+         "ttl" : {
+            "1" : {
+               "bytes_per_iteration" : 577.15,
+               "cache" : {
+                  "checks" : 0,
+                  "hits" : 131,
+                  "live" : 20,
+                  "lookups" : 184,
+                  "refilled" : 53
+               },
+               "callers" : "1",
+               "hit_rate" : 0.71195652173913,
+               "iteration" : {
+                  "mean_ms" : 259.960317611694,
+                  "median_ms" : 326.363444328308,
+                  "n" : 20,
+                  "p95_ms" : 358.757972717285
+               },
+               "iterations" : 20,
+               "rate_per_s" : 3.84668644683784,
+               "rpc_per_iteration" : 3.65
+            },
+            "16" : {
+               "bytes_per_iteration" : 422.821052631579,
+               "cache" : {
+                  "checks" : 0,
+                  "hits" : 721,
+                  "live" : 95,
+                  "lookups" : 878,
+                  "refilled" : 157
+               },
+               "callers" : "16",
+               "hit_rate" : 0.821184510250569,
+               "iteration" : {
+                  "mean_ms" : 908.508388619674,
+                  "median_ms" : 491.588830947876,
+                  "n" : 95,
+                  "p95_ms" : 1799.85308647156
+               },
+               "iterations" : 95,
+               "rate_per_s" : 17.6112298048914,
+               "rpc_per_iteration" : 2.65263157894737
+            },
+            "4" : {
+               "bytes_per_iteration" : 389.771739130435,
+               "cache" : {
+                  "checks" : 0,
+                  "hits" : 723,
+                  "live" : 92,
+                  "lookups" : 851,
+                  "refilled" : 128
+               },
+               "callers" : "4",
+               "hit_rate" : 0.849588719153937,
+               "iteration" : {
+                  "mean_ms" : 224.916797617207,
+                  "median_ms" : 162.288904190063,
+                  "n" : 92,
+                  "p95_ms" : 485.821008682251
+               },
+               "iterations" : 92,
+               "rate_per_s" : 17.7841568965428,
+               "rpc_per_iteration" : 2.39130434782609
+            }
+         },
+         "wd" : {
+            "1" : {
+               "bytes_per_iteration" : 20795.5714285714,
+               "cache" : {
+                  "checks" : 44,
+                  "hits" : 44,
+                  "live" : 7,
+                  "lookups" : 65,
+                  "refilled" : 21
+               },
+               "callers" : "1",
+               "hit_rate" : 0.676923076923077,
+               "iteration" : {
+                  "mean_ms" : 802.352973393032,
+                  "median_ms" : 848.951101303101,
+                  "n" : 7,
+                  "p95_ms" : 912.925958633423
+               },
+               "iterations" : 7,
+               "rate_per_s" : 1.24632997537448,
+               "rpc_per_iteration" : 13.2857142857143
+            },
+            "16" : {
+               "bytes_per_iteration" : 19860.7272727273,
+               "cache" : {
+                  "checks" : 232,
+                  "hits" : 232,
+                  "live" : 33,
+                  "lookups" : 304,
+                  "refilled" : 72
+               },
+               "callers" : "16",
+               "hit_rate" : 0.763157894736842,
+               "iteration" : {
+                  "mean_ms" : 2806.77589503202,
+                  "median_ms" : 2926.88608169556,
+                  "n" : 33,
+                  "p95_ms" : 3270.81680297852
+               },
+               "iterations" : 33,
+               "rate_per_s" : 5.7004828901407,
+               "rpc_per_iteration" : 12.7878787878788
+            },
+            "4" : {
+               "bytes_per_iteration" : 18821.4230769231,
+               "cache" : {
+                  "checks" : 180,
+                  "hits" : 180,
+                  "live" : 26,
+                  "lookups" : 240,
+                  "refilled" : 60
+               },
+               "callers" : "4",
+               "hit_rate" : 0.75,
+               "iteration" : {
+                  "mean_ms" : 837.745400575491,
+                  "median_ms" : 887.125372886658,
+                  "n" : 26,
+                  "p95_ms" : 1021.52299880981
+               },
+               "iterations" : 26,
+               "rate_per_s" : 4.77470397680581,
+               "rpc_per_iteration" : 12.6153846153846
+            }
+         }
+      }
+   },
+   "finished" : "Sat Oct 17 13:01:13 2026 UTC",
+   "label" : "c05-shop",
+   "options" : {
+      "conf" : "ops-local18",
+      "iters" : 12,
+      "label" : "c05-shop",
+      "levels" : "1,4,16",
+      "methods" : "none,ttl,wd,sig,sigg,sigs",
+      "out" : "/srv/projects/odoo/oom/.claude/worktrees/ca1/scripts/../tmp/results",
+      "phases" : "serial,conc",
+      "secs" : 5,
+      "stale-secs" : 30,
+      "stamp" : "ca1-1018",
+      "ttl" : 15,
+      "warm-iters" : 8,
+      "warm-secs" : 4,
+      "workloads" : "shop"
+   },
+   "serial" : {
+      "shop" : {
+         "none" : {
+            "bytes_per_iteration" : 44301.1666666667,
+            "cache" : {
+               "checks" : 0,
+               "hits" : 0,
+               "live" : 12,
+               "lookups" : 109,
+               "refilled" : 0
+            },
+            "iteration" : {
+               "mean_ms" : 685.745577017466,
+               "median_ms" : 653.512954711914,
+               "n" : 12,
+               "p95_ms" : 1008.22710990906
+            },
+            "reads" : {
+               "countries_states" : {
+                  "bytes_mean" : 25497.75,
+                  "mean_ms" : 128.913541634878,
+                  "median_ms" : 128.8241147995,
+                  "n" : 12,
+                  "p95_ms" : 191.841840744019,
+                  "rpc_mean" : 2.08333333333333
+               },
+               "product_detail" : {
+                  "bytes_mean" : 3996.75,
+                  "mean_ms" : 261.02747519811,
+                  "median_ms" : 234.991550445557,
+                  "n" : 12,
+                  "p95_ms" : 409.927129745483,
+                  "rpc_mean" : 4.33333333333333
+               },
+               "product_list" : {
+                  "bytes_mean" : 13429,
+                  "mean_ms" : 88.5693828264872,
+                  "median_ms" : 88.5374546051025,
+                  "n" : 12,
+                  "p95_ms" : 119.776010513306,
+                  "rpc_mean" : 1
+               },
+               "stock_availability" : {
+                  "bytes_mean" : 177.333333333333,
+                  "mean_ms" : 92.0260151227315,
+                  "median_ms" : 79.5439481735229,
+                  "n" : 12,
+                  "p95_ms" : 207.109928131104,
+                  "rpc_mean" : 1
+               },
+               "taxes" : {
+                  "bytes_mean" : 600.166666666667,
+                  "mean_ms" : 57.5694739818573,
+                  "median_ms" : 56.538462638855,
+                  "n" : 24,
+                  "p95_ms" : 69.2710876464844,
+                  "rpc_mean" : 1.04166666666667
+               }
+            },
+            "rpc_per_iteration" : 10.5
+         },
+         "sig" : {
+            "bytes_per_iteration" : 2286.5,
+            "cache" : {
+               "checks" : 108,
+               "hits" : 97,
+               "live" : 12,
+               "lookups" : 115,
+               "refilled" : 18
+            },
+            "iteration" : {
+               "mean_ms" : 640.199323495229,
+               "median_ms" : 560.293436050415,
+               "n" : 12,
+               "p95_ms" : 856.186866760254
+            },
+            "reads" : {
+               "countries_states" : {
+                  "bytes_mean" : 476.333333333333,
+                  "mean_ms" : 115.724424521128,
+                  "median_ms" : 114.611029624939,
+                  "n" : 12,
+                  "p95_ms" : 164.906024932861,
+                  "rpc_mean" : 2.08333333333333
+               },
+               "product_detail" : {
+                  "bytes_mean" : 648.916666666667,
+                  "mean_ms" : 279.979526996613,
+                  "median_ms" : 207.773447036743,
+                  "n" : 12,
+                  "p95_ms" : 436.138153076172,
+                  "rpc_mean" : 5.33333333333333
+               },
+               "product_list" : {
+                  "bytes_mean" : 762.75,
+                  "mean_ms" : 69.8160330454509,
+                  "median_ms" : 63.4371042251587,
+                  "n" : 12,
+                  "p95_ms" : 132.390975952148,
+                  "rpc_mean" : 1.08333333333333
+               },
+               "stock_availability" : {
+                  "bytes_mean" : 178.5,
+                  "mean_ms" : 69.8453585306803,
+                  "median_ms" : 67.8344964981079,
+                  "n" : 12,
+                  "p95_ms" : 86.8639945983887,
+                  "rpc_mean" : 1
+               },
+               "taxes" : {
+                  "bytes_mean" : 110,
+                  "mean_ms" : 52.3815751075745,
+                  "median_ms" : 52.6255369186401,
+                  "n" : 24,
+                  "p95_ms" : 56.5190315246582,
+                  "rpc_mean" : 1
+               }
+            },
+            "rpc_per_iteration" : 11.5
+         },
+         "sigg" : {
+            "bytes_per_iteration" : 1204.91666666667,
+            "cache" : {
+               "checks" : 72,
+               "hits" : 84,
+               "live" : 12,
+               "lookups" : 112,
+               "refilled" : 28
+            },
+            "iteration" : {
+               "mean_ms" : 551.003038883209,
+               "median_ms" : 619.370102882385,
+               "n" : 12,
+               "p95_ms" : 671.329975128174
+            },
+            "reads" : {
+               "countries_states" : {
+                  "bytes_mean" : 225,
+                  "mean_ms" : 113.012095292409,
+                  "median_ms" : 114.950895309448,
+                  "n" : 12,
+                  "p95_ms" : 127.228975296021,
+                  "rpc_mean" : 2
+               },
+               "product_detail" : {
+                  "bytes_mean" : 470.666666666667,
+                  "mean_ms" : 187.056144078573,
+                  "median_ms" : 269.770979881287,
+                  "n" : 12,
+                  "p95_ms" : 292.777061462402,
+                  "rpc_mean" : 3.33333333333333
+               },
+               "product_list" : {
+                  "bytes_mean" : 112,
+                  "mean_ms" : 62.764843304952,
+                  "median_ms" : 61.4320039749146,
+                  "n" : 12,
+                  "p95_ms" : 82.6041698455811,
+                  "rpc_mean" : 1
+               },
+               "stock_availability" : {
+                  "bytes_mean" : 177.25,
+                  "mean_ms" : 76.9211848576864,
+                  "median_ms" : 73.4500885009766,
+                  "n" : 12,
+                  "p95_ms" : 104.618072509766,
+                  "rpc_mean" : 1
+               },
+               "taxes" : {
+                  "bytes_mean" : 110,
+                  "mean_ms" : 55.5882553259532,
+                  "median_ms" : 54.9015998840332,
+                  "n" : 24,
+                  "p95_ms" : 65.8481121063232,
+                  "rpc_mean" : 1
+               }
+            },
+            "rpc_per_iteration" : 9.33333333333333
+         },
+         "sigs" : {
+            "bytes_per_iteration" : 619.416666666667,
+            "cache" : {
+               "checks" : 14,
+               "hits" : 88,
+               "live" : 12,
+               "lookups" : 112,
+               "refilled" : 24
+            },
+            "iteration" : {
+               "mean_ms" : 278.890689214071,
+               "median_ms" : 262.550592422485,
+               "n" : 12,
+               "p95_ms" : 436.532020568848
+            },
+            "reads" : {
+               "countries_states" : {
+                  "bytes_mean" : 37.8333333333333,
+                  "mean_ms" : 36.8465781211853,
+                  "median_ms" : 19.8431015014648,
+                  "n" : 12,
+                  "p95_ms" : 125.452041625977,
+                  "rpc_mean" : 0.333333333333333
+               },
+               "product_detail" : {
+                  "bytes_mean" : 365.5,
+                  "mean_ms" : 140.468339125315,
+                  "median_ms" : 150.340437889099,
+                  "n" : 12,
+                  "p95_ms" : 253.517150878906,
+                  "rpc_mean" : 2.5
+               },
+               "product_list" : {
+                  "bytes_mean" : 18.8333333333333,
+                  "mean_ms" : 16.8884595235189,
+                  "median_ms" : 11.368989944458,
+                  "n" : 12,
+                  "p95_ms" : 70.3649520874023,
+                  "rpc_mean" : 0.166666666666667
+               },
+               "stock_availability" : {
+                  "bytes_mean" : 178.75,
+                  "mean_ms" : 78.1124234199524,
+                  "median_ms" : 77.4409770965576,
+                  "n" : 12,
+                  "p95_ms" : 87.6531600952148,
+                  "rpc_mean" : 1
+               },
+               "taxes" : {
+                  "bytes_mean" : 9.25,
+                  "mean_ms" : 3.254234790802,
+                  "median_ms" : 0.433444976806641,
+                  "n" : 24,
+                  "p95_ms" : 14.7809982299805,
+                  "rpc_mean" : 0.0833333333333333
+               }
+            },
+            "rpc_per_iteration" : 4.16666666666667
+         },
+         "ttl" : {
+            "bytes_per_iteration" : 839.416666666667,
+            "cache" : {
+               "checks" : 0,
+               "hits" : 78,
+               "live" : 12,
+               "lookups" : 111,
+               "refilled" : 33
+            },
+            "iteration" : {
+               "mean_ms" : 268.144210179647,
+               "median_ms" : 335.04056930542,
+               "n" : 12,
+               "p95_ms" : 392.297983169556
+            },
+            "reads" : {
+               "countries_states" : {
+                  "bytes_mean" : 251.333333333333,
+                  "mean_ms" : 27.4815360705058,
+                  "median_ms" : 19.559383392334,
+                  "n" : 12,
+                  "p95_ms" : 67.8651332855225,
+                  "rpc_mean" : 0.0833333333333333
+               },
+               "product_detail" : {
+                  "bytes_mean" : 409.833333333333,
+                  "mean_ms" : 152.697245279948,
+                  "median_ms" : 223.222494125366,
+                  "n" : 12,
+                  "p95_ms" : 245.722055435181,
+                  "rpc_mean" : 2.66666666666667
+               },
+               "product_list" : {
+                  "bytes_mean" : 0,
+                  "mean_ms" : 13.6594772338867,
+                  "median_ms" : 11.2249851226807,
+                  "n" : 12,
+                  "p95_ms" : 27.3780822753906,
+                  "rpc_mean" : 0
+               },
+               "stock_availability" : {
+                  "bytes_mean" : 178.25,
+                  "mean_ms" : 73.5712647438049,
+                  "median_ms" : 75.8179426193237,
+                  "n" : 12,
+                  "p95_ms" : 93.7490463256836,
+                  "rpc_mean" : 1
+               },
+               "taxes" : {
+                  "bytes_mean" : 0,
+                  "mean_ms" : 0.336666901906331,
+                  "median_ms" : 0.310063362121582,
+                  "n" : 24,
+                  "p95_ms" : 0.468015670776367,
+                  "rpc_mean" : 0
+               }
+            },
+            "rpc_per_iteration" : 3.75
+         },
+         "wd" : {
+            "bytes_per_iteration" : 19954.4166666667,
+            "cache" : {
+               "checks" : 95,
+               "hits" : 95,
+               "live" : 12,
+               "lookups" : 113,
+               "refilled" : 18
+            },
+            "iteration" : {
+               "mean_ms" : 718.312521775564,
+               "median_ms" : 691.042423248291,
+               "n" : 12,
+               "p95_ms" : 848.230123519897
+            },
+            "reads" : {
+               "countries_states" : {
+                  "bytes_mean" : 15315.25,
+                  "mean_ms" : 156.71843290329,
+                  "median_ms" : 150.650501251221,
+                  "n" : 12,
+                  "p95_ms" : 194.63586807251,
+                  "rpc_mean" : 2.08333333333333
+               },
+               "product_detail" : {
+                  "bytes_mean" : 898.416666666667,
+                  "mean_ms" : 304.569661617279,
+                  "median_ms" : 267.41898059845,
+                  "n" : 12,
+                  "p95_ms" : 434.759855270386,
+                  "rpc_mean" : 5.75
+               },
+               "product_list" : {
+                  "bytes_mean" : 3386.5,
+                  "mean_ms" : 76.841672261556,
+                  "median_ms" : 71.4614391326904,
+                  "n" : 12,
+                  "p95_ms" : 129.519939422607,
+                  "rpc_mean" : 1.08333333333333
+               },
+               "stock_availability" : {
+                  "bytes_mean" : 176.25,
+                  "mean_ms" : 72.8953083356221,
+                  "median_ms" : 72.8265047073364,
+                  "n" : 12,
+                  "p95_ms" : 79.6518325805664,
+                  "rpc_mean" : 1
+               },
+               "taxes" : {
+                  "bytes_mean" : 89,
+                  "mean_ms" : 53.605854511261,
+                  "median_ms" : 53.4064769744873,
+                  "n" : 24,
+                  "p95_ms" : 56.90598487854,
+                  "rpc_mean" : 1
+               }
+            },
+            "rpc_per_iteration" : 11.9166666666667
+         }
+      }
+   },
+   "started" : "Sat Oct 17 12:55:11 2026 UTC"
+}

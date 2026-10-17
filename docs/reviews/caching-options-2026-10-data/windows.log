@@ -1,0 +1,72 @@
+[unconstrained] container odoo-cluster-odoo18-a-1 originals: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[unconstrained] window start 2026-10-17T12:32:11Z: cpus=- blkio_weight=-
+[unconstrained] in force: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[unconstrained] cgroup: 200000 100000 default 100 cat: /sys/fs/cgroup/io.bfq.weight: No such file or directory 
+[unconstrained] load before: cpu=0.00% mem=879.7MiB / 4GiB
+[unconstrained] load after: cpu=0.00% mem=880.5MiB / 4GiB
+[unconstrained] window end 2026-10-17T12:42:25Z (bench exit 0)
+[unconstrained] restore at 2026-10-17T12:42:25Z: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[unconstrained] RESTORED: limits equal the originals
+[c10-shop] container odoo-cluster-odoo18-a-1 originals: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c10-shop] window start 2026-10-17T12:42:48Z: cpus=1.0 blkio_weight=-
+[c10-shop] in force: cpus_nano=1000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c10-shop] cgroup: 100000 100000 default 100 cat: /sys/fs/cgroup/io.bfq.weight: No such file or directory 
+[c10-shop] load before: cpu=0.00% mem=880.5MiB / 4GiB
+[c10-shop] load after: cpu=70.86% mem=878.7MiB / 4GiB
+[c10-shop] window end 2026-10-17T12:47:59Z (bench exit 0)
+[c10-shop] restore at 2026-10-17T12:47:59Z: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c10-shop] RESTORED: limits equal the originals
+[c10-wh] container odoo-cluster-odoo18-a-1 originals: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c10-wh] window start 2026-10-17T12:47:59Z: cpus=1.0 blkio_weight=-
+[c10-wh] in force: cpus_nano=1000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c10-wh] cgroup: 100000 100000 default 100 cat: /sys/fs/cgroup/io.bfq.weight: No such file or directory 
+[c10-wh] load before: cpu=63.68% mem=878.7MiB / 4GiB
+[c10-wh] load after: cpu=66.56% mem=871.8MiB / 4GiB
+[c10-wh] window end 2026-10-17T12:52:54Z (bench exit 0)
+[c10-wh] restore at 2026-10-17T12:52:54Z: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c10-wh] RESTORED: limits equal the originals
+[c10-mix] container odoo-cluster-odoo18-a-1 originals: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c10-mix] window start 2026-10-17T12:52:54Z: cpus=1.0 blkio_weight=-
+[c10-mix] in force: cpus_nano=1000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c10-mix] cgroup: 100000 100000 default 100 cat: /sys/fs/cgroup/io.bfq.weight: No such file or directory 
+[c10-mix] load before: cpu=63.39% mem=872.1MiB / 4GiB
+[c10-mix] load after: cpu=80.26% mem=873.5MiB / 4GiB
+[c10-mix] window end 2026-10-17T12:55:00Z (bench exit 0)
+[c10-mix] restore at 2026-10-17T12:55:00Z: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c10-mix] RESTORED: limits equal the originals
+[c05-shop] container odoo-cluster-odoo18-a-1 originals: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c05-shop] window start 2026-10-17T12:55:00Z: cpus=0.5 blkio_weight=-
+[c05-shop] in force: cpus_nano=500000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c05-shop] cgroup: 50000 100000 default 100 cat: /sys/fs/cgroup/io.bfq.weight: No such file or directory 
+[c05-shop] load before: cpu=49.17% mem=873.5MiB / 4GiB
+[c05-shop] load after: cpu=0.03% mem=860.8MiB / 4GiB
+[c05-shop] window end 2026-10-17T13:01:14Z (bench exit 0)
+[c05-shop] restore at 2026-10-17T13:01:14Z: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c05-shop] RESTORED: limits equal the originals
+[c05-wh] container odoo-cluster-odoo18-a-1 originals: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c05-wh] window start 2026-10-17T13:01:14Z: cpus=0.5 blkio_weight=-
+[c05-wh] in force: cpus_nano=500000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c05-wh] cgroup: 50000 100000 default 100 cat: /sys/fs/cgroup/io.bfq.weight: No such file or directory 
+[c05-wh] load before: cpu=0.00% mem=860.8MiB / 4GiB
+[c05-wh] load after: cpu=28.11% mem=854.9MiB / 4GiB
+[c05-wh] window end 2026-10-17T13:06:51Z (bench exit 0)
+[c05-wh] restore at 2026-10-17T13:06:51Z: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c05-wh] RESTORED: limits equal the originals
+[c05-mix] container odoo-cluster-odoo18-a-1 originals: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c05-mix] window start 2026-10-17T13:06:51Z: cpus=0.5 blkio_weight=-
+[c05-mix] in force: cpus_nano=500000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c05-mix] cgroup: 50000 100000 default 100 cat: /sys/fs/cgroup/io.bfq.weight: No such file or directory 
+[c05-mix] load before: cpu=31.64% mem=854.9MiB / 4GiB
+[c05-mix] load after: cpu=0.10% mem=461.6MiB / 4GiB
+[c05-mix] window end 2026-10-17T13:09:43Z (bench exit 0)
+[c05-mix] restore at 2026-10-17T13:09:44Z: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[c05-mix] RESTORED: limits equal the originals
+[blkio100] container odoo-cluster-odoo18-a-1 originals: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
+[blkio100] window start 2026-10-17T13:09:45Z: cpus=- blkio_weight=100
+[blkio100] in force: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=100 memory=4294967296 memory_swap=8589934592
+[blkio100] cgroup: 200000 100000 default 910 cat: /sys/fs/cgroup/io.bfq.weight: No such file or directory 
+[blkio100] load before: cpu=0.00% mem=462.3MiB / 4GiB
+[blkio100] load after: cpu=0.00% mem=416.8MiB / 4GiB
+[blkio100] window end 2026-10-17T13:10:29Z (bench exit 0)
+[blkio100] restore at 2026-10-17T13:10:56Z: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=100 memory=4294967296 memory_swap=8589934592
+[blkio100] MISMATCH: originals were: cpus_nano=2000000000 cpu_quota=0 cpu_period=0 cpu_shares=0 blkio_weight=0 memory=4294967296 memory_swap=8589934592
