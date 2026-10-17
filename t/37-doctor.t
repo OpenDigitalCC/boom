@@ -430,7 +430,7 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
 # --- a pack the series does not cover ----------------------------------------
 {
     my $f18 = fake( series => 18 );
-    for my $pack (qw(crm stock sale purchase account)) {
+    for my $pack (qw(crm stock sale purchase account discuss)) {
         my $p = Odoo::Ops::Profile->load( pack => $pack, series => 18 );
         for my $lm ( $p->models ) {
             my $m = $p->model_name($lm);

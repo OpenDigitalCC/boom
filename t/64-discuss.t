@@ -17,7 +17,7 @@ use Odoo::Ops::PlanPrint;
 use Odoo::Ops::Registry;
 use Odoo::Ops::Runner;
 
-# docs/specs/discuss-1.md: discuss.channels, discuss.messages, discuss.post, discuss.seen and
+# docs/specs/discuss-1.md (Odoo 16; t/64-discuss-series.t does 18 and 19): discuss.channels, discuss.messages, discuss.post, discuss.seen and
 # discuss.delete on a fake that does Odoo 16's Discuss as its source does it (see
 # t/lib/Odoo/Test/DiscussFixture.pm), as several logins.
 
@@ -338,13 +338,12 @@ my $posted;
 
 # ---- the series gate -------------------------------------------------------------------------------------------
 {
-    my $f18 = Odoo::Test::DiscussFixture->new;
-    $f18->{series} = 18;
+    my $f17 = Odoo::Test::DiscussFixture->new( series => 17 );
     for my $op (qw(discuss.channels discuss.messages discuss.post discuss.seen discuss.delete)) {
         my %p = $op eq 'discuss.delete' ? ( message => 1 ) : $op eq 'discuss.channels' ? () : ( channel => 1, ( $op eq 'discuss.post' ? ( body => 'x' ) : () ) );
-        my $e = caught { run_op( $f18, 'ann', $op, %p ) };
-        is( ref $e && $e->can('code') ? $e->code : '', 'series', "$op: 18 is refused by name" );
-        like( msg($e), qr/not probed on Odoo 18.*discuss\.channel/, '... saying why' ) if $op eq 'discuss.channels';
+        my $e = caught { run_op( $f17, 'ann', $op, %p ) };
+        is( ref $e && $e->can('code') ? $e->code : '', 'series', "$op: 17 is refused by name" );
+        like( msg($e), qr/not probed on Odoo 17.*probed on Odoo 16, 18 and 19 only/, '... saying why' ) if $op eq 'discuss.channels';
     }
 }
 
