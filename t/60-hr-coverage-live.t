@@ -14,6 +14,9 @@ use MIME::Base64 qw(encode_base64);
 # record is touched. The two settings core.configure changes are read first and set back. FACT lines are what the run
 # saw, for MAPPER-SPEC and TEST-RESULTS.
 #
+# docs/specs/actions-4.md adds core.action on a model-level method: hr.employee register_attendance (a badge check in and
+# out) and dms.field.template create_dms_directory, under the stamp ac4-1017.
+#
 # Gated like t/97: an ops config with allow_writes = 1 and ODOO_OOM_LIVE_ACTIONS=1.
 
 my $conf_path = $ENV{ODOO_OOM_OPS_CONF} // '';
@@ -73,6 +76,8 @@ sub madefact ( $what, $res ) { fact( $what, join( '; ', Odoo::Ops::PlanPrint::ma
 sub revplan ($res) { return Odoo::Ops::Runner->revert_plan( $ctx, $res->to_hash->{journal} ) }
 sub failmsg ($res) { return join ' | ', map { $_->{message} } @{ $res->to_hash->{failed_changes} } }
 sub act ( $model, $id, $method, %more ) { return go( 'core.action', model => $model, record => $id, method => $method, %more ) }
+# core.action on a model-level method (no record)
+sub act_model ( $model, $method, %more ) { return go( 'core.action', model => $model, method => $method, %more ) }
 sub st ( $model, $id, $f = 'state' ) { return rd( $model, $id, $f )->{$f} }
 sub counts ($res) { return $res->to_hash->{counts} }
 # a core.import of rows (each a hash of values) keyed by @$key
@@ -94,6 +99,8 @@ for my $m (qw(hr_contract hr_holidays project_timesheet_time_control hr_timeshee
 my $stamp = 'hx2-1017';
 my $tail  = substr( time, -5 );
 my $tag   = "$stamp $tail";
+my $stamp4 = 'ac4-1017';
+my $tag4   = "$stamp4 $tail";
 my %made;    # model => [ids] in the order made
 my ( @left, @partners );
 sub made ( $model, $id ) { push @{ $made{$model} }, $id; return $id }
@@ -493,23 +500,57 @@ sub param_now ($key) { my $r = sr( 'ir.config_parameter', [ [ 'key', '=', $key ]
     is( st( 'hr.attendance', $at, 'overtime_status' ), 'approved', 'the revert ran action_approve_overtime: approved' );
     fact( 'hr.attendance overtime', "was " . ( $s0 // 'none' ) . "; " . says($rr) );
 
-    # check in and check out as a method: only a private one in core, and a model-level one in OCA hr_attendance_rfid
-    my $code = "hx2-1017-$tail";
-    rpc( 'hr.employee', 'write', [ [$emp], { rfid_card_code => $code } ] );
-    my $viaids = eval { rpc( 'hr.employee', 'register_attendance', [ [$emp], $code ] ) };
-    fact( 'hr.employee register_attendance called with the ids first (as core.action would)', $@ ? "$@" : $json->encode($viaids) );
-    my $before_n = scalar @{ sr( 'hr.attendance', [ [ 'employee_id', '=', $emp ], [ 'check_out', '=', $F ] ], 'id' ) };
-    is( $before_n, 0, 'no open attendance before the model-level call' );
-    my $mine = rpc( 'hr.employee', 'register_attendance', [$code] );
-    is( $mine->{logged} ? 1 : 0, 1, 'register_attendance(card code), as a model-level call, checks the employee in' ) or diag explain $mine;
-    is( $mine->{action}, 'check_in', '... the answer says check_in' );
-    for ( @{ sr( 'hr.attendance', [ [ 'employee_id', '=', $emp ] ], 'id' ) } ) { made( 'hr.attendance', $_->{id} ) if !grep { $_->{id} == $at } (); }
-    my $out = rpc( 'hr.employee', 'register_attendance', [$code] );
-    is( $out->{action}, 'check_out', 'the same call again checks out' );
-    fact( 'hr.employee register_attendance (model-level call)', $json->encode($mine) . ' then ' . $json->encode($out) );
-    my $e = refused { run_op( 'core.action', model => 'hr.employee', record => $emp, method => 'register_attendance', args => [$code] ) };
-    ok( $e && $e->code eq 'unlisted-action', 'register_attendance is not listed for core.action: refused/unlisted-action' ) or diag "$e";
-    $e = refused { run_op( 'core.action', model => 'hr.employee', record => $emp, method => '_attendance_action_change' ) };
+    # check in and check out by a badge: register_attendance(card_code) of the OCA module hr_attendance_rfid is an
+    # @api.model method, so it is listed on: model and core.action calls it with the card code and no ids
+    if ( installed('hr_attendance_rfid') ) {
+        my $emp4 = seed( 'hr.employee', { name => "$tag4 Badge Employee" } );
+        push @partners, $_->[0] for grep { ref } rd( 'hr.employee', $emp4, 'work_contact_id' )->{work_contact_id};
+        my $code = "$stamp4-$tail";
+        rpc( 'hr.employee', 'write', [ [$emp4], { rfid_card_code => $code } ] );
+        my $viaids = eval { rpc( 'hr.employee', 'register_attendance', [ [$emp4], $code ] ) };
+        fact( 'hr.employee register_attendance called with the ids first', $@ ? "$@" : $json->encode($viaids) );
+        my $open = sub { scalar @{ sr( 'hr.attendance', [ [ 'employee_id', '=', $emp4 ], [ 'check_out', '=', $F ] ], 'id' ) } };
+        is( $open->(), 0, 'no open attendance before the badge call' );
+
+        my $e = refused { run_op( 'core.action', model => 'hr.employee', record => $emp4, method => 'register_attendance', args => [$code] ) };
+        ok( $e && $e->kind eq 'usage' && $e->message =~ /takes no records/, 'register_attendance with a record: refused/usage, it takes no records' ) or diag "$e";
+        $e = refused { run_op( 'core.action', model => 'hr.employee', method => 'register_attendance' ) };
+        ok( $e && $e->kind eq 'usage' && $e->message =~ /takes 1 argument \(card_code: str\), got 0/, 'without the card code: usage, naming the parameter' ) or diag "$e";
+        $e = refused { run_op( 'core.action', model => 'hr.employee', method => 'register_attendance', args => [12345] ) };
+        ok( $e && $e->kind eq 'usage' && $e->message =~ /argument 1 \(card_code\) must be str, got int/, 'a number for the card code: usage' ) or diag "$e";
+
+        my ( $ip, $in ) = act_model( 'hr.employee', 'register_attendance', args => [$code] );
+        like( planline($ip), qr/^hr\.employee: register_attendance\(card_code="\Q$code\E"\); no records; creates: hr\.attendance$/, 'the plan line shows the model, the method and the card code' );
+        ok( $in->ok, 'core.action register_attendance applied' ) or diag failmsg($in);
+        is( ret($in)->{value}{action}, 'check_in', '... Odoo answered check_in' );
+        is( $open->(), 1, '... the employee has an open attendance' );
+        my @in_made = of_model( madeof($in), 'hr.attendance' );
+        is( scalar @in_made, 1, '... the result names the attendance Odoo made' ) or diag explain madeof($in);
+        made( 'hr.attendance', $_->{id} ) for @in_made;
+        unlike( says($in), qr/nothing read back/, '... the made line is the read-back' );
+        madefact( 'hr.employee register_attendance (in) made', $in );
+
+        my ( undef, $out ) = act_model( 'hr.employee', 'register_attendance', args => [$code] );
+        ok( $out->ok, 'the same call again applied' ) or diag failmsg($out);
+        is( ret($out)->{value}{action}, 'check_out', '... Odoo answered check_out' );
+        is( $open->(), 0, '... the attendance is closed' );
+        is( scalar( of_model( madeof($out), 'hr.attendance' ) ), 0, '... and no attendance was made' );
+        like( says($out), qr/no record made in hr\.attendance by this login while it ran/, '... the line says so' );
+        my $att = sr( 'hr.attendance', [ [ 'employee_id', '=', $emp4 ] ], 'id', 'check_in', 'check_out' );
+        is( scalar @$att, 1, 'one attendance for the employee, in and out' );
+        fact( 'hr.employee register_attendance', 'in: ' . says($in) . ' | out: ' . says($out) );
+
+        my ( undef, $bad ) = act_model( 'hr.employee', 'register_attendance', args => ["$code-unknown"] );
+        ok( $bad->ok && !ret($bad)->{value}{logged}, 'a card no employee holds is answered by Odoo with logged false, not refused' );
+        fact( 'hr.employee register_attendance unknown card', ret($bad)->{value}{error_message} // '' );
+
+        my $rv = revplan($in);
+        my $hold = hold( $rv, 'irreversible' );
+        ok( $hold && $hold->{reason} =~ /register_attendance is a model-level method with no undo/ && $hold->{reason} =~ /Odoo made hr\.attendance $in_made[0]{id} /,
+            'the revert holds irreversible and names the attendance' ) or diag explain $rv->changes;
+        fact( 'hr.employee register_attendance revert plan', $hold ? $hold->{reason} : 'no hold' );
+    }
+    my $e = refused { run_op( 'core.action', model => 'hr.employee', record => $emp, method => '_attendance_action_change' ) };
     ok( $e && $e->code eq 'unlisted-action' && $e->message =~ /private/, '_attendance_action_change is private: refused' );
 }
 
@@ -702,6 +743,56 @@ sub param_now ($key) { my $r = sr( 'ir.config_parameter', [ [ 'key', '=', $key ]
     ok( gone( 'dms.field.template', $tpl ), 'the template is deleted again' );
 }
 
+# ---- dms.field.template create_dms_directory: a model-level method that makes a directory for a record named in the context ------
+# The employee exists before the template does, so Odoo makes it no directory by itself (install_mode makes the template its own
+# root directory, which create_dms_directory copies); the template stands only for the
+# calls below (while it stands every employee anyone creates gets a directory) and is deleted straight after.
+if ( installed('hr_dms_field') ) {
+    my $emp5  = seed( 'hr.employee', { name => "$tag4 Directory Employee" } );
+    push @partners, $_->[0] for grep { ref } rd( 'hr.employee', $emp5, 'work_contact_id' )->{work_contact_id};
+    my ($mid) = map { $_->{id} } @{ sr( 'ir.model', [ [ 'model', '=', 'hr.employee' ] ], 'id' ) };
+    my $store = seed( 'dms.storage', { name => "$tag4 Storage", save_type => 'database', model_ids => [ [ 6, 0, [$mid] ] ] } );
+    my $grp   = seed( 'dms.access.group', { name => "$tag4 Group", perm_create => $T, perm_write => $T, perm_unlink => $T, explicit_user_ids => [ [ 6, 0, [ $ctx->client->uid ] ] ] } );
+    is( scalar @{ rd( 'hr.employee', $emp5, 'dms_directory_ids' )->{dms_directory_ids} }, 0, 'the employee has no directory yet' );
+    my $e = refused { run_op( 'core.action', model => 'dms.field.template', method => 'create_dms_directory', args => [1] ) };
+    ok( $e && $e->kind eq 'usage' && $e->message =~ /takes no arguments, got 1/, 'create_dms_directory takes no arguments: usage' ) or diag "$e";
+    $e = refused { run_op( 'core.action', model => 'dms.field.template', record => 1, method => 'create_dms_directory' ) };
+    ok( $e && $e->kind eq 'usage' && $e->message =~ /takes no records/, '... and no records: usage' ) or diag "$e";
+    my $tpl = seed( 'dms.field.template', { name => "$tag4 Template", model_id => $mid, storage_id => $store, group_ids => [ [ 6, 0, [$grp] ] ] } , { install_mode => $T } );
+    my ( $p, $r, $p2, $r2 );
+    eval {
+        my $ctxj = { res_model => 'hr.employee', res_id => $emp5 };
+        ( $p, $r ) = act_model( 'dms.field.template', 'create_dms_directory', context => $ctxj );
+        # a second call: Odoo refuses, and says why
+        ( $p2, $r2 ) = act_model( 'dms.field.template', 'create_dms_directory', context => $ctxj );
+        1;
+    };
+    my $err = $@;
+    eval { rpc( 'dms.field.template', 'unlink', [ [$tpl] ] ) };
+    ok( gone( 'dms.field.template', $tpl ), 'the template is deleted again' );
+    ok( !$err, 'both calls ran' ) or diag "$err";
+    if ($r) {
+        like( planline($p), qr/^dms\.field\.template: create_dms_directory\(\); no records; creates: dms\.directory$/, 'the plan line shows the method with no arguments and no records' );
+        ok( $r->ok, 'core.action create_dms_directory applied' ) or diag failmsg($r);
+        my @d = of_model( madeof($r), 'dms.directory' );
+        is( scalar @d, 1, '... the result names the directory Odoo made' ) or diag explain madeof($r);
+        my $dirs = rd( 'hr.employee', $emp5, 'dms_directory_ids' )->{dms_directory_ids};
+        is( scalar @$dirs, 1, '... the employee has one directory' );
+        ok( @d && @$dirs && $d[0]{id} == $dirs->[0], '... the one the result names' );
+        my $rd = @$dirs ? rd( 'dms.directory', $dirs->[0], 'res_model', 'res_id' ) : {};
+        is( "$rd->{res_model}/$rd->{res_id}", "hr.employee/$emp5", '... linked to the employee named in the context' ) if @$dirs;
+        madefact( 'dms.field.template create_dms_directory made', $r );
+        fact( 'dms.field.template create_dms_directory', says($r) );
+        my $hold = hold( revplan($r), 'irreversible' );
+        ok( $hold && $hold->{reason} =~ /Odoo made dms\.directory $d[0]{id} /, 'the revert holds irreversible and names the directory' ) if @d;
+    }
+    if ($r2) {
+        ok( !$r2->ok, 'a second call is refused by Odoo' );
+        like( failmsg($r2), qr/already a linked directory/, '... in its own words' );
+        fact( 'dms.field.template create_dms_directory twice', failmsg($r2) );
+    }
+}
+
 $cleanup->();
 ok( 1, 'clean-up done' );
 # what the stamp left: a search of the models the test wrote to, by the stamp or by the keys it used
@@ -716,6 +807,9 @@ ok( 1, 'clean-up done' );
         [ 'hr.leave.allocation', [ [ 'name', 'ilike', $stamp ] ] ], [ 'hr.candidate', [ [ 'partner_name', 'ilike', $stamp ] ] ], [ 'hr.job', [ [ 'name', 'ilike', $stamp ] ] ],
         [ 'survey.survey', [ [ 'title', 'ilike', $stamp ] ] ], [ 'dms.file', [ [ 'name', 'ilike', $stamp ] ] ], [ 'dms.storage', [ [ 'name', 'ilike', $stamp ] ] ],
         [ 'dms.field.template', [ [ 'name', 'ilike', $stamp ] ] ], [ 'dms.access.group', [ [ 'name', 'ilike', $stamp ] ] ],
+        [ 'hr.employee', [ [ 'name', 'ilike', $stamp4 ] ] ], [ 'hr.attendance', [ [ 'employee_id.name', 'ilike', $stamp4 ] ] ], [ 'res.partner', [ [ 'name', 'ilike', $stamp4 ] ] ],
+        [ 'dms.field.template', [ [ 'name', 'ilike', $stamp4 ] ] ], [ 'dms.storage', [ [ 'name', 'ilike', $stamp4 ] ] ], [ 'dms.access.group', [ [ 'name', 'ilike', $stamp4 ] ] ],
+        [ 'dms.directory', [ [ 'res_model', '=', 'hr.employee' ], [ 'name', 'ilike', $stamp4 ] ] ],
     );
     my @rest;
     for my $s (@sweeps) {

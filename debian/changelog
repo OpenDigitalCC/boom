@@ -13,10 +13,7 @@ libodoo-oom-perl (0.26) UNRELEASED; urgency=medium
     wizard; `account.analytic.line` lists `action_autodraft_timesheet_sheets`;
     `hr.applicant` lists `action_print_survey` and `action_send_survey`. Each
     entry cites its source and the live run on hr18 (`t/60-hr-coverage-live.t`),
-    and each that makes records lists `creates:`. Check in and check out have no
-    listed method: core Odoo's is private and the OCA `register_attendance` is a
-    model-level method, which `core.action` (it calls a method on record ids)
-    cannot call; the files say so.
+    and each that makes records lists `creates:`.
   * `core.configure` reads a settings field that is related to the company from
     the company: `res.config.settings.default_get` leaves such a field out, so a
     company that had `timesheet_sheets_autodraft` on planned `false` as
@@ -46,6 +43,23 @@ libodoo-oom-perl (0.26) UNRELEASED; urgency=medium
     open a screen are not listed. Proved on hr18 by
     t/59-hr-expense-flow-live.t (posting and payment with
     `ODOO_OOM_LIVE_POSTS=1`) and t/59-hr-expense-entries.t.
+  * `core.action` calls a model-level method: a behaviour entry with `on: model`
+    (the default is `on: records`) lists an `@api.model` method, and `params`
+    names and types its positional arguments (`str`, `int`, `bool`, `json`).
+    `record` and `records` are refused `usage` for it; `args` is a JSON list
+    checked against `params`, and a wrong count or type is refused `usage`
+    naming the parameter. Apply calls `execute_kw(model, method, args, {context})`
+    with no ids; with no record to read, the `made:` lines of `creates:` are the
+    read-back, and a call with no `creates:` says `nothing read back: a
+    model-level method has no record`. A revert plans the entry's `undo` (a
+    model-level entry, the same arguments) or holds `irreversible`, naming what
+    was made. The audit `action` event carries `ids: []` and `args_count`
+    (docs/specs/actions-4.md).
+  * Two model-level entries: `hr.employee` `register_attendance(card_code)`
+    (OCA `hr_attendance_rfid`; checks an employee in, then out, and names the
+    attendance it made) and `dms.field.template` `create_dms_directory` (takes no
+    arguments; the record is in the context). Each cites its source and the live
+    run on hr18 (`t/60-hr-coverage-live.t`).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 09:30:00 +0100
 

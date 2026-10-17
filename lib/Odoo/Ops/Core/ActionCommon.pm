@@ -5,6 +5,7 @@ use warnings;
 use feature qw(signatures);
 no warnings 'experimental::signatures';
 
+use B ();
 use Cwd ();
 use JSON::PP ();
 use Scalar::Util qw(blessed);
@@ -24,6 +25,60 @@ methods on records, so they need the same few things: the records a call
 names, the state of a record as Odoo holds it, whether the module that adds
 a method is installed, how Odoo's answer is put into words, and the
 refusals that name the behaviour file to edit.
+
+=head2 check_args($op, $subject, \@params, $args)
+
+The positional arguments of a model-level call checked against the entry's
+C<params> (C<< { name, type } >>, type C<str>, C<int>, C<bool> or C<json>). C<$args>
+must be a JSON list of as many values as there are params, each of its type; a
+mismatch is C<usage>, naming the parameter. A JSON number is not a C<str> and a
+JSON string is not an C<int>: the caller says what it means. Returns the list.
+
+=cut
+
+sub _json_kind ($v) {
+    return 'null' if !defined $v;
+    return 'bool' if blessed($v) && $v->isa('JSON::PP::Boolean');
+    return ref $v eq 'ARRAY' ? 'list' : ref $v eq 'HASH' ? 'object' : 'other' if ref $v;
+    my $f = B::svref_2object( \$v )->FLAGS;
+    return 'str' if $f & B::SVp_POK();
+    return 'int' if ( $f & B::SVp_IOK() ) && !( $f & B::SVp_NOK() );
+    return 'int' if ( $f & B::SVp_NOK() ) && $v == int($v) && $v !~ /e/i;
+    return 'number';
+}
+
+sub check_args ( $class, $op, $subject, $params, $args ) {
+    $args //= [];
+    Odoo::Error->throw( kind => 'usage', message => "$op: $subject takes its arguments as a JSON list (args), not an object" )
+        if ref $args ne 'ARRAY';
+    my @p = @{ $params // [] };
+    Odoo::Error->throw( kind => 'usage',
+        message => "$op: $subject takes " . ( @p ? scalar(@p) . ' argument' . ( @p == 1 ? '' : 's' ) . ' (' . join( ', ', map { "$_->{name}: $_->{type}" } @p ) . ')' : 'no arguments' )
+            . ', got ' . scalar(@$args) )
+        if @$args != @p;
+    for my $i ( 0 .. $#p ) {
+        my ( $want, $got ) = ( $p[$i]{type}, _json_kind( $args->[$i] ) );
+        next if $want eq 'json' || $want eq $got;
+        Odoo::Error->throw( kind => 'usage', message => "$op: $subject argument " . ( $i + 1 ) . " ($p[$i]{name}) must be $want, got $got" );
+    }
+    return @$args;
+}
+
+=head2 args_text(\@params, $args)
+
+The arguments as a plan line shows them: C<name=value> in order, a long value cut.
+
+=cut
+
+sub args_text ( $class, $params, $args ) {
+    my @p = @{ $params // [] };
+    my $j = JSON::PP->new->canonical->allow_nonref;
+    return join ', ', map {
+        my $v = $j->encode( $args->[$_] );
+        $v = substr( $v, 0, 40 ) . '...' if length $v > 43;
+        "$p[$_]{name}=$v";
+    } 0 .. $#{$args};
+}
 
 =head2 refuse_unlisted($ctx, $model, $what, $message)
 

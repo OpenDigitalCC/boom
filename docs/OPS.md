@@ -468,7 +468,7 @@ One line per event, with `ts`, `event`, the fields above, `op` and `run` where t
 | `read` | a read operation or `--check` reports | `models`, `rows` (a count), `params` |
 | `approve`, `withdraw`, `close` | the run registry records it | `reason` for `close` |
 | `apply`, `revert`, `resume` | the runner finishes a pass | `outcome` (the run's state), `changes` (done, failed, held), `touched` (each record written as `model:id`; over 200, the first 200 and `touched_count`) |
-| `action` | a `core.action` or `core.wizard` change is applied | `model`, `ids`, `method`, `state_before`, `state_after`, `answer` (one line of what Odoo returned), `created` when the action made records |
+| `action` | a `core.action` or `core.wizard` change is applied | `model`, `ids`, `method`, `args_count` (a model-level call), `state_before`, `state_after`, `answer` (one line of what Odoo returned), `created` when the action made records |
 | `refused` | OOM refuses before calling Odoo | `code` |
 
 `list`, `describe`, `guide` and `matrix` without `--conf` make no line, as they touch no instance. A command that ends non-zero with no error of its own (an apply that stopped) is `fault` for exit 3, `refused` for exit 1 and `config` for exit 2; `doctor` is `ok` for exit 1 (a warning in its report) and `fault` for exit 2.
@@ -1705,6 +1705,41 @@ plan shows the values, the context and the records with their state. Apply
 reports what the method returned as `core.action` does, and the state of the
 target records before and after.
 
+### A method on the model
+
+Some public methods take no records: they are `@api.model` methods, called on
+the model with their own arguments. A behaviour entry with `on: model` (the
+default is `on: records`) lists one, and `params` names and types its
+positional arguments in order (`str`, `int`, `bool`, `json`); an entry without
+`params` takes none:
+
+    oom-ops run core.action --conf C --set model=hr.employee --set method=register_attendance --set 'args=["C-1007"]'
+    oom-ops run core.action --conf C --set model=dms.field.template --set method=create_dms_directory \
+        --set 'context={"res_model":"hr.employee","res_id":101}'
+
+For an `on: model` entry `record` and `records` are refused with `usage` (the
+method takes no records), and `args` is a JSON list checked against `params`: a
+count or type that differs is refused with `usage`, naming the parameter
+(`argument 1 (card_code) must be str, got int`). For an `on: records` entry an
+`args` list follows the ids, as above. The plan is one `custom` change, in bucket
+`call`, that shows the model, the method and the arguments; it does not predict
+the result:
+
+    hr.employee: register_attendance(card_code="C-1007"); no records; creates: hr.attendance
+
+Apply calls `execute_kw(model, method, args, {context})` with no ids and reports
+Odoo's answer as for a record method: `nothing`, `true`, a window, or a value (a
+dict or list is summarised in one line, and the whole value is `value` in the
+change's `returned` block). A model-level method has no record to read before and
+after, so there is no state to report. When the entry lists `creates:`, the
+`made:` lines are the read-back (the records this login made in each listed model
+while the call ran); a call that made none says `no record made in M by this login
+while it ran`. An entry with no `creates:` says `nothing read back: a model-level
+method has no record`. `revert` plans the entry's `undo` when it names one (a
+model-level entry too, called with the same arguments), or holds `irreversible`,
+naming the method and what the call made. The audit `action` event carries
+`ids: []` and `args_count`; argument values are never logged.
+
 Both hold one thing, `unknown-record`, and refuse by name before any record is
 read:
 
@@ -1810,6 +1845,7 @@ actions:
   module: hr_holidays          # only when another module adds the method
   from: [confirm]
   to: [validate1, validate]
+  on: records                  # records (the default), or model for an @api.model method with no ids
   undo: action_refuse
   wizard: hr.holidays.cancel.leave   # the wizard a window answer means
   creates:                    # the models the method makes records in (see "What an action made")
@@ -1817,6 +1853,16 @@ actions:
     link: meeting_id           # optional: the field of the record acted on that names what was made
   creates_evidence: source 18.0 ...; live <date> <test>
   note: needs the acting user to be an employee   # printed on the plan
+  evidence: source 18.0 ...; live <date> <test>
+- method: register_attendance
+  module: hr_attendance_rfid
+  on: model
+  params:                      # the positional arguments, in order (an on: model entry only)
+  - name: card_code
+    type: str                  # str, int, bool or json
+  creates:
+  - model: hr.attendance
+  creates_evidence: source 18.0 ...; live <date> <test>
   evidence: source 18.0 ...; live <date> <test>
 wizards:
 - model: hr.holidays.cancel.leave

@@ -76,7 +76,7 @@ for my $m ( [ 'hr.contract', 'actions' ], [ 'hr.contract', 'wizards' ], [ 'calen
     my @bad = grep { $_->{evidence} !~ /t\/60-hr-coverage-live\.t/ } @{ beh($model)->$kind };
     is( scalar @bad, 0, "every $model $kind entry cites t/60-hr-coverage-live.t" ) or diag explain [ map { $_->{method} } @bad ];
 }
-for my $m ( [ 'hr.employee', qr/register_attendance.*model-level/s ], [ 'hr.contract', qr/update_state is a model method/ ], [ 'calendar.public.holiday', qr/not hr\.holidays\.public/ ],
+for my $m ( [ 'hr.employee', qr/register_attendance.*on: model/s ], [ 'hr.contract', qr/update_state is a model method/ ], [ 'calendar.public.holiday', qr/not hr\.holidays\.public/ ],
     [ 'hr_timesheet.sheet', qr/adds no method to the sheet/ ] ) {
     open my $fh, '<', "$dir/$m->[0]/18.yaml" or die $!;
     local $/;
@@ -140,7 +140,7 @@ sub go ( $fake, $plan ) {
 }
 sub refusal ( $e, $code ) { ok( ref $e && $e->isa('Odoo::Error') && $e->kind eq 'refused' && ( $e->code // '' ) eq $code, "refused/$code" ) or diag "$e" }
 
-my @mods = qw(hr analytic project hr_contract hr_contract_update_overtime hr_contract_renew resource_booking calendar_public_holiday project_timesheet_time_control hr_attendance);
+my @mods = qw(hr analytic project hr_contract hr_contract_update_overtime hr_contract_renew resource_booking calendar_public_holiday project_timesheet_time_control hr_attendance hr_attendance_rfid);
 my $fake = make_fake( \@mods );
 
 my $plan = run_op( $fake, 'core.action', model => 'hr.contract', record => 1, method => 'action_update_overtime' );
@@ -153,8 +153,9 @@ my $e = caught { run_op( $fake, 'core.action', model => 'hr.contract', record =>
 refusal( $e, 'unlisted-action' );
 like( $e->fix, qr{behaviours/hr\.contract/18\.yaml}, '... update_state (the cron method): the fix names the behaviour file' );
 $e = caught { run_op( $fake, 'core.action', model => 'hr.employee', record => 1, method => 'register_attendance', args => ['card'] ) };
-refusal( $e, 'unlisted-action' );
-like( $e->fix, qr{behaviours/hr\.employee/18\.yaml}, '... register_attendance (a model-level method): the fix names the behaviour file' );
+ok( ref $e && $e->kind eq 'usage' && $e->message =~ /takes no records/, 'register_attendance is a model-level entry: a record is refused as usage' ) or diag "$e";
+$plan = run_op( $fake, 'core.action', model => 'hr.employee', method => 'register_attendance', args => ['card'] );
+like( $plan->changes->[0]{line}, qr/^hr\.employee: register_attendance\(card_code="card"\); no records; creates: hr\.attendance$/, '... with the card code alone the plan is one change with no record' );
 $e = caught { run_op( $fake, 'core.action', model => 'hr.employee', record => 1, method => '_attendance_action_change' ) };
 refusal( $e, 'unlisted-action' );
 like( $e->message, qr/private/, '... _attendance_action_change is private' );

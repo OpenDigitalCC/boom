@@ -73,7 +73,7 @@ my %EVENT = (
     apply    => [qw(changes touched touched_count)],
     revert   => [qw(changes touched touched_count)],
     resume   => [qw(changes touched touched_count)],
-    action   => [qw(model ids method state_before state_after answer created)],
+    action   => [qw(model ids method args_count state_before state_after answer created)],
     refused  => [qw(code)],
     call     => [qw(service model method fault_category ms fields refused_fields for_login)],
 );
