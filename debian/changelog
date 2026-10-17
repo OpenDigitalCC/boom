@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.25) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.25) trixie; urgency=medium
 
   * The owner's rulings of 2026-10-17: a per-config audit trail and the
     records an action made: docs/specs/audit-1.md, actions-2.md.
