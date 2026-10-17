@@ -7,7 +7,7 @@ use Scalar::Util ();
 use builtin qw(is_bool created_as_number);
 no warnings 'experimental::builtin';
 
-our $VERSION = '0.25';
+our $VERSION = '0.26';
 
 =head1 NAME
 

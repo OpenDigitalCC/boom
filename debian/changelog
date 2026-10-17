@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.26) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.26) trixie; urgency=medium
 
   * HR coverage on 18: the remaining Odoo actions in the installed HR
     modules and the functions not yet tried: docs/specs/actions-3.md.
