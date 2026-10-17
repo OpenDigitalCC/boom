@@ -11,6 +11,7 @@ use Getopt::Long qw(GetOptionsFromArray :config no_ignore_case bundling);
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Daemon;
+use Odoo::Ops::Version;
 
 # Thin front door: parse, dispatch, print. The work is in Odoo::Ops::Daemon.
 # Exit: 0 ok, 1 refused or failed, 2 usage or config.
@@ -18,7 +19,7 @@ use Odoo::Ops::Daemon;
 sub usage {
     return <<'EOT';
 usage: oomd --name NAME --config FILE [--foreground]    start a daemon
-       oomd --check --name NAME                         ask a running daemon's health; exit 0 or 1
+       oomd --check (--name NAME | --socket PATH)       ask a running daemon's health; exit 0 or 1
        oomd status [--name NAME]                        the running daemons of this user
        oomd --version
 
@@ -36,11 +37,11 @@ my @argv = @ARGV;
 my %o;
 my $cmd = '';
 $cmd = shift @argv if @argv && $argv[0] =~ /\A(?:status)\z/;
-GetOptionsFromArray( \@argv, \%o, qw(name|n=s config|c=s foreground|f check version help|h) )
+GetOptionsFromArray( \@argv, \%o, qw(name|n=s config|c=s socket|s=s foreground|f check version help|h) )
     or do { print STDERR usage(); exit 2 };
 
 if ( $o{help} )    { print usage(); exit 0 }
-if ( $o{version} ) { say "oomd $Odoo::Ops::VERSION"; exit 0 }
+if ( $o{version} ) { say "oomd $Odoo::Ops::Version::VERSION"; exit 0 }
 
 my $rc = eval {
     if ( $cmd eq 'status' ) {
@@ -58,13 +59,14 @@ my $rc = eval {
         return defined $o{name} && !@d ? 1 : 0;
     }
     if ( $o{check} ) {
-        Odoo::Error->throw( kind => 'usage', message => '--check needs --name NAME' ) if !defined $o{name};
-        my $h = eval { Odoo::Ops::Daemon->health( name => $o{name} ) };
+        Odoo::Error->throw( kind => 'usage', message => '--check needs --name NAME or --socket PATH' ) if !defined $o{name} && !defined $o{socket};
+        my $who = defined $o{name} ? $o{name} : $o{socket};
+        my $h = eval { defined $o{socket} ? Odoo::Ops::Daemon->health( socket => $o{socket} ) : Odoo::Ops::Daemon->health( name => $o{name} ) };
         if ( !$h ) {
-            print STDERR "oomd $o{name}: not answering\n";
+            print STDERR "oomd $who: not answering\n";
             return 1;
         }
-        say "oomd $o{name} ok version=$h->{version} pid=$h->{pid} workers=$h->{workers}{total}";
+        say "oomd $who ok version=$h->{version} pid=$h->{pid} workers=$h->{workers}{total}";
         return 0;
     }
     Odoo::Error->throw( kind => 'usage', message => 'oomd needs --name NAME and --config FILE', fix => 'oomd --help' ) if !defined $o{name} || !defined $o{config};
@@ -91,7 +93,7 @@ oomd - a resident OOM: named, several to an Odoo instance, started by lazysite o
 =head1 SYNOPSIS
 
   oomd --name NAME --config FILE [--foreground]
-  oomd --check --name NAME
+  oomd --check (--name NAME | --socket PATH)
   oomd status [--name NAME]
   oomd --version
 
@@ -133,13 +135,22 @@ key written inline: a credential is a path.
 Do not detach. For a supervisor: lazysite's, or a systemd user unit
 (F<oomd@.service> is shipped as a template; nothing enables it).
 
+=item B<--socket> PATH
+
+With C<--check>: ask the daemon at this socket, whatever its name or where the
+socket is. A daemon started with a C<socket> of its own in its config is also
+found by C<--name>.
+
 =item B<--check>
 
-Ask the named daemon's health verb; exit 0 when it answers, 1 when it does not.
+Ask the named daemon's (or the socket's) health verb; exit 0 when it answers, 1 when it does not.
 
 =item B<status>
 
-List the running daemons of this user by their sockets, with their health.
+List the running daemons of this user, with their health. Each running daemon keeps a
+small owner-only record (name, pid, socket) in the runtime directory and removes it
+when it exits, so a daemon whose socket is somewhere of its own is listed too. A record
+whose process is gone is removed.
 
 =back
 

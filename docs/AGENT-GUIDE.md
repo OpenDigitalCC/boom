@@ -436,10 +436,10 @@ usage               the call or the data is wrong: an unknown operation  oom-ops
                     or parameter (the message names the known set), no    names the one change (overwrite=1, another key,
                     such record, a one2many field in a row, a text key,   the model's own import)
                     an output file that exists, a count that differs, an empty --reason, a set.<field> naming no field or holding a value of another type, a required field core.make left out
-config              the config file, the credential files or the         correct the config file; oom-ops doctor
-                    transport setup is wrong: an unknown key, an unreadable file, a key file of the wrong mode
+config              the config file, the credential files or the transport setup is wrong: an unknown key, an unreadable file, a key file of the wrong mode  correct the config file; oom-ops doctor
 refused/missing     core.get: no record of the model has that id         core.read finds records by a domain
 transport           the server did not answer                       oom-ops doctor; try again when it answers
+transport/daemon-down  a call to oomd with the socket absent or nothing answering on it, and the client set not to fall back (the message names the daemon and its socket)  start the daemon (oomd status lists them), or give the client a config to fall back to in-process
 fault               Odoo refused the call, in Odoo's words: a write or a delete it would not do, an HTTP error from the report route that carries Odoo's message  read the message; do not retry blindly
 fault (access)      the user may not read or write a model; the fix names the model, its groups and the read  ask the administrator for the group it names, or name one record (--set mailing=<id>) so the call does not reach it
 error               a failure that is none of the others            read the message; report it

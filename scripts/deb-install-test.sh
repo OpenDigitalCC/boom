@@ -55,6 +55,9 @@ i=0
 while [ $i -lt 100 ] && ! grep -q '^oomd smoke ready ' /tmp/oomd-smoke/ready.txt 2>/dev/null; do sleep 0.1; i=$((i+1)); done
 grep -q '^oomd smoke ready ' /tmp/oomd-smoke/ready.txt || { echo "oomd did not become ready"; cat /tmp/oomd-smoke/ready.txt; exit 1; }
 oomd --check --name smoke || { echo "oomd --check failed"; exit 1; }
+oomd --check --socket /tmp/oomd-smoke/run/oomd/smoke.sock || { echo "oomd --check --socket failed"; exit 1; }
+test "$(cat /usr/share/odoo-oom/VERSION)" = "$(perl -MOdoo::Ops::Version -e 'print $Odoo::Ops::Version::VERSION')" || { echo "/usr/share/odoo-oom/VERSION differs from Odoo::Ops::Version"; exit 1; }
+perl -MOdoo::Ops::Client::Daemon -e 'for (qw(Odoo/Ops/Service.pm Odoo/Ops/Registry.pm Odoo/Client.pm Odoo/Ops/Context.pm)) { die "the client loaded $_\n" if $INC{$_} }' || exit 1
 oomd status | grep -q '^smoke pid=' || { echo "oomd status does not list the daemon"; exit 1; }
 kill -TERM $pid
 wait $pid || { echo "oomd did not exit 0 on SIGTERM"; exit 1; }

@@ -18,6 +18,22 @@ libodoo-oom-perl (0.31) UNRELEASED; urgency=medium
     in-process; oom-ops itself routes them through Odoo::Ops::Service.
   * A session client's fields_get is cached; a resident program lends the
     ir.model.fields state between clients (cache_ttl_version).
+  * oomd and lazysite's four questions (docs/specs/oomd-2.md). An explicit
+    socket is a first-class citizen: oomd --check --socket PATH; each running
+    daemon keeps a 0600 record (pid, socket, name) that oomd status lists and,
+    when its pid is gone, removes; the client is tested with a socket outside
+    the default directory. oomd closes a connection from another uid
+    (SO_PEERCRED, core Socket); the boundary between sites is the Unix user.
+  * Odoo::Ops::Client::Daemon is light: it loads JSON, IO::Socket::UNIX,
+    Odoo::Error and the small Odoo::Ops::Daemon::Path, Odoo::Ops::Wire and
+    Odoo::Ops::Calls, and requires the in-process tree only when a call falls
+    back. fallback => 0 refuses with transport/daemon-down, naming the daemon
+    and its socket.
+  * Odoo::Ops::Version holds the version and loads nothing; the library
+    installs it as /usr/share/odoo-oom/VERSION; the health verb reports the
+    same string.
+  * A plan refuses a unique_by that is not a field name or a hash when the
+    change is added (usage), not at apply inside Odoo.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sun, 18 Oct 2026 10:00:00 +0100
 

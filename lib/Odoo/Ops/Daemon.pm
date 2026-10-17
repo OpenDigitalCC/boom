@@ -15,12 +15,16 @@ use IO::Select;
 use IO::Socket::UNIX;
 use JSON::PP ();
 use POSIX ();
-use Socket qw(AF_UNIX SOCK_STREAM SOCK_DGRAM PF_UNSPEC pack_sockaddr_un);
+use Socket qw(AF_UNIX SOCK_STREAM SOCK_DGRAM PF_UNSPEC SOL_SOCKET pack_sockaddr_un);
 use Time::HiRes ();
 
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Config;
+use Odoo::Ops::Daemon::Path;
+use Odoo::Ops::Version;
+
+our @ISA = ('Odoo::Ops::Daemon::Path');
 
 =head1 NAME
 
@@ -97,66 +101,12 @@ my $CLIENT_IDLE = 120;
 
 =head2 Names and places
 
-C<valid_name($name)>, C<runtime_dir>, C<state_dir>, C<cache_dir($name)>,
-C<socket_for($name)> and C<paths($name, %conf)>: where a daemon's files are.
-C<socket_for> reads the pid file's socket line first, so a daemon with a
-C<socket> of its own is found by its name.
+The rules for a name, the places a daemon keeps its files and the two ways of asking
+one are in L<Odoo::Ops::Daemon::Path>, which this class inherits: C<valid_name>,
+C<runtime_dir>, C<state_dir>, C<cache_dir>, C<paths>, C<socket_for>, C<ask>,
+C<health> and C<status>.
 
 =cut
-
-sub valid_name ($class, $name) {
-    return defined $name && $name =~ /\A[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\z/ ? 1 : 0;
-}
-
-sub _need_name ($class, $name) {
-    Odoo::Error->throw( kind => 'usage', message => 'a daemon needs a name (letters, digits, dot, dash, underscore; at most 64)', fix => 'oomd --name NAME --config FILE' )
-        if !defined $name || !length $name;
-    Odoo::Error->throw( kind => 'usage', message => "'$name' is not a daemon name (letters, digits, dot, dash, underscore; at most 64)" )
-        if !$class->valid_name($name);
-    return $name;
-}
-
-sub runtime_dir ($class) {
-    my $x = $ENV{XDG_RUNTIME_DIR};
-    return File::Spec->catdir( $x, 'oomd' ) if defined $x && length $x && -d $x;
-    return "/tmp/oomd-$<";
-}
-
-sub state_dir ($class) {
-    my $x = $ENV{XDG_STATE_HOME};
-    my $base = defined $x && length $x ? $x : File::Spec->catdir( $ENV{HOME} // ( getpwuid($<) )[7] // '/tmp', '.local', 'state' );
-    return File::Spec->catdir( $base, 'oomd' );
-}
-
-sub cache_dir ($class, $name) {
-    my $x = $ENV{XDG_CACHE_HOME};
-    my $base = defined $x && length $x ? $x : File::Spec->catdir( $ENV{HOME} // ( getpwuid($<) )[7] // '/tmp', '.cache' );
-    return File::Spec->catdir( $base, 'oomd', $name );
-}
-
-sub paths ($class, $name, %conf) {
-    $class->_need_name($name);
-    my $run = $class->runtime_dir;
-    return {
-        run    => $run,
-        socket => $conf{socket} // File::Spec->catfile( $run, "$name.sock" ),
-        pid    => File::Spec->catfile( $run, "$name.pid" ),
-        log    => $conf{log} // File::Spec->catfile( $class->state_dir, "$name.log" ),
-        cache  => $class->cache_dir($name),
-    };
-}
-
-sub socket_for ($class, $name) {
-    $class->_need_name($name);
-    my $p = $class->paths($name);
-    if ( open my $fh, '<', $p->{pid} ) {
-        my @l = <$fh>;
-        close $fh;
-        chomp @l;
-        return $l[1] if defined $l[1] && $l[1] =~ m{\A/};
-    }
-    return $p->{socket};
-}
 
 # a directory that only its owner can enter, made if it is not there
 sub _private_dir ($dir, $what) {
@@ -214,80 +164,6 @@ sub load_config ($class, $name, $path) {
     }
     $config->{cache_dir} //= $class->cache_dir($name);
     return \%c;
-}
-
-# ---- asking a daemon -----------------------------------------------------------------------------
-
-=head2 Asking a daemon
-
-C<ask($socket, \%request, timeout =E<gt> S)> sends one request line and returns the
-response hash; it dies with a C<transport> L<Odoo::Error> when nothing answers.
-C<health(name =E<gt> N | socket =E<gt> S)> is the C<health> verb's answer. C<status>
-lists the daemons of this user.
-
-=cut
-
-sub ask ($class, $socket, $req, %o) {
-    my $sock = IO::Socket::UNIX->new( Peer => $socket, Type => SOCK_STREAM );
-    if ( !$sock ) {
-        my $why = $!{ENOENT} ? 'no such socket' : $!{ECONNREFUSED} ? 'nothing is listening' : "$!";
-        my $e = Odoo::Error->new( kind => 'transport', message => "oomd: cannot reach $socket ($why)",
-            fix => 'oomd status lists the daemons; start one with oomd --name NAME --config FILE' );
-        $e->{unreachable} = 1;
-        die $e;
-    }
-    my $line = Odoo::Ops::json()->encode($req) . "\n";
-    my $off  = 0;
-    local $SIG{PIPE} = 'IGNORE';
-    while ( $off < length $line ) {
-        my $n = syswrite( $sock, $line, length($line) - $off, $off );
-        if ( !defined $n ) { next if $! == EINTR; Odoo::Error->throw( kind => 'transport', message => "oomd: cannot write to $socket: $!" ) }
-        $off += $n;
-    }
-    my $timeout = $o{timeout} // 600;
-    my $sel = IO::Select->new($sock);
-    my $buf = '';
-    my $deadline = $timeout ? Time::HiRes::time() + $timeout : undef;
-    while ( $buf !~ /\n/ ) {
-        my $wait = $deadline ? $deadline - Time::HiRes::time() : undef;
-        Odoo::Error->throw( kind => 'transport', message => "oomd: no answer from $socket within $timeout seconds" ) if defined $wait && $wait <= 0;
-        next if !$sel->can_read( defined $wait ? $wait : 5 );
-        my $n = sysread( $sock, $buf, 1 << 20, length $buf );
-        next if !defined $n && $! == EINTR;
-        Odoo::Error->throw( kind => 'transport', message => "oomd: cannot read from $socket: $!" ) if !defined $n;
-        Odoo::Error->throw( kind => 'transport', message => "oomd: $socket closed without an answer" ) if $n == 0 && $buf !~ /\n/;
-    }
-    my ($first) = $buf =~ /\A([^\n]*)\n/;
-    my $res = eval { Odoo::Ops::json()->decode($first) };
-    Odoo::Error->throw( kind => 'transport', message => "oomd: the answer from $socket is not JSON" ) if ref $res ne 'HASH';
-    return $res;
-}
-
-sub health ($class, %o) {
-    my $socket = $o{socket} // $class->socket_for( $o{name} );
-    my $res = $class->ask( $socket, { v => 1, verb => 'health' }, timeout => $o{timeout} // 10 );
-    Odoo::Error->throw( kind => 'transport', message => "oomd: health failed at $socket" ) if !$res->{ok};
-    return $res->{result};
-}
-
-sub status ($class) {
-    my $run = $class->runtime_dir;
-    my @out;
-    return @out if !-d $run;
-    opendir my $dh, $run or return @out;
-    my @names = sort map { /\A(.+)\.(?:pid|sock)\z/ ? $1 : () } readdir $dh;
-    closedir $dh;
-    my %seen;
-    for my $name ( grep { !$seen{$_}++ } @names ) {
-        next if !$class->valid_name($name);
-        my $p = $class->paths($name);
-        my ( $pid, $sock );
-        if ( open my $fh, '<', $p->{pid} ) { my @l = <$fh>; close $fh; chomp @l; ( $pid, $sock ) = @l }
-        $sock = $p->{socket} if !defined $sock || $sock !~ m{\A/};
-        my $h = eval { $class->health( socket => $sock, timeout => 3 ) };
-        push @out, { name => $name, pid => $pid, socket => $sock, ok => $h ? 1 : 0, ( $h ? ( health => $h ) : ( error => ( $@ ? "$@" =~ s/\s+\z//r : 'no answer' ) ) ) };
-    }
-    return @out;
 }
 
 # ---- starting -----------------------------------------------------------------------------------
@@ -408,7 +284,7 @@ sub _claim_pid ($self) {
         my $ok = sysopen( my $fh, $p->{pid}, O_WRONLY | O_CREAT | O_EXCL, 0600 );
         umask $old;
         if ($ok) {
-            print {$fh} "$$\n$p->{socket}\n";
+            print {$fh} "$$\n$p->{socket}\n$self->{name}\n";
             close $fh;
             $self->{pid_file} = $p->{pid};
             return;
@@ -454,7 +330,7 @@ sub _serve ($self) {
     local $SIG{HUP}  = sub { $HUP = 1 };
     local $SIG{PIPE} = 'IGNORE';
     local $SIG{CHLD} = 'DEFAULT';
-    $self->_log( "start name=$self->{name} pid=$$ workers=$self->{conf}{workers} version=$Odoo::Ops::VERSION" );
+    $self->_log( "start name=$self->{name} pid=$$ workers=$self->{conf}{workers} version=$Odoo::Ops::Version::VERSION" );
     $self->_spawn while @{ $self->{workers} } < $self->{conf}{workers};
     if ( $self->{ready_fd} ) {
         syswrite( $self->{ready_fd}, "ready\n" );
@@ -532,9 +408,41 @@ sub _select_once ($self) {
     return;
 }
 
+=head2 The peer
+
+C<peer_uid($socket)> is the uid of the process at the other end of a connected
+unix socket, read with C<getsockopt> and C<SO_PEERCRED> (core C<Socket>; Linux),
+or undef where the platform gives no such option. The daemon refuses a peer whose
+uid is not its own. The socket's file mode and directory already keep other users
+out; this checks that nothing went wrong with them. It does not separate two
+programs of the same user: they can open the socket and read the key files alike,
+so the boundary between sites that must be kept apart is a different Unix user.
+
+=cut
+
+sub peer_uid ($class, $sock) {
+    my $opt = eval { Socket::SO_PEERCRED() };
+    return undef if !defined $opt;
+    my $v = getsockopt( $sock, SOL_SOCKET, $opt );
+    return undef if !defined $v || length $v < 12;
+    my ( $pid, $uid ) = unpack 'iII', $v;
+    return $uid;
+}
+
+# a peer of another uid is let go; where the uid cannot be read the file mode is the guard
+sub _peer_ok ($self, $sock) {
+    my $uid = $self->peer_uid($sock);
+    return 1 if !defined $uid;
+    return 1 if $uid == ( $self->{own_uid} // $< );
+    $self->_log("refused a connection from uid $uid");
+    $self->{stats}{refused_peers}++ if $self->{stats};
+    return 0;
+}
+
 sub _accept ($self) {
     for ( 1 .. 32 ) {
         my $s = $self->{listen}->accept or last;
+        if ( !$self->_peer_ok($s) ) { close $s; next }
         $s->blocking(0);
         $self->{clients}{ fileno $s } = { sock => $s, in => '', out => '', waiting => 0, closed => 0, last => time };
     }
@@ -881,7 +789,7 @@ sub _health ($self) {
     my $c = $self->{conf}{config};
     return {
         name      => $self->{name},
-        version   => $Odoo::Ops::VERSION,
+        version   => $Odoo::Ops::Version::VERSION,
         pid       => $$,
         uptime    => time - $self->{t0},
         instance  => { url => ( $c->get('url') =~ s{/+\z}{}r ), db => $c->get('db') },

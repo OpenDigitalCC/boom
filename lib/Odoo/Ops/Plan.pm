@@ -60,6 +60,9 @@ order and the product) is C<< unique_by => { fields => [ 'order_id',
 'product_id' ] } >>, each part a field name or C<< { field =>, fold => 1 } >>;
 the record must match every part.
 
+C<add> refuses any other C<unique_by> (a list, for one) with a C<usage> error that names
+the change's key and the forms allowed; it is not left to fail inside Odoo at apply.
+
 A create or write may carry C<context> (a hashref sent with the call,
 e.g. C<< { mail_auto_subscribe_no_notify => 1 } >>), which is part of
 what the fingerprint seals.
@@ -169,6 +172,11 @@ sub add ($self, %c) {
         if $c{action} eq 'call' && !$c{method};
     Odoo::Error->throw( kind => 'usage', message => 'custom needs a handler (the operation name)' )
         if $c{action} eq 'custom' && !$c{handler};
+    if ( defined $c{unique_by} && ref $c{unique_by} ne 'HASH' && ref $c{unique_by} ne '' ) {
+        Odoo::Error->throw( kind => 'usage',
+            message => "unique_by of the change '" . ( $c{key} // $c{ref} // $c{model} // '?' ) . "' is a " . lc( ref $c{unique_by} ) . ' reference; it is a field name, or a hash ({ field => ..., fold => 1 } or { fields => [ ... ] })',
+            fix => "write unique_by => 'field', or unique_by => { fields => [ 'a', 'b' ] } for a composite key" );
+    }
     if ( defined $c{ref} ) {
         Odoo::Error->throw( kind => 'usage', message => 'only a create, or a custom change that makes a record, can carry a ref' )
             if $c{action} !~ /^(?:create|custom)\z/;

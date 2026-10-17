@@ -6,14 +6,13 @@ use feature qw(signatures);
 no warnings 'experimental::signatures';
 
 use File::Spec;
-use Time::HiRes ();
 
 use Odoo::Error;
-use Odoo::Ops;
-use Odoo::Ops::Daemon;
-use Odoo::Ops::Service;
+use Odoo::Ops::Calls;
+use Odoo::Ops::Daemon::Path;
+use Odoo::Ops::Wire;
 
-our @ISA = ('Odoo::Ops::Service::Calls');
+our @ISA = ('Odoo::Ops::Calls');
 
 =head1 NAME
 
@@ -35,8 +34,14 @@ objects, and refuse in the same way (an L<Odoo::Error> with C<kind>, C<code>
 and C<fix>), whichever side did the work. C<call($request)> is the general
 form.
 
-The daemon is named by C<name> (its socket is found from the name) or by a
-C<socket> path; nothing is scanned for.
+The daemon is named by C<name> (its socket is found from the name, or from the
+record a running daemon keeps) or by a C<socket> path, which may be anywhere;
+nothing is scanned for.
+
+The module loads only what talking to a socket needs: JSON, C<IO::Socket::UNIX>,
+L<Odoo::Error> and the small L<Odoo::Ops::Daemon::Path>, L<Odoo::Ops::Wire> and
+L<Odoo::Ops::Calls>. The in-process tree (L<Odoo::Ops::Service> and the registry,
+the client, the context) is loaded only when a call falls back.
 
 =head2 Fallback
 
@@ -51,6 +56,14 @@ names the key files for labels, as the daemon's config does, for the
 fallback's use.
 
 Every answer carries C<via>.
+
+=head2 No fallback
+
+C<< fallback => 0 >> (the default when no C<config> is given) is the way to refuse
+rather than fall back: a call made while the socket is absent or nothing answers on
+it dies with an L<Odoo::Error> of kind C<transport> and code C<daemon-down>, whose
+message names the daemon and its socket and whose C<fix> says how to start it. Nothing
+is run in-process. An error from a daemon that took the request is not C<daemon-down>.
 
 =head2 health
 
@@ -76,19 +89,20 @@ sub new ($class, %a) {
     return $self;
 }
 
-sub socket ($self) { $self->{socket} // Odoo::Ops::Daemon->socket_for( $self->{name} ) }
+sub socket ($self) { $self->{socket} // Odoo::Ops::Daemon::Path->socket_for( $self->{name} ) }
 
-sub health ($self) { Odoo::Ops::Daemon->health( socket => $self->socket ) }
+sub health ($self) { Odoo::Ops::Daemon::Path->health( socket => $self->socket ) }
 
 sub _up ($self) {
     return 1 if time - $self->{healthy_at} < 5;
-    my $ok = eval { Odoo::Ops::Daemon->health( socket => $self->socket, timeout => 5 ); 1 };
+    my $ok = eval { Odoo::Ops::Daemon::Path->health( socket => $self->socket, timeout => 5 ); 1 };
     $self->{healthy_at} = $ok ? time : 0;
     return $ok ? 1 : 0;
 }
 
 sub _local ($self) {
     require Odoo::Ops::Config;
+    require Odoo::Ops::Service;
     my $cfg = ref $self->{config} ? $self->{config} : Odoo::Ops::Config->load( $self->{config} );
     return $self->{service} //= Odoo::Ops::Service->new( config => $cfg, mode => 'inproc', credentials => $self->{credentials} );
 }
@@ -110,10 +124,21 @@ sub call ($self, $req) {
         return { %$res, via => 'in-process' };
     }
     my $sock = $self->socket;
-    my $resp = Odoo::Ops::Daemon->ask( $sock, \%r, timeout => $self->{timeout} );
+    my $resp = eval { Odoo::Ops::Daemon::Path->ask( $sock, \%r, timeout => $self->{timeout} ) };
+    if ( !$resp ) {
+        my $e = $@;
+        # the daemon is not there: say which, and what to do, so the caller can act without parsing
+        if ( ref $e && $e->isa('Odoo::Error') && $e->{unreachable} ) {
+            my $who = defined $self->{name} ? "oomd $self->{name}" : 'oomd';
+            die Odoo::Error->new( kind => 'transport', code => 'daemon-down',
+                message => "$who is not answering at $sock (" . ( $e->{why} // 'no answer' ) . ')' . ( $self->{fallback} ? '' : ' and this client does not fall back to running in-process' ),
+                fix => 'start it with oomd --name NAME --config FILE (oomd status lists the daemons), or give the client a config to fall back to in-process' );
+        }
+        die $e;
+    }
     $self->{healthy_at} = time;
-    die Odoo::Ops::Service::error_from_wire( $resp->{error} ) if !$resp->{ok};
-    my $res = Odoo::Ops::Service->from_wire( $resp->{result} );
+    die Odoo::Ops::Wire::error_from_wire( $resp->{error} ) if !$resp->{ok};
+    my $res = Odoo::Ops::Wire->from_wire( $resp->{result} );
     return { %$res, via => 'daemon' };
 }
 

@@ -2037,3 +2037,32 @@ Findings:
 - `core.credential` through a daemon: the names of the secrets are tested (`needs-secrets`) and secrets among the params are taken and not logged; the full change of a password through the socket was not run live.
 
 Left on the instances: nothing (checked on 16, 18, 19 and hr18 for a `res.partner` named `od1-1018`).
+
+## 2026-10-18 - oomd-2: explicit sockets, a light client, no fallback, the installed version, unique_by (build/od2)
+
+Offline, `./scripts/run-tests.sh --summary`: 113 files, 8,836 checks, all pass. New: `t/75-oomd-sockets.t` (74 checks: two daemons with sockets of their own in a site directory, their records, `oomd --check --socket`, `oomd status` listing them and removing the record of a killed one, the client with `socket => PATH`, the peer uid, the client's `%INC`, `fallback => 0` with an absent socket and a socket file nobody listens on, `Odoo::Ops::Version`, `unique_by`). `t/72` now reads the version from `Odoo::Ops::Version`.
+
+Packages: `./scripts/build-deb.sh` (lintian clean) and `./scripts/check-deb.sh` (passes; the clean container also runs `oomd --check --socket`, compares `/usr/share/odoo-oom/VERSION` with `Odoo::Ops::Version` and checks the client's `%INC`).
+
+Live, `./scripts/live-proof.sh <S> t/74-oomd-live.t t/71-perf-cache-live.t` (t/74 gained a daemon named for a site with a `socket =` in that site's directory: `--check --socket`, `status`, the client with `socket => PATH` reading the library's rows, the version string, the record and socket gone at SIGTERM, `daemon-down` afterwards; the stamp `od1-1018` records are removed): 74 checks on each of 16, 18 and 19 and 48 on hr18 (password credential), all pass. 17 not probed (not reachable).
+
+Client load time (`require Odoo::Ops::Client::Daemon` in a fresh perl, 40 runs, the same host and load, before and after; bare perl 1.7 ms):
+
+```datatable
+columns: Build | Mean | Median | Min | Modules in %INC
+widths: 3cm | 2cm | 2cm | 2cm | 3cm
+bold: 1
+---
+before (oomd-1) | 104.8 ms | 105.1 ms | 101.4 ms | 99
+after (oomd-2) | 27.7 ms | 27.4 ms | 26.4 ms | 35
+```
+
+The remaining time is Perl's own `JSON::PP` (about 12 ms) and `IO::Socket::UNIX` and its parents; `Odoo::Ops::Service`, `Odoo::Ops::Registry`, `Odoo::Client` and `Odoo::Ops::Context` are not in `%INC` (tested), and the five Odoo modules loaded are `Odoo::Error`, `Odoo::Ops::Calls`, `Odoo::Ops::Client::Daemon`, `Odoo::Ops::Daemon::Path` and `Odoo::Ops::Wire`.
+
+Findings:
+
+- `SO_PEERCRED` is readable with core Perl on Linux: `Socket` 2.038 exports `SO_PEERCRED`, and `getsockopt($sock, SOL_SOCKET, SO_PEERCRED)` unpacks as `iII` (pid, uid, gid). It is undefined elsewhere, where the daemon relies on the file mode alone. A mismatching peer is tested with a daemon object whose own uid is changed (the test cannot become another user).
+- `oomd status` found a daemon with an explicit socket already, through the pid file; the file now holds the name as a third line and `status` removes a record whose pid is gone (it listed it as not answering before).
+- The client's weight was the `use` of `Odoo::Ops::Service` (for `error_from_wire`, `from_wire` and the `Calls` base class) and of `Odoo::Ops::Daemon`: both moved to small modules.
+
+Left on the instances: nothing (checked on 16, 18, 19 and hr18 for a `res.partner` named `od1-1018`).

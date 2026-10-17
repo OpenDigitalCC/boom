@@ -19,6 +19,8 @@ use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Credential;
 use Odoo::Ops::Plan;
+use Odoo::Ops::Wire;
+use Odoo::Ops::Calls;
 use Odoo::Ops::Registry;
 use Odoo::Ops::Runner;
 use Odoo::Ops::Runs;
@@ -87,7 +89,7 @@ sub new ($class, %a) {
     return $self;
 }
 
-our @ISA = ('Odoo::Ops::Service::Calls');
+our @ISA = ('Odoo::Ops::Calls');
 
 sub call ($self, $req) { $self->execute($req) }
 
@@ -191,11 +193,7 @@ rethrown as the plain text it was.
 
 =cut
 
-sub error_from_wire ($h) {
-    return "$h->{message}\n" if $h->{internal};
-    return Odoo::Error->new( kind => $h->{kind}, code => ( ( $h->{code} // '' ) eq ( $h->{kind} // '' ) ? undef : $h->{code} ),
-        message => $h->{message}, fix => $h->{fix}, fault_class => $h->{fault_class} );
-}
+sub error_from_wire ($h) { return Odoo::Ops::Wire::error_from_wire($h) }
 
 =head2 to_wire($result) / from_wire($result)
 
@@ -212,12 +210,7 @@ sub to_wire ($class, $res) {
     return \%r;
 }
 
-sub from_wire ($class, $res) {
-    my %r = %$res;
-    $r{plan}   = Odoo::Ops::Plan->from_hash( $r{plan} ) if ref $r{plan} eq 'HASH';
-    $r{result} = bless { %{ $r{result} } }, 'Odoo::Ops::Result' if ref $r{result} eq 'HASH' && !blessed $r{result};
-    return \%r;
-}
+sub from_wire ($class, $res) { return Odoo::Ops::Wire->from_wire($res) }
 
 # ---- one request -----------------------------------------------------------------------------
 
@@ -534,42 +527,5 @@ sub _resume ($self, $req) {
     return $self->_emit_plan( $plan, $ctx, $check, $dir );
 }
 
-
-package Odoo::Ops::Service::Calls;
-
-# The named calls, over whatever answers C<call>: this process (Odoo::Ops::Service) or a daemon
-# (Odoo::Ops::Client::Daemon). The same arguments and the same answers either way.
-
-# each call also takes its arguments by name: run( op => N, params => {...}, credential => ..., actor => ... )
-sub run ($self, @a) {
-    my ( $op, $params, %o ) = @a && $a[0] eq 'op' ? do { my %n = @a; ( delete $n{op}, delete( $n{params} ) // {}, %n ) } : ( $a[0], ref $a[1] ? $a[1] : {}, @a[ ( ref $a[1] ? 2 : 1 ) .. $#a ] );
-    return $self->call( { %o, op => $op, phase => 'run', params => $params } );
-}
-
-sub check ($self, @a) {
-    my ( $op, $params, %o ) = @a && $a[0] eq 'op' ? do { my %n = @a; ( delete $n{op}, delete( $n{params} ) // {}, %n ) } : ( $a[0], ref $a[1] ? $a[1] : {}, @a[ ( ref $a[1] ? 2 : 1 ) .. $#a ] );
-    return $self->call( { %o, op => $op, phase => 'check', params => $params } );
-}
-
-sub apply ($self, @a) {
-    my ( $plan, %o ) = @a && $a[0] eq 'plan' ? do { my %n = @a; ( delete $n{plan}, %n ) } : @a;
-    my %opt = map { exists $o{$_} ? ( $_ => delete $o{$_} ) : () } qw(continue_on_error batch stop_after only);
-    return $self->call( { %o, phase => 'apply', plan => $plan, ( %opt ? ( options => \%opt ) : () ) } );
-}
-
-sub approve ($self, @a) {
-    my ( $plan, %o ) = @a && $a[0] eq 'plan' ? do { my %n = @a; ( delete $n{plan}, %n ) } : @a;
-    return $self->call( { %o, phase => 'approve', plan => $plan } );
-}
-
-sub revert ($self, @a) {
-    my ( $journal, %o ) = @a && $a[0] eq 'journal' ? do { my %n = @a; ( delete $n{journal}, %n ) } : @a;
-    return $self->call( { %o, phase => 'revert', journal => $journal } );
-}
-
-sub resume ($self, @a) {
-    my ( $journal, %o ) = @a && $a[0] eq 'journal' ? do { my %n = @a; ( delete $n{journal}, %n ) } : @a;
-    return $self->call( { %o, phase => 'resume', journal => $journal } );
-}
 
 1;

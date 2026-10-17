@@ -12,6 +12,7 @@ use lib 't/lib';
 
 use Odoo::Ops;
 use Odoo::Ops::Daemon;
+use Odoo::Ops::Version;
 use Odoo::Ops::Client::Daemon;
 use Odoo::Test::Oomd qw(oomd_world oomd_start oomd_stop oomd_ask oomd_wait_gone slurp spew);
 
@@ -87,7 +88,7 @@ END { for my $w (@worlds) { oomd_stop( $w, $_ ) for keys %{ $w->{pids} // {} } }
     ok( $h->{ok}, 'health answers' );
     my $r = $h->{result};
     is( $r->{name}, 'one', 'health: the name' );
-    is( $r->{version}, $Odoo::Ops::VERSION, 'health: the OOM version' );
+    is( $r->{version}, $Odoo::Ops::Version::VERSION, 'health: the OOM version' );
     is( $r->{pid}, $pid, 'health: the pid' );
     is( $r->{workers}{total}, 2, 'health: the workers' );
     is_deeply( $r->{instance}, { url => 'https://odoo.example', db => 'local16' }, 'health: the instance' );
@@ -102,7 +103,7 @@ END { for my $w (@worlds) { oomd_stop( $w, $_ ) for keys %{ $w->{pids} // {} } }
         $out = qx($^X bin/oomd --check --name one 2>&1);
         $rc  = $? >> 8;
         is( $rc, 0, 'oomd --check exits 0 for a daemon that answers' );
-        like( $out, qr/\Aoomd one ok version=\Q$Odoo::Ops::VERSION\E/, 'and says so' );
+        like( $out, qr/\Aoomd one ok version=\Q$Odoo::Ops::Version::VERSION\E/, 'and says so' );
         $out = qx($^X bin/oomd --check --name nobody 2>&1);
         is( $? >> 8, 1, 'oomd --check exits 1 when nothing answers' );
         $out = qx($^X bin/oomd status 2>&1);
@@ -412,7 +413,7 @@ PM
     is( $r->{report}{rows}[0]{pid}, $$, 'in this process' );
     my $e = caught { Odoo::Ops::Client::Daemon->new( name => 'cl' )->run('oomd.pid') };
     is( ref $e && $e->kind, 'transport', 'without a config there is no fallback: a transport error' );
-    like( "$e", qr/oomd: cannot reach .*cl\.sock \(no such socket\)/, 'saying what is missing' );
+    like( "$e", qr/oomd cl is not answering at .*cl\.sock \(no such socket\)/, 'saying what is missing' );
 
     oomd_start( $w, name => 'cl', extra => "workers = 1\n" );
     $c = Odoo::Ops::Client::Daemon->new( name => 'cl', config => $w->{ops_conf} );

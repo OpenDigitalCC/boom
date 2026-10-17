@@ -28,6 +28,9 @@ override_dh_install:
 	dh_install -podoo-oom-tools
 	dh_install -podoo-oom-packs
 	rm -rf debian/odoo-oom-packs/usr/share/odoo-oom/packs/*/t
+# the installed version as one line, for a program that must not load OOM to read it
+	mkdir -p debian/libodoo-oom-perl/usr/share/odoo-oom
+	perl -Ilib -MOdoo::Ops::Version -e 'print "$$Odoo::Ops::Version::VERSION\n"' > debian/libodoo-oom-perl/usr/share/odoo-oom/VERSION
 
 override_dh_auto_clean:
 	rm -f debian/oom-ops.1 debian/oom-accounts.1 debian/oom-mailshot.1 debian/oomd.1
