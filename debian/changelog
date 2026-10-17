@@ -1,3 +1,10 @@
+libodoo-oom-perl (0.30) UNRELEASED; urgency=medium
+
+  * Packs as modular libraries loaded from pack_dirs, shipped as odoo-oom-packs,
+    with the first pack, crm-page: docs/specs/packs-1.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 23:30:00 +0100
+
 libodoo-oom-perl (0.29) trixie; urgency=medium
 
   * A cold process made fast, one-record primitives for pages, and a credential
