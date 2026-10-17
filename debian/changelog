@@ -28,6 +28,11 @@ libodoo-oom-perl (0.29) UNRELEASED; urgency=medium
     a `core.make` of a lead is not judged by it (O-4). The plan lists the
     invariants it will check.
   * docs/OPS.md says what `oom-ops run` prints and what `--json` gives (O-7).
+  * A cold process made fast (perf-1): the registry loads only the operation it
+    runs, from an index shipped with the package; the uid of an API key, the
+    server version and `fields_get` are remembered in an owner-only cache
+    directory (`cache`, `cache_dir`, `cache_ttl_version`; `cache = 0` turns it
+    off); `oom-ops doctor` reports it as `config.cache`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 22:00:00 +0100
 

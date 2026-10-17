@@ -58,6 +58,10 @@ line, C<#> comments, blank lines ignored. Recognised keys:
     audit_level           core (default): one line per event; transaction: and one per RPC call
     audit_required        1: a command does not start unless every destination can be written,
                           and stops before the next call to Odoo if a line cannot be written
+    cache                 1 (default): remember the uid of an API key and the server version and field definitions
+                          in the cache directory, so a new process does not ask Odoo again; 0: remember nothing
+    cache_dir             where the cache lives, default $XDG_CACHE_HOME/oom or ~/.cache/oom (owner-only)
+    cache_ttl_version     seconds a remembered server version is used, default 300 (0: always ask)
 
 An unknown key is refused, so a typo in C<allow_writes> can never
 silently read as "writes off" or "writes on".
@@ -73,6 +77,7 @@ my %KNOWN = map { $_ => 1 } qw(
     profile_series allow_writes name ssl_ca_file ssl_verify session
     approval plan_ttl mailcatcher record_reads
     audit_log audit_syslog audit_syslog_facility audit_level audit_required
+    cache cache_dir cache_ttl_version
 );
 
 sub load ($class, $path) {
@@ -118,6 +123,12 @@ sub new ($class, %conf) {
         if defined $conf{plan_ttl} && $conf{plan_ttl} !~ /^[1-9]\d*\z/;
     Odoo::Error->throw( kind => q(config), message => "record_reads must be 0 or 1, not '$conf{record_reads}'" )
         if defined $conf{record_reads} && $conf{record_reads} !~ /^[01]\z/;
+    Odoo::Error->throw( kind => q(config), message => "cache must be 0 or 1, not '$conf{cache}'" )
+        if defined $conf{cache} && $conf{cache} !~ /^[01]\z/;
+    Odoo::Error->throw( kind => q(config), message => "cache_ttl_version must be a whole number of seconds, not '$conf{cache_ttl_version}'" )
+        if defined $conf{cache_ttl_version} && $conf{cache_ttl_version} !~ /^\d+\z/;
+    Odoo::Error->throw( kind => q(config), message => 'cache_dir must be a path, not empty' )
+        if defined $conf{cache_dir} && $conf{cache_dir} eq '';
     Odoo::Error->throw( kind => q(config), message => "audit_syslog must be 0 or 1, not '$conf{audit_syslog}'" )
         if defined $conf{audit_syslog} && $conf{audit_syslog} !~ /^[01]\z/;
     Odoo::Error->throw( kind => q(config), message => "audit_required must be 0 or 1, not '$conf{audit_required}'" )
@@ -161,6 +172,11 @@ sub plan_ttl ($self) { $self->{plan_ttl} // 86400 }
 
 # whether a read leaves a run folder; a write always does
 sub record_reads ($self) { ( $self->{record_reads} // 1 ) eq '1' }
+
+# the cache a config asks for (docs/OPS.md, Speed): on unless cache = 0
+sub cache_enabled     ($self) { ($self->{cache} // 1) eq '1' }
+sub cache_dir         ($self) { $self->{cache_dir} }
+sub cache_ttl_version ($self) { $self->{cache_ttl_version} // 300 }
 
 # the audit a config asks for: a file, syslog, or both
 sub audit_enabled  ($self) { defined $self->{audit_log} || ( $self->{audit_syslog} // 0 ) eq '1' }

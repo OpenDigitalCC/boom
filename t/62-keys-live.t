@@ -403,7 +403,7 @@ my $sched_key = first_line("$dir/$L{sched}.key");
     chmod 0600, $sconf;
     print {$fh} join( '', map { "$_ = " . $cfg->get($_) . "\n" } grep { defined $cfg->get($_) } qw(url db ssl_ca_file) ),
         "login = $L{sched}\napi_key_file = $dir/$L{sched}.key\nallow_writes = 1\napproval = none\nname = $stamp-schedule\n",
-        "runs_dir = $tmp/runs-sched\naudit_log = $audit\naudit_required = 1\n";
+        "runs_dir = $tmp/runs-sched\naudit_log = $audit\naudit_required = 1\ncache = 0\n";
     close $fh;
     my $rows = "$tmp/rows.jsonl";
     open my $rh, '>', $rows or die;

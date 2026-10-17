@@ -10,6 +10,7 @@ use File::Spec;
 use Scalar::Util ();
 use Time::HiRes ();
 
+use Odoo::Cache;
 use Odoo::Client;
 use Odoo::Error;
 use Odoo::Ops;
@@ -128,10 +129,18 @@ sub new ($class, %args) {
     $ctx{lang} = $config->get('lang') if $config->get('lang');
     $ctx{tz}   = $config->get('tz')   if $config->get('tz');
 
+    # what a cold process may remember (docs/OPS.md, Speed): off by config (cache = 0) or by the caller
+    # (cache => 0); a transport handed in (a test double) remembers nothing unless cache_dir says where
+    my $cache = $args{cache} // $config->cache_enabled ? Odoo::Cache->new(
+        dir => $args{cache_dir} // $config->cache_dir // Odoo::Cache->default_dir ) : undef;
+    $cache = undef if !$args{cache_dir} && $args{transport};
+    $cache = undef if defined $args{cache} && !$args{cache};
+
     my $client = Odoo::Client->new(
         url       => $config->get('url'),
         db        => $config->get('db'),
         %cred,
+        ( $cache ? ( cache => $cache, cache_ttl_version => $config->cache_ttl_version ) : () ),
         transport => $guard,
         context   => \%ctx,
         ( $args{retries} ? ( retries => $args{retries} ) : () ),
@@ -151,6 +160,7 @@ sub new ($class, %args) {
         password_file => $pw_file,
         login         => $login,
         credential_kind => $kind,
+        cache           => $cache,
     }, $class;
     # a session that expires mid-run is opened again, once, for the call that met it
     if ( $by_login && $inner->can('set_reauth') ) {
@@ -181,6 +191,16 @@ session) or C<session> (a web session id the caller holds). Never the value.
 =cut
 
 sub credential_kind ($self) { $self->{credential_kind} }
+
+=head2 cache
+
+The L<Odoo::Cache> this context's client remembers in, or undef when the config
+says C<cache = 0>, the caller passed C<< cache => 0 >>, or the connection
+was given a transport without a C<cache_dir>.
+
+=cut
+
+sub cache ($self) { $self->{cache} }
 
 =head2 session_transport
 
