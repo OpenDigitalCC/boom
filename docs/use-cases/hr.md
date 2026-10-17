@@ -239,6 +239,8 @@ The context `stop_dt` ends the timer at that moment (it is how a program stops a
 
 `button_resume_work` on a stopped line answers with the same wizard window; the wizard run for that line (`for=account.analytic.line`, `analytic_line_id` the line) starts a copy, and `button_end_work` with `stop_dt` on the copy gave it 1.5 hours. The wizard has no undo: the revert names the line it made and holds `irreversible`.
 
+A project has the same two buttons (`project.project`: `button_start_work`, `button_end_work`); `button_resume_work` belongs to the line only. `button_start_work` on a project answers with the same window on `hr.timesheet.switch`, asking for no task. The wizard run `for=project.project`, with `analytic_line_id` a line of the project that has no task and `running_timer_id` false, started a copy of it: a running line on the project with no task, named in the result; `button_end_work` on the project with `stop_dt` gave it 2.5 hours (a start at 09:00, a stop at 11:30). From the source, `button_end_work` stops every running line of the acting user whose project is the project, the lines of its tasks included. With none running Odoo refuses: `No running timer found in Project X. Refresh the page and check again.` (hr18, 2026-10-17, `t/60-hr-coverage-live.t`).
+
 A sheet for lines that are on none is made by the company setting `timesheet_sheets_autodraft` when a line is made or changed, and on request by `action_autodraft_timesheet_sheets` on the lines (`hr_timesheet_sheet_autodraft`). With the setting off Odoo makes no sheet; with it on, two lines of one week got one draft sheet, named in the result:
 
 ```bash
@@ -388,6 +390,23 @@ hr.expense.sheet 163 (EX0163): action_submit_sheet; approval_state none -> submi
 
 **Petty cash and advances.** `petty.cash` is a holder with an account and a limit; it has no method that changes state. A report whose expenses are paid from petty cash (`payment_mode` `petty_cash`, `petty_cash_id`) makes and posts its entry at the approve (`made: account.move 99 (BILL/2026/10/0019 (hx1-1017 24155 petty), posted)`, state `post`), so `action_sheet_move_post` after it is refused in Odoo's words, `The entry BILL/2026/10/0019 (id 99) must be in draft.`, and the reset reverses the entry. The holder's balance is what its account holds from posted entries, funded by a vendor bill marked petty cash. A report for more than the balance is refused when the report is made: `Not enough money in petty cash holder. You are requesting 900.00$, but the balance is 200.00$.` An advance (`hr_expense_advance_clearing`) adds no method either: an advance and its clearing are reports like any other, posted by `action_sheet_move_post`, and the clearing report (`advance_sheet_id`) reconciles against the advance when it is posted (read from the module's source, not run on hr18). The advance product needs a payable account, and on hr18 it has none, so Odoo refuses an advance expense (`Employee advance product has no payable account`); that path is not run here.
 
+**Splitting an expense and confirming a duplicate.** Two methods of the expense itself are listed. `action_approve_duplicates` posts one message on each expense the same employee has with the same product, date, amount and currency (the expense included), saying that the acting user confirms the expense is not a duplicate; it changes no state, and the author shown is OdooBot. `action_split_wizard` answers with a window on `hr.expense.split.wizard` and changes nothing on the expense (it makes the wizard and two halves of the amount as transient records, which Odoo removes itself). The split is made by the wizard's `action_split_expense`, through `core.wizard` with the expense as the record: the first line is written onto the expense and every further line becomes a copy of it, which is what the split makes. `expense_split_line_ids` is a list of create commands, and each line needs `expense_id`, `currency_id` and `company_id` with `name`, `product_id`, `total_amount_currency` and `employee_id`: without `expense_id` Odoo answered `Expected singleton: res.currency()`.
+
+```bash
+oom-ops run core.action --conf $C --set model=hr.expense --set record=309 --set method=action_approve_duplicates
+oom-ops run core.wizard --conf $C --set model=hr.expense.split.wizard --set for=hr.expense --set records=276 --set method=action_split_expense --set 'values={"expense_id":276,"expense_split_line_ids":[[0,0,{"expense_id":276,"name":"part","product_id":<product>,"total_amount_currency":10,"employee_id":<employee>,"currency_id":<currency>,"company_id":<company>}],[0,0,{"expense_id":276,"name":"part","product_id":<product>,"total_amount_currency":20,"employee_id":<employee>,"currency_id":<currency>,"company_id":<company>}]]}'
+```
+
+```text
+hr.expense 309 (hx1-1017 40102 twin a): action_approve_duplicates; state draft -> draft; Odoo answered with nothing
+  made: mail.message 5388 (hx1-1017 40102 twin a)
+  made: mail.message 5389 (hx1-1017 40102 twin b)
+hr.expense.split.wizard 4: action_split_expense; hr.expense 276 (hx1-1017 39927 twin a): state draft -> draft; Odoo answered with a window: hr.expense (list,form)
+  made: hr.expense 278 (hx1-1017 39927 part, draft)
+```
+
+The expense of 30 read 10 afterwards and its copy 20. The wizard has no undo, so the revert holds `irreversible`. The commands ran on hr18 on 2026-10-17 (`t/59-hr-expense-flow-live.t`); the ids are those runs', and `<product>`, `<employee>`, `<currency>` and `<company>` stand for the ids of the expense's own.
+
 The methods that only open a screen (`action_open_account_moves`, `action_view_invoices`, `open_clear_advance`, `action_popup_exceptions`) and the hooks `set_to_paid` and `set_to_posted`, which write the state directly, are not listed, so `core.action` refuses them (`refused/unlisted-action`). The refusal of the expense report is a wizard, `hr.expense.refuse.wizard` (`action_refuse`, value `reason`), reached by `core.wizard` after `action_refuse_expense_sheets` answers with its window. `docs/TEST-RESULTS.md` has the live record of the post and its reset (`t/97-hr-actions-live.t`, 2026-10-16). The report that `action_submit_expenses` opened is in no journal: the revert of the expense import removes the expense and leaves the report, which the apply result of the submit named.
 
 # Recruitment
@@ -533,19 +552,21 @@ failed: hr.payslip 71: Cannot cancel a payslip that is done.
 
 The refund is a credit note, confirmed, with its own posted entry; the original's `refunded_id` names it, and Odoo will not cancel the original until the credit note is cancelled. The cancel of a done payslip is refused in Odoo's words, and the refusal rolls back what `payroll_account` had begun: the entry is still there. `action_payslip_draft`, the undo of the confirm, brings the payslip back and leaves the entry in place (`move_id` still names it); the cancel of that draft payslip then deletes the entry, and `move_id` reads `null`. So the revert of a confirm leaves a posted entry that the cancel removes, and the revert plan says so (`Odoo made account.move 101 ... when it ran; the revert does not remove it`).
 
-**Sending payslips out.** With the OCA `hr_payroll_document` the wizard `payroll.management.wizard` (`send_payrolls`, values `subject` and `payrolls`, the attachments to split) reads the employee identification numbers out of the text of the PDFs, makes one PDF for each employee found (encrypted with the number, unless the employee opts out), stores it on the employee as a payroll attachment and sends it with a mail template. No action opens it (it is a menu window), so it is listed under `ir.attachment` and driven with the PDF attachments as the records:
+**Sending payslips out.** With the OCA `hr_payroll_document` the wizard `payroll.management.wizard` (`send_payrolls`, values `subject` and `payrolls`, the attachments to split) reads the employee identification numbers out of the text of the PDFs, makes one PDF for each employee found (encrypted with the number, unless the employee opts out), stores it on the employee as a payroll attachment and sends it with a mail template. No action opens it and no record is its subject (it is a menu window), so its entry is `on: model` and `records` is not given (it is refused `usage`: `opened from a menu, not from a record`); the entry is listed under `ir.attachment`, which `for` names, and the PDFs travel in the values:
 
 ```bash
-oom-ops run core.wizard --conf $C --set model=payroll.management.wizard --set for=ir.attachment --set records=2929 --set method=send_payrolls --set 'values={"subject":"June","payrolls":[[6,0,[2929]]]}'
+oom-ops run core.wizard --conf $C --set model=payroll.management.wizard --set for=ir.attachment --set method=send_payrolls --set 'values={"subject":"June","payrolls":[[6,0,[2929]]]}'
 ```
 
 ```text
-payroll.management.wizard 7: send_payrolls; ir.attachment 2929 (hx1-1017 24155 payrolls.pdf); Odoo answered with an action: ir.actions.client (display_notification)
-  made: ir.attachment 2930 (Payroll_hx1-1017 24155 June_hx1-1017 24155 Employee.pdf)
-  made: ir.attachment 2931 (Payroll_hx1-1017 24155 June_hx1-1017 24155 Employee.pdf)
-  made: ir.attachment.payroll.custom 37 (ir.attachment.payroll.custom,37)
-  made: mail.mail 449 (Payroll hx1-1017 24155 June)
+payroll.management.wizard 11: send_payrolls; Odoo answered with an action: ir.actions.client (display_notification)
+  made: ir.attachment 3588 (Payroll_hx1-1017 39821 June_hx1-1017 39821 Employee.pdf)
+  made: ir.attachment 3589 (Payroll_hx1-1017 39821 June_hx1-1017 39821 Employee.pdf)
+  made: ir.attachment.payroll.custom 41 (ir.attachment.payroll.custom,41)
+  made: mail.mail 593 (Payroll hx1-1017 39821 June)
 ```
+
+A wizard opened with no records has no target to read before and after, so the `made:` lines are the read-back; an entry that lists no `creates:` says `nothing read back: a wizard opened with no records has none`.
 
 hr18 has no mail server, so the mail was made and its state is `exception` with the reason `-2 Name or service not known`: the wizard runs, the payroll attachment and the payroll record stay, and nothing was delivered. The `made:` lines also list the employee's avatar images (`image_1920` and the smaller sizes), which Odoo stored for the first time while the wizard read the employee. The wizard gives the mail template the attachment, and writes the PDF under `/tmp` of the Odoo server. The company needs a country, and an employee is found by `identification_id`.
 

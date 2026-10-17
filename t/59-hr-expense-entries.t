@@ -62,7 +62,7 @@ sub beh ($model) { Odoo::Ops::Behaviour->load( model => $model, series => 18 ) }
     my $e = beh('hr.expense');
     is( $e->action('action_expense_create_invoice')->{module}, 'hr_expense_invoice', 'hr.expense: action_expense_create_invoice is added by hr_expense_invoice' );
     is_deeply( [ $e->creates( $e->action('action_expense_create_invoice') ) ], [ { model => 'account.move', link => 'invoice_id' } ], '... and makes the draft bill, named by invoice_id' );
-    is( scalar @{ $e->actions }, 2, '... beside action_submit_expenses' );
+    is( scalar @{ $e->actions }, 4, '... beside action_submit_expenses, action_approve_duplicates and action_split_wizard' );
 
     my $p = beh('hr.payslip');
     is_deeply( [ $p->creates( $p->action('action_payslip_done') ) ], [ { model => 'hr.payslip.line' }, { model => 'account.move', link => 'move_id' } ], 'hr.payslip: the confirm makes lines and, with payroll_account, the entry named by move_id' );

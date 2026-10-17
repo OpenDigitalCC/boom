@@ -147,14 +147,28 @@ is( $ap->{uid}, $ctx->client->uid, 'uid is the Odoo user id' );
 my @left;
 if ( eval { scalar @{ rpc( 'ir.module.module', 'search_read', [ [ [ 'name', '=', 'hr_holidays' ], [ 'state', '=', 'installed' ] ] ], { fields => ['name'] } ) } } ) {
     my ( $emp, $user, $lt, $leave );
+    # Odoo deletes none of these in a free order: a refused leave is reset through its own action before its delete,
+    # the type, the employee and the user follow, then the two partners they made (found by their exact stamped names)
     my $cleanup = sub {
         local $@;
-        for my $x ( [ 'hr.leave', $leave ], [ 'hr.leave.type', $lt ], [ 'hr.employee', $emp ], [ 'res.users', $user ] ) {
-            my ( $m, $id ) = @$x;
-            next if !$id;
-            eval { rpc( $m, 'unlink', [ [$id] ], { context => { active_test => JSON::PP::false } } ) };
-            if ($@) { eval { rpc( $m, 'write', [ [$id], { active => JSON::PP::false } ] ) }; push @left, "$m $id (archived)" }
+        my $gone = sub ( $m, $id ) {
+            my $ok = eval { rpc( $m, 'unlink', [ [$id] ], { context => { active_test => JSON::PP::false } } ); 1 };
+            return $ok if $ok;
+            diag "cleanup: $m $id: " . ( split /\n/, "$@" )[0];
+            eval { rpc( $m, 'write', [ [$id], { active => JSON::PP::false } ] ) };
+            push @left, "$m $id (archived)";
+            return 0;
+        };
+        if ($leave) {
+            my $st = eval { rpc( 'hr.leave', 'read', [ [$leave], ['state'] ] )->[0]{state} } // '';
+            eval { rpc( 'hr.leave', 'action_reset_confirm', [ [$leave] ] ) } if $st =~ /\A(?:refuse|cancel)\z/;
+            $gone->( 'hr.leave', $leave );
         }
+        for my $x ( [ 'hr.leave.type', $lt ], [ 'hr.employee', $emp ], [ 'res.users', $user ] ) {
+            $gone->(@$x) if $x->[1];
+        }
+        my $partners = eval { rpc( 'res.partner', 'search', [ [ [ 'name', 'in', [ "$stamp Employee", "$stamp User" ] ] ] ], { context => { active_test => JSON::PP::false } } ) } // [];
+        $gone->( 'res.partner', $_ ) for @$partners;
     };
     my $ok = eval {
         $emp   = rpc( 'hr.employee', 'create', [ { name => "$stamp Employee" } ] );
