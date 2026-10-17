@@ -15,6 +15,17 @@ libodoo-oom-perl (0.33) UNRELEASED; urgency=medium
     19 answer without a word). 17 is refused by name as not probed. Live
     `t/64-discuss-live.t` on 16, 18 (demo18, hr18) and 19; offline
     `t/64-discuss-series.t`.
+  * `core.has_groups` (docs/specs/groups-1.md): whether the login a context
+    carries holds each of up to 50 groups, by xml id, asked of Odoo as that
+    login (Odoo's `res.users.has_group`; no administrator right, no
+    `ir.model.data` row read, a portal user may ask). The answer is
+    `{ groups: { xmlid: 1|0 }, unknown: [ ... ] }`: an id Odoo has no group
+    for is `0` and also listed in `unknown`, told by
+    `ir.model.data.check_object_reference` for the ids answered `0`. One
+    `has_group` call for each id (a model method before 18, a call on the
+    user's own id from 18). The audit line records `groups_asked`, a count.
+    Live `t/79-core-has-groups-live.t` on 16, 18 (demo18, hr18) and 19;
+    offline `t/79-core-has-groups.t`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sun, 18 Oct 2026 21:00:00 +0100
 
