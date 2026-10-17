@@ -1929,3 +1929,22 @@ Findings:
 - On 19 the enable code travels in the call's context, and a code used as a number was sent to Odoo as a number (`expected string or bytes-like object, got 'int'`); the operation now sends it as the string it is.
 
 Left on the instances: nothing (each run's user was deleted by `unlink`; none was archived).
+## 2026-10-17 - One-record primitives and the lab's defects (record-1), live on 16, 18, 19 and hr18
+
+From docs/specs/record-1.md. Offline: `./scripts/run-tests.sh --summary` passes (102 files, 8187 tests); `t/65-core-one-record.t` (new, 119 checks) runs `core.get`, `core.set` and `core.make` on a fake: typing of every supported field type, the refusals by name, `state-field` and `unknown-record` holds, `missing` on a get, required fields without a default, revert, an audit trail with no value, the many2one label's `portable_type: text` in `core.read` and `core.get` (O-2), a before-image of the bare id and of `[id, label]` both applying and a wrong id still `stale` (O-3), and the CRM pack's `probability-manual` judging a `crm.update` write of a lead on its automated score but not a `core.make` of the same lead (O-4). The O-3 and O-4 checks fail on the code before the fix.
+
+Live, `./scripts/live-proof.sh <S> t/65-core-one-record-live.t` (new, stamp `rc1-1018`, a partner pair and a lead per run, all removed at the end): 40/40 on 16, 18, 19 and hr18.
+
+- Partner round trip on all four: made, named and read back; read by `core.get` with the many2one label's type `text`; `core.set` writes a char, an html, a boolean and a many2one in one change and reads them back; the same value again is `unchanged`; the revert puts the fields back; the make reverts away. An unknown field and a missing id are refused by name.
+- Lead round trip on 16, 19 and hr18: a plain `core.make` of a lead applied with no invariant read (`invariants_failed 0`); `core.set` moved it to another stage and set priority, revenue and deadline; `core.get` read them; both reverted. On 16 the lab's O-4 case: the count of leads on their automated score went 18 to 19 around the create, the number `probability-manual` would have failed on; 19 went 1 to 2 and hr18 1 to 2.
+- 18: a plain `crm.lead` create faults on the demo18 instance whatever sends it (`Odoo Server Error: county_id`; a direct client create, without OOM, answers the same; `county_id` is a field of no model in `ir.model.fields` there). The lead part is skipped there with that reason, and no lead exists on it to write, so the lead round trip is not proven on 18; the partner part is.
+- Around the change: `t/50-core-archive-read-live.t`, `t/84-runner-fixes-live.t` and `t/96-core-import-live.t` pass on 16 (90 checks).
+
+Findings:
+
+- `core.make` of a `res.users` is refused at plan for `partner_id` as well as `login`: `partner_id` is required on `fields_get` and Odoo fills it through `_inherits`. The refusal is by the rule the spec gives (a required field with no default); the way to make a user is `core.user`.
+- `oom-ops run` of a read prints its rows as JSON with or without `--json`; the plan of a write is text, and `--json` gives it as JSON. docs/OPS.md says so.
+- Only `core.read` built a `<field>_name` schema; no other read in the packs declares one, so O-2 had no other pack to fix.
+- The lab's pack sets `probability: 10` on a new lead to avoid the invariant; `core.make` needs no such workaround.
+
+Left on the instances: nothing (two stamped partners from the first, failing runs on 18 and hr18 were removed by id).

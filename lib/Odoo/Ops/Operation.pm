@@ -36,6 +36,7 @@ An operation declares, as class methods:
                  app use (SM747 OB2's named operation)
     summary      one line
     pack         the profile pack it speaks (crm, comms, ...), or undef
+    invariant_packs  the packs whose invariants judge its writes (default: its pack)
     params       { name => { type, required, default, help } }
                  types: str int bool json list path
     read_scope   { model => [methods] } used while reporting/planning
@@ -67,6 +68,10 @@ it never writes; L<Odoo::Ops::Runner> applies the saved plan later.
 sub op_name     ($class) { Odoo::Error->throw( kind => 'usage', message => "$class has no op_name" ) }
 sub summary     ($class) { '' }
 sub pack        ($class) { undef }
+
+# The packs whose invariants this operation's writes are judged by: its own
+# pack, plus any more an operation names to opt in to them.
+sub invariant_packs ($class) { defined $class->pack ? ( $class->pack ) : () }
 sub params      ($class) { {} }
 sub read_scope  ($class) { {} }
 sub write_scope ($class) { {} }
@@ -252,7 +257,9 @@ sub _run ($self) {
         $self->annotate_effects($plan);
         # the invariants of the models the plan writes are read around the apply
         my $scope = $self->scope_for('apply');
-        Odoo::Ops::Invariant->add_scope( $scope, Odoo::Ops::Invariant->for_plan( $self->{ctx}, $plan ) );
+        my @inv = Odoo::Ops::Invariant->for_plan( $self->{ctx}, $plan );
+        Odoo::Ops::Invariant->add_scope( $scope, @inv );
+        $plan->note( 'invariants checked at apply: ' . join( ', ', map { "$_->{name} ($_->{model})" } @inv ) ) if @inv;
         $plan->set_scope($scope);
         return $plan->finalize;
     } );

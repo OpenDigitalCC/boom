@@ -74,8 +74,9 @@ series, so every operation on that model inherits it:
       state: [draft, sent, cancel]
       noun: order                      # what the parent is called
 
-    invariants:                        # checked around every apply, see L<Odoo::Ops::Invariant>
+    invariants:                        # checked around an apply that writes the model, see L<Odoo::Ops::Invariant>
       - name: probability-manual
+        pack: crm                      # optional: only an operation of this pack is judged by it
         model: crm.lead
         domain: [["active","=",true],["probability","=",{"field":"automated_probability"}]]
         expect: 0

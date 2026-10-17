@@ -280,7 +280,7 @@ To bring a document to the caller, `oom-ops run core.reports --conf $C --set mod
 
 The three documents asked for most are an invoice, a sale order and a purchase order. A print of a draft is a quotation, a draft invoice or a request for quotation, so the walk below goes from nothing to three PDFs: make the data, bring each document to the state its print needs, print. Stamp every name (section 1); the files (`partner.csv`, `order.csv` and so on) are yours, with the model's own field names as the header: `oom-ops run core.skeleton --conf $C --set model=sale.order` prints a mapping that lists them as plain text, and with `out=<path>` (a `--set`) writes it to that file instead (mode 0600; an existing file is `refused/exists` unless `overwrite=1`); `--json` prints it as JSON. Each `core.import` and each state operation is a plan that you read, approve and apply (section 2). `oom-ops matrix --name sale.confirm` names the test and the date each state operation was proved on, for 16, 18 and 19.
 
-To read records back there is `core.read`: `model`, a JSON `domain` (default `[]`), `fields` (default `id,display_name` and the model's `state` when it has one), `ids`, `limit`, `order` and `archived` for inactive ones; a many2one comes back as its id and `<field>_name`, and `--schema` adds the `fields` block. `oom-ops describe core.read` has the rest. An import's `--check` is not a read: it plans, and answers `unresolved` for what it cannot match. Use `core.read` to see an order, an invoice or a line.
+To read records back there is `core.read`: `model`, a JSON `domain` (default `[]`), `fields` (default `id,display_name` and the model's `state` when it has one), `ids`, `limit`, `order` and `archived` for inactive ones; a many2one comes back as its id and `<field>_name`, and `--schema` adds the `fields` block. `oom-ops describe core.read` has the rest. An import's `--check` is not a read: it plans, and answers `unresolved` for what it cannot match. Use `core.read` to see an order, an invoice or a line. One record by id, with plain parameters, is `core.get` (`model`, `id`, `fields`), `core.set` (`model`, `id`, one `set.<field>=value` per field) and `core.make` (`model` and the `set.<field>` pairs), each value typed from `fields_get`; a state field is held `state-field`, and `oom-ops describe core.set` has the rest.
 
 ```bash
 oom-ops run core.skeleton --conf $C --set model=sale.order.line --set out=lines.mapping.yaml
@@ -435,11 +435,10 @@ refused/series      the profile is for another series              none: not pro
 usage               the call or the data is wrong: an unknown operation  oom-ops list; oom-ops describe <op>; the fix line
                     or parameter (the message names the known set), no    names the one change (overwrite=1, another key,
                     such record, a one2many field in a row, a text key,   the model's own import)
-                    an output file that exists, a count that differs,
-                    an empty --reason
+                    an output file that exists, a count that differs, an empty --reason, a set.<field> naming no field or holding a value of another type, a required field core.make left out
 config              the config file, the credential files or the         correct the config file; oom-ops doctor
-                    transport setup is wrong: an unknown key, an
-                    unreadable file, a key file of the wrong mode
+                    transport setup is wrong: an unknown key, an unreadable file, a key file of the wrong mode
+refused/missing     core.get: no record of the model has that id         core.read finds records by a domain
 transport           the server did not answer                       oom-ops doctor; try again when it answers
 fault               Odoo refused the call, in Odoo's words: a write or a delete it would not do, an HTTP error from the report route that carries Odoo's message  read the message; do not retry blindly
 fault (access)      the user may not read or write a model; the fix names the model, its groups and the read  ask the administrator for the group it names, or name one record (--set mailing=<id>) so the call does not reach it

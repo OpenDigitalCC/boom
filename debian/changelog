@@ -15,6 +15,19 @@ libodoo-oom-perl (0.29) UNRELEASED; urgency=medium
     are passed on; the two-factor actions are `refused/needs-session` over an
     API key and `refused/not-applicable` without `auth_totp`. Live on 16, 18,
     19 and hr18, `t/65-core-credential-live.t`; offline `t/65-core-credential.t`.
+  * `core.get`, `core.set` and `core.make` (record-1): one record by id with
+    plain parameters, for a page binding. `core.set` and `core.make` take
+    one `set.<field>` per field, typed from `fields_get`, and go through the
+    plan, journal, read-back, revert and audit; a state field is held
+    `state-field`, a required field with no default is refused by name.
+  * A many2one's `<field>_name` has `portable_type: text` in `core.read`
+    and `core.get` (O-2).
+  * The stale check at apply reads a many2one before-image as the bare id or
+    as `[id, label]` alike (O-3).
+  * An invariant may name a `pack`; `probability-manual` is the CRM pack's, so
+    a `core.make` of a lead is not judged by it (O-4). The plan lists the
+    invariants it will check.
+  * docs/OPS.md says what `oom-ops run` prints and what `--json` gives (O-7).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 22:00:00 +0100
 
