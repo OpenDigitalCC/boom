@@ -746,8 +746,11 @@ after it (a skipped check says which failure it waits on):
   config's host (a warning when they differ: mails carry the wrong
   links), `mail.catchall.domain`, outgoing mail servers (a warning when
   there are none), the acting user's `notification_type`.
-- `runs`: the newest folder under `runs_dir`, its state (planned,
-  applied, a journal with no result), and a warning when its plan was
+- `runs`: the newest folder under `runs_dir`, its state in the words
+  `oom-ops runs` uses (`planned`, `applied`, `failed`, `partly-applied`,
+  `closed`, a journal with no result) and, for a run whose apply stopped,
+  the counts (`partly-applied (done 1, failed 1, not attempted 5)`); a
+  warning for a `failed` or `partly-applied` run, and when its plan was
   made against another instance.
 
 No secret appears in the report. The unauthenticated checks run even
@@ -1830,7 +1833,7 @@ apply result's `custom` entry for the change carries `says`, `state_before`,
 words and `resume` works as for any failed change.
 
 `core.wizard` does what the button does. `model` is the transient model, `for`
-the model it acts on, `records` its records (ids, or `field=value`), `values` the
+the model it acts on, `records` its records (ids, or `field=value`; not for an `on: model` entry, below), `values` the
 wizard's fields as a JSON object, `method` its method. It creates the transient
 record with the values and the context the button gives (`active_model`,
 `active_id`, `active_ids`, any keys the behaviour file names for that wizard,
@@ -1873,6 +1876,23 @@ method has no record`. `revert` plans the entry's `undo` when it names one (a
 model-level entry too, called with the same arguments), or holds `irreversible`,
 naming the method and what the call made. The audit `action` event carries
 `ids: []` and `args_count`; argument values are never logged.
+
+A wizard that a menu opens, not a button on a record, has no records either. Its
+`wizards:` entry says `on: model` (the default is `on: records`), and `core.wizard`
+then takes no `records`: it is refused `usage` for such an entry
+(`opened from a menu, not from a record`), and an `on: records` entry without
+`records` is refused `usage` too. `for` still names the model whose behaviour
+file lists the entry (the payroll send wizard is listed under `ir.attachment`):
+
+    oom-ops run core.wizard --conf C --set model=payroll.management.wizard --set for=ir.attachment \
+        --set method=send_payrolls --set 'values={"subject":"June","payrolls":[[6,0,[2929]]]}'
+
+The wizard is created with the values and the entry's own context, and no
+`active_model`, `active_id` or `active_ids`. There is no record to read before
+and after: when the entry lists `creates:` the `made:` lines are the read-back,
+and an entry with none says `nothing read back: a wizard opened with no records
+has none`. The change carries `ids: []`. An `on: model` wizard entry has no
+`context_from_record` and no `undo`; `revert` holds it `irreversible`.
 
 Both hold one thing, `unknown-record`, and refuse by name before any record is
 read:

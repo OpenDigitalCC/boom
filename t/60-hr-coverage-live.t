@@ -91,10 +91,10 @@ sub planline ( $plan, $n = 0 ) { return $plan->changes->[$n]{line} }
 
 my $series = $ctx->client->server_series;
 plan skip_all => "the HR behaviour files are for Odoo 18; this server is $series" if $series !~ /\A18/;
-ok( $ctx->client->uid, "signed in on Odoo $series" );
 for my $m (qw(hr_contract hr_holidays project_timesheet_time_control hr_timesheet_sheet_autodraft hr_timesheet_sheet resource_booking calendar_public_holiday hr_attendance)) {
     plan skip_all => "module $m is not installed here" if !installed($m);
 }
+ok( $ctx->client->uid, "signed in on Odoo $series" );
 
 my $stamp = 'hx2-1017';
 my $tail  = substr( time, -5 );
@@ -393,6 +393,36 @@ sub param_now ($key) { my $r = sr( 'ir.config_parameter', [ [ 'key', '=', $key ]
     is( counts($again)->{failed}, 1, 'button_end_work with no timer running: Odoo refuses' );
     like( failmsg($again), qr/No running timer found in/, '... in its own words' );
     fact( 'project.task button_end_work, none running', failmsg($again) );
+
+    # project.project has the same two buttons (the mixin), and the same wizard
+    my $dp = $reg->class_for('core.action')->describe_model( $ctx, 'project.project' );
+    is_deeply( [ sort map { $_->{method} } @{ $dp->{actions} } ], [qw(button_end_work button_start_work)], 'describe lists the two timer methods of project.project' );
+    my $pe = refused { run_op( 'core.action', model => 'project.project', record => $proj, method => 'button_resume_work' ) };
+    ok( $pe && $pe->code eq 'unlisted-action', 'button_resume_work is the line\'s, not the project\'s: refused/unlisted-action' );
+    my ( undef, $ps ) = act( 'project.project', $proj, 'button_start_work' );
+    like( says($ps), qr/Odoo answered with a window: hr\.timesheet\.switch \(form\); it is a wizard: use core\.wizard/, 'project.project button_start_work answers with the timer wizard window' );
+    fact( 'project.project button_start_work', says($ps) );
+    is( ret($ps)->{window}{context}{default_task_id}, $F, '... the window\'s context asks for no task' ) if ref ret($ps)->{window} eq 'HASH' && ref ret($ps)->{window}{context} eq 'HASH';
+    my $pl = seed( 'account.analytic.line', { name => "$tag project first", project_id => $proj, employee_id => $acting, date => '2031-03-05', unit_amount => 1 } );
+    my ( undef, $pw ) = go( 'core.wizard', model => 'hr.timesheet.switch', for => 'project.project', records => $proj, method => 'action_switch',
+        values => { name => "$tag project timer", project_id => $proj, analytic_line_id => $pl, date_time => '2031-03-05 09:00:00', running_timer_id => $F } );
+    ok( $pw->ok, 'core.wizard hr.timesheet.switch for project.project applied (a line of the project to copy)' ) or diag failmsg($pw);
+    my @pl1 = @{ sr( 'account.analytic.line', [ [ 'project_id', '=', $proj ], [ 'task_id', '=', $F ], [ 'id', '!=', $pl ] ], 'id', 'unit_amount', 'task_id' ) };
+    is( scalar @pl1, 1, '... one new timer line on the project, with no task' );
+    made( 'account.analytic.line', $_->{id} ) for @pl1;
+    my ($pm) = of_model( madeof($pw), 'account.analytic.line' );
+    ok( $pm && @pl1 && $pm->{id} == $pl1[0]{id}, '... the result names the line Odoo made' ) or diag explain madeof($pw);
+    fact( 'project.project hr.timesheet.switch action_switch', says($pw) );
+    madefact( 'project.project hr.timesheet.switch made', $pw );
+    is( st( 'project.project', $proj, 'show_time_control' ), 'stop', '... the project offers stop' );
+    my ( undef, $pend ) = act( 'project.project', $proj, 'button_end_work', context => { stop_dt => '2031-03-05 11:30:00' } );
+    ok( $pend->ok, 'project.project button_end_work applied (stop_dt 11:30)' ) or diag failmsg($pend);
+    is( st( 'account.analytic.line', $pl1[0]{id}, 'unit_amount' ) + 0, 2.5, '... the line has 2.5 hours' ) if @pl1;
+    fact( 'project.project button_end_work', says($pend) );
+    my $pagain = apply( run_op( 'core.action', model => 'project.project', record => $proj, method => 'button_end_work' ) );
+    is( counts($pagain)->{failed}, 1, 'project.project button_end_work with none running: Odoo refuses' );
+    like( failmsg($pagain), qr/No running timer found in/, '... in its own words' );
+    fact( 'project.project button_end_work, none running', failmsg($pagain) );
 
     my $dl = $reg->class_for('core.action')->describe_model( $ctx, 'account.analytic.line' );
     is_deeply( [ sort map { $_->{method} } @{ $dl->{actions} } ], [qw(action_autodraft_timesheet_sheets button_end_work button_resume_work)], 'describe lists the three methods of account.analytic.line' );

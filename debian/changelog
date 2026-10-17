@@ -1,6 +1,23 @@
 libodoo-oom-perl (0.28) UNRELEASED; urgency=medium
 
   * Follow-ups F1 to F6 from the 0.25 to 0.27 builds: docs/specs/cleanup-1.md.
+  * Timers on `project.project` (F1): `button_start_work` and `button_end_work`
+    and the `hr.timesheet.switch` wizard are listed, with source evidence and
+    a live run on hr18 (`button_resume_work` is the line's only).
+  * `hr.expense` `action_approve_duplicates`, `action_split_wizard` and the
+    split wizard's `action_split_expense` are listed (F2); the split makes
+    one `hr.expense` per line after the first, named as made.
+  * A `wizards:` entry may say `on: model` (F3): a wizard a menu opens, with
+    no records. `core.wizard` then takes no `records` and sets no `active_*`
+    context; the payroll send wizard (`payroll.management.wizard`) is the
+    entry. The search for others is in docs/MAPPER-SPEC.md section 9.
+  * `t/35-core-user-live.t` and `t/87-accounts-live.t` skip with a reason on
+    a config that has no `api_key_file` (F4).
+  * `t/58-audit-live.t` removes what it made, through Odoo's own actions in
+    order (a refused leave is reset before its delete, the partners after the
+    user) and ends `LEFT 18: nothing` (F5).
+  * `core.doctor` names the newest run by the registry's state and counts
+    (`partly-applied (done 1, failed 1, not attempted 5)`) (F6).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 20:00:00 +0100
 

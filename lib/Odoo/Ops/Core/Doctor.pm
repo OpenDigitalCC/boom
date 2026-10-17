@@ -20,6 +20,7 @@ use Odoo::Ops::Context;
 use Odoo::Ops::Credential;
 use Odoo::Ops::Modules;
 use Odoo::Ops::Profile;
+use Odoo::Ops::Runs;
 use Odoo::Transport;
 
 =head1 NAME
@@ -872,18 +873,23 @@ sub _runs_check ($self, $config) {
     return _check( 'runs', 'ok', 'no runs yet' ) if !defined $newest;
     my $dir = File::Spec->catdir( $root, $newest );
     my $has = sub ($f) { -f File::Spec->catfile( $dir, $f ) };
-    my $state;
+    my ( $state, $warn );
     if ( $has->('result.json') ) {
         my $r = _json_file( File::Spec->catfile( $dir, 'result.json' ) );
         my $c = ref $r eq 'HASH' && ref $r->{counts} eq 'HASH' ? $r->{counts} : {};
+        # the run's state in the registry's word (oom-ops runs): its record when it has one, else what the counts say
+        my $rec = $has->('run.json') ? _json_file( File::Spec->catfile( $dir, 'run.json' ) ) : undef;
+        my $word = ref $rec eq 'HASH' && length( $rec->{state} // '' ) ? $rec->{state} : Odoo::Ops::Runs::_apply_state($c);
+        $warn  = $word =~ /\A(?:failed|partly)/ ? 1 : 0;
         $state = ( $c->{failed} || $c->{not_attempted} )
-            ? "applied with $c->{failed} failed and $c->{not_attempted} not attempted"
-            : 'applied';
+            ? "$word (done " . ( $c->{done} // 0 ) . ', failed ' . ( $c->{failed} // 0 ) . ', not attempted ' . ( $c->{not_attempted} // 0 ) . ')'
+            : $word;
     }
     elsif ( $has->('plan.json') )    { $state = 'planned, not applied' }
     elsif ( $has->('journal.jsonl') ) { $state = 'journal without a result (an apply that stopped?)' }
     elsif ( $has->('report.json') )  { $state = 'report' }
     else                             { $state = 'empty' }
+    $warn //= $state =~ /stopped/ ? 1 : 0;
 
     my $plan = $has->('plan.json') ? _json_file( File::Spec->catfile( $dir, 'plan.json' ) ) : undef;
     my $inst = ref $plan eq 'HASH' ? $plan->{instance} : undef;
@@ -891,9 +897,9 @@ sub _runs_check ($self, $config) {
         my $mine = $config->instance;
         my @diff = grep { ( $inst->{$_} // '' ) ne ( $mine->{$_} // '' ) } qw(url db);
         return _check( 'runs', 'warn', "newest run $newest ($state) was made against " . _scrub( $inst->{url} // '?' ) . ' db ' . ( $inst->{db} // '?' ) . ', not this config\'s instance' ) if @diff;
-        return _check( 'runs', $state =~ /failed|stopped/ ? 'warn' : 'ok', "newest run $newest: $state; same instance as this config" );
+        return _check( 'runs', $warn ? 'warn' : 'ok', "newest run $newest: $state; same instance as this config" );
     }
-    return _check( 'runs', $state =~ /failed|stopped/ ? 'warn' : 'ok', "newest run $newest: $state; no plan in it to compare the instance" );
+    return _check( 'runs', $warn ? 'warn' : 'ok', "newest run $newest: $state; no plan in it to compare the instance" );
 }
 
 sub _json_file ($path) {

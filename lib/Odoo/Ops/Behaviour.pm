@@ -269,6 +269,10 @@ with the same arguments. C<on_model($entry)> and C<params($entry)> read them.
       on: model
       params: [ { name: card_code, type: str } ]
 
+A wizard entry may say C<on: model> too: a wizard a menu opens, with no records
+(C<core.wizard> then takes no C<records>, and sets no C<active_*> context). It has
+no C<context_from_record> and no C<undo>.
+
 C<creates> on an action or wizard entry lists the models the method is known to
 make records in (C<model>, and C<link>, the field of the record acted on that
 names what was made). The entry's C<creates_evidence> says how each was shown (source and the live run).
@@ -351,6 +355,9 @@ sub _check_actions ( $path, $d ) {
             $bad->("wizard $w->{model} $w->{method}: $k must be a list") if exists $w->{$k} && ref $w->{$k} ne 'ARRAY';
         }
         $bad->("wizard $w->{model} $w->{method}: context must be a map of context keys") if exists $w->{context} && ref $w->{context} ne 'HASH';
+        $bad->("wizard $w->{model} $w->{method}: on must be records or model") if exists $w->{on} && ( ref $w->{on} || ( $w->{on} // '' ) !~ /\A(?:records|model)\z/ );
+        $bad->("wizard $w->{model} $w->{method}: context_from_record names a record, and an on: model wizard has none") if ( $w->{on} // '' ) eq 'model' && exists $w->{context_from_record};
+        $bad->("wizard $w->{model} $w->{method}: undo names an action of the record, and an on: model wizard has none") if ( $w->{on} // '' ) eq 'model' && defined $w->{undo};
         $check_creates->( "wizard $w->{model} $w->{method}", $w );
         push @wizards, {%$w};
     }

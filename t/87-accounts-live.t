@@ -34,6 +34,7 @@ use Odoo::Test::ResetLive ();
 
 my $cfg = Odoo::Ops::Config->load($conf_path);
 plan skip_all => 'config does not set allow_writes = 1' if !$cfg->allow_writes;
+plan skip_all => 'the config has no api_key_file (a password config): this test signs in with an API key, so run it with a key config' if !length( $cfg->get('api_key_file') // '' );
 my $runs = $cfg->get('runs_dir') or plan skip_all => 'config has no runs_dir';
 my %http = map { $_ => $cfg->get($_) } grep { defined $cfg->get($_) } qw(url ssl_ca_file);
 my $odoo = Odoo::Client->new( %http, db => $cfg->get('db'), login => $cfg->get('login'), api_key_file => $cfg->get('api_key_file'),

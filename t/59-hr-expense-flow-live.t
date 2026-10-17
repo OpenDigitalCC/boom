@@ -48,6 +48,7 @@ sub rpc ( $model, $method, $args = [], $kw = {} ) {
     return $ctx->guard->with_scope( { $model => [$method] }, 'live-test', sub { $ctx->client->execute_kw( $model, $method, $args, $kw ) } );
 }
 sub rd ( $model, $id, @f ) { rpc( $model, 'read', [ [$id], [@f] ] )->[0] }
+sub sr ( $model, $dom, @f ) { rpc( $model, 'search_read', [$dom], { fields => [@f], context => { active_test => $F } } ) }
 sub mk ( $model, $vals, $c = {} ) { my $id = rpc( $model, 'create', [$vals], { context => $c } ); return ref $id ? $id->[0] : $id }
 # a search finds what is there; a read of display_name alone is answered for an id that is not (a transient model's too), so it is the fallback
 # for a model the login may not search
@@ -83,7 +84,7 @@ sub failmsg ($res) { return join ' | ', map { $_->{message} } @{ $res->to_hash->
 sub failed ($res) { return $res->to_hash->{counts}{failed} // 0 }
 sub act ( $model, $id, $method, %more ) { return go( 'core.action', model => $model, record => $id, method => $method, %more ) }
 sub wiz ( $model, $for, $records, $method, $values, %more ) {
-    my @r = go( 'core.wizard', model => $model, for => $for, records => $records, method => $method, values => $json->encode($values), %more );
+    my @r = go( 'core.wizard', model => $model, for => $for, ( defined $records ? ( records => $records ) : () ), method => $method, values => $json->encode($values), %more );
     # a wizard's record is transient but Odoo keeps it until its vacuum runs, and a payment wizard holds the partner: it goes with the run
     my $wid = eval { $r[1]->to_hash->{custom}[0]{returned}{wizard_id} };
     made( $model, $wid ) if $wid;
@@ -109,7 +110,8 @@ my $tail  = substr( time, -5 );
 my $tag   = "$stamp $tail";
 my %made;    # model => [ids] in the order made
 my ( @left, @partners );
-sub made ( $model, $id ) { push @{ $made{$model} }, $id; return $id }
+# the split wizard and its lines are transient records no login may delete (no access rule for unlink): Odoo's vacuum removes them
+sub made ( $model, $id ) { push @{ $made{$model} }, $id if $model !~ /\Ahr\.expense\.split(?:\.wizard)?\z/; return $id }
 sub seed ( $model, $vals, $c = {} ) { return made( $model, mk( $model, $vals, $c ) ) }
 
 # ---- the clean-up: everything the stamp made goes, or is archived and named; it runs at the end and when the test dies ----
@@ -121,7 +123,7 @@ my $cleanup = sub {
     local $@;
     my %order = (
         'tier.definition' => 0, 'exception.rule' => 0, 'hr.payslip' => 1, 'hr.payslip.run' => 2, 'hr.expense.sheet' => 5, 'hr.expense' => 6,
-        'account.payment' => 7, 'account.move' => 8, 'petty.cash' => 9, 'hr.contract' => 10, 'hr.payroll.structure' => 11, 'hr.salary.rule' => 12, 'account.payment.register' => 3, 'comment.wizard' => 3, 'expense.sheet.exception.confirm' => 3,
+        'account.payment' => 7, 'account.move' => 8, 'petty.cash' => 9, 'hr.contract' => 10, 'hr.payroll.structure' => 11, 'hr.salary.rule' => 12, 'hr.expense.split.wizard' => 4, 'hr.expense.split' => 4, 'account.payment.register' => 3, 'comment.wizard' => 3, 'expense.sheet.exception.confirm' => 3,
         'hr.employee' => 13, 'ir.attachment.payroll.custom' => 13, 'ir.attachment' => 14, 'mail.mail' => 13, 'account.account' => 15,
     );
     for my $id ( reverse @{ $made{'hr.payslip'} // [] } ) {
@@ -608,7 +610,9 @@ if ($POSTS) {
     my $tmpl = rpc( 'ir.model.data', 'search_read', [ [ [ 'module', '=', 'hr_payroll_document' ], [ 'name', '=', 'payroll_employee_email_template' ] ] ], { fields => ['res_id'] } )->[0]{res_id};
     my $tatt = rd( 'mail.template', $tmpl, 'attachment_ids' )->{attachment_ids};
     my $mails0 = rpc( 'mail.mail', 'search', [ [] ], { context => { active_test => $F } } );
-    my ( $plan, $res ) = wiz( 'payroll.management.wizard', 'ir.attachment', $att, 'send_payrolls', { subject => "$tag June", payrolls => [ [ 6, 0, [$att] ] ] } );
+    my $given = refused { run_op( 'core.wizard', model => 'payroll.management.wizard', for => 'ir.attachment', records => $att, method => 'send_payrolls', values => '{}' ) };
+    like( $given, qr/opened from a menu, not from a record/, 'the menu wizard takes no records: records is refused usage' );
+    my ( $plan, $res ) = wiz( 'payroll.management.wizard', 'ir.attachment', undef, 'send_payrolls', { subject => "$tag June", payrolls => [ [ 6, 0, [$att] ] ] } );
     ok( $res->ok, 'core.wizard payroll.management.wizard send_payrolls applied' ) or diag failmsg($res);
     fact( 'payroll.management.wizard send_payrolls', $res->ok ? says($res) : failmsg($res) );
     if ( $res->ok ) {
@@ -628,6 +632,49 @@ if ($POSTS) {
         made( 'mail.mail', $_->{id} ) for grep { 1 } @$mk;
     }
     fact( 'the template attachment_ids before the wizard', $json->encode($tatt) );
+}
+
+# ---- hr.expense: the duplicate confirmation and the split ---------------------------------------------------------------------
+{
+    my $d = $reg->class_for('core.action')->describe_model( $ctx, 'hr.expense' );
+    is_deeply( [ sort map { $_->{method} } @{ $d->{actions} } ], [qw(action_approve_duplicates action_expense_create_invoice action_split_wizard action_submit_expenses)], 'describe lists the four methods of hr.expense' );
+    my $ex = seed( 'hr.expense', { name => "$tag twin a", employee_id => $emp, product_id => $prod, total_amount_currency => 30 } );
+    my $tw = seed( 'hr.expense', { name => "$tag twin b", employee_id => $emp, product_id => $prod, total_amount_currency => 30 } );
+    my $dups = rd( 'hr.expense', $ex, 'duplicate_expense_ids' )->{duplicate_expense_ids};
+    is_deeply( [ sort @$dups ], [ sort $ex, $tw ], 'Odoo finds the two expenses similar (same employee, product, date and amount)' );
+    my $msgs = sub { scalar @{ sr( 'mail.message', [ [ 'model', '=', 'hr.expense' ], [ 'res_id', 'in', [ $ex, $tw ] ], [ 'body', 'ilike', 'is not a duplicate' ] ], 'id' ) } };
+    my $was = $msgs->();
+    my ( $plan, $res ) = act( 'hr.expense', $ex, 'action_approve_duplicates' );
+    ok( $res->ok, 'core.action action_approve_duplicates applied' ) or diag failmsg($res);
+    is( $msgs->() - $was, 2, '... Odoo posted one message on each of the two expenses' );
+    is( st( 'hr.expense', $ex ), 'draft', '... and changed no state' );
+    fact( 'hr.expense action_approve_duplicates', says($res) );
+    madefact( 'hr.expense action_approve_duplicates made', $res );
+    is( scalar( of_model( madeof($res), 'mail.message' ) ), 2, '... and the result names the two messages' ) or diag explain madeof($res);
+    my $mm = sr( 'mail.message', [ [ 'model', '=', 'hr.expense' ], [ 'res_id', '=', $ex ], [ 'body', 'ilike', 'is not a duplicate' ] ], 'author_id', 'create_uid', 'body' );
+    fact( 'hr.expense approve duplicates message', $json->encode( $mm->[0] // {} ) );
+
+    # the split: the action makes the wizard and its two lines (transient) and answers with the wizard's window
+    my ( undef, $sw ) = act( 'hr.expense', $ex, 'action_split_wizard' );
+    ok( $sw->ok, 'core.action action_split_wizard applied' ) or diag failmsg($sw);
+    like( says($sw), qr/Odoo answered with a window: hr\.expense\.split\.wizard \(form\); it is a wizard: use core\.wizard/, '... answered with the split wizard\'s window, and said to use core.wizard' );
+    fact( 'hr.expense action_split_wizard', says($sw) );
+    made( 'hr.expense.split.wizard', $_->{id} ) for @{ sr( 'hr.expense.split.wizard', [ [ 'expense_id', '=', $ex ] ], 'id' ) };
+    made( 'hr.expense.split', $_->{id} ) for @{ sr( 'hr.expense.split', [ [ 'expense_id', '=', $ex ] ], 'id' ) };
+    is( st( 'hr.expense', $ex, 'total_amount_currency' ) + 0, 30, '... the expense is as it was' );
+
+    my $xr = rd( 'hr.expense', $ex, 'currency_id', 'company_id' );
+    my $line = sub ($amount) { [ 0, 0, { expense_id => $ex, name => "$tag part", product_id => $prod, total_amount_currency => $amount, employee_id => $emp, currency_id => $xr->{currency_id}[0], company_id => $xr->{company_id}[0] } ] };
+    my ( $wp, $wr ) = wiz( 'hr.expense.split.wizard', 'hr.expense', $ex, 'action_split_expense', { expense_id => $ex, expense_split_line_ids => [ $line->(10), $line->(20) ] } );
+    ok( $wr->ok, 'core.wizard hr.expense.split.wizard action_split_expense applied' ) or diag failmsg($wr);
+    my @made = of_model( madeof($wr), 'hr.expense' );
+    is( scalar @made, 1, '... Odoo made one expense, and the result names it' ) or diag explain madeof($wr);
+    made( 'hr.expense', $_->{id} ) for @made;
+    is( st( 'hr.expense', $ex, 'total_amount_currency' ) + 0, 10, '... the first part is written onto the expense' );
+    is( st( 'hr.expense', $made[0]{id}, 'total_amount_currency' ) + 0, 20, '... the second is the copy' ) if @made;
+    fact( 'hr.expense.split.wizard action_split_expense', says($wr) );
+    madefact( 'hr.expense.split.wizard action_split_expense made', $wr );
+    ok( hold( revplan($wr), 'irreversible' ), '... the wizard has no undo: the revert holds irreversible' );
 }
 
 # ---- the listing: what describe says, and the methods left out by name -------------------------------------------------------------
