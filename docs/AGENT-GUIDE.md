@@ -389,7 +389,7 @@ oom-ops run core.action --conf $C --set model=hr.leave --set record=113 --set me
 
 ```text
 changes:
-  hr.leave 113 (g11-1016 Employee on Sick Time Off: 1 days (03/09/2027)): action_approve; state confirm
+  hr.leave 113 (g11-1016 Employee on Sick Time Off: 1 days (03/09/2027)): action_approve; state confirm; creates: account.analytic.line, resource.calendar.leaves, calendar.event
 custom:
   hr.leave:113 (action): returned {"method":"action_approve","says":"hr.leave 113 (...): action_approve; state confirm -> validate; Odoo answered with true","state_after":{"state":"validate"},"state_before":{"state":"confirm"}}
 ```
@@ -404,6 +404,8 @@ oom-ops run core.wizard --conf $C --set model=hr.holidays.cancel.leave --set for
   hr.holidays.cancel.leave action_cancel_leave for hr.leave 115 (Margaret Ellison on ...); values {"reason":"g11-1016 booked in error"}; context {"active_id":115,"active_ids":[115],"active_model":"hr.leave","default_leave_id":115}; 115: state validate
   hr.holidays.cancel.leave:115 (wizard): returned {"method":"action_cancel_leave","says":"hr.holidays.cancel.leave 8: action_cancel_leave; hr.leave 115 (...): state validate -> cancel; Odoo answered with an action: ir.actions.client (display_notification)","state_after":{"115":{"state":"cancel"}},"state_before":{"115":{"state":"validate"}},"wizard_id":8}
 ```
+
+Some methods make records as a side effect, and a revert cannot take those back, so the records an action made are named. A behaviour entry lists the models it is known to make records in (`creates:`, with a `link` field where the record acted on points at what was made); the plan line ends `creates: hr.expense.sheet`, or `creates: not listed` for an entry that names none, so "nothing listed" differs from "nothing made". At apply OOM reads the highest id of each listed model before the call and, after it, names the records above it that this login made (`create_uid` is the session's uid), one line each, `made: hr.expense.sheet 20 (EX0020, draft)`, and in `--json` as `created: [ { model, id, name, state } ]` on the change. The words are exact: made by this login in that model while the action ran. A record another login made, as Odoo makes a leave's calendar event as the employee, is not in it; the `link` read back says `meeting_id names calendar.event 12 (...): linked, not made in this call`. The revert plan of such a change names them on its line, whether it plans the `undo` or holds `irreversible` (`Odoo made hr.expense.sheet 20 (EX0020, draft) when it ran; the revert does not remove it`), ends its notes with the ids per model, and plans no change to them; `oom-ops show` lists them. Whether to keep them, cancel them through their own action (`core.action`) or archive them (`core.archive`) is yours; Odoo refuses to delete some, such as a posted entry.
 
 The refusals come before any record is read, with a `fix:` line: `refused/unlisted-action` (a private method, or one the file does not list: the fix names the file to add it to and the `describe` that lists what is there), `refused/unlisted-wizard`, and `refused/not-applicable` (the module is not installed). A record that is not there is the hold `unknown-record` (`unknown-record [hr.leave:999999]: core.action: no hr.leave has id 999999`). An import never writes a state field: `core.import` of `state` on `hr.leave` is held `state-field`, naming `core.action`. `/usr/share/doc/libodoo-oom-perl/use-cases/hr.md` takes the HR areas one by one.
 

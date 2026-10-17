@@ -15,6 +15,7 @@ use Odoo::Ops;
 use Odoo::Ops::Invariant;
 use Odoo::Ops::Journal;
 use Odoo::Ops::Plan;
+use Odoo::Ops::PlanPrint;
 use Odoo::Ops::Registry;
 use Odoo::Ops::Result;
 use Odoo::Ops::Runs;
@@ -195,7 +196,7 @@ sub apply ($class, $ctx, $plan, %opts) {
             if ( $outcome eq 'done' ) {
                 my %made = ( create => \%created, write => \%written, unlink => \%unlinked );
                 push @{ $made{ $c->{action} }{ $c->{model} } }, $entry->{id} // $c->{id} if $made{ $c->{action} };
-                push @custom, { key => $c->{key}, kind => $c->{kind}, returned => $entry->{returned} } if $c->{action} eq 'custom';
+                push @custom, { key => $c->{key}, kind => $c->{kind}, returned => $entry->{returned}, ( $entry->{created} ? ( created => $entry->{created} ) : () ) } if $c->{action} eq 'custom';
                 # a custom change that made or changed a record says which, so its id is where ids are (created, written), not only in custom
                 if ( $c->{action} eq 'custom' && ( $entry->{reported} // '' ) =~ /^(create|write)\z/ && defined( my $rid = $entry->{id} // $c->{id} ) ) {
                     push @{ ( $1 eq 'create' ? \%created : \%written )->{ $c->{model} } }, $rid;
@@ -567,6 +568,8 @@ sub _do_change ($class, $client, $c, $entry) {
         $entry->{id}       = $out->{id} if defined $out->{id};
         $entry->{returned} = $out->{returned} if exists $out->{returned};
         $entry->{reported} = $out->{reported} if defined $out->{reported};
+        # what Odoo made as a side effect of the method (core.action, core.wizard): [ { model, id, name, state } ]
+        $entry->{created} = $out->{created} if ref $out->{created} eq 'ARRAY' && @{ $out->{created} };
         return $out->{after};
     }
     if ( $action eq 'call' ) {
@@ -780,6 +783,7 @@ sub revert_plan ($class, $ctx, $journal_path) {
     my $inbound = $class->_inbound( $ctx, \%undo_ids );
     my $states  = $class->_states_of( $ctx, \%undo_ids );
     my ( $ref_rows, $ref_records ) = ( 0, 0 );
+    my %made_by;    # model => ids Odoo made as a side effect of the actions being reverted
 
     for my $c (@done) {
         if ( $c->{action} eq 'create' || $c->{action} eq 'write' ) {
@@ -833,6 +837,14 @@ sub revert_plan ($class, $ctx, $journal_path) {
         }
         elsif ( $c->{action} eq 'custom' ) {
             my ( $undo, $why, $handler ) = $class->_undo_custom($c);
+            # what the action made is named on the revert's line; the revert never plans a change to it
+            my @made = ref $c->{created} eq 'ARRAY' ? @{ $c->{created} } : ();
+            if (@made) {
+                my $words = 'Odoo made ' . join( ', ', map { Odoo::Ops::PlanPrint::made_text($_) } @made ) . ' when it ran; the revert does not remove it';
+                push @{ $made_by{ $_->{model} } }, $_->{id} for @made;
+                if ($undo) { $undo->{line} = ( $undo->{line} // '' ) . "; $words"; $undo->{reason} = ( $undo->{reason} // '' ) . "; $words" }
+                else        { $why = ( $why // "$c->{handler} has no inverse (e.g. a sent email)" ) . "; $words" }
+            }
             if ($undo) {
                 $undo->{bucket} //= 'undo-custom';
                 $undo->{undoes} = $c->{seq};
@@ -866,6 +878,7 @@ sub revert_plan ($class, $ctx, $journal_path) {
     my $ps = { map { $_ => [ sort keys %{ $scope{$_} } ] } keys %scope };
     Odoo::Ops::Invariant->add_scope( $ps, Odoo::Ops::Invariant->for_models( $ctx, keys %scope ), Odoo::Ops::Invariant->for_plan( $ctx, $plan ) );
     $plan->note("reverts $journal_path");
+    $plan->note( "Odoo made $_ " . join( ', ', @{ $made_by{$_} } ) . " while the run's actions ran; the revert plans no change to them" ) for sort keys %made_by;
     $plan->note( "this run was applied by $other; you revert it as an administrator (" . $ctx->instance->{login} . ')' ) if defined $other;
     $plan->note( 'compared before undoing: the fields the journal image holds (a create) or the write set (a write), '
             . 'not ' . join( ', ', grep { $_ ne 'id' } sort keys %MOVES_ALONE ) )

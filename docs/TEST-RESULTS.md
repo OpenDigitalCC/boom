@@ -1796,3 +1796,20 @@ Findings:
 - `t/83` and `t/85` on 18 and 19 print `skipped: mass_mailing is not installed` and then fail with `Bad plan. You planned 0 tests but ran 1`: they call `skip_all` after a test has run. Not part of this piece.
 
 Left on the instances by this run's own test: nothing (the partners were reverted; the leave, its type, the employee and the login were deleted).
+## 2026-10-17 - the records an action made (actions-2), live on hr18 and the plain 18
+
+From docs/specs/actions-2.md. Offline: `./scripts/run-tests.sh --summary` passes (85 files, 6735 tests; `t/53-action-creates.t` is new, 49 checks).
+
+Live, `./scripts/live-proof.sh hr18 t/97-hr-actions-live.t` passes (120 checks, among them the new ones on the made records of the leave approve, the expense submit and approve, the payslip compute and the batch wizard, the hire, and a hire from a candidate with no contact), left on the instance: nothing. `./scripts/live-proof.sh 18 t/97-hr-actions-live.t t/49-documents-pack-live.t t/96-core-import-live.t t/50-core-archive-read-live.t t/54-empty-values-live.t` passes (252 checks; on the plain 18 `t/97` runs its one block, 11 checks: submit, approve and reset of an expense report, left: nothing). 16 passes `t/49`, `t/96`, `t/50` and `t/54`; 19 passes `t/49`, `t/96` and `t/50` (`t/54` stops after its 30 checks at `Invalid field 'groups_id' on 'res.users'`, a 19 field the test names; not touched by this piece). 17 is not probed.
+
+Findings (FACT lines and the probes, each the output of a scan of every stored model for `create_uid` = the acting user and `create_date` since the call):
+
+- `hr.expense` `action_submit_expenses` made `hr.expense.sheet 20 (EX0020, draft)` on hr18 and a sheet on the plain 18; the revert plan holds `irreversible` and names it.
+- `hr.applicant` `create_employee_from_applicant` made the employee only (the candidate had a contact); `hr.candidate` `create_employee_from_candidate` on a candidate with its contact taken off made the employee and `res.partner 136`. The employee's resource, resume line and calendar come with it and are not listed.
+- `hr.leave` `action_approve` made `resource.calendar.leaves` and an `account.analytic.line` as the acting user. The calendar event named by `meeting_id` was made by the employee's own login (create_uid 32, the acting user is 2), so it is reported linked, not made in this call.
+- `hr.expense.sheet` `action_approve_expense_sheets` made no journal entry on hr18, where the OCA `hr_expense_invoice` is installed and leaves it to the post; on the plain 18 it made one draft `account.move` (named by `account_move_ids`) and the reset deleted it. A company-paid report was refused by the plain 18 at approve (no payment method), so `account.payment` is not listed. The post was not run: posting stays behind `ODOO_OOM_LIVE_POSTS`; its entry rests on the source and the 0.24 run.
+- `hr.payslip` `compute_sheet` made 6 `hr.payslip.line` rows; `action_payslip_done` made them again; the batch wizard made the payslip (`slip_ids`), its lines and a worked-days row.
+- `hr.leave.allocation` approve, `hr.appraisal` confirm, `hr_timesheet.sheet` confirm and done, `hr.payslip.run` close made nothing beyond messages, activities and mail, so they list no `creates:`.
+- The scan sees records of any process that works as the same login: a sibling test on hr18 added rows in the same seconds, which is why the line says "made by this login ... while the action ran" and no more.
+
+Left on hr18 and the plain 18 by this run's own tests: nothing. An interrupted probe left stamped `act-1016` records on hr18 (a leave, contract, employee, login, two leave types, a contact), removed by hand through Odoo's own actions and deletes.

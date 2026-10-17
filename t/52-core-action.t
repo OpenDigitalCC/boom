@@ -236,7 +236,7 @@ my ( $dir_approve, $fake_a );
     is_deeply( $plan->buckets, { call => 1 }, 'one record: one call change' );
     my $ch = $plan->changes->[0];
     is( $ch->{action}, 'custom', 'a custom change' );
-    like( $ch->{line}, qr/^hr\.leave 1 \(Holiday\): action_approve; state confirm$/, 'the plan shows the record, the method and the state as read now' );
+    like( $ch->{line}, qr/^hr\.leave 1 \(Holiday\): action_approve; state confirm; creates: not listed$/, 'the plan shows the record, the method and the state as read now' );
     unlike( $ch->{line}, qr/validate/, 'the plan does not predict the result' );
     is_deeply( $ch->{before}, { state => 'confirm' }, 'the state is the before-image' );
     like( join( "\n", @{ $plan->to_hash->{notes} } ), qr/hr\.leave action_approve: needs the acting user to be an employee/, 'the note of a listed method is on the plan' );
@@ -379,7 +379,7 @@ my ( $dir_approve, $fake_a );
 {
     my $f    = make_fake();
     my $plan = run_op( $f, 'core.action', model => 'hr.expense.sheet', record => '1', method => 'action_submit_sheet' );
-    like( $plan->changes->[0]{line}, qr/approval_state draft, state draft$/, 'both state fields are read and shown' );
+    like( $plan->changes->[0]{line}, qr/approval_state draft, state draft; creates: not listed$/, 'both state fields are read and shown' );
 }
 
 # ---- describe -----------------------------------------------------------------------------------------------------
@@ -430,7 +430,7 @@ my ( $dir_approve, $fake_a );
     my $plan = run_op( $f, 'core.wizard', @args );
     is_deeply( $plan->buckets, { wizard => 1 }, 'one wizard change' );
     my $ch = $plan->changes->[0];
-    like( $ch->{line}, qr/^hr\.holidays\.cancel\.leave action_cancel_leave for hr\.leave 2 \(Sick\); values \{"reason":"booked twice"\}; context \{.*"active_id":2.*"active_ids":\[2\].*"active_model":"hr\.leave".*"default_leave_id":2.*\}; 2: state validate$/, 'the plan shows the values, the context and the record with its state' );
+    like( $ch->{line}, qr/^hr\.holidays\.cancel\.leave action_cancel_leave for hr\.leave 2 \(Sick\); values \{"reason":"booked twice"\}; context \{.*"active_id":2.*"active_ids":\[2\].*"active_model":"hr\.leave".*"default_leave_id":2.*\}; 2: state validate; creates: not listed$/, 'the plan shows the values, the context and the record with its state' );
     is( scalar @{ $f->object_calls('create') }, 0, 'planning created nothing' );
     is( st( $f, 2 ), 'validate', 'and wrote nothing' );
 

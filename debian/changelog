@@ -14,6 +14,20 @@ libodoo-oom-perl (0.25) UNRELEASED; urgency=medium
     refused; no value is ever logged. `--actor NAME` is a global option of
     `oom-ops`, `oom-mailshot` and `oom-accounts`. A Perl program that builds an
     `Odoo::Ops::Context` is audited the same way (`Odoo::Ops::Trail`).
+  * The records an action made are named (docs/specs/actions-2.md): a
+    behaviour entry lists `creates:` (the models, and the `link` field of the
+    record acted on); `core.action` and `core.wizard` read the highest id of
+    each before the call and, after it, name the records above it that this
+    login made (`created: [ { model, id, name, state } ]` on the change, in the
+    journal and in `returned`; `made: M id (name, state)` lines), read the link
+    back (a record only linked is "linked, not made in this call"), leave a
+    transient model out and add `Odoo's answer names M id` for a window on a
+    model the search did not cover. The plan line ends `creates: M` or
+    `creates: not listed`. A revert of such a change names them on its line
+    (undo or irreversible) and in a note per model and plans no change to them;
+    `show` lists them. The HR files list expense submit and approve, the sheet
+    post, the hire, leave approve and the payslip actions, each with its
+    evidence.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 17 Oct 2026 09:00:00 +0100
 
