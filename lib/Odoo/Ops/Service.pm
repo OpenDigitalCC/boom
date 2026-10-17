@@ -1,0 +1,575 @@
+package Odoo::Ops::Service;
+
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+
+use Cwd ();
+use File::Basename qw(basename dirname);
+use File::Spec;
+use JSON::PP ();
+use Scalar::Util qw(blessed);
+use Time::HiRes ();
+
+use Odoo::Cache;
+use Odoo::Error;
+use Odoo::Ops;
+use Odoo::Ops::Config;
+use Odoo::Ops::Context;
+use Odoo::Ops::Credential;
+use Odoo::Ops::Plan;
+use Odoo::Ops::Registry;
+use Odoo::Ops::Runner;
+use Odoo::Ops::Runs;
+use Odoo::Ops::Trail;
+
+=head1 NAME
+
+Odoo::Ops::Service - the requests oom-ops and oomd both answer, in one place
+
+=head1 SYNOPSIS
+
+    my $svc = Odoo::Ops::Service->new( config => $config );                    # in this process (oom-ops)
+    my $res = $svc->execute( { op => 'core.get', phase => 'run', params => {...} } );
+
+    my $svc = Odoo::Ops::Service->new( config => $config, mode => 'daemon',    # a worker of oomd
+        credentials => { conn => { path => '/srv/x/key' } }, name => 'site1' );
+    my ( $line, $outcome, $id, $op ) = $svc->serve_line($json_line);
+
+=head1 DESCRIPTION
+
+Everything a request does that is not printing: plan a write or read a report
+(C<run>, C<check>), apply an approved plan (C<apply>), record an approval
+(C<approve>), plan an undo (C<revert>) or the rest of a run (C<resume>).
+C<oom-ops> calls it in its own process and prints what comes back;
+L<oomd|Odoo::Ops::Daemon> calls it in a worker and sends what comes back over
+its socket as one JSON line. The same code answers both, so the guard, the
+plans, the journals, the audit and the refusals are the same whichever way a
+request came.
+
+A request is a hash: C<op>, C<phase> (C<run>, C<check>, C<apply>, C<revert>,
+C<resume>, C<approve>), C<params>, C<credential> (C<< { label => 'conn' } >> or
+C<< { session => $id } >>, daemon mode), C<actor>, C<plan> or C<journal> (a
+path, or a run id for a plan), C<check> (on revert and resume), C<options>
+(apply: C<continue_on_error batch stop_after only>), C<note> (approve),
+C<secrets> (an operation applied at once, C<core.credential>), C<instance>
+(C<< { url, db } >> the caller means) and C<id> (the caller's request id).
+
+C<execute> answers a hash whose C<kind> says what it is (C<plan>, C<report>,
+C<now>, C<needs-secrets>, C<result>, C<approved>, C<nothing>) and dies with an
+L<Odoo::Error> otherwise. C<serve_line> is the daemon's side: a JSON line in, a
+JSON line out, never dying, and the outcome for the log.
+
+The C<mode> is C<local> (C<oom-ops>: the config's own credential), C<daemon> (a worker of oomd) or C<inproc>
+(the fallback of L<Odoo::Ops::Client::Daemon>: credentials by label or session, as a daemon takes them, in this
+process). In C<daemon> mode a plan, journal or run id must lie in the config's
+C<runs_dir>, a credential is a label the daemon holds (the key files are read
+when a request names them; a key is never in a request), and a request for
+another instance than the config's is refused.
+
+=cut
+
+my $PRETTY = JSON::PP->new->utf8->canonical->pretty;
+
+sub new ($class, %a) {
+    my $config = $a{config} or Odoo::Error->throw( kind => 'config', message => 'service needs a config' );
+    my $self = bless {
+        config      => $config,
+        mode        => $a{mode} // 'local',
+        credentials => $a{credentials} // {},
+        name        => $a{name},
+        transports  => {},
+        stamp_memory => {},
+        pack_sig    => {},
+        served      => 0,
+    }, $class;
+    return $self;
+}
+
+our @ISA = ('Odoo::Ops::Service::Calls');
+
+sub call ($self, $req) { $self->execute($req) }
+
+sub config ($self) { $self->{config} }
+sub mode   ($self) { $self->{mode} }
+
+# ---- the wire --------------------------------------------------------------------------------
+
+=head2 serve_line($line)
+
+C<( $response_line, $outcome, $id, $op )>: the request as one JSON line in, the
+response as one JSON line out (no newline). C<$outcome> is C<ok> or the
+error's kind (with C</code> when it has one): what the daemon's log records.
+
+=cut
+
+sub serve_line ($self, $line) {
+    my $req = eval { Odoo::Ops::json()->decode($line) };
+    if ( ref $req ne 'HASH' ) {
+        my $e = { kind => 'usage', code => 'usage', message => 'the request is not one JSON object', fix => 'send one JSON object per line' };
+        return ( Odoo::Ops::json()->encode( { id => undef, ok => JSON::PP::false, error => $e } ), 'usage', undef, undef );
+    }
+    my $res = $self->handle($req);
+    my $out = eval { Odoo::Ops::json()->encode($res) };
+    if ( !defined $out ) {
+        my $e = { kind => 'fault', code => 'fault', message => 'the answer could not be written as JSON', fix => undef };
+        $res = { id => $req->{id}, ok => JSON::PP::false, error => $e };
+        $out = Odoo::Ops::json()->encode($res);
+    }
+    my $outcome = $res->{ok} ? 'ok' : join '/', grep { defined && length } $res->{error}{kind}, ( ( $res->{error}{code} // '' ) ne ( $res->{error}{kind} // '' ) ? $res->{error}{code} : undef );
+    return ( $out, $outcome, $req->{id}, $req->{op} );
+}
+
+=head2 handle($request)
+
+The response hash for a request: C<< { id, ok => true, result } >> or
+C<< { id, ok => false, error => { kind, code, message, fix } } >>. Never dies.
+In daemon mode it also runs the audit trail's side of a command (one
+C<command> line per request) and stands the request's actor in for the
+process's.
+
+=cut
+
+sub handle ($self, $req) {
+    my $daemon = $self->{mode} eq 'daemon';
+    my $phase  = $req->{phase} // 'run';
+    if ($daemon) {
+        Odoo::Ops::Trail->reset;
+        Odoo::Ops::Trail->program('oomd');
+        my $actor = $req->{actor};
+        Odoo::Ops::Trail->set_actor_option($actor) if defined $actor && !ref $actor && length $actor;
+        Odoo::Ops::Trail->command( $phase eq 'check' ? 'run' : $phase );
+    }
+    my $res = eval {
+        Odoo::Ops::Trail->for_config( $self->{config} ) if $daemon;
+        $self->execute($req);
+    };
+    my $err = $@;
+    my $status = 0;
+    my $resp;
+    if ( defined $res ) {
+        $status = 3 if ref $res eq 'HASH' && $res->{kind} eq 'result' && !$res->{result}->ok;
+        $resp = eval { { id => $req->{id}, ok => JSON::PP::true, result => $self->to_wire($res) } };
+        $err = $@, $resp = undef if !$resp;
+    }
+    if ( !$resp ) {
+        my $e = blessed($err) && $err->isa('Odoo::Error') ? $err : undef;
+        $status = !$e ? 1 : $e->kind =~ /^(usage|config)\z/ ? 2 : 1;
+        Odoo::Ops::Trail->command_error($err) if $daemon;
+        $resp = { id => $req->{id}, ok => JSON::PP::false, error => error_hash($err) };
+    }
+    if ($daemon) {
+        eval { Odoo::Ops::Trail->finish_command($status) };
+        my $t = $self->{test_package};
+        eval { $t->finish } if $t && $t->can('finish');
+    }
+    $self->{served}++;
+    return $resp;
+}
+
+=head2 error_hash($error)
+
+C<< { kind, code, message, fix, fault_class } >> of an error, the same fields
+C<oom-ops --json> prints. An error that is not an L<Odoo::Error> is a C<fault>
+marked C<internal>.
+
+=cut
+
+sub error_hash ($err) {
+    if ( blessed($err) && $err->isa('Odoo::Error') ) {
+        return { kind => $err->kind, code => $err->code // $err->kind, message => $err->message, fix => $err->fix,
+            ( defined $err->fault_class ? ( fault_class => $err->fault_class ) : () ) };
+    }
+    return { kind => 'fault', code => 'fault', internal => 1, message => ( "$err" =~ s/\s+\z//r ), fix => undef };
+}
+
+=head2 error_from_wire($hash)
+
+The L<Odoo::Error> a response's C<error> hash describes. An C<internal> fault is
+rethrown as the plain text it was.
+
+=cut
+
+sub error_from_wire ($h) {
+    return "$h->{message}\n" if $h->{internal};
+    return Odoo::Error->new( kind => $h->{kind}, code => ( ( $h->{code} // '' ) eq ( $h->{kind} // '' ) ? undef : $h->{code} ),
+        message => $h->{message}, fix => $h->{fix}, fault_class => $h->{fault_class} );
+}
+
+=head2 to_wire($result) / from_wire($result)
+
+The result of C<execute> with its objects (a plan, a result) as plain data, and
+back. A client that receives a plan or a result over a socket gets the same
+objects C<execute> gives in-process.
+
+=cut
+
+sub to_wire ($class, $res) {
+    my %r = %$res;
+    $r{plan}   = $r{plan}->to_hash   if blessed $r{plan};
+    $r{result} = $r{result}->to_hash if blessed $r{result};
+    return \%r;
+}
+
+sub from_wire ($class, $res) {
+    my %r = %$res;
+    $r{plan}   = Odoo::Ops::Plan->from_hash( $r{plan} ) if ref $r{plan} eq 'HASH';
+    $r{result} = bless { %{ $r{result} } }, 'Odoo::Ops::Result' if ref $r{result} eq 'HASH' && !blessed $r{result};
+    return \%r;
+}
+
+# ---- one request -----------------------------------------------------------------------------
+
+my %PHASE = map { $_ => 1 } qw(run check apply revert resume approve);
+
+sub execute ($self, $req) {
+    Odoo::Error->throw( kind => 'usage', message => 'the request is not a hash' ) if ref $req ne 'HASH';
+    Odoo::Error->throw( kind => 'usage', message => "request version $req->{v} is not understood; this daemon speaks v1", fix => 'send "v":1' )
+        if defined $req->{v} && $req->{v} ne '1';
+    my $phase = $req->{phase} // 'run';
+    Odoo::Error->throw( kind => 'usage', message => "unknown phase '$phase'", fix => 'phase is one of run, check, apply, revert, resume, approve' )
+        if !$PHASE{$phase};
+    $self->_instance_ok($req) if $self->{mode} ne 'local';
+    # the operations of this config's packs are found by every registry this process makes from here on
+    Odoo::Ops::Registry->use_config( $self->{config} );
+    $self->_refresh_packs if $self->{mode} eq 'daemon';
+    return $self->_run( $req, check => 0 ) if $phase eq 'run';
+    return $self->_run( $req, check => 1 ) if $phase eq 'check';
+    return $self->_apply($req)   if $phase eq 'apply';
+    return $self->_approve($req) if $phase eq 'approve';
+    return $self->_revert($req)  if $phase eq 'revert';
+    return $self->_resume($req);
+}
+
+# a daemon serves the one instance its config names (docs/OPS.md, oomd)
+sub _instance_ok ($self, $req) {
+    my $c    = $self->{config};
+    my $have = { url => ( $c->get('url') =~ s{/+\z}{}r ), db => $c->get('db') };
+    my %ask;
+    for my $src ( $req->{instance}, $req->{params} ) {
+        next if ref $src ne 'HASH';
+        for my $k (qw(url db)) {
+            $ask{$k} = $src->{$k} if defined $src->{$k} && !ref $src->{$k};
+        }
+    }
+    $ask{url} =~ s{/+\z}{} if defined $ask{url};
+    for my $k (qw(url db)) {
+        next if !defined $ask{$k} || $ask{$k} eq $have->{$k};
+        Odoo::Error->throw( kind => 'refused', code => 'instance',
+            message => "this daemon serves $have->{url} (database $have->{db}); the request is for "
+                . ( $ask{url} // $have->{url} ) . ' (database ' . ( $ask{db} // $have->{db} ) . ')',
+            fix => 'send the request to the daemon that serves that instance' );
+    }
+    return;
+}
+
+# ---- credentials and the context --------------------------------------------------------------
+
+sub _test_args ($self, %o) {
+    my $pkg = $ENV{OOM_OPS_TEST_TRANSPORT} or return ();
+    require( $pkg =~ s{::}{/}gr . '.pm' );
+    $self->{test_package} = $pkg;
+    return $pkg->context_args(%o);
+}
+
+sub context ($self, $req = {}) {
+    my $config = $self->{config};
+    my $sess = ref $req->{credential} eq 'HASH' && defined $req->{credential}{session};
+    my @test   = $self->_test_args( $sess ? ( session => 1 ) : () );
+    if ( $self->{mode} eq 'local' ) {
+        return Odoo::Ops::Context->new( config => $config, @test );
+    }
+    my $actor = defined $req->{actor} && !ref $req->{actor} && length $req->{actor} ? $req->{actor} : undef;
+    my @actor = $actor ? ( actor => $actor ) : ();
+    my $c     = $req->{credential};
+    $c = { label => 'conn' } if !defined $c;
+    Odoo::Error->throw( kind => 'usage', message => 'credential is { "label": NAME } or { "session": ID }',
+        fix => 'name one of the credentials the daemon holds, or give a session id' ) if ref $c ne 'HASH';
+    if ( defined $c->{session} ) {
+        Odoo::Error->throw( kind => 'usage', message => 'a session credential is a session id string' )
+            if ref $c->{session} || !length $c->{session};
+        # the session is for this request only: no transport is kept for it
+        return Odoo::Ops::Context->new( config => $config, @actor, @test, credential => { session => $c->{session} }, stamp_memory => $self->{stamp_memory} );
+    }
+    my $label = $c->{label};
+    Odoo::Error->throw( kind => 'usage', message => 'credential names neither a label nor a session',
+        fix => 'send { "label": "conn" } or { "session": ID }' ) if !defined $label || ref $label || $label !~ /\A\w[\w.-]*\z/;
+    my $held = $self->{credentials}{$label};
+    my %cred;
+    if ($held) {
+        my $key = Odoo::Ops::Credential->secret_file( $held->{path}, "credential '$label'" );
+        %cred = ( login => $held->{login} // $config->get('login'), api_key => $key );
+    }
+    elsif ( $label eq 'conn' ) {
+        # the connection's own credential: a key is kept as a client would; a password makes its own session
+        my %own = $ENV{OOM_OPS_TEST_TRANSPORT} ? () : Odoo::Ops::Credential->resolve($config);
+        %cred = ( login => $own{login}, api_key => $own{api_key} ) if defined $own{api_key};
+    }
+    else {
+        Odoo::Error->throw( kind => 'usage',
+            message => "this daemon holds no credential labelled '$label' (it holds: " . join( ', ', 'conn', sort keys %{ $self->{credentials} } ) . ')',
+            fix => 'name one of those labels, or give a session id' );
+    }
+    if ( !%cred && !$held ) {
+        # the connection's own login and password: its web session is opened once and kept, as a key's connection is
+        my @session;
+        if ( !@test && ( $config->get('credential') // '' ) eq 'password' ) {
+            @session = ( transport => ( $self->{transports}{'conn.session'} //= Odoo::Ops::Context->build_transport( $config, 'session' ) ) );
+            push @session, cache_dir => ( $config->cache_dir // Odoo::Cache->default_dir ) if $config->cache_enabled;
+        }
+        return Odoo::Ops::Context->new( config => $config, @actor, @test, @session, stamp_memory => $self->{stamp_memory} );
+    }
+    my @transport;
+    if ( !@test ) {
+        my $t = $config->get('transport') // 'jsonrpc';
+        # one open connection per label for a key: the next request does not open another
+        @transport = ( transport => ( $self->{transports}{$label} //= Odoo::Ops::Context->build_transport($config) ) )
+            if $t =~ /\A(?:jsonrpc|xmlrpc|json2)\z/;
+    }
+    my @cache = @transport && $config->cache_enabled ? ( cache_dir => $config->cache_dir // Odoo::Cache->default_dir ) : ();
+    return Odoo::Ops::Context->new( config => $config, @actor, @test, ( %cred ? ( credential => {%cred} ) : () ), @transport, @cache, stamp_memory => $self->{stamp_memory} );
+}
+
+# ---- packs --------------------------------------------------------------------------------------
+
+# A pack whose version or files changed since this worker last looked is loaded again, that pack alone
+# (docs/OPS.md, oomd): its modules leave %INC and their packages are emptied, and the next request that
+# names one of its operations loads the new code.
+sub _refresh_packs ($self) {
+    my $reg = Odoo::Ops::Registry->new;
+    my %p   = $reg->packs;
+    for my $name ( sort keys %p ) {
+        my $sig = $reg->_pack_signature( $p{$name} );
+        my $was = $self->{pack_sig}{$name};
+        _unload_pack( $p{$name} ) if defined $was && $was ne $sig;
+        $self->{pack_sig}{$name} = $sig;
+    }
+    for my $gone ( grep { !$p{$_} } keys %{ $self->{pack_sig} } ) { delete $self->{pack_sig}{$gone} }
+    return;
+}
+
+sub _unload_pack ($m) {
+    require Symbol;
+    my $lib = $m->{lib};
+    for my $inc ( sort keys %INC ) {
+        my $file = $INC{$inc};
+        next if !defined $file || ref $file || index( $file, "$lib/" ) != 0;
+        ( my $pkg = $inc ) =~ s{/}{::}g;
+        $pkg =~ s/\.pm\z//;
+        Symbol::delete_package($pkg);
+        delete $INC{$inc};
+    }
+    return;
+}
+
+# ---- run and check --------------------------------------------------------------------------------
+
+sub _run ($self, $req, %o) {
+    my $check = $o{check} ? 1 : 0;
+    my $name  = $req->{op};
+    Odoo::Error->throw( kind => 'usage', message => 'run needs an operation name', fix => 'oom-ops list names the operations' )
+        if !defined $name || ref $name || !length $name;
+    my $params = ref $req->{params} eq 'HASH' ? { %{ $req->{params} } } : {};
+    my $class  = Odoo::Ops::Registry->new->class_for($name);
+    # 'fields' asks a read to show its descriptor block; an operation with a parameter of that name keeps it
+    my $schema = $req->{schema} ? 1 : 0;
+    if ( !$class->params->{fields} && exists $params->{fields} ) {
+        $schema = 1 if delete( $params->{fields} ) =~ /^(?:1|yes|true)\z/i;
+    }
+    # an operation applied at once may have its secrets among the params of a request (a daemon's callers send them so)
+    my %inline;
+    if ( $class->immediate && $self->{mode} ne 'local' && ref $req->{secrets} ne 'HASH' ) {
+        for my $k (qw(old new password code)) { $inline{$k} = delete $params->{$k} if exists $params->{$k} && !$class->params->{$k} }
+        $req = { %$req, secrets => {%inline} } if %inline;
+    }
+    $params = $class->check_params($params);    # refuse before connecting
+    Odoo::Ops::Trail->note( op => $name, params => [ sort keys %$params ] );
+    return $self->_now( $class, $params, $req, $check ) if $class->immediate;
+    my $ctx = $self->context($req);
+    # a read leaves a folder unless --check or the config's record_reads = 0 says not; a write always plans into one
+    my $keep = !$check && ( $class->writes || $ctx->config->record_reads );
+    my $dir  = $keep ? $ctx->run_dir($name) : undef;
+    my $op   = $class->new( ctx => $ctx, params => $params );
+    my $out  = $op->run;
+
+    return $self->_emit_plan( $out, $ctx, $check, $dir ) if blessed($out) && $out->isa('Odoo::Ops::Plan');
+
+    my $path;
+    if ($dir) {
+        $path = File::Spec->catfile( $dir, 'report.json' );
+        open my $fh, '>', $path or die "cannot write $path: $!\n";
+        print {$fh} $PRETTY->encode($out);    # the file keeps everything
+        close $fh;
+    }
+    return { kind => 'report', report => $out, path => $path, schema => $schema, op => $name };
+}
+
+# An operation applied at once (core.credential): no plan, no run folder, no journal. Its secrets are given in
+# the request, or read from standard input one per line when this process has one to read.
+sub _now ($self, $class, $params, $req, $check) {
+    Odoo::Error->throw( kind => 'usage', message => $class->op_name . ' is applied at once; --check has nothing to plan',
+        fix => 'oom-ops describe ' . $class->op_name . ' says what it does' ) if $check;
+    my %secret;
+    if ( ref $req->{secrets} eq 'HASH' ) { %secret = %{ $req->{secrets} } }
+    elsif ( $self->{mode} eq 'daemon' ) {
+        return { kind => 'needs-secrets', names => [ $class->secret_names($params) ], op => $class->op_name };
+    }
+    else { %secret = $class->read_secrets( $params, \*STDIN ) }
+    my $ctx = $self->context($req);
+    my $op  = $class->new( ctx => $ctx, params => $params );
+    return { kind => 'now', report => $op->perform(%secret), op => $class->op_name };
+}
+
+# A finished plan: save and index it unless it is only being checked.
+sub _emit_plan ($self, $plan, $ctx, $check, $dir, %o) {
+    my ( $path, $run_id );
+    if ($check && $ctx->trail) {
+        # nothing is recorded, but the config's owner can see a plan was asked for
+        my %models = map { $_->{model} => 1 } grep { defined $_->{model} } @{ $plan->changes };
+        eval { $ctx->trail->event( read => op => $plan->op, outcome => 'ok', models => [ sort keys %models ], rows => $plan->input_count ) };
+    }
+    if ( !$check ) {
+        $path   = $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
+        $run_id = basename($dir);
+        Odoo::Ops::Runs->index_plan( $dir, $plan, now => $ctx->now, ttl => $ctx->plan_ttl, by => $ctx->actor,
+            ( defined $o{reverts} ? ( reverts => $o{reverts} ) : () ) );
+    }
+    return { kind => 'plan', plan => $plan, path => $path, run_id => $run_id, check => $check, approval => $ctx->approval };
+}
+
+# ---- paths -----------------------------------------------------------------------------------------
+
+# a plan, by path or by run id; a daemon reads only what lies in its runs_dir
+sub _plan_path ($self, $ref) {
+    Odoo::Error->throw( kind => 'usage', message => 'the request needs a plan (a path to plan.json, or a run id)', fix => 'oom-ops run <op> makes one' )
+        if !defined $ref || ref $ref || !length $ref;
+    my $path = $ref;
+    if ( $ref !~ m{/} && $ref !~ /\.json\z/ ) {
+        my $root = $self->{config}->get('runs_dir')
+            or Odoo::Error->throw( kind => 'config', message => 'config has no runs_dir' );
+        $path = File::Spec->catfile( $root, $ref, 'plan.json' );
+    }
+    return $self->_within_runs( $path, 'plan' );
+}
+
+sub _within_runs ($self, $path, $what) {
+    return File::Spec->rel2abs($path) if $self->{mode} ne 'daemon';
+    my $root = $self->{config}->get('runs_dir')
+        or Odoo::Error->throw( kind => 'config', message => 'config has no runs_dir' );
+    my $abs  = File::Spec->rel2abs($path);
+    my $real_dir  = Cwd::realpath( dirname($abs) );
+    my $real_root = Cwd::realpath($root);
+    Odoo::Error->throw( kind => 'refused', code => 'path',
+        message => "the $what is outside this daemon's runs_dir",
+        fix => 'name a run of the daemon\'s runs_dir (its run id, or the path under it)' )
+        if !defined $real_dir || !defined $real_root || ( $real_dir ne $real_root && index( $real_dir, "$real_root/" ) != 0 );
+    return File::Spec->catfile( $real_dir, basename($abs) );
+}
+
+sub _is_nothing ($dir) {
+    my $r = Odoo::Ops::Runs->new( dir => dirname($dir) )->peek( basename($dir) );
+    return $r && ( $r->{state} // '' ) eq 'nothing';
+}
+
+# ---- apply, approve, revert, resume ---------------------------------------------------------------------
+
+sub _apply ($self, $req) {
+    my $path = $self->_plan_path( $req->{plan} );
+    my $plan = Odoo::Ops::Plan->load($path);
+    my $dir  = dirname( File::Spec->rel2abs($path) );
+    return { kind => 'nothing', dir => $dir, run_id => basename($dir) } if _is_nothing($dir);
+    Odoo::Ops::Trail->note( op => $plan->op, run => basename($dir) ) if $self->{mode} eq 'daemon';
+    my $ctx = $self->context($req);
+    $ctx->use_run_dir($dir);
+    my $o = ref $req->{options} eq 'HASH' ? $req->{options} : {};
+    my $result = Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir,
+        continue_on_error => $o->{continue_on_error}, batch => $o->{batch} // 1,
+        ( $o->{stop_after} ? ( stop_after => $o->{stop_after} ) : () ),
+        ( ref $o->{only} eq 'ARRAY' ? ( only => [ @{ $o->{only} } ] ) : () ) );
+    my $saved = $result->save( File::Spec->catfile( $dir, 'result.json' ) );
+    return { kind => 'result', result => $result, path => $saved, dir => $dir };
+}
+
+sub _approve ($self, $req) {
+    my $cfg = $self->{config};
+    Odoo::Ops::Trail->for_config($cfg);
+    $cfg->get('runs_dir') or Odoo::Error->throw( kind => 'config', message => 'config has no runs_dir' );
+    my $path = $self->_plan_path( $req->{plan} );
+    my $plan = Odoo::Ops::Plan->load($path);    # refuses an edited plan
+    my $dir  = dirname( File::Spec->rel2abs($path) );
+    return { kind => 'nothing', dir => $dir, run_id => basename($dir) } if _is_nothing($dir);
+    Odoo::Error->throw( kind => 'refused', code => 'instance',
+        message => 'plan was made against a different instance than this config',
+        fix => 'approve with the config of the instance the plan was made for, or plan again with this one' )
+        if Odoo::Ops::json()->encode( $plan->instance ) ne Odoo::Ops::json()->encode( $cfg->instance );
+    my $rec = Odoo::Ops::Runs->approve_plan( $dir, $plan, by => ( Odoo::Ops::Trail->resolve_actor($cfg) )[0],
+        note => $req->{note}, ttl => $cfg->plan_ttl );
+    return { kind => 'approved', record => { id => $rec->{id}, state => $rec->{state}, approval => $rec->{approval}, expires => $rec->{expires} } };
+}
+
+sub _journal ($self, $req) {
+    my $j = $req->{journal};
+    Odoo::Error->throw( kind => 'usage', message => 'the request needs a journal (a path to journal.jsonl)' ) if !defined $j || ref $j || !length $j;
+    return $self->_within_runs( $j, 'journal' );
+}
+
+sub _revert ($self, $req) {
+    my $journal = $self->_journal($req);
+    my $ctx  = $self->context($req);
+    my $plan = $ctx->guard->with_scope( {}, 'revert', sub {
+        Odoo::Ops::Runner->revert_plan( $ctx, $journal );
+    } );
+    my $check = $req->{check} ? 1 : 0;
+    my $dir = $check ? undef : $ctx->run_dir('revert');
+    return $self->_emit_plan( $plan, $ctx, $check, $dir, reverts => basename( dirname($journal) ) );
+}
+
+sub _resume ($self, $req) {
+    my $journal = $self->_journal($req);
+    my $ctx  = $self->context($req);
+    my $plan = Odoo::Ops::Runner->resume_plan( $ctx, $journal );
+    my $check = $req->{check} ? 1 : 0;
+    my $dir = $check ? undef : $ctx->run_dir( $plan->op );
+    return $self->_emit_plan( $plan, $ctx, $check, $dir );
+}
+
+
+package Odoo::Ops::Service::Calls;
+
+# The named calls, over whatever answers C<call>: this process (Odoo::Ops::Service) or a daemon
+# (Odoo::Ops::Client::Daemon). The same arguments and the same answers either way.
+
+# each call also takes its arguments by name: run( op => N, params => {...}, credential => ..., actor => ... )
+sub run ($self, @a) {
+    my ( $op, $params, %o ) = @a && $a[0] eq 'op' ? do { my %n = @a; ( delete $n{op}, delete( $n{params} ) // {}, %n ) } : ( $a[0], ref $a[1] ? $a[1] : {}, @a[ ( ref $a[1] ? 2 : 1 ) .. $#a ] );
+    return $self->call( { %o, op => $op, phase => 'run', params => $params } );
+}
+
+sub check ($self, @a) {
+    my ( $op, $params, %o ) = @a && $a[0] eq 'op' ? do { my %n = @a; ( delete $n{op}, delete( $n{params} ) // {}, %n ) } : ( $a[0], ref $a[1] ? $a[1] : {}, @a[ ( ref $a[1] ? 2 : 1 ) .. $#a ] );
+    return $self->call( { %o, op => $op, phase => 'check', params => $params } );
+}
+
+sub apply ($self, @a) {
+    my ( $plan, %o ) = @a && $a[0] eq 'plan' ? do { my %n = @a; ( delete $n{plan}, %n ) } : @a;
+    my %opt = map { exists $o{$_} ? ( $_ => delete $o{$_} ) : () } qw(continue_on_error batch stop_after only);
+    return $self->call( { %o, phase => 'apply', plan => $plan, ( %opt ? ( options => \%opt ) : () ) } );
+}
+
+sub approve ($self, @a) {
+    my ( $plan, %o ) = @a && $a[0] eq 'plan' ? do { my %n = @a; ( delete $n{plan}, %n ) } : @a;
+    return $self->call( { %o, phase => 'approve', plan => $plan } );
+}
+
+sub revert ($self, @a) {
+    my ( $journal, %o ) = @a && $a[0] eq 'journal' ? do { my %n = @a; ( delete $n{journal}, %n ) } : @a;
+    return $self->call( { %o, phase => 'revert', journal => $journal } );
+}
+
+sub resume ($self, @a) {
+    my ( $journal, %o ) = @a && $a[0] eq 'journal' ? do { my %n = @a; ( delete $n{journal}, %n ) } : @a;
+    return $self->call( { %o, phase => 'resume', journal => $journal } );
+}
+
+1;

@@ -33,6 +33,7 @@ use Odoo::Ops::Trail;
 # Exit: 0 ok, 1 refused or failed, 2 usage or config, 3 apply stopped before the end.
 
 my $PRETTY = JSON::PP->new->utf8->canonical->pretty;
+my $DAEMON;    # --daemon NAME or SOCKET: run, check, apply, approve, revert and resume go to that oomd
 
 my %COMMAND = (
     list     => \&cmd_list,
@@ -103,6 +104,28 @@ EOT
     return $t;
 }
 
+# --daemon NAME (or a socket path) and --actor NAME are global: they are taken off the line first, in either order
+eval {
+    my $i = 0;
+    while ( $i < @ARGV ) {
+        my $a = $ARGV[$i];
+        if ( $a eq '--daemon' ) {
+            Odoo::Error->throw( kind => 'usage', message => '--daemon needs a daemon name or a socket path', fix => 'oomd status lists the daemons' )
+                if $i == $#ARGV || $ARGV[ $i + 1 ] eq '';
+            $DAEMON = $ARGV[ $i + 1 ];
+            splice @ARGV, $i, 2;
+        }
+        elsif ( $a =~ /\A--daemon=(.+)\z/s ) { $DAEMON = $1; splice @ARGV, $i, 1 }
+        elsif ( $a eq '--actor' ) { $i += 2 }
+        elsif ( $a =~ /\A--actor=/ ) { $i += 1 }
+        else { last }
+    }
+    1;
+} or do {
+    print STDERR 'oom-ops: usage: ', $@->message, "\n", ( $@->fix ? 'fix: ' . $@->fix . "\n" : '' );
+    exit 2;
+};
+
 # --actor NAME names the person the calling program serves; it is global, so it is taken off the line first
 Odoo::Ops::Trail->program('oom-ops');
 eval { Odoo::Ops::Trail->take_actor_option( \@ARGV, leading => 1 ); 1 } or do {
@@ -137,7 +160,8 @@ if ( !$impl ) {
     exit 2;
 }
 
-my $rc = eval { Odoo::Ops::Trail->begin(\@ARGV); $impl->(); } // do {
+my %BY_DAEMON = map { $_ => 1 } qw(run apply approve revert resume);
+my $rc = eval { Odoo::Ops::Trail->begin(\@ARGV) if !( defined $DAEMON && $BY_DAEMON{$cmd} ); $impl->(); } // do {
     my $err = $@;
     Odoo::Ops::Trail->command_error($err);
     my $e   = blessed($err) && $err->isa('Odoo::Error') ? $err : undef;
@@ -480,40 +504,32 @@ sub plan_json ($plan, %o) {
     };
 }
 
-# A finished plan: save and index it unless it is only being checked, then print.
-sub emit_plan ($plan, $ctx, $opt, %o) {
-    my ( $path, $run_id );
-    if ( $opt->check && $ctx->trail ) {
-        # nothing is recorded, but the config's owner can see a plan was asked for
-        my %models = map { $_->{model} => 1 } grep { defined $_->{model} } @{ $plan->changes };
-        eval { $ctx->trail->event( read => op => $plan->op, outcome => 'ok', models => [ sort keys %models ], rows => $plan->input_count ) };
+# ---- one request, answered in this process or by a daemon ------------------------------------------
+
+# The request goes to Odoo::Ops::Service, which does all the work that is not printing. With the global
+# --daemon NAME (or a socket path) the same request goes to that oomd instead and the same kind of answer
+# comes back, so what is printed below is the same either way.
+sub call ($conf_path, $req) {
+    my $cfg = Odoo::Ops::Config->load($conf_path);
+    if ( defined $DAEMON ) {
+        require Odoo::Ops::Client::Daemon;
+        my $i = $cfg->instance;
+        my $client = Odoo::Ops::Client::Daemon->new( ( $DAEMON =~ m{/} ? ( socket => $DAEMON ) : ( name => $DAEMON ) ), fallback => 0 );
+        return $client->call( { %$req, instance => { url => $i->{url}, db => $i->{db} }, actor => ( Odoo::Ops::Trail->resolve_actor($cfg) )[0] } );
     }
-    if ( !$opt->check ) {
-        my $dir = $o{dir};
-        $path   = $plan->save( File::Spec->catfile( $dir, 'plan.json' ) );
-        $run_id = basename($dir);
-        Odoo::Ops::Runs->index_plan( $dir, $plan, now => $ctx->now, ttl => $ctx->plan_ttl, by => $ctx->actor,
-            ( defined $o{reverts} ? ( reverts => $o{reverts} ) : () ) );
-    }
-    if ( $opt->json ) {
-        print $PRETTY->encode( plan_json( $plan, path => $path, run_id => $run_id, check => $opt->check ) );
-    }
-    else {
-        print_plan_summary( $plan, path => $path, run_id => $run_id, conf => $opt->conf, check => $opt->check, approval => $ctx->approval );
-    }
-    return 0;
+    require Odoo::Ops::Service;
+    return Odoo::Ops::Service->new( config => $cfg )->execute($req);
 }
 
-# An operation applied at once (core.credential): no plan, no run folder, no journal. The secrets
-# come from standard input, one per line, and are used and dropped; the answer is printed as JSON.
-sub run_immediate ($class, $params, $opt) {
-    die Odoo::Error->new( kind => 'usage', message => $class->op_name . ' is applied at once; --check has nothing to plan',
-        fix => 'oom-ops describe ' . $class->op_name . ' says what it does' ) if $opt->check;
-    my %secret = $class->read_secrets( $params, \*STDIN );
-    my $ctx = context( $opt->conf );
-    my $op  = $class->new( ctx => $ctx, params => $params );
-    my $out = $op->perform(%secret);
-    print $PRETTY->encode($out);
+# A plan from the service: print it as run, revert and resume always have.
+sub print_plan_result ($res, $opt) {
+    my $plan = $res->{plan};
+    if ( $opt->json ) {
+        print $PRETTY->encode( plan_json( $plan, path => $res->{path}, run_id => $res->{run_id}, check => $res->{check} ) );
+    }
+    else {
+        print_plan_summary( $plan, path => $res->{path}, run_id => $res->{run_id}, conf => $opt->conf, check => $res->{check}, approval => $res->{approval} );
+    }
     return 0;
 }
 
@@ -532,32 +548,19 @@ sub cmd_run () {
     my $name = shift @ARGV // '';
     die Odoo::Error->new( kind => 'usage', message => 'run needs an operation name', fix => 'oom-ops list names the operations' ) if !$name;
     my $params = set_params($opt);
-    use_conf( $opt->conf );
-    my $class  = Odoo::Ops::Registry->new->class_for($name);
-    # 'fields' asks a read to show its descriptor block; an operation with a parameter of that name keeps it
-    my $schema = $opt->schema;
-    if ( !$class->params->{fields} && exists $params->{fields} ) {
-        $schema = 1 if delete( $params->{fields} ) =~ /^(?:1|yes|true)\z/i;
+    my %req = ( op => $name, phase => ( $opt->check ? 'check' : 'run' ), params => $params, schema => ( $opt->schema ? 1 : 0 ) );
+    my $res = call( $opt->conf, \%req );
+    if ( $res->{kind} eq 'needs-secrets' ) {
+        # an operation applied at once takes its secrets from standard input, one per line, never from --set
+        require Odoo::Ops::Core::Credential;
+        my %secret = Odoo::Ops::Core::Credential->read_secrets( $params, \*STDIN );
+        $res = call( $opt->conf, { %req, secrets => \%secret } );
     }
-    $params = $class->check_params($params);    # refuse before connecting
-    Odoo::Ops::Trail->note( op => $name, params => [ sort keys %$params ] );
-    return run_immediate( $class, $params, $opt ) if $class->immediate;
-    my $ctx = context( $opt->conf );
-    # a read leaves a folder unless --check or the config's record_reads = 0 says not; a write always plans into one
-    my $keep = !$opt->check && ( $class->writes || $ctx->config->record_reads );
-    my $dir  = $keep ? $ctx->run_dir($name) : undef;
-    my $op  = $class->new( ctx => $ctx, params => $params );
-    my $out = $op->run;
+    return print_plan_result( $res, $opt ) if $res->{kind} eq 'plan';
+    if ( $res->{kind} eq 'now' ) { print $PRETTY->encode( $res->{report} ); return 0 }
 
-    return emit_plan( $out, $ctx, $opt, dir => $dir ) if blessed($out) && $out->isa('Odoo::Ops::Plan');
-
-    my $path;
-    if ( $dir ) {
-        $path = File::Spec->catfile( $dir, 'report.json' );
-        open my $fh, '>', $path or die "cannot write $path: $!\n";
-        print {$fh} $PRETTY->encode($out);    # the file keeps everything
-        close $fh;
-    }
+    my $out    = $res->{report};
+    my $schema = $res->{schema};
     return print_skeleton($out) if $name eq 'core.skeleton' && !$opt->json && ref $out eq 'HASH';
     my $show = ref $out eq 'HASH' ? { %$out } : $out;
     my $hidden = ref $show eq 'HASH' && exists $show->{fields} && !$schema ? delete $show->{fields} : undef;
@@ -741,16 +744,11 @@ sub cmd_apply () {
         [ 'batch=i', 'send runs of up to N consecutive creates on one model as one call (default 1)', { default => 1 } ],
         [ 'json', 'print the result object (counts, created, written, unlinked, custom, journal) as JSON' ],
     );
-    my $plan = Odoo::Ops::Plan->load( $opt->plan );
-    my $dir  = dirname( File::Spec->rel2abs( $opt->plan ) );
-    return nothing_to_apply( $dir, $opt->json ) if is_nothing_run($dir);
-    my $ctx  = context( $opt->conf );
-    $ctx->use_run_dir($dir);
-    my $result = Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir,
-        continue_on_error => $opt->continue_on_error, batch => $opt->batch,
-        ( $opt->stop_after ? ( stop_after => $opt->stop_after ) : () ),
-        ( defined $opt->only ? ( only => [ grep { length } split /,/, $opt->only ] ) : () ) );
-    my $path = $result->save( File::Spec->catfile( $dir, 'result.json' ) );
+    my $res = call( $opt->conf, { phase => 'apply', plan => File::Spec->rel2abs( $opt->plan ),
+        options => { continue_on_error => $opt->continue_on_error, batch => $opt->batch, stop_after => $opt->stop_after,
+            ( defined $opt->only ? ( only => [ grep { length } split /,/, $opt->only ] ) : () ) } } );
+    return nothing_to_apply( $res->{dir}, $opt->json ) if $res->{kind} eq 'nothing';
+    my ( $result, $path, $dir ) = ( $res->{result}, $res->{path}, $res->{dir} );
     if ( $opt->json ) { print $PRETTY->encode( { %{ $result->to_hash }, result => $path } ) }
     else              { print_apply_result( $result, $path, $dir, $opt->conf ) }
     for my $i ( @{ $result->invariants } ) {
@@ -795,19 +793,12 @@ sub cmd_approve () {
         [ 'note|n=s', 'why it is approved' ],
         [ 'json',     'print only the approval record as JSON on stdout (no "approved. Apply with" line)' ],
     );
-    my ( $cfg ) = registry( $opt->conf );
-    my $plan = Odoo::Ops::Plan->load( $opt->plan );    # refuses an edited plan
-    return nothing_to_apply( dirname( File::Spec->rel2abs( $opt->plan ) ), $opt->json ) if is_nothing_run( dirname( File::Spec->rel2abs( $opt->plan ) ) );
-    die Odoo::Error->new( kind => 'refused', code => 'instance',
-        message => 'plan was made against a different instance than this config',
-        fix => 'approve with the config of the instance the plan was made for, or plan again with this one' )
-        if Odoo::Ops::json()->encode( $plan->instance ) ne Odoo::Ops::json()->encode( $cfg->instance );
-    my $dir = dirname( File::Spec->rel2abs( $opt->plan ) );
-    my $rec = Odoo::Ops::Runs->approve_plan( $dir, $plan, by => ( Odoo::Ops::Trail->resolve_actor($cfg) )[0],
-        note => $opt->note, ttl => $cfg->plan_ttl );
+    my $res = call( $opt->conf, { phase => 'approve', plan => File::Spec->rel2abs( $opt->plan ), note => $opt->note } );
+    return nothing_to_apply( $res->{dir}, $opt->json ) if $res->{kind} eq 'nothing';
+    my $rec = $res->{record};
     # stdout carries the answer: the hint line first for a person, the record alone with --json (the guide's stream table)
     say 'approved. Apply with: oom-ops apply --conf ', $opt->conf, ' --plan ', $opt->plan if !$opt->json;
-    print $PRETTY->encode( { id => $rec->{id}, state => $rec->{state}, approval => $rec->{approval}, expires => $rec->{expires} } );
+    print $PRETTY->encode($rec);
     return 0;
 }
 
@@ -956,12 +947,7 @@ sub cmd_revert () {
         [ 'check',       'plan and print without recording a run (no folder, no plan.json)' ],
         [ 'json',        'the plan summary as one JSON object' ],
     );
-    my $ctx  = context( $opt->conf );
-    my $plan = $ctx->guard->with_scope( {}, 'revert', sub {
-        Odoo::Ops::Runner->revert_plan( $ctx, File::Spec->rel2abs( $opt->journal ) );
-    } );
-    my $dir = $opt->check ? undef : $ctx->run_dir('revert');
-    return emit_plan( $plan, $ctx, $opt, dir => $dir, reverts => basename( dirname( File::Spec->rel2abs( $opt->journal ) ) ) );
+    return print_plan_result( call( $opt->conf, { phase => 'revert', journal => File::Spec->rel2abs( $opt->journal ), check => ( $opt->check ? 1 : 0 ) } ), $opt );
 }
 
 sub cmd_resume () {
@@ -972,10 +958,7 @@ sub cmd_resume () {
         [ 'check',       'plan and print without recording a run (no folder, no plan.json)' ],
         [ 'json',        'the plan summary as one JSON object' ],
     );
-    my $ctx  = context( $opt->conf );
-    my $plan = Odoo::Ops::Runner->resume_plan( $ctx, File::Spec->rel2abs( $opt->journal ) );
-    my $dir  = $opt->check ? undef : $ctx->run_dir( $plan->op );
-    return emit_plan( $plan, $ctx, $opt, dir => $dir );
+    return print_plan_result( call( $opt->conf, { phase => 'resume', journal => File::Spec->rel2abs( $opt->journal ), check => ( $opt->check ? 1 : 0 ) } ), $opt );
 }
 
 __END__
@@ -988,6 +971,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
 
   oom-ops --help
   oom-ops <command> --help
+  oom-ops [--daemon NAME] <run|apply|approve|revert|resume> ...
   oom-ops list
   oom-ops describe <op> [--set model=M] [--conf F]
   oom-ops run <op> --conf F [--set k=v ...] [--check] [--json] [--schema]
@@ -1018,7 +1002,10 @@ mapping written from a model's fields (the C<core.skeleton> operation) as
 plain text, or writes it to C<--set out=FILE> (mode 0600; an existing file is
 C<refused/exists> unless C<--set overwrite=1>); C<--json> prints the report
 instead. C<mapping-skeleton> is the old name, still accepted, not listed.
-The global option C<--actor NAME> names the person the calling program serves
+The global option C<--daemon NAME> (a daemon's name, or the path of its socket) sends C<run>, C<apply>, C<approve>, C<revert> and
+C<resume> to that L<oomd(1)> instead of doing them in this process, and prints what the command prints in-process, byte for byte on both
+streams, with the same exit status; the daemon uses its own config, and refuses a command for another instance than the one C<--conf> names.
+The other commands run in this process. The global option C<--actor NAME> names the person the calling program serves
 (C<ODOO_OOM_ACTOR> does the same); a config with C<audit_log> or C<audit_syslog = 1>
 records every command, with that name, in an audit trail (see the Audit section of
 F<OPS.md>). C<oom-ops runs> keeps its own C<--actor> filter after the command.
@@ -1067,6 +1054,6 @@ C<oom-ops doctor>: 0 all ok, 1 a warning, 2 a failure.
 
 =head1 SEE ALSO
 
-L<Odoo::Ops>, L<Odoo::Client>.
+L<oomd(1)>, L<Odoo::Ops>, L<Odoo::Client>.
 
 =cut

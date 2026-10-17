@@ -162,6 +162,8 @@ sub new ($class, %args) {
         models  => {},
         cache   => $args{cache},
         ttl_version => $args{cache_ttl_version} // 300,
+        # a resident program lends the state of ir.model.fields from one client to the next (per login)
+        stamp_memory => $args{stamp_memory},
         now     => $args{now} // sub { time },
         # a remembered uid or field list is for a key that says who is calling
         keyed   => ( defined $key && $key ne '' && !$sessioned ) ? 1 : 0,
@@ -561,7 +563,8 @@ sub _object_call ($self, $model, $method, $args, $kw) {
 The C<fields_get> answer of C<$model>: from the cache when it is kept and the
 model's C<ir.model.fields> has not changed since, else C<fetch> is called and
 its answer kept. With no cache, or when this login may not read
-C<ir.model.fields>, it is C<fetch> every time.
+C<ir.model.fields>, it is C<fetch> every time. C<stamp_memory> (a hash a resident program keeps and gives to each client) makes the check of
+C<ir.model.fields> once per login in C<cache_ttl_version> seconds instead of once per client.
 
 =head2 forget_fields($model)
 
@@ -569,7 +572,7 @@ Makes the next C<fields_cached> look at the date of C<ir.model.fields> again.
 
 =cut
 
-sub forget_fields ($self, $model) { delete $self->{fields_stamp} }
+sub forget_fields ($self, $model) { delete $self->{fields_stamp}; delete $self->{stamp_memory}{ $self->{stamp_login} // $self->{login} // '' } if $self->{stamp_memory}; }
 
 sub fields_cached ($self, $model, $fetch) {
     my $cache = $self->{cache};
@@ -577,10 +580,13 @@ sub fields_cached ($self, $model, $fetch) {
     my $login = $self->{login};
     if ( !defined $login ) {
         my $st = _session_transport( $self->{transport} );
+        # a session transport new to this client has not been asked who it is yet; the answer is needed for the call anyway
+        $self->uid if $st && !$st->identity && $cache;
         $login = $st->identity->{login} if $st && $st->identity;
     }
     return $fetch->() if !$cache || !defined $login;
-    my $stamp = $self->{fields_stamp} //= [ $self->_fields_stamp ];
+    $self->{stamp_login} = $login;
+    my $stamp = $self->{fields_stamp} //= $self->_stamp_for($login);
     my $wd = $stamp->[0];
     return $fetch->() if !defined $wd;
     my $name = 'fields-' . ( $model =~ s/[^\w.-]//gr ) . '-'
@@ -591,6 +597,18 @@ sub fields_cached ($self, $model, $fetch) {
     $cache->keep( $name, { model => $model, url => $self->{url}, db => $self->{db}, login => $login,
             stamp => $wd, fields => $fields } ) if ref $fields eq 'HASH';
     return $fields;
+}
+
+# The state of ir.model.fields for this login: read, or, for a resident program that lends its memory to each client
+# (C<stamp_memory>, a hash it keeps), the one it read less than cache_ttl_version seconds ago for the same login.
+sub _stamp_for ($self, $login) {
+    my $mem = $self->{stamp_memory};
+    my $now = $self->{now}->();
+    my $m   = $mem ? $mem->{$login} : undef;
+    return $m->{stamp} if $m && $self->{ttl_version} > 0 && $now >= $m->{at} && $now - $m->{at} < $self->{ttl_version};
+    my $s = [ $self->_fields_stamp ];
+    $mem->{$login} = { stamp => $s, at => $now } if $mem;
+    return $s;
 }
 
 # What changed in the field definitions of every model, as one string; undef when it cannot be

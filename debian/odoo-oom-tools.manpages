@@ -1,2 +1,3 @@
 debian/oom-accounts.1
 debian/oom-mailshot.1
+debian/oomd.1

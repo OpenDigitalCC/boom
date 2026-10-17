@@ -85,7 +85,24 @@ my %KNOWN = map { $_ => 1 } qw(
 );
 
 sub load ($class, $path) {
+    my ($config) = $class->load_with_extra($path);
+    return $config;
+}
+
+=head2 load_with_extra($path, @keys)
+
+C<( $config, \%extra )>: the file read as C<load> reads it, with the named
+extra keys taken out of it into C<%extra> instead of being refused as unknown.
+A program that has settings of its own beside an ops config (C<oomd>) reads
+one file this way.
+
+=cut
+
+sub load_with_extra ($class, $path, @extra) {
+    my %extra_ok = map { $_ => 1 } @extra;
+    my %extra;
     open my $fh, '<', $path
+
         or Odoo::Error->throw( kind => 'config', message => "cannot read config $path: $!" );
     my %conf;
     while ( my $line = <$fh> ) {
@@ -104,6 +121,7 @@ sub load ($class, $path) {
             kind    => 'config',
             message => "$path: a session is a run-time value, never a file entry",
         ) if $k eq 'session';
+        if ( $extra_ok{$k} ) { $extra{$k} = $v; next }
         Odoo::Error->throw(
             kind    => 'config',
             message => "$path line $.: unknown key '$k'",
@@ -111,7 +129,7 @@ sub load ($class, $path) {
         $conf{$k} = $v;
     }
     close $fh;
-    return $class->new( %conf, _path => $path );
+    return ( $class->new( %conf, _path => $path ), \%extra );
 }
 
 sub new ($class, %conf) {

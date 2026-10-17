@@ -2006,3 +2006,34 @@ Findings:
 - The core `FakeOdoo` sorts `search_read` by any modelled field now (`create_date desc, id desc` was ignored before); an order on a field the fake does not model still leaves the ids as they are.
 
 Left on the instances: nothing (checked on 16, 18, 19 and hr18 for a `crm.lead` or `res.partner` named `pk1-1018`).
+
+## 2026-10-18 - oomd, a resident OOM (oomd-1), live on 16, 18, 19 and hr18
+
+Offline, `./scripts/run-tests.sh --summary`: 112 files, 8,757 checks, all pass. New: `t/72-oomd.t` (names and places, modes, config refusals, the protocol, the instance and credential refusals, the log, workers recycled, crashed and run in parallel, SIGTERM, SIGHUP, pack reload, `NOTIFY_SOCKET`, the client and its fallback, two daemons on one instance, eight workers) and `t/73-oomd-equivalence.t` (50 `oom-ops` commands run in-process and with `--daemon`: stdout, stderr and exit status identical after run ids, times and paths are normalised). `t/70` gained the lent field state. Packages: `./scripts/build-deb.sh` (lintian clean) and `./scripts/check-deb.sh`, which now also starts `oomd` in the clean container, asks its health and stops it.
+
+Live, `./scripts/live-proof.sh <S> t/74-oomd-live.t` (new, stamp `od1-1018`, all records removed): 40 checks on 16, 18 and 19, 39 on hr18 (password credential): a read through the daemon equals the library's rows and descriptors, and `oom-ops --daemon` prints what `oom-ops` prints; plan, approval by the request's actor, apply (verified), read, revert; a person's session id as the credential (`core.whoami` names the person); a second daemon on the instance reads what the first made, and the first's apply after the second changed the record is `refused/stale`; the log holds only request id, operation, outcome and milliseconds; the session id and the key are in no file the daemon wrote. With it, `t/71 t/65 (one record, credential) t/50 t/96`: 220 checks on each of 16, 18 and 19, 126 (`t/74 t/65 x2`) on hr18, all pass.
+
+Timing (`scripts/perf-oomd.pl`, read of `res.partner` 1 as `check`, milliseconds, median of the repeats; the host's load average was about 8.5, so the numbers carry that noise):
+
+```datatable
+columns: Series | New process, key, empty cache | New process, key, remembered | New process, person signs in | oomd key, first | oomd key, warm | oomd session, first | oomd session, warm
+widths: 1.6cm | 2.4cm | 2.4cm | 2.4cm | 2cm | 2cm | 2.2cm | 2.2cm
+bold: 1
+---
+16 | 1038 | 529 | 1097 | 872 | 84 | 161 | 159
+18 | 1192 | 563 | 1139 | 955 | 103 | 166 | 177
+19 | 1210 | 583 | 1183 | 965 | 99 | 156 | 172
+hr18 (password) | 1120 | 1176 | - | 1074 | 106 | - | -
+```
+
+A new CLI process asking the daemon (`oom-ops --daemon`) takes about 260-360 ms on 16, most of it Perl starting. Parallel: with `workers = 8` and a fake that holds each request for one second, one request takes 1.05 s, eight at once 1.07 s and nine at once 2.02 s (the ninth waits in the backlog and is served). Live on demo16 with `workers = 4`, five reads each: one client 491 ms, four at once 913 ms, eight at once 1087 ms (serial would be 1,964 and 3,928).
+
+Findings:
+
+- A session request asked `fields_get` every time: the session transport of a new client has not said who it is when the first model call needs the login that keys the cache. The client now asks first (the same call the request makes anyway), so a session's fields come from the cache. A session request still costs Odoo's `get_session_info`, about 58 ms, and a web `call_kw`.
+- The state check of `ir.model.fields` (three reads, about 130 ms) was made once per client, so once per request in a daemon. A daemon lends the state from one client to the next per login for `cache_ttl_version` seconds (default 300): a module installed while it runs is seen within that time. Warm key reads fell from about 220 to about 85 ms.
+- A password-credential config (hr18) signed in for each request (about 560 ms); the daemon keeps that connection's web session, opened again when Odoo ends it. Warm 658 to 106 ms.
+- A worker has no standard error, so the line the registry prints once when its index lacks a name (every `revert`) is not seen through a daemon.
+- `core.credential` through a daemon: the names of the secrets are tested (`needs-secrets`) and secrets among the params are taken and not logged; the full change of a password through the socket was not run live.
+
+Left on the instances: nothing (checked on 16, 18, 19 and hr18 for a `res.partner` named `od1-1018`).
