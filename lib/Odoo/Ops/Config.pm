@@ -31,6 +31,7 @@ line, C<#> comments, blank lines ignored. Recognised keys:
     transport             jsonrpc (default), xmlrpc or json2 (19+; needs an API key)
     timeout               seconds per request
     max_response_bytes    cap on one answer
+    max_inline_bytes      cap on the bytes core.report inline=1 returns in one report, default 10485760 (10 MiB)
     lang tz               default context
     actor                 who is running operations (audit), default $USER
     runs_dir              where run folders are created
@@ -76,7 +77,7 @@ outright - keys live in their own file.
 
 my %KNOWN = map { $_ => 1 } qw(
     url db login credential api_key_file password_file transport timeout
-    max_response_bytes lang tz actor runs_dir profile_dir
+    max_response_bytes max_inline_bytes lang tz actor runs_dir profile_dir
     profile_series allow_writes name ssl_ca_file ssl_verify session
     approval plan_ttl mailcatcher record_reads
     audit_log audit_syslog audit_syslog_facility audit_level audit_required
@@ -141,6 +142,8 @@ sub new ($class, %conf) {
         if defined $conf{approval} && $conf{approval} !~ /^(?:required|self|none)\z/;
     Odoo::Error->throw( kind => q(config), message => "mailcatcher must be an http:// or https:// URL, not '$conf{mailcatcher}'" )
         if defined $conf{mailcatcher} && $conf{mailcatcher} !~ m{^https?://[^\s/]+(?::\d+)?(?:/\S*)?\z};
+    Odoo::Error->throw( kind => q(config), message => "max_inline_bytes must be a whole number of bytes, not '$conf{max_inline_bytes}'" )
+        if defined $conf{max_inline_bytes} && $conf{max_inline_bytes} !~ /^[1-9]\d*\z/;
     Odoo::Error->throw( kind => q(config), message => "plan_ttl must be a whole number of seconds, not '$conf{plan_ttl}'" )
         if defined $conf{plan_ttl} && $conf{plan_ttl} !~ /^[1-9]\d*\z/;
     Odoo::Error->throw( kind => q(config), message => "record_reads must be 0 or 1, not '$conf{record_reads}'" )

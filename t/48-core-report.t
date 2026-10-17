@@ -622,4 +622,113 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     unlike( $JSON->encode( [ map { $_->{headers} } @{ $web->{gets} } ] ), qr/\Q$PASSWORD\E/, 'nor in the request headers' );
 }
 
+# --- inline (params-2, O-11) ----------------------------------------------------------------------------
+{
+    use MIME::Base64 qw(decode_base64);
+    my $log = "$tmp/inline-audit.log";
+    my ( $ctx, $fake, $web ) = setup( conf => { audit_log => $log } );
+    my $dir = dir_for('inline-none');
+    my $r = run_op( $ctx, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1, inline => 1 );
+    is( $r->{count}, 1, 'inline: one document' );
+    ok( !exists $r->{dir}, '... no dir in the report' );
+    ok( $r->{inline}, '... and it says it is inline' );
+    my $row = $r->{rows}[0];
+    ok( !exists $row->{path}, '... no path in the row' );
+    is( $row->{name}, 'Statement.pdf', 'the name Odoo gives' );
+    is( $row->{mimetype}, 'application/pdf', 'mimetype' );
+    my $bytes = decode_base64( $row->{content_base64} );
+    like( $bytes, qr/\A%PDF-/, 'the base64 decodes to the pdf' );
+    is( $row->{bytes}, length($bytes), 'bytes is the length' );
+    is( $row->{sha1}, sha($bytes), 'sha1 is of the bytes' );
+    is( $row->{pages}, 2, 'pages counted' );
+    unlike( $row->{content_base64}, qr/\s/, 'base64 on one line' );
+    ok( !-e $dir, 'no directory was made' );
+    is( $bytes, "$PDF%base.report_statement-1\n", 'the round trip is byte for byte' );
+
+    # the audit names the report and the bytes, never the content
+    open my $fh, '<', $log or die;
+    my @lines = map { JSON::PP->new->decode($_) } <$fh>;
+    close $fh;
+    my ($read) = grep { $_->{event} eq 'read' && ( $_->{op} // '' ) eq 'core.report' } @lines;
+    ok( $read, 'a read line' );
+    is( $read->{report}, 'base.report_statement', 'the audit names the report' );
+    is( $read->{bytes}, length($bytes), 'and the bytes' );
+    my $raw = join '', map { $JSON->encode($_) } @lines;
+    unlike( $raw, qr/\Q$row->{content_base64}\E/, 'the audit holds no content' );
+    unlike( $raw, qr/JVBER|%PDF/, 'not even its start' );
+
+    # exclusive, and one is needed
+    my $e = caught { run_op( $ctx, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1, inline => 1, dir => $dir ) };
+    like( $e->message, qr/dir and inline are exclusive/, 'dir and inline are exclusive' );
+    is( $e->kind, 'usage', 'usage' );
+    $e = caught { run_op( $ctx, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1 ) };
+    like( $e->message, qr/give dir .* or inline=1/, 'one of them is needed' );
+
+    # several documents; a name for one
+    $r = run_op( $ctx, 'core.report', report => 'base.report_statement', ids => '1,2', inline => 1 );
+    is_deeply( [ map { $_->{name} } @{ $r->{rows} } ], [ 'Statement-1.pdf', 'Statement-2.pdf' ], 'several documents: derived names' );
+    $r = run_op( $ctx, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1, inline => 1, name => 'q.pdf' );
+    is( $r->{rows}[0]{name}, 'q.pdf', 'name names the one document' );
+
+    # html inline
+    $r = run_op( $ctx, 'core.report', report => 'base.report_card', model => 'res.partner', record => 1, inline => 1, format => 'html' );
+    is( $r->{rows}[0]{mimetype}, 'text/html', 'html: its mimetype' );
+    like( decode_base64( $r->{rows}[0]{content_base64} ), qr/<html>/, 'html: the bytes' );
+
+    # the stored copy inline
+    run_op( $ctx, 'core.report', report => 'base.report_quote', model => 'res.partner', record => 1, inline => 1 );    # Odoo stores a copy
+    $r = run_op( $ctx, 'core.report', report => 'base.report_quote', model => 'res.partner', record => 1, inline => 1, source => 'attachment' );
+    like( $r->{rows}[0]{source}, qr/^attachment \d+\z/, 'the stored copy inline: its source' );
+    like( decode_base64( $r->{rows}[0]{content_base64} ), qr/stored-1/, '... and its bytes' );
+
+    # the cap
+    my $size = length("$PDF%base.report_statement-1\n");
+    my ( $c2 ) = setup( conf => { max_inline_bytes => $size } );
+    $r = run_op( $c2, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1, inline => 1 );
+    is( $r->{rows}[0]{bytes}, $size, 'a document of exactly max_inline_bytes passes' );
+    my ( $c3 ) = setup( conf => { max_inline_bytes => $size - 1 } );
+    $e = caught { run_op( $c3, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1, inline => 1 ) };
+    is( $e->kind, 'refused', 'one byte over: refused' );
+    is( $e->code, 'too-large', '... too-large' );
+    like( $e->message, qr/is $size bytes; max_inline_bytes is @{[ $size - 1 ]}/, '... naming the size and the cap' );
+    my ( $c4 ) = setup( conf => { max_inline_bytes => $size + 5 } );
+    $e = caught { run_op( $c4, 'core.report', report => 'base.report_statement', ids => '1,2', inline => 1 ) };
+    is( $e && $e->code, 'too-large', 'the cap is on the whole report: two documents together' );
+    like( $e->message, qr/already in this report/, '... saying so' );
+    is( $e->fix =~ /dir=/ ? 1 : 0, 1, 'the fix names dir' );
+    $e = caught { Odoo::Ops::Config->new( url => 'u', db => 'd', login => 'l', max_inline_bytes => 'big' ) };
+    like( $e->message, qr/max_inline_bytes must be a whole number of bytes, not 'big'/, 'the config key is checked' );
+
+    # the stored copy meets the cap before it is decoded
+    my ( $c5 ) = setup( conf => { max_inline_bytes => 10 } );
+    run_op( $c5, 'core.report', report => 'base.report_quote', model => 'res.partner', record => 1, dir => dir_for('c5') );    # Odoo stores a copy
+    $e = caught { run_op( $c5, 'core.report', report => 'base.report_quote', model => 'res.partner', record => 1, inline => 1, source => 'attachment' ) };
+    is( $e && $e->code, 'too-large', 'a stored copy over the cap is refused' );
+
+    # a pack reads it through Pack->read
+    {
+        package Odoo::Ops::Test::QuotePdf;
+        use parent 'Odoo::Ops::Operation';
+        sub op_name ($c) { 'test.quote.pdf' }
+        sub params ($c) { { record => { type => 'int', required => 1 } } }
+        sub read_scope ($c) { { 'ir.actions.report' => ['search_read'], 'ir.model.data' => ['search_read'], 'ir.attachment' => [ 'search_read', 'read' ], 'res.partner' => [ 'read', 'search_read' ] } }
+        sub report ($self) {
+            require Odoo::Ops::Pack;
+            return Odoo::Ops::Pack->read( $self, 'core.report', report => 'base.report_statement', model => 'res.partner', record => $self->param('record'), inline => 1 );
+        }
+    }
+    $r = Odoo::Ops::Test::QuotePdf->new( ctx => $ctx, params => { record => 2 } )->run;
+    like( decode_base64( $r->{rows}[0]{content_base64} ), qr/\A%PDF-.*statement-2/s, 'Pack->read reads core.report inline' );
+    open $fh, '<', $log or die;
+    @lines = map { JSON::PP->new->decode($_) } <$fh>;
+    close $fh;
+    ok( ( grep { $_->{event} eq 'read' && ( $_->{op} // '' ) eq 'core.report' && $_->{bytes} && $_->{report} eq 'base.report_statement' } @lines ) >= 2, 'the composed read is audited with report and bytes' );
+    unlike( join( '', map { $JSON->encode($_) } @lines ), qr/JVBER|%PDF/, 'the audit still holds no content' );
+
+    # describe shows the parameters
+    my $params = $reg->class_for('core.report')->params;
+    is( $params->{inline}{type}, 'bool', 'describe: inline is a bool' );
+    ok( !$params->{dir}{required}, 'describe: dir is no longer required' );
+}
+
 done_testing;

@@ -11,6 +11,8 @@ use Odoo::Ops::Core::OneRecord;
 
 use parent 'Odoo::Ops::Operation';
 
+use constant MAX_LINES => 200;
+
 =head1 NAME
 
 Odoo::Ops::Core::Make - create one record, its fields typed from fields_get
@@ -18,6 +20,8 @@ Odoo::Ops::Core::Make - create one record, its fields typed from fields_get
 =head1 SYNOPSIS
 
     oom-ops run core.make --conf ops.conf --set model=crm.lead --set set.name='Expo enquiry' --set set.type=opportunity
+    oom-ops run core.make --conf ops.conf --set model=sale.order --set set.partner_id=7 \
+        --set 'lines.order_line=[{"product_id":3,"product_uom_qty":2},{"product_id":4,"product_uom_qty":1}]'
     oom-ops apply --conf ops.conf --plan <run>/plan.json
 
 =head1 DESCRIPTION
@@ -25,8 +29,9 @@ Odoo::Ops::Core::Make - create one record, its fields typed from fields_get
 C<core.make> creates one record. The parameters are C<model> and one
 C<set.E<lt>fieldE<gt>> per field, typed as C<core.set> types them (see
 L<Odoo::Ops::Core::Set>). The plan holds one C<create> change. A required,
-stored field that the pairs do not set and that C<default_get> gives no value
-is a usage error at plan naming every such field.
+stored field that the pairs do not set, that C<default_get> gives no value and
+that Odoo does not compute at create (a field with C<depends>) is a usage error
+at plan naming every such field.
 
 The apply creates the record once, reads the fields back, journals the
 change and names the record (C<created: crm.lead: 41>, and C<made: crm.lead 41>
@@ -38,6 +43,16 @@ C<probability-manual> invariant judges the pack's own writes).
 A pair for a state field of a model whose state Odoo changes through its own
 action is held C<state-field>, as C<core.set> holds it.
 
+C<lines.E<lt>fieldE<gt>> creates the record with the lines of a one2many field
+in the same create: a JSON array of flat objects (at most 200 rows), or
+--rows lines.order_line=FILE. The field must be a one2many of the model and
+every key of a row a field of the comodel (C<fields_get> of both is read at
+plan); each value is typed as a C<set.> value of that field is. A usage error
+names the row number and the key. The plan line counts the lines; the apply
+sends them as one create with Odoo's own (0, 0, vals) commands, reads the
+lines' ids back, and C<revert> removes the record, which removes its lines. The
+lines' own required fields and rules are Odoo's to refuse, with its words.
+
 =cut
 
 sub op_name ($class) { 'core.make' }
@@ -46,15 +61,43 @@ sub pack    ($class) { undef }
 sub params ($class) {
     {   model         => { type => 'str', required => 1, help => 'physical model, e.g. crm.lead' },
         'set.<field>' => { type => 'str', help => 'one per field of the new record: --set set.name=Acme --set set.type=opportunity (the value is typed from fields_get)' },
+        'lines.<field>' => { type => 'rows', max => MAX_LINES, row => 'the fields of the one2many\'s comodel', help => 'one per one2many field: --set lines.order_line=\'[{"product_id":3,"product_uom_qty":2}]\' or --rows lines.order_line=FILE; a flat object per line, its keys fields of the comodel, typed from fields_get' },
     };
 }
 sub check_params ($class, $raw) {
     my $set  = Odoo::Ops::Core::OneRecord->set_params( $class->op_name, $raw );
-    my %rest = map { $_ => $raw->{$_} } grep { !/\Aset\./ } keys %$raw;
+    my %rest = map { $_ => $raw->{$_} } grep { !/\A(?:set|lines)\./ } keys %$raw;
     my $out  = $class->SUPER::check_params( \%rest );
     $out->{"set.$_"} = $set->{$_} for keys %$set;
+    for my $k ( sort grep { /\Alines\./ } keys %$raw ) {
+        $out->{$k} = $class->_lines( $k, $raw->{$k} );
+    }
     return $out;
 }
+
+# lines.<field>: a JSON array of flat objects, checked by the shared rows rule
+# (the keys are the comodel's fields, known only at plan, so each row may hold
+# any word key here; a JSON true or false is 1 or 0)
+sub _lines ($class, $k, $v) {
+    my $f = substr $k, 6;
+    Odoo::Error->throw( kind => 'usage', message => "core.make: parameter '$k' names no field",
+        fix => 'give lines.<field>=<rows>, e.g. --set lines.order_line=\'[{"product_id":3,"product_uom_qty":2}]\'' ) if $f !~ /\A\w+\z/;
+    my $rows = ref $v ? $v : eval { Odoo::Ops::json()->decode( $v // '' ) };
+    my %keys;
+    if ( ref $rows eq 'ARRAY' ) {
+        $rows = [ map { my $r = $_; ref $r eq 'HASH' ? { map { $_ => ( ref $r->{$_} && eval { $r->{$_}->isa('JSON::PP::Boolean') } ? ( $r->{$_} ? 1 : 0 ) : $r->{$_} ) } keys %$r } : $r } @$rows ];
+        for my $r (@$rows) {
+            next if ref $r ne 'HASH';
+            $keys{$_} = 'str?' for keys %$r;
+        }
+    }
+    %keys = ( _ => 'str?' ) if !%keys;
+    my @odd = grep { !/\A\w+\z/ } keys %keys;
+    Odoo::Error->throw( kind => 'usage', message => "core.make: parameter '$k': '$odd[0]' is not a field name",
+        fix => 'oom-ops describe core.make shows what lines.<field> takes' ) if @odd;
+    return $class->check_rows( { type => 'rows', max => MAX_LINES, row => \%keys }, $rows, "core.make: parameter '$k'" );
+}
+
 sub buckets ($class) { [ { name => 'make', meaning => 'one record is created' } ] }
 sub holds ($class) {
     [ { name => 'state-field', meaning => 'the pair sets the state of a model whose state Odoo changes through its own action; the operation that does it is named' } ];
@@ -77,11 +120,39 @@ sub plan ($self) {
     Odoo::Error->throw( kind => 'usage', message => "core.make: model must be a physical model name (with a dot), got '$model'" ) if $model !~ /\./;
     my $all = $self->all_params;
     my $set = { map { substr( $_, 4 ) => $all->{$_} } grep { /\Aset\./ } keys %$all };
-    Odoo::Error->throw( kind => 'usage', message => 'core.make: no field to set', fix => 'give one or more --set set.<field>=<value>' ) if !%$set;
+    my @line_keys = sort grep { /\Alines\./ } keys %$all;
+    Odoo::Error->throw( kind => 'usage', message => 'core.make: no field to set', fix => 'give one or more --set set.<field>=<value>' ) if !%$set && !@line_keys;
 
     my $m = $self->client->model($model);
     my $f = eval { $m->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, 'core.make', $model, $@ );
     my $vals = Odoo::Ops::Core::OneRecord->typed_values( 'core.make', $model, $f, $set );
+    my @lines_shown;
+    for my $k (@line_keys) {
+        my $field = substr $k, 6;
+        my $d = $f->{$field};
+        Odoo::Error->throw( kind => 'usage', message => "core.make: $model has no field '$field'",
+            fix => "oom-ops run core.skeleton --conf <conf> --set model=$model lists the fields" ) if !$d;
+        Odoo::Error->throw( kind => 'usage', message => "core.make: $model.$field is a $d->{type} field, not a one2many; lines.$field does not apply",
+            fix => ( $d->{type} =~ /\Amany2many\z/ ? 'a many2many is not set here' : "give it as set.$field" ) ) if $d->{type} ne 'one2many';
+        Odoo::Error->throw( kind => 'usage', message => "core.make: $model.$field is given twice (set.$field and $k)", fix => "give it once" ) if exists $vals->{$field} || exists $set->{$field};
+        my $relation = $d->{relation} or Odoo::Error->throw( kind => 'usage', message => "core.make: $model.$field names no comodel" );
+        my $cf = eval { $self->client->model($relation)->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, 'core.make', $relation, $@ );
+        my $n = 0;
+        my @cmds;
+        for my $row ( @{ $all->{$k} } ) {
+            $n++;
+            Odoo::Error->throw( kind => 'usage', message => "core.make: $k row $n holds no key", fix => 'give each line at least one field of ' . $relation ) if !%$row;
+            my $typed = eval { Odoo::Ops::Core::OneRecord->typed_values( 'core.make', $relation, $cf, $row ) };
+            if ( my $e = $@ ) {
+                die $e if !ref $e || !$e->isa('Odoo::Error');
+                ( my $why = $e->message ) =~ s/\Acore\.make: //;
+                Odoo::Error->throw( kind => $e->kind, message => "core.make: $k row $n: $why", fix => $e->fix );
+            }
+            push @cmds, [ 0, 0, $typed ];
+        }
+        $vals->{$field} = \@cmds if @cmds;
+        push @lines_shown, "$field " . scalar(@cmds) . ' line' . ( @cmds == 1 ? '' : 's' ) . " of $relation" if @cmds;
+    }
 
     my $plan = $self->new_plan( input_count => 1 );
     my $key  = "$model:new";
@@ -95,12 +166,18 @@ sub plan ($self) {
         my $defaults = eval { $m->default_get( \@required ) };
         $defaults = {} if ref $defaults ne 'HASH';
         @required = grep { !exists $defaults->{$_} } @required;
+        # a stored field Odoo computes at create (sale.order's pricelist_id from its partner) names what it
+        # depends on: Odoo fills it in, so nothing is missing
+        if (@required) {
+            my $dep = eval { $self->client->execute_kw( $model, 'fields_get', [ \@required ], { attributes => ['depends'] } ) };
+            @required = grep { !( ref $dep eq 'HASH' && ref $dep->{$_}{depends} eq 'ARRAY' && @{ $dep->{$_}{depends} } ) } @required;
+        }
     }
     Odoo::Error->throw( kind => 'usage',
         message => "core.make: $model needs " . join( ', ', @required ) . ' (required, and Odoo gives no default)',
         fix => 'add ' . join( ' ', map { "--set set.$_=..." } @required ) ) if @required;
 
-    my @line = map { "$_ " . Odoo::Ops::Core::OneRecord->shown( $vals->{$_} ) } sort keys %$vals;
+    my @line = ( ( map { "$_ " . Odoo::Ops::Core::OneRecord->shown( $vals->{$_} ) } grep { ref $vals->{$_} ne 'ARRAY' || !@{ $vals->{$_} } || ref $vals->{$_}[0] ne 'ARRAY' } sort keys %$vals ), @lines_shown );
     $plan->add(
         bucket => 'make', action => 'create', key => $key, model => $model, vals => $vals,
         line   => "$model new: " . join( '; ', @line ), reason => "creates one $model",

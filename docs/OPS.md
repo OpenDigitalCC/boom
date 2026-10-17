@@ -440,6 +440,9 @@ mail; a development aid, never a target. `oom-ops doctor` reports it as
 `config.mailcatcher`. `record_reads` is `1` (default) or `0`: whether
 `oom-ops run` of a read leaves a run folder with its `report.json`. `plan_ttl` is how many seconds a
 plan stays applicable (default 86400).
+`max_inline_bytes` caps the bytes `core.report` returns in one report when it is
+asked `inline=1` (default 10485760, 10 MiB); a larger document is
+`refused/too-large`.
  The audit keys (`audit_log`, `audit_syslog`, `audit_syslog_facility`, `audit_level`, `audit_required`) are described under "Audit".
  The cache keys (`cache`, `cache_dir`, `cache_ttl_version`) are described under "Speed".
  The pack keys (`pack_dirs`, `pack`) are described under "Packs". The keys of a daemon's config (`workers`, `max_requests`, `shutdown_deadline`, `socket`, `log`, `credentials`) are described under "oomd".
@@ -482,7 +485,7 @@ One line per event, with `ts`, `event`, the fields above, `op` and `run` where t
 |---|---|---|
 | `command` | every command, when it ends (also when it dies) | `command`, `outcome` (`ok`, `refused`, `fault`, `transport`, `usage`, `config`), `code` for a refusal, `exit`, `ms`, `calls` (RPC calls made), `params` |
 | `plan` | a plan is written | `buckets`, `input_count`, `models`, `params` |
-| `read` | a read operation or `--check` reports | `models`, `rows` (a count), `params` |
+| `read` | a read operation or `--check` reports | `models`, `rows` (a count), `params`; `report` and `bytes` for `core.report` (the report name and the bytes returned or written, never the content) |
 | `approve`, `withdraw`, `close` | the run registry records it | `reason` for `close` |
 | `apply`, `revert`, `resume` | the runner finishes a pass | `outcome` (the run's state), `changes` (done, failed, held), `touched` (each record written as `model:id`; over 200, the first 200 and `touched_count`) |
 | `action` | a `core.action` or `core.wizard` change is applied | `model`, `ids`, `method`, `args_count` (a model-level call), `state_before`, `state_after`, `answer` (one line of what Odoo returned), `created` when the action made records |
@@ -1582,6 +1585,28 @@ render is audited as a `web` call (`report.render`) with its outcome.
 - `auto`: the stored copy when the report stores one and the record holds one,
   else render.
 
+`inline=1` returns each document in its row instead of writing a file, for a
+program that hands the bytes on (a page that sends a pdf to a browser):
+
+    oom-ops run core.report --conf site.conf --set report=sale.report_saleorder \
+        --set model=sale.order --set record=name=S00042 --set inline=1 --json
+
+The row carries `content_base64` (the bytes, base64 on one line), `name` (the
+file name the document would have had; `name` sets it for one document),
+`mimetype` (`application/pdf`, `text/html` or `text/plain`), `bytes`, `sha1`
+and, for a pdf, `pages`; it has no `path`, and the report has `inline: 1` and
+no `dir`. `dir` and `inline` are exclusive (`usage`), and one of them is
+needed. `source`, `format`, `ids` and the session rules are as for a file.
+`max_inline_bytes` in the config (default 10 MiB) caps the bytes of one
+report, all its documents together: a larger render or stored copy is
+`refused/too-large`, naming the size, the cap and the fix (`dir=`, or a larger
+cap), so a page cannot pull an unbounded file through memory. The audit line
+of the read (`read`, op `core.report`) names the report and the bytes and holds
+no content. A pack calls `core.report` inline through `Odoo::Ops::Pack->read`
+(its operation declares the models in its `read_scope`: `ir.actions.report`,
+`ir.model.data`, `ir.attachment` and the model printed) and needs no render of
+its own; the composed read is audited as a read of its own.
+
 A record that is a draft (the model has a `state` field and it reads `draft`)
 printed through a report that stores a copy makes the result carry `notes: [
 "the stored copy is this draft's; Odoo keeps the first stored copy and does not
@@ -1829,7 +1854,7 @@ Series: probed live on 16, 18 and 19 (`t/50-core-archive-read-live.t`,
 
 Three operations take one record and nothing but strings and whole numbers, so
 a page binding (lazysite feeds only `str`, `int` and `bool` from a request) can
-call them. Each value is typed from the model's `fields_get`.
+call them (`core.make`'s `lines.<field>` is the one rows parameter, below). Each value is typed from the model's `fields_get`.
 
 ```bash
 oom-ops run core.get  --conf C --set model=crm.lead --set id=12 --set fields=name,stage_id,expected_revenue
@@ -1882,9 +1907,68 @@ rules, a constraint or an access rule, are Odoo's to refuse, and its answer is
 reported as it gave it. A model whose required field Odoo fills through
 inheritance (`res.users` and its `partner_id`) is refused by name for that field.
 
+`core.make` also takes `lines.<field>`: the lines of one of the model's
+one2many fields, created in the same create. The value is a JSON array of flat
+objects (at most 200), or a file given with `--rows lines.order_line=FILE`:
+
+```bash
+oom-ops run core.make --conf C --set model=sale.order --set set.partner_id=7 \
+    --set 'lines.order_line=[{"product_id":3,"product_uom_qty":2},{"product_id":4,"product_uom_qty":1}]'
+```
+
+The field must be a one2many of the model, and each key of a line a field of
+the comodel, typed as a `set.` value of that field is (`fields_get` of both
+is read at plan); a many2many or one2many inside a line is refused by name.
+A usage error names the row and the key (`lines.order_line row 2:
+sale.order.line.product_uom_qty: 'many' is not a number`). The plan has one
+`create` whose line says `order_line 2 lines of sale.order.line`; the apply
+sends Odoo's own `(0, 0, vals)` commands in that one create, the read-back
+holds the lines' ids, and `revert` removes the record and so its lines. What
+the lines themselves need (a required field, a rule) is Odoo's to refuse, in
+its words. The keys of a line are known only once the model is, so `describe`
+shows `lines.<field>` as a rows parameter with `row` naming where its keys
+come from.
+
 A binding that passes `set.*` pairs gives each as a parameter whose name starts
 with `set.` and whose value is the field's text. `oom-ops describe core.set`
 lists the parameters.
+
+## Rows parameters
+
+A parameter can be a list of small rows, so a caller (a lazysite page that
+sends a quotation's lines) can check a value without knowing the operation.
+`json` stays for the operator: a domain is code. The declaration, in an
+operation's `params`:
+
+```perl
+lines => { type => 'rows', max => 50, required => 1,
+           row => { product_id => 'int', qty => 'int', discount => 'int?' } }
+```
+
+Each row field is `str`, `int` or `bool`, with `?` for an optional key, and
+`max` is required. `oom-ops describe <op>` prints the declaration as it
+stands (the same object, under `params`), and a caller reads `type`, `max` and
+`row` from there.
+
+- **The value.** In the library and the daemon, an array of hashes. On the
+  command line, `--set lines=JSON` with a JSON array of flat objects, or
+  `--rows lines=FILE` with the same JSON in a file (a name given by both is
+  refused).
+- **The checks**, before anything else: the value is an array of at most `max`
+  rows; each row is a hash with only the declared keys, every required key
+  present and each value of its type with no nesting. An `int` is a whole
+  number; a `bool` is `1 0 yes no true false` (or a JSON true or false); a
+  `str` is a plain value of at most 4096 characters holding no control
+  character (a newline is one). A `null` leaves an optional key out. A breach
+  is `usage`, naming the parameter, the row number from 1 and the key:
+  `test.quote: parameter 'lines' row 2: key 'qty' is required`.
+- **The same rule for a caller.** `Odoo::Ops::Operation->check_rows($decl,
+  $value, $label)` runs the check, returns the typed rows and throws the same
+  error, so a caller can run it before it sends. A declaration without a
+  `max`, a row field of another type or an empty `row` is a `config` error.
+
+`core.make` uses it for `lines.<field>` (see "One record"); an operation of a
+pack declares its own.
 
 ## What the installed modules decide (`not-applicable`)
 

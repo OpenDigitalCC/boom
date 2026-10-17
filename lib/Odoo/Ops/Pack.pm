@@ -74,11 +74,18 @@ C<_private> sub, fails the lint (C<t/66-packs.t>, L</lint_pack>).
 
 =head2 read($op, $name, %params)
 
-Runs the read operation C<$name> (C<core.get>, C<core.read>) for the
+Runs the read operation C<$name> (C<core.get>, C<core.read>, C<core.report>) for the
 operation C<$op>, on its context and inside its scope, and answers its
 report. The operation C<$op> declares in its C<read_scope> the models the
 composed read touches. A write operation is refused: a pack's writes are its
 own plans, applied by the runner like any other.
+
+A read that names its own audit detail (C<core.report> says the report and the
+bytes, never the content) is written to the audit trail as a read of its own.
+C<core.report> with C<inline =E<gt> 1> returns each document as C<content_base64>
+in its rows, so a pack hands a rendered pdf on without a render of its own. The
+calling operation declares in its C<read_scope> the models the report reads
+(C<ir.actions.report>, C<ir.model.data>, C<ir.attachment> and the model it prints).
 
 =cut
 
@@ -87,7 +94,10 @@ sub read ($class, $op, $name, %params) {
     my $cls = Odoo::Ops::Registry->new->class_for($name);
     Odoo::Error->throw( kind => 'usage', message => "pack operation " . $op->op_name . " composes $name, which is not a read" )
         if $cls->writes || $cls->immediate;
-    return $cls->new( ctx => $op->ctx, params => \%params )->report;
+    my $inner  = $cls->new( ctx => $op->ctx, params => \%params );
+    my $report = $inner->report;
+    $inner->_audit_read( $inner->scope_for('read'), $report ) if $inner->can('audit_detail');
+    return $report;
 }
 
 =head2 version_cmp($a, $b)
