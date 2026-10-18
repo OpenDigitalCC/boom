@@ -227,7 +227,7 @@ is( scalar( grep { my $l = $_; grep { !$ok{ $l->{event} }{$_} } keys %$l } @l ),
     my @tl = map { JSON::PP->new->decode($_) } <$fh>;
     close $fh;
     my @calls = grep { $_->{event} eq 'call' } @tl;
-    ok( scalar @calls >= 2, 'transaction level: a line per RPC call (' . scalar(@calls) . ')' );
+    ok( scalar @calls >= 1, 'transaction level: a line per RPC call made (a warm process may make only the read) (' . scalar(@calls) . ')' );
     ok( ( grep { $_->{method} eq 'search_read' && $_->{outcome} eq 'answered' && ref $_->{fields} eq 'ARRAY' } @calls ), 'the read is one of them, with its fields named' );
     is( scalar( grep { !defined $_->{uid} } grep { $_->{method} eq 'search_read' } @calls ), 0, 'and carries the uid' );
     is( ( grep { $_->{event} eq 'read' } @tl ) ? 1 : 0, 1, 'with the core read line as well' );
