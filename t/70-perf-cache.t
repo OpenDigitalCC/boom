@@ -130,7 +130,7 @@ sub fake (%o) {
 }
 sub client ($fake, $dir, %o) {
     return Odoo::Client->new( url => 'https://odoo.example', db => 'd', login => 'tester', api_key => $o{key} // $KEY,
-        transport => $fake, retries => [0], cache => Odoo::Cache->new( dir => $dir ), %o{ grep { $_ ne 'key' } keys %o } );
+        transport => $fake, retries => [0], cache => Odoo::Cache->new( dir => $dir ), cache_ttl_fields_stamp => 0, %o{ grep { $_ ne 'key' } keys %o } );
 }
 sub n ($fake, $m) { scalar grep { $_->[1] eq 'authenticate' && $m eq 'authenticate' || $_->[1] eq 'version' && $m eq 'version' } @{ $fake->calls } }
 sub count_fields_get ($fake) { scalar grep { $_->[1] eq 'execute_kw' && $_->[6] eq 'fields_get' } @{ $fake->calls } }

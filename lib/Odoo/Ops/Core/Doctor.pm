@@ -79,6 +79,10 @@ Checks, in order, and what a failure in each one skips:
                    (C<warn> when the mode lets others in); C<cache = 0> says so.
                    The login and version checks ask Odoo for real, whatever is
                    remembered.
+    config.data_cache
+                   C<info>: whether the data cache is on, and when it is, its directory, how
+                   many files it holds, how many bytes, and the cap per login; C<warn> when
+                   its directory lets others in. Never contents.
     pack.*         one line for each pack the config's C<pack_dirs> hold (L<Odoo::Ops::Pack>):
                    C<ok> with its version, C<oom_min> and series; a pack that was refused
                    is C<warn> with the reason, C<fail> when the config's C<pack> names it.
@@ -227,6 +231,7 @@ sub report ($self) {
     my @c      = $self->_static_checks($config);
     push @c, $self->_catcher_check($config);
     push @c, $self->_cache_check($config);
+    push @c, $self->_data_cache_check($config);
     push @c, $self->_pack_dir_checks($config);
     push @c, $self->_tls_chain($config);
 
@@ -321,6 +326,23 @@ sub _cache_check ($self, $config) {
     my @loose = grep { $_->{mode} ne '0600' } @{ $d->{files} };
     return _check( 'config.cache', 'warn', "$shown holds files that are not 0600: " . join( ', ', map { $_->{name} } @loose ) . '; they are not read' ) if @loose;
     return _check( 'config.cache', 'info', "$shown, mode $d->{mode}; holds $held" );
+}
+
+# The data cache (docs/OPS.md, Data cache): on or off, and when on where it is and how much it holds.
+# Counts and bytes only; a row is never read out.
+sub _data_cache_check ($self, $config) {
+    require Odoo::Cache::Data;
+    return _check( 'config.data_cache', 'info', 'data_cache = 0: a read is always live' ) if !$config->data_cache;
+    return _check( 'config.data_cache', 'info', 'data_cache = 1 needs cache = 1: a read is always live' ) if !$config->cache_enabled;
+    my $dir = $config->cache_dir // Odoo::Cache->default_dir;
+    my $d   = Odoo::Cache::Data->describe($dir);
+    my $shown = _scrub( $d->{dir} );
+    my $cap   = $config->data_cache_max_mb;
+    return _check( 'config.data_cache', 'info', "$shown does not exist yet; the first cached read makes it (mode 0700); cap $cap MB per login" ) if !$d->{exists};
+    my $mode = sprintf '%04o', ( stat $d->{dir} )[2] & 0777;
+    my $held = "$d->{files} files, $d->{bytes} bytes, $d->{logins} login" . ( $d->{logins} == 1 ? '' : 's' ) . "; cap $cap MB per login";
+    return _check( 'config.data_cache', 'warn', "$shown is mode $mode; it should be 0700 (chmod 700); $held" ) if $mode ne '0700';
+    return _check( 'config.data_cache', 'info', "$shown, mode $mode; $held" );
 }
 
 # The packs the config's pack_dirs hold: each loaded one with its version, each refused one with the reason
