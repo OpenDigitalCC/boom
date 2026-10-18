@@ -304,6 +304,27 @@ sub set_params ($opt) {
         $params{$k} = <$rh>;
         close $rh;
     }
+    # --file name=PATH: the operator's own file, as a file parameter's bytes (the file's name is PATH's base name);
+    # a name given more than once is a list, for a parameter of files
+    for my $kv ( @{ $opt->can('file') ? ( $opt->file // [] ) : [] } ) {
+        my ( $k, $path ) = $kv =~ /^([\w.-]+)=(.+)\z/s
+            or die Odoo::Error->new( kind => 'usage', message => "--file expects name=PATH, got '$kv'",
+                fix => 'oom-ops describe <op> lists the file parameters; give --file file=./receipt.jpg' );
+        die Odoo::Error->new( kind => 'usage', message => "parameter '$k' is given by --set and --file", fix => "give $k once, with --file" )
+            if exists $params{$k} && ref $params{$k} eq '';
+        die Odoo::Error->new( kind => 'usage', message => "--file $k: cannot read $path: no such file", fix => 'give the path of a file this user can read' )
+            if !-f $path || !-r _;
+        die Odoo::Error->new( kind => 'usage', message => "--file $k: $path is larger than 256 MiB", fix => 'a file parameter takes at most the max its declaration gives' )
+            if -s _ > 256 * 1024 * 1024;
+        open my $fh, '<:raw', $path
+            or die Odoo::Error->new( kind => 'usage', message => "--file $k: cannot read $path: $!", fix => 'give the path of a file this user can read' );
+        my $bytes = do { local $/; <$fh> };
+        close $fh;
+        my $file = { name => basename($path), bytes => $bytes };
+        if ( !exists $params{$k} ) { $params{$k} = $file }
+        elsif ( ref $params{$k} eq 'HASH' ) { $params{$k} = [ $params{$k}, $file ] }
+        else { push @{ $params{$k} }, $file }
+    }
     return \%params;
 }
 
@@ -574,6 +595,7 @@ sub cmd_run () {
         [ 'conf|c=s', 'connection config', { required => 1 } ],
         [ 'set|s=s@', 'one parameter as one name=value; repeat --set for each (oom-ops describe <op> lists the names)' ],
         [ 'rows=s@', 'a rows parameter from a file: --rows lines=FILE, a JSON array of flat objects (the same as --set lines=JSON)' ],
+        [ 'file=s@', 'a file parameter from your own file: --file file=./receipt.jpg (--file set.<field>=PATH for a binary field; repeat a name for a list of files); never --set' ],
         [ 'check',    'plan (or read) and print without recording a run: no folder, no plan.json, no report.json' ],
         [ 'json',     'a plan as one JSON object (will_write, skip, hold, buckets, by_group, notes, held, nothing_to_apply, plan, run_id)' ],
         [ 'schema',   'a read: also print its fields block (the descriptors of the rows); --json always includes it' ],
@@ -1024,7 +1046,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops [--daemon NAME] <run|apply|approve|revert|resume> ...
   oom-ops list
   oom-ops describe <op> [--set model=M] [--conf F]
-  oom-ops run <op> --conf F [--set k=v ...] [--rows k=FILE] [--check] [--json] [--schema] [--idem KEY]
+  oom-ops run <op> --conf F [--set k=v ...] [--rows k=FILE] [--file k=PATH ...] [--check] [--json] [--schema] [--idem KEY]
   oom-ops matrix [--series N] [--kind K] [--pack P] [--name O] [--verbose] [--json] [--conf F]
   oom-ops approve --conf F --plan P [--note T] [--json] [--idem KEY]
   oom-ops apply --conf F --plan P [--json] [--idem KEY]

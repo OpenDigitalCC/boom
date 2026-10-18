@@ -159,6 +159,8 @@ sub apply ($class, $ctx, $plan, %opts) {
         $blobs->verify($_) for @refs;
     }
     my $resolve = sub ($c) { $has_blob{ $c->{seq} } ? $blobs->resolve($c) : $c };
+    # the journal keeps a blob's reference, as the plan does, whatever its size: a file's bytes are never in it
+    my %orig = map { $_->{seq} => $_ } grep { $has_blob{ $_->{seq} } } @{ $plan->changes };
 
     my $client  = $ctx->client;
     my $started = $ctx->now;
@@ -269,6 +271,7 @@ sub apply ($class, $ctx, $plan, %opts) {
             for my $c (@run) {
                 if ($stopped) { $counts{not_attempted}++; next }
                 my %entry = _entry($c);
+                if ( my $o = $orig{ $c->{seq} } ) { $entry{$_} = $o->{$_} for grep { exists $o->{$_} } qw(before vals) }
                 my $outcome = 'done';
                 if ( $c->{action} eq 'skip' || $c->{action} eq 'hold' ) {
                     $outcome = $c->{action} eq 'skip' ? 'skipped' : 'held';
@@ -288,7 +291,7 @@ sub apply ($class, $ctx, $plan, %opts) {
                         # id_ref: a custom change on a record an earlier change makes; its id is known now
                         my $resolved = { %$c, vals => _resolve_refs( $c->{vals}, \%refs ),
                             ( defined $c->{id_ref} ? ( id => _resolve_refs( { '$ref' => $c->{id_ref} }, \%refs ) ) : () ) };
-                        $entry{vals} = $resolved->{vals} if exists $c->{vals};
+                        $entry{vals} = $orig{ $c->{seq} } ? _resolve_refs( $orig{ $c->{seq} }{vals}, \%refs ) : $resolved->{vals} if exists $c->{vals};
                         my $after = $class->_do_change( $client, $resolved, \%entry, $ctx );
                         if ($after) { $verified++ } else { $not_verified++ }
                         1;

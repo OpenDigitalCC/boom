@@ -17,6 +17,7 @@ use Odoo::Error;
 use Odoo::Ops::Trail;
 use Odoo::Ops;
 use Odoo::Ops::Blob;
+use Odoo::Ops::File;
 use Odoo::Ops::Journal;
 use Odoo::Ops::Plan;
 use JSON::PP ();
@@ -287,7 +288,8 @@ The digest that says two requests are the same: the operation and its checked pa
 =cut
 
 sub request_digest ($class, $op, $params) {
-    return Digest::SHA::sha256_hex( Odoo::Ops::json()->encode( [ $op, $params ] ) );
+    # a file value counts by its name, size, SHA-256 and type, never by its bytes
+    return Digest::SHA::sha256_hex( Odoo::Ops::json()->encode( [ $op, Odoo::Ops::File->slim_params($params) ] ) );
 }
 
 =head2 Odoo::Ops::Runs->refuse_closed($dir)
