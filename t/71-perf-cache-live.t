@@ -24,6 +24,8 @@ use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 
 my $config = Odoo::Ops::Config->load($conf_path);
+# every process reads the state of ir.model.fields itself here: the test makes a field and expects the next process to see it
+$config->{cache_ttl_fields_stamp} = 0;
 plan skip_all => 'this config has no api_key_file (the remembered uid is for an API key)'
     if !defined $config->get('api_key_file') || ( $config->get('credential') // 'file' ) ne 'file';
 plan skip_all => 'allow_writes = 1 is needed (the test makes and removes one field)' if !$config->allow_writes;

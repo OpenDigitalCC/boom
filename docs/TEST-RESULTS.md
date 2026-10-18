@@ -2161,3 +2161,36 @@ Findings:
 - The plan-time scope check refused nothing in the offline suite or in the live stock tests: every shipped operation declares what its changes call. The custom changes of other packs declare no `calls` yet, so they are checked at apply and the plan says so.
 
 Left on the instances: the stamped products are archived, the stamped pickings are done or cancelled, the stamped package and quants remain in `WH/Stock` and `WH/Stock/Bay A`.
+
+## 2026-10-18 - The opt-in data cache (cache-2), live on 16, 18 and 19
+
+From docs/specs/cache-2.md. Offline: `t/72-data-cache.t` (125 checks: `max_age` absent, 0 and positive; a hit and its `age` and `checked`; a miss after a write, a create, an unlink and an archive; the bound being `max_age`; the 2-second settle; two logins apart; the pricelist in the key and its rules in the signal; the never-cached list, listed, and refusing to cache; the audit line; atomic writes under two processes; the size cap; the stamp's shared life; nothing cached with `data_cache` off; `doctor`). The whole offline suite: 127 files, 9,423 checks, pass.
+
+Live, `./scripts/live-proof.sh SERIES t/72-data-cache-live.t` (stamp `ca2-1018-N`): 24/24 on 16, 24/24 on 18, 24/24 on 19; 17 not probed. A stamped product category read twice with `max_age=30` (the second is a hit, `checked: signal`); `core.get` the same; a write to the category, then a read that allows 1 second (a miss, the new name), then a hit again; a second login (made under the stamp, internal user) in the same cache directory missing on its first read and hitting on its second, with a directory of its own; `stock.quant` and `product.product` `qty_available` with `max_age=30` live both times with `live: required`; the data directory 0700 and every file 0600. The category, the second login and its partner were removed on every series (a search for `ca2-` on all three finds nothing). `t/71-perf-cache-live.t`, `t/65-core-one-record-live.t`, `t/50-core-archive-read-live.t` pass on 16, 18 and 19 and `t/74-oomd-live.t`, `t/76-params-live.t` on 18 with the change.
+
+Bench, `scripts/cache-bench.pl --methods none,data --phases serial,conc --workloads shop --stamp ca2-1018 --iters 20 --levels 1,4,16 --secs 8` on 18 (80 products in one category, two attributes of three values, one product of nine variants; `data` is the shipped `Odoo::Cache::Data` with `max_age=2`; `none` is the same reads with the cache off):
+
+```datatable
+columns: Shop workload | cache off | cache on
+widths: 6cm | 4cm | 4cm
+bold: 1
+---
+one caller, median ms of a pass | 632 | 348
+one caller, p95 ms of a pass | 675 | 478
+Odoo calls per pass | 10.2 | 4.3
+bytes per pass | 42,876 | 677
+hit rate | - | 75%
+1 caller, passes per second | 1.49 | 3.06
+4 callers, passes per second (p95 pass ms) | 5.68 (1,127) | 19.08 (461)
+16 callers, passes per second (p95 pass ms) | 11.25 (1,757) | 58.23 (532)
+```
+
+By read, median ms of cache off against cache on: countries and states 145 against 36, product list 87 against 17, taxes 55 against 1, product detail 231 against 219 (2.6 Odoo calls a read against 4.2), stock availability 55 against 67 (live in both: the quantities are never cached, so the figure is one live call).
+
+Findings:
+
+- `read_group` with `write_date:max` and an empty grouping answers one row with `__count` and `write_date` on 16, 18 and 19; the signal is one call per model.
+- A cached answer is at most `max_age` behind Odoo. A caller's own write is not seen by a read that allows more than the time since the write; the live test shows it (a read with `max_age=30` straight after a write is a hit on the old name on 16, 18 and 19).
+- Odoo gives `write_date` to the second and OOM compares it with its own clock: an answer filled within 2 seconds of the newest `write_date` is filled again by the next read. A host whose clock is more than a second ahead of Odoo's would trust an answer too early; the cache does not read Odoo's clock.
+- A field computed from another model (`product.product.lst_price`, the price of a pricelist rule, the name of a related record) follows the signal of the model read only. The `pricelist` parameter adds the signals of the pricelist and its rules. Other computed fields are the caller's to read with `max_age=0`.
+- `mass_mailing.group_mass_mailing_user`, the default group of the second-login helper, is not on 18 or 19 of these instances (no `mass_mailing`): the user is not made and the helper's uid is empty. The live test passes `base.group_user`.

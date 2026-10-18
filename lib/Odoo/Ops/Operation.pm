@@ -342,10 +342,19 @@ sub _audit_read ($self, $scope, $report) {
             models => [ sort keys %$scope ],
             ( ref $rows eq 'ARRAY' ? ( rows => scalar @$rows ) : () ),
             ( $self->can('audit_detail') ? $self->audit_detail($report) : () ),
+            # whether the answer came from the data cache and how old it was, never the data
+            ( $self->_cache_says($report) ),
             params => [ sort keys %{ $self->{params} // {} } ],
         );
     };
     return;
+}
+
+# cached and age of a read: its own report's, else those of the reads it composed (Odoo::Ops::Pack->read)
+sub _cache_says ($self, $report) {
+    my $s = ref $report eq 'HASH' && defined $report->{cached} ? $report : $self->{cache_note};
+    return () if !$s || !defined $s->{cached};
+    return ( cached => $s->{cached} ? 1 : 0, ( $s->{cached} && defined $s->{age} ? ( age => $s->{age} ) : () ) );
 }
 
 sub _run ($self) {

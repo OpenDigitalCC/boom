@@ -129,7 +129,7 @@ sub new ( $class, %a ) {
         sigs   => {},
         stats  => { lookups => 0, hits => 0, refilled => 0, live => 0, checks => 0 },
     }, $class;
-    die "unknown method $self->{method}\n" if $self->{method} !~ /\A(?:none|ttl|wd|sig|sigg|sigs)\z/;
+    die "unknown method $self->{method}\n" if $self->{method} !~ /\A(?:none|ttl|wd|sig|sigg|sigs|data)\z/;
     die "the file store needs a dir\n" if $self->{method} ne 'none' && !defined $self->{dir};
     return $self;
 }
@@ -210,6 +210,14 @@ sub read ( $self, $model, $domain, $fields, %o ) {
     my $s = $self->{stats};
     $s->{lookups}++;
     return { rows => $self->_fetch( $model, $domain, $fields, \%o ), cached => 0, age => undef, method => $m } if $m eq 'none';
+    if ( $m eq 'data' ) {
+        # the shipped cache (lib/Odoo/Cache/Data.pm), with max_age = the signal window the prototype's sigs used
+        $self->{data} //= do { require Odoo::Cache::Data; Odoo::Cache::Data->new( dir => $self->{dir}, url => 'bench', db => 'bench', login => $self->{login}, rpc => $self->{rpc}, now => sub { time } ) };
+        my $g = $self->{data}->read( model => $model, domain => $domain, fields => $fields, order => $o{order}, limit => $o{limit},
+            max_age => $self->{signal_ttl}, fetch => sub { $self->_fetch( $model, $domain, $fields, \%o ) } );
+        $g->{cached} ? $s->{hits}++ : $s->{refilled}++;
+        return { rows => $g->{rows}, cached => $g->{cached}, age => $g->{age}, method => $m };
+    }
 
     my $path  = $self->_path( $self->_key( $model, $domain, $fields, \%o ) );
     my $entry = $self->_load($path);
@@ -802,7 +810,7 @@ sub report ($file) {
     $has{$_}++ for map { keys %{ $d->{serial}{$_} } } keys %{ $d->{serial} || {} };
     $has{$_}++ for map { keys %{ $d->{conc}{$_} } } keys %{ $d->{conc} || {} };
     $has{$_}++ for keys %{ $d->{mixed} || {} }, keys %{ $d->{stale} || {} }, keys %{ $d->{member} || {} };
-    my @order = grep { $has{$_} } qw(none ttl wd sig sigg sigs);
+    my @order = grep { $has{$_} } qw(none ttl wd sig sigg sigs data);
     print "# $d->{label}: $d->{started} .. $d->{finished}\n\n";
     for my $wl ( sort keys %{ $d->{serial} || {} } ) {
         print "## $wl, one caller (warm cache), per workload pass\n\n| method | median ms | p95 ms | RPC/pass | bytes/pass | hit rate |\n|---|---|---|---|---|---|\n";
