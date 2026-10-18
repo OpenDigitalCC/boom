@@ -40,7 +40,8 @@ password_conf=$conf
 if [[ -n $conf_name ]]; then
     keyconf=$repo/tmp/ops-$conf_name-key.conf
     [[ -f $keyconf ]] || keyconf=/srv/projects/odoo/oom/tmp/ops-$conf_name-key.conf
-    [[ -f $keyconf ]] && conf=$keyconf
+    # LIVE_AS_ADMIN=1 keeps the password (administrator) config for files that need more than the test login holds
+    [[ -f $keyconf && ${LIVE_AS_ADMIN:-0} != 1 ]] && conf=$keyconf
 fi
 if [[ $# -eq 0 ]]; then
     set -- t/83-mailshot-tool-live.t t/85-mailing-live.t
