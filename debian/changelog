@@ -1,3 +1,10 @@
+libodoo-oom-perl (0.34) UNRELEASED; urgency=medium
+
+  * The opt-in data cache, a file parameter type, fast JSON and the queued
+    follow-ups: docs/specs/cache-2.md, file-1.md, tidy-34.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Sun, 18 Oct 2026 21:00:00 +0100
+
 libodoo-oom-perl (0.33) trixie; urgency=medium
 
   * Fixes from the 0.32 builds, and Discuss on 18 and 19:
