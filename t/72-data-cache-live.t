@@ -65,6 +65,8 @@ END {
     local $@;
     eval { rpc( 'product.category', 'unlink', [ [$_] ] ) } for reverse @cats;
     eval { $op->remove } if $op;
+    # the per-run config and its password file go with the login
+    unlink grep { defined } $op->{conf}, $op->{pwfile} if $op;
 }
 
 my $cat = rpc( 'product.category', 'create', [ { name => "$stamp one" } ] );
@@ -105,7 +107,7 @@ is( $live->{cached}, 0, 'max_age 0 is live' );
 
 # ---- two logins ------------------------------------------------------------------------------------------------------------------
 {
-    $opconf = File::Spec->catfile( File::Basename::dirname($conf_path), 'ops-ca2op.conf' );
+    $opconf = File::Spec->catfile( File::Basename::dirname($conf_path), "ops-ca2op$series-$stamp.conf" );
     my $plain = Odoo::Client->new( ( map { $_ => $cfg0->get($_) } grep { defined $cfg0->get($_) } qw(url db ssl_ca_file) ),
         login => $cfg0->get('login'), api_key_file => $cfg0->get('api_key_file'), retries => [0] );
     $op = Odoo::Test::GroupOperator->make( cfg => $cfg0, odoo => $plain, stamp => $stamp, conf => $opconf, label => 'ca2', groups => ['base.group_user'] );
