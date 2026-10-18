@@ -288,6 +288,18 @@ sub blob_source ($self, @dirs) {
     return Odoo::Ops::Blob->source( dirs => [ @dirs, $self->{blob_dir} ], mem => $self->{blobs} );
 }
 
+=head2 blob_value($text)
+
+Holds $text as a blob whatever its size and returns its reference, for a value
+that is a file's bytes (see L<Odoo::Ops::File>): the plan carries the reference,
+C<plan.json> never the content. The value is written with the plan at save.
+
+=cut
+
+sub blob_value ($self, $text) {
+    return Odoo::Ops::Blob->externalise( $text, min => 0, store => ( $self->{blobs} //= {} ) );
+}
+
 sub blob_refs ($self) { return Odoo::Ops::Blob->refs( $self->{changes} ) }
 
 sub write_blobs ($self, $dir) { return Odoo::Ops::Blob->write( $dir, $self->{blobs} // {} ) }

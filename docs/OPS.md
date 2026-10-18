@@ -301,7 +301,7 @@ A plan and its journal keep every value of a change, so a receipt photo's base64
 - **Mode.** The folder `blobs/` is 0700 and each blob 0600, so a blob goes with its run: `oom-ops runs close --purge` removes the blobs of the run it closes, and removing the run folder removes them with the rest. `oom-ops show RUN` lists a run's blobs by digest and size, never their content. The plan, the journal, the audit and everything `oom-ops` prints carry no blob content (a difference between two long values is printed as its length).
 - **Revert.** An attachment's revert is a delete, so it needs no blob: a create is compared with its after-image without the fields held as blobs. A write that replaced a large value keeps the old value as a blob in the same way, and the revert reads it back to put it there.
 - **The daemon and the library** share the runner, so they behave the same.
-- **Not done here.** A blob is not streamed from the caller to Odoo without a copy at rest: the copy in the run folder is what lets an approved plan be applied later. A caller that wants no copy at rest sets `approval = none` and removes the run after the apply. `core.attach` keeps the path, size and SHA-1 of a file in its plan and reads the file again at apply, so its plan holds no bytes at all.
+- **Not done here.** A blob is not streamed from the caller to Odoo without a copy at rest: the copy in the run folder is what lets an approved plan be applied later. A caller that wants no copy at rest sets `approval = none` and removes the run after the apply. `core.attach` given a path keeps the path, size and SHA-1 of the file in its plan and reads the file again at apply, so its plan holds no bytes at all; given a file value ("File parameters") its bytes are a blob.
 
 ### What the command line prints
 
@@ -1593,7 +1593,8 @@ with that content is already there), and holds `exists` (that name,
 other content, no `replace`), `unknown-record`, `ambiguous-record`,
 `file-missing`, `too-large` (`max_bytes`, default 25 MB),
 `duplicate-in-source`, `invalid`. The plan never carries a file's bytes,
-only its path, size and SHA-1; apply reads the file again and refuses
+only its path, size and SHA-1 (a file given as bytes, see "File parameters", is a blob
+reference and a digest); apply reads the file again and refuses
 (`changed-since-plan`) when the checksum differs, and reads back id,
 `file_size` and `checksum`, never the content. With `replace` the new
 attachment is made first and the old one of that name is removed after
@@ -2001,7 +2002,7 @@ revert removes it.
 
 A usage error with a `fix:` line names the field: a field the model does not have,
 a value that is not the field's type, a one2many or many2many field (a later
-piece, as are binary, reference, json and properties), and for `core.make` a
+piece, as are reference, json and properties; a binary field takes a file, see "File parameters"), and for `core.make` a
 required, stored field that nothing sets and `default_get` gives no value for
 (every such field is named). Held:
 `unknown-record` (`core.set`, no record has that id) and `state-field` (the pair
@@ -2073,6 +2074,30 @@ stands (the same object, under `params`), and a caller reads `type`, `max` and
 
 `core.make` uses it for `lines.<field>` (see "One record"); an operation of a
 pack declares its own.
+
+## File parameters
+
+A parameter can be a file, so a caller (a lazysite page that takes a receipt photo) hands an operation bytes with no path on the OOM host. The declaration, in an operation's `params`:
+
+```perl
+file  => { type => 'file',  max_bytes => 5_000_000, required => 1 }
+files => { type => 'files', max => 10, max_bytes => 5_000_000 }
+```
+
+`type => 'files'` is a list of file values, at most `max` (default 10). `oom-ops describe <op>` prints the declaration as it stands.
+
+- **The value.** In the library and the daemon client, `{ name => 'receipt.jpg', bytes => $raw, mimetype => 'image/jpeg' }`. `mimetype` is optional; when it is absent OOM reads it from the first bytes for JPEG, PNG, GIF, WebP and PDF, else `application/octet-stream`. On the daemon's socket the bytes travel as base64, `{"name","base64","mimetype"}`, and the daemon decodes them before the operation sees them; they are never in its log. On the command line a file parameter takes `--file name=PATH`, the operator's own file (its file name is the path's base name; a name given more than once is a list for a `files` parameter); a `--set` value for a file parameter is refused, `usage`, with a fix naming `--file`.
+- **The checks**, before anything is connected: `bytes` is present and at most the declaration's `max_bytes` (default 25 MB), else `refused/too-large` naming the size and the cap; `name` is a plain file name (not empty, no slash or backslash, no NUL, not `.` or `..`, at most 255 bytes); the list has at most `max` files.
+- **In the plan,** the parameter shows `{name, bytes: N, sha256, mimetype}` and nothing else. The bytes go once to the run's blob store (`blobs/<sha256>`, see "Large values") and apply checks their digest and the file's own SHA-1 before it sends. They are in no `plan.json`, journal, `run.json`, audit line, `--json` output or error. A repeat-safe request (`--idem`) counts a file by its name, size, digest and type.
+- **The same rule for a caller.** `Odoo::Ops::File->check($op, $name, $value, \%decl)` returns the checked value and throws the same error; `Odoo::Ops::File->slim($value)` is the form a plan shows.
+
+The operations that take a file:
+
+- **`core.attach`:** `file` with `model` and `record` (and optionally `name`, `mimetype`, `replace`) in place of `records` and `rows`; exactly one of the three is given. The attachment's name is the file's name unless `name` is given, and `datas` comes from the blob at apply. A row of `records` may hold a file value as its `file`. `crm.attach` takes `file` the same way in place of `files`.
+- **`discuss.post`:** `files`, a list of file values, beside `attachments` (paths); the two together are at most 10.
+- **`core.make` and `core.set`:** a binary field takes a file value as `set.<field>`, and `--file set.<field>=PATH` on the command line. `core.make` holds the bytes as a blob reference in the create and leaves the field out of the read-back, so the journal holds none. `core.set` plans the file as its own change beside the record's other fields; apply writes it, reads the field back and compares its SHA-256, and the journal holds the digest and size. A binary field is written whatever it holds (comparing would read the old content), and OOM keeps no copy of the content it replaces, so `revert` restores the other fields and holds the file's change as `irreversible`.
+
+Live on 16, 18, 19 and hr18 (`t/121-file-param-live.t`): a 35 KB JPEG through `core.attach` onto a partner, a `discuss.post` with one file, and `core.make` and `core.set` of an attachment's `datas`, each read back byte for byte. Offline `t/120-file-param.t`, including the daemon's wire and the command line.
 
 ## What the installed modules decide (`not-applicable`)
 

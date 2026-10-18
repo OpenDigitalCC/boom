@@ -12,6 +12,7 @@ use Odoo::Ops::Invariant;
 use Odoo::Ops::Modules;
 use Odoo::Ops::Guard;
 use Odoo::Ops::Registry;
+use Odoo::Ops::File;
 
 =head1 NAME
 
@@ -40,7 +41,8 @@ An operation declares, as class methods:
     pack         the profile pack it speaks (crm, comms, ...), or undef
     invariant_packs  the packs whose invariants judge its writes (default: its pack)
     params       { name => { type, required, default, help } }
-                 types: str int bool json list path rows (see check_rows)
+                 types: str int bool json list path rows file files (see check_rows,
+                 and Odoo::Ops::File for file and files)
     read_scope   { model => [methods] } used while reporting/planning
     write_scope  { model => [methods] } added while applying; declaring
                  one makes the operation a write operation
@@ -168,6 +170,8 @@ sub check_params ($class, $raw) {
 sub _typed ($op, $k, $type, $v, $spec = {}) {
     my $bad = sub { Odoo::Error->throw( kind => 'usage', message => "$op: parameter '$k' must be $type", fix => "oom-ops describe $op shows each parameter's type" ) };
     return Odoo::Ops::Operation->check_rows( $spec, $v, "$op: parameter '$k'" ) if $type eq 'rows';
+    return Odoo::Ops::File->check( $op, $k, $v, $spec ) if $type eq 'file';
+    return Odoo::Ops::File->check_list( $op, $k, $v, $spec ) if $type eq 'files';
     return $v if ref $v && $type =~ /^(json|list)\z/;
     if ( $type eq 'int' )  { $v =~ /^-?\d+\z/ or $bad->(); return 0 + $v }
     if ( $type eq 'bool' ) { $v =~ /^(1|0|yes|no|true|false)\z/i or $bad->(); return $v =~ /^(1|yes|true)\z/i ? 1 : 0 }
@@ -508,7 +512,7 @@ sub new_plan ($self, %args) {
     my $profile = $self->pack ? $self->profile : undef;
     return Odoo::Ops::Plan->new(
         op       => $self->op_name,
-        params   => $self->{params},
+        params   => Odoo::Ops::File->slim_params( $self->{params} ),
         instance => $self->{ctx}->instance,
         profile  => $profile ? { pack => $profile->pack, series => $profile->series } : undef,
         created  => Odoo::Ops::iso_time( $self->{ctx}->now ),
