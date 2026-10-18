@@ -6,6 +6,7 @@ use feature qw(signatures);
 no warnings 'experimental::signatures';
 
 use Odoo::Error;
+use Odoo::JSON ();
 use Odoo::Ops::Modules;
 use Odoo::Ops::Core::OneRecord;
 
@@ -85,7 +86,7 @@ sub _lines ($class, $k, $v) {
     my $rows = ref $v ? $v : eval { Odoo::Ops::json()->decode( $v // '' ) };
     my %keys;
     if ( ref $rows eq 'ARRAY' ) {
-        $rows = [ map { my $r = $_; ref $r eq 'HASH' ? { map { $_ => ( ref $r->{$_} && eval { $r->{$_}->isa('JSON::PP::Boolean') } ? ( $r->{$_} ? 1 : 0 ) : $r->{$_} ) } keys %$r } : $r } @$rows ];
+        $rows = [ map { my $r = $_; ref $r eq 'HASH' ? { map { $_ => ( Odoo::JSON::is_bool($r->{$_}) ? ( $r->{$_} ? 1 : 0 ) : $r->{$_} ) } keys %$r } : $r } @$rows ];
         for my $r (@$rows) {
             next if ref $r ne 'HASH';
             $keys{$_} = 'str?' for keys %$r;

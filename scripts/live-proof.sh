@@ -2,7 +2,9 @@
 # Live proof of the mailing pack and the mailshot tool against one local
 # series (the demo instance that tmp/ops-local<S>.conf points at, with the
 # cluster's mail catcher). Usage: live-proof.sh [series] [test files...]
-# A named instance (hr18) uses tmp/ops-<name>.conf. Default series 16, default tests t/83 and t/85. Every live gate the
+# A named instance (hr18) uses tmp/ops-<name>-key.conf (an API key of a stamped test login) for the files that
+# need a key, and tmp/ops-<name>.conf (a password) as the session config, as ops-session<series>.conf is for the
+# numbered series. Default series 16, default tests t/83 and t/85. Every live gate the
 # mailing and runner tests look for is set here, so the caller sets none.
 # ODOO_OOM_LIVE_MAILOP_CONF names where the mailing tests write the config
 # of the mailing-operator user they make (see below).
@@ -17,7 +19,7 @@ if [[ ${1:-} =~ ^[0-9]+$ ]]; then
     series=$1
     shift
 elif [[ ${1:-} =~ ^[a-z]+[0-9]+$ ]]; then
-    # a named instance (hr18): its config is tmp/ops-<name>.conf and is a password credential
+    # a named instance (hr18): tmp/ops-<name>.conf is a password credential, tmp/ops-<name>-key.conf the key one
     conf_name=$1
     series=${1##*[a-z]}
     shift
@@ -33,11 +35,20 @@ if [[ ! -f $conf ]]; then
     echo "live-proof: no config $conf" >&2
     exit 2
 fi
+# the password config stays the session config; the key config, when there is one, is the ops config
+password_conf=$conf
+if [[ -n $conf_name ]]; then
+    keyconf=$repo/tmp/ops-$conf_name-key.conf
+    [[ -f $keyconf ]] || keyconf=/srv/projects/odoo/oom/tmp/ops-$conf_name-key.conf
+    [[ -f $keyconf ]] && conf=$keyconf
+fi
 if [[ $# -eq 0 ]]; then
     set -- t/83-mailshot-tool-live.t t/85-mailing-live.t
 fi
 
 export ODOO_OOM_OPS_CONF=$conf
+# a custom change declares its calls and an apply makes only those (Odoo::Ops::Guard)
+export OOM_STRICT_CALLS=1
 export ODOO_OOM_LIVE_MAILING=1
 export ODOO_OOM_LIVE_RUNNER=1
 export ODOO_OOM_LIVE_DOCUMENTS=1
@@ -57,7 +68,7 @@ export ODOO_OOM_LIVE_STOCK6=1
 # (the user and accounts tests make a user and send Odoo's reset mail: the catcher takes it)
 # the documents test needs a password-credential config beside the key one
 session=$repo/tmp/ops-session$series.conf
-[[ -n $conf_name ]] && session=$conf
+[[ -n $conf_name ]] && session=$password_conf
 [[ -f $session ]] || session=/srv/projects/odoo/oom/tmp/ops-session$series.conf
 if [[ -f $session ]]; then
     export ODOO_OOM_LIVE_REPORT=1

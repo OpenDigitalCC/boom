@@ -6,6 +6,7 @@ use feature qw(signatures);
 no warnings 'experimental::signatures';
 
 use JSON::PP ();
+use Odoo::JSON ();
 
 use Odoo::Error;
 use Odoo::Portable;
@@ -157,7 +158,7 @@ A value as a plan line shows it: short, ids for a many2one, C<false> for empty.
 sub shown ($class, $v) {
     return 'false' if !defined $v || ( !ref $v && $v eq '' ) || Odoo::Portable::is_false_value($v);
     if ( ref $v eq 'ARRAY' ) { return @$v == 2 && !ref $v->[0] ? $v->[0] : '[' . join( ', ', grep { !ref } @$v ) . ']' }
-    return ( $v ? 'true' : 'false' ) if JSON::PP::is_bool($v);
+    return ( $v ? 'true' : 'false' ) if Odoo::JSON::is_bool($v);
     my $t = "$v" =~ s/\s+/ /gr;
     return length $t > 40 ? q(') . substr( $t, 0, 37 ) . q(...') : ( $t =~ /\A-?\d+(?:\.\d+)?\z/ ? $t : "'$t'" );
 }

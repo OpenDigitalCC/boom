@@ -7,6 +7,7 @@ no warnings 'experimental::signatures';
 
 use Digest::SHA ();
 use JSON::PP ();
+use Odoo::JSON ();
 use File::Basename qw(basename);
 use MIME::Base64 qw(encode_base64);
 
@@ -183,7 +184,7 @@ sub plan_items ($self, $items, %opt) {
         my $mime = defined $it->{mimetype} && $it->{mimetype} ne '' ? $it->{mimetype} : do { my ($e) = lc($name) =~ /\.(\w+)\z/; $e ? $MIME{$e} : undef };
         $plan->add(
             bucket => 'attach', action => 'custom', model => 'ir.attachment', handler => 'core.attach', kind => 'attach',
-            key => "src:$row->{key}", file => $file, size => $size + 0, checksum => $sha,
+            key => "src:$row->{key}", file => $file, size => $size + 0, checksum => $sha, calls => [ [ 'ir.attachment', 'create' ], [ 'ir.attachment', 'read' ] ],
             vals => { name => $name, res_model => $model, res_id => $id + 0, ( defined $mime ? ( mimetype => $mime ) : () ) },
             reason => 'the file is read again at apply; the plan holds its path and checksum, not its bytes',
         );
@@ -199,7 +200,7 @@ sub plan_items ($self, $items, %opt) {
 
 sub _true ($v) {
     return 0 if !defined $v;
-    return $v ? 1 : 0 if JSON::PP::is_bool($v);
+    return $v ? 1 : 0 if Odoo::JSON::is_bool($v);
     return $v =~ /^(1|true|yes|y)\z/i ? 1 : 0;
 }
 

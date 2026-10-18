@@ -2161,3 +2161,47 @@ Findings:
 - The plan-time scope check refused nothing in the offline suite or in the live stock tests: every shipped operation declares what its changes call. The custom changes of other packs declare no `calls` yet, so they are checked at apply and the plan says so.
 
 Left on the instances: the stamped products are archived, the stamped pickings are done or cancelled, the stamped package and quants remain in `WH/Stock` and `WH/Stock/Bay A`.
+
+## 2026-10-18 - Fast JSON, declared calls, hr18 on a key (tidy-34), live on 16, 18, 19 and hr18
+
+From docs/specs/tidy-34.md. Offline: `./scripts/run-tests.sh` 9354 checks in 127 files (9299 in 125 before), the same under `ODOO_OOM_JSON=pp` and under `ODOO_OOM_JSON=cpanel` (the default with `libcpanel-json-xs-perl` installed). `t/100-json-encoders.t` (48 checks): the encoder chosen with each of Cpanel::JSON::XS and JSON::PP installed and with no XS encoder at all, the same bytes from both for a sample of awkward strings, numbers and booleans (canonical, pretty, indent two), the booleans, and no direct `JSON::PP->new` left in `lib/` and `bin/`. `t/lib/seal-probe.pl` seals a plan carrying awkward values (floats read from `5.0`, `-0.0`, `1E2`; non-Latin text; control characters) under each encoder and loads it under each: one fingerprint, every pair verifies. `t/99-undeclared-calls.t`: 47 places that plan a custom change in `lib/`, each with `calls`; no plan of the whole suite carries a custom change without them. `t/37-doctor.t` reads `config.json`.
+
+JSON timings, demo16, 30 runs each (`tmp/json-bench.pl`): the `fields_get` of `product.template`, `product.product`, `stock.quant`, `stock.picking` and `stock.move.line`, 184,666 bytes.
+
+```datatable
+columns: Encoder | Decode, median | Encode, median
+widths: 5cm | 4cm | 4cm
+bold: 1
+---
+JSON::PP | 139.4 ms | 23.3 ms
+Cpanel::JSON::XS | 2.8 ms | 1.1 ms
+JSON::XS 4.04 (never chosen) | 1.5 ms | 1.1 ms
+```
+
+The Cpanel decode includes the walk that turns its Perl booleans into the 1 and 0 the transports read (1.3 ms). One cold `core.read` of 20 `product.product` rows on demo16 (`scripts/perf-cold.pl`, an empty cache directory, three runs each, run phase): JSON::PP 1056, 1031, 1007 ms; Cpanel::JSON::XS 981, 977, 990 ms. The cold read is mostly Odoo's own time (about 0.9 s), so the encoder saves about 50 ms of it, 5 percent.
+
+Live, `./scripts/live-proof.sh SERIES` over every file that takes `ODOO_OOM_OPS_CONF` or `ODOO_OOM_TEST_CONF` (42 files), with `OOM_STRICT_CALLS=1` and Cpanel::JSON::XS installed:
+
+```datatable
+columns: Series | Checks | Result
+widths: 3cm | 3cm | X
+bold: 1
+---
+16 | 1897 | all pass but `t/91-comms-live.t` check 12 (the instance now has an outgoing mail server: the mail is `sent`, not `exception`; the same on the 0.33 code)
+18 | 1370, and 164 of `t/48` run again | `t/36`, `t/90`, `t/91`, `t/95` stop at `Odoo Server Error: county_id` creating a partner (the same on the 0.33 code); `t/48` timed out once with four runs at once and passes alone
+19 | 1430 | all pass
+hr18 | 1658 | the key config (`td34-hr18-test`): `t/35`, `t/48`, `t/50`, `t/71`, `t/87`, `t/96` and the others that skipped or died on the password config run; `t/36` check 37, `t/48` checks 16 and 17 and `t/60` checks 153 to 160 fail and fail the same way on the 0.33 code with this login; `t/88` and `t/94` skip (no product_expiry)
+```
+
+No apply refused a call its change had not declared (`OOM_STRICT_CALLS=1`) and no plan was refused `refused/scope`, on any of the four.
+
+Findings:
+
+- `JSON::XS` 4.04 writes a number that has been printed once as a string (`"2"` for an id put in a message), which Perl 5.36's `created_as_number` lets JSON::PP and Cpanel::JSON::XS avoid. Run on it the suite fails in five files. It is not chosen.
+- Cpanel::JSON::XS writes `5.0` back as `5.0` and negative zero as `-0.0`, where JSON::PP writes `5` and `0`; a seal over its text would not verify under JSON::PP, so every digest goes through JSON::PP (`Odoo::Ops::seal_json`).
+- Cpanel::JSON::XS has no option to decode a boolean to a plain 1 or 0; its `unblessed_bool` gives Perl booleans, which an encoder writes back as `true` and `false`, and a plan then differs from one made on JSON::PP (`t/87` on hr18 refused a plan as stale, `true` against `1`). The transports walk the answer once instead.
+- `core.configure`'s chart loading on 16 calls `ir.module.module` `search`, which its read scope did not list: declared in `calls`, it was refused at plan, so the scope now lists it.
+- `oom-accounts provision` run with a password config cannot tell whether an existing key file's key authenticates (a session cannot answer for another login) and holds the row `key-file-exists`.
+- A real API key opens no web session (Odoo's own login takes passwords). The hr18 test login's password is set to the same text as its key, which the files that open a session as the key login need.
+
+The hr18 test login `td34-hr18-test@oom.example` stays (the key config needs it). Its key is in a 0600 file under the main checkout's `tmp/` and `tmp/ops-hr18-key.conf` (0600) names it. It holds `base.group_system` (so it creates users and fields), the contact-creation and invoicing groups, the manager group of sales, purchase, stock, products, projects, accounting, HR (employees, attendance, contracts, expenses, time off, timesheets, recruitment, shifts), payroll, resource booking, surveys, documents and exceptions, 64 groups with what they imply against the administrator's 72. It lacks nine of the administrator's (export, bank-account validation, the OCA appraisal, knowledge attachment, sale-line exclusion, MIS annotation and payment-order groups) and is not uid 2.

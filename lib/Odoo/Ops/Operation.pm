@@ -6,6 +6,7 @@ use feature qw(signatures);
 no warnings 'experimental::signatures';
 
 use Odoo::Error;
+use Odoo::JSON ();
 use Odoo::Ops;
 use Odoo::Ops::Plan;
 use Odoo::Ops::Invariant;
@@ -240,7 +241,7 @@ sub check_rows ($class, $decl, $value, $label = 'rows') {
             if ( ref $v ) {
                 # a JSON true or false is a bool; any other reference is nesting
                 $bad->( " row $n: key '$k' must be a plain $ty, not a nested value" )
-                    if $ty ne 'bool' || !eval { $v->isa('JSON::PP::Boolean') };
+                    if $ty ne 'bool' || !Odoo::JSON::is_bool($v);
                 $o{$k} = $v ? 1 : 0;
                 next;
             }

@@ -193,13 +193,19 @@ ok( $emp && $prod, "seeded under stamp $tag" );
 # the ops login's.
 my $opconf = File::Spec->catfile( File::Basename::dirname($conf_path), 'ops-hx1op.conf' );
 {
+    # the login signs in by its password file (a password config) or by its API key file (a key config)
     my $pwf = $cfg->get('password_file');
-    open my $pfh, '<', $pwf or die "cannot read the ops login's password file: $!";
-    chomp( my $pw = <$pfh> );
-    close $pfh;
+    my @secret;
+    if ( defined $pwf ) {
+        open my $pfh, '<', $pwf or die "cannot read the ops login's password file: $!";
+        chomp( my $pw = <$pfh> );
+        close $pfh;
+        @secret = ( password => $pw );
+    }
+    else { @secret = ( api_key_file => $cfg->get('api_key_file') ) }
     require Odoo::Client;
     my $plain = Odoo::Client->new( ( map { $_ => $cfg->get($_) } grep { defined $cfg->get($_) } qw(url db ssl_ca_file) ),
-        login => $cfg->get('login'), password => $pw, transport => 'jsonrpc', retries => [0] );
+        login => $cfg->get('login'), @secret, transport => 'jsonrpc', retries => [0] );
     $exop = Odoo::Test::GroupOperator->make( cfg => $cfg, odoo => $plain, stamp => $stamp, conf => $opconf, label => 'op',
         groups => [ 'base_exception.group_exception_rule_manager', 'account.group_account_user' ] );
 }

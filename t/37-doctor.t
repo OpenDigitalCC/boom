@@ -137,12 +137,14 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     is( $r->{summary}{exit}, 0, 'exit 0: all ok' ) if $have_ssl;
     is( $r->{series}, 16, 'series reported' );
     is( $r->{uid}, 2, 'uid reported' );
-    for my $n (qw(config.file config.keys config.url config.fields config.transport config.runs_dir config.writes credential.key_file
+    for my $n (qw(config.file config.keys config.url config.fields config.transport config.json config.runs_dir config.writes credential.key_file
         tls.ca tls.chain reach.version reach.login_page reach.clock db.list auth.transport auth.login auth.user auth.groups
         db.served profile.crm profile.stock profile.mailing behaviour.crm.lead behaviour.stock.picking probe.acting_user_email module.crm
         write.base_url write.catchall write.mail_server write.notification_type runs config.mailcatcher transport.session server.wkhtmltopdf)) {
         isnt( status( $r, $n ), 'absent', "check $n is present" );
     }
+    like( by_name($r)->{'config.json'}{detail}, qr/\A(?:JSON::PP \(pure Perl\)|(?:Cpanel::JSON::XS|JSON::XS) \(\d)/, 'the JSON encoder in use is reported' );
+    is( status( $r, 'config.json' ), 'ok', '... and its absence is not a fault' );
     like( by_name($r)->{'tls.chain'}{detail}, qr/subject \/CN=odoo\.example; expires 2026-\d\d-\d\dT.* \(90 days\)/, 'TLS subject and expiry reported' );
     like( by_name($r)->{'db.list'}{detail}, qr/refused.*closed/, 'a refused db/list is the good case' );
     like( by_name($r)->{'module.crm'}{detail}, qr/^module crm: installed$/, 'a module the files name is listed installed' );

@@ -189,4 +189,6 @@ into this tree.
 
 Perl ≥ 5.36. Debian packages only: everything used is core
 (HTTP::Tiny, JSON::PP) or already installed (XML::LibXML,
-IO::Socket::SSL for https).
+IO::Socket::SSL for https). Cpanel::JSON::XS (`libcpanel-json-xs-perl`) is
+recommended: it decodes Odoo's answers about a hundred times faster, and
+OOM uses JSON::PP without it.
