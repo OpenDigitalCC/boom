@@ -13,6 +13,7 @@ use Encode ();
 use Cwd ();
 use Getopt::Long::Descriptive;
 use JSON::PP ();
+use Odoo::JSON ();
 use Scalar::Util qw(blessed);
 
 use Odoo::Ops;
@@ -32,7 +33,7 @@ use Odoo::Ops::Trail;
 #
 # Exit: 0 ok, 1 refused or failed, 2 usage or config, 3 apply stopped before the end.
 
-my $PRETTY = JSON::PP->new->utf8->canonical->pretty;
+my $PRETTY = Odoo::JSON->new( pretty => 1 );
 my $DAEMON;    # --daemon NAME or SOCKET: run, check, apply, approve, revert and resume go to that oomd
 
 my %COMMAND = (
@@ -463,13 +464,13 @@ sub ordered_json ($h, @first) {
     my @keys = ( ( grep { exists $h->{$_} && !$seen{$_}++ } @first ), ( grep { !$seen{$_}++ } sort keys %$h ) );
     push @keys, splice( @keys, ( grep { $keys[$_] eq 'html' } 0 .. $#keys )[0], 1 ) if grep { $_ eq 'html' } @keys;
     # utf8: the document leaves as bytes, one strict JSON text, never a wide character on a bare handle
-    my $one = JSON::PP->new->utf8->canonical->pretty->indent_length(2);
+    my $one = Odoo::JSON->new( pretty => 1, indent_length => 2 );
     my @parts;
     for my $k (@keys) {
         my $v = $one->encode( $h->{$k} );
         chomp $v;
         $v =~ s/\n/\n  /g;
-        push @parts, '  ' . JSON::PP->new->utf8->allow_nonref->encode($k) . " : $v";
+        push @parts, '  ' . Odoo::JSON->new( canonical => 0 )->encode($k) . " : $v";
     }
     return "{\n" . join( ",\n", @parts ) . "\n}\n";
 }
@@ -780,7 +781,7 @@ sub print_apply_result ($result, $path, $dir, $conf = '<conf>') {
     }
     if ( @{ $h->{custom} // [] } ) {
         say 'custom:';
-        my $j = JSON::PP->new->canonical->allow_nonref;
+        my $j = Odoo::JSON->new( utf8 => 0 );
         for my $x ( @{ $h->{custom} } ) {
             say '  ', join( ' ', grep { defined } $x->{key}, $x->{kind} ? "($x->{kind})" : undef ),
                 ': returned ', defined $x->{returned} ? $j->encode( $x->{returned} ) : 'nothing';

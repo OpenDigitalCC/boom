@@ -26,7 +26,9 @@ both together.
 
 Everything else it needs is core Perl (HTTP::Tiny, JSON::PP,
 Time::Piece) or a stock Debian package (libxml-libxml-perl,
-libio-socket-ssl-perl) — the package declares them. From a checkout
+libio-socket-ssl-perl) — the package declares them. `libcpanel-json-xs-perl`
+is recommended, not required: OOM decodes with it when it is installed and
+with JSON::PP when it is not. From a checkout
 instead: `PERL5LIB=/path/to/oom/lib`.
 
 ## Odoo-side setup

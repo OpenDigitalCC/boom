@@ -34,6 +34,32 @@ libodoo-oom-perl (0.34) UNRELEASED; urgency=medium
     shared between processes for `cache_ttl_fields_stamp` seconds (default
     5; `0` reads it in every process), so a burst of short-lived processes
     pays its three reads once.
+  * Fast JSON when it is installed (docs/specs/tidy-34.md, T-1). `Odoo::JSON`
+    is the one place that picks the encoder: `Cpanel::JSON::XS` when it
+    loads, else `JSON::PP` (`JSON::XS` 4.04 writes a number that has been
+    printed once as a string, so it is not chosen; `ODOO_OOM_JSON=pp` names
+    the encoder). `Odoo::Ops::json()` and the transports use it, every direct
+    `JSON::PP->new` of `lib/` and `bin/` is gone, and a JSON boolean is tested
+    with `Odoo::JSON::is_bool` whichever encoder made it. The `fields_get` of
+    five stock models (185 KB) decodes in 3 ms where `JSON::PP` takes 140 ms.
+    Digests (a plan's fingerprint, a run's key) are always taken over the text
+    `JSON::PP` writes (`Odoo::Ops::seal_json`), because the encoders do not
+    agree on every float (`5.0`, `-0.0`): a plan sealed under one encoder
+    verifies under another, and a plan from an earlier release still verifies.
+    `libcpanel-json-xs-perl` is a Recommends of `libodoo-oom-perl`; `doctor`
+    reports the encoder as `config.json`. Offline `t/100-json-encoders.t`.
+  * Every custom change declares its calls (T-2). The custom changes of the
+    core, documents, mailing, CRM, HR, Discuss, comms and stock operations,
+    and their undo changes, list `calls => [[model, method], ...]`, so every
+    plan of a shipped operation is scope-checked when it is made and none
+    says `scope checked at apply`. `core.configure` chart loading on 16 now
+    declares the `search` of `ir.module.module` it makes. Under
+    `OOM_STRICT_CALLS=1` (the suite and `scripts/live-proof.sh` set it) an
+    apply that makes a call its change did not declare is refused. Offline
+    `t/99-undeclared-calls.t`.
+  * `scripts/live-proof.sh hr18` runs every live file (T-3): the files that
+    need an API key get `tmp/ops-hr18-key.conf` (the key of a stamped test
+    login) and the files that need a session get the password config.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sun, 18 Oct 2026 21:00:00 +0100
 

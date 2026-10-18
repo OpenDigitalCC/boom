@@ -78,9 +78,15 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   plan as `refused/scope`, naming each pair outside the operation's
   `read_scope`, `write_scope` and the invariants' reads, and the changes
   that need it. A `custom` change lists its own calls as
-  `calls => [[model, method], ...]` (physical model names); one that lists
-  none is checked by the guard at apply as before, and the plan says
-  `scope checked at apply for <handlers>`.
+  `calls => [[model, method], ...]` (physical model names, the `read` of its
+  read-backs included). Every custom change the shipped operations plan
+  does, the core, documents, mailing, CRM, HR, Discuss, comms and stock
+  ones and their undo changes, so each of their plans is checked when it is
+  made. A change of another pack that lists none is checked by the guard at
+  apply, and the plan says `scope checked at apply for <handlers>`. Under
+  `OOM_STRICT_CALLS=1` (the offline suite and `scripts/live-proof.sh` set it)
+  an apply that makes a call its change did not declare is refused as
+  `usage`, naming the call.
 - A `custom` change says whether it can be undone. The plan line of a custom
   change whose operation has no `undo_custom` ends `revert: none`, and
   `oom-ops revert` holds it `irreversible` with the operation's name and
@@ -517,6 +523,7 @@ A program that starts a new process for each call (a web page, a cron job, `oom-
 - **The uid.** The uid of an API key is kept per url, db, login and a SHA-256 fingerprint of the key (the key itself is never stored, and neither is anything that gives it back short of guessing it). A new client uses it and skips `authenticate`. The first call Odoo refuses for credentials, access or a missing user record (Odoo's answer to a uid it does not know, read on 16, 18 and 19), while the uid is only remembered, authenticates once and keeps the uid it learns; when that is another uid the call is made again once, and when it is the same the refusal is the call's own and is raised as Odoo gave it. A wrong key has no remembered uid, so `authenticate` refuses it in Odoo's words as before, and a key revoked since is refused the same way at that second step. Only RPC transports with a key do this: a web session carries its own identity, so a `credential = password` or `session` context remembers no uid.
 - **The version and the fields.** The server version is kept per url for `cache_ttl_version` seconds (default 300; `0` keeps nothing). `fields_get` is kept per url, db, model, login and language, and used while the state of `ir.model.fields` is the one it was kept at: its newest row (a module installed or a field made adds rows), its number of rows (an uninstall removes them) and its newest `write_date` (an upgrade changes rows in place). The state is three cheap reads, made once per process for every model together, because a read per model would cost what the `fields_get` it saves costs. `write_date` alone cannot serve: Odoo leaves it empty on the rows a module loads (read on 16, 18 and 19, 2026-10-17). The state is shared between processes for `cache_ttl_fields_stamp` seconds (default 5; `0`: every process reads it; "Data cache"). When the state moves, each model is read again when next used. A session keeps the fields of the login it signed in as. A login that may not read `ir.model.fields` keeps nothing, and reads `fields_get` each time. The files hold field definitions only, which are the same for every login of a model in practice but are kept per login all the same.
 - **The directory.** `cache_dir` (default `$XDG_CACHE_HOME/oom`, else `~/.cache/oom`) is made mode 0700 and each file in it 0600; a file that is not the caller's, or that group or other can read, is not read. It holds `registry-index.json`, `uid.json`, `version.json` and `fields-<model>-<digest>.json`: ids, names, definitions and dates, never a key, a password, a session id or the value of a field. `cache = 0` in a config turns off the uid, the version and the fields for it (the operation index is not a credential and stays); delete the directory at any time and the next process fills it again. `oom-ops doctor` reports it as `config.cache` (the directory, its mode and the file names, never what is in them) and asks Odoo for the login and the version itself, whatever is remembered.
+- **The JSON encoder.** Every answer Odoo gives, and each file OOM reads, is decoded with `Cpanel::JSON::XS` when it loads, else `JSON::PP` (`Odoo::JSON`). The first is native code and decodes the `fields_get` of five stock models (185 KB) in 3 ms where `JSON::PP` takes 140 ms. `JSON::XS` is never chosen: its 4.04 writes a number that has been printed once as a string. `libcpanel-json-xs-perl` is a Recommends of `libodoo-oom-perl`: OOM works without it, on `JSON::PP`, and gives the same results. `ODOO_OOM_JSON=pp` (or `cpanel`) names the encoder instead. What a digest covers is always the text `JSON::PP` writes (a plan's fingerprint, a run's key), so a plan made under one encoder verifies under another, and a plan made by an earlier release still verifies. `oom-ops doctor` reports the encoder in use as `config.json`: its name and version, or `JSON::PP (pure Perl)` with the package that would speed it up. Neither is a fault.
 - **A long-running caller** keeps one client (one `Odoo::Ops::Context`) for its calls: the connection stays open and it signs in once, where a new client for each call signs in each time and, with the cache, only skips that work. A caller that starts a process for each call (a web page, a cron job) can leave the keeping to `oomd` ("oomd", below).
 
 Measured times for a cold and a warm read are in `docs/TEST-RESULTS.md` (`scripts/perf-cold.pl`).
@@ -777,7 +784,8 @@ after it (a skipped check says which failure it waits on):
 - `config.*`: the file loads, every key is known (an unknown key is a
   `config.keys` failure, not a thrown error), `url` is `http(s)://host`,
   `db` and `login` are present, `transport` is known, `runs_dir` exists
-  and is writable, `allow_writes` is stated (a warning when it is not:
+  and is writable, `config.json` names the JSON encoder in use ("Speed"),
+  `allow_writes` is stated (a warning when it is not:
   the config reads only). `config.mailcatcher` is `info` when the key is
   absent (`no mailcatcher key: oom-mailshot test shows mailing.preview's
   rendering instead; on a development cluster add ...`), `ok` with the URL
@@ -3186,7 +3194,7 @@ administrator's rights. Three rules make it so.
   `&nbsp;` is a space. It is still `text_derived_by: oom`.
 
 **`--json` and `--set`.** Every `--json` output of `oom-ops` and the tools is
-one strict JSON document in UTF-8 (`JSON::PP` with `utf8`; control characters
+one strict JSON document in UTF-8 (the JSON encoder in use, with `utf8`; control characters
 escaped, `html` strings included), never a `Wide character` warning or a lone
 Latin-1 byte. One `--set` takes one `key=value`; give several parameters as
 several options. A second pair after one `--set` (`--set subject=... lists=...`)

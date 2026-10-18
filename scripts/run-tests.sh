@@ -32,6 +32,8 @@ elif [[ $# -eq 0 ]]; then
     export OOM_PLAN_OBSERVE="$repo/tmp/observed-plans.jsonl"
     rm -f -- "$OOM_PLAN_OBSERVE"
 fi
+# an apply of a custom change makes only the calls it declared (Odoo::Ops::Guard)
+export OOM_STRICT_CALLS=1
 export ODOO_OOM_TEST_CONF=${ODOO_OOM_TEST_CONF:-/nonexistent}
 # the offline suite remembers nothing in the user's own cache directory
 export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$repo/tmp/test-cache}

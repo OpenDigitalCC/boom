@@ -23,6 +23,7 @@ my %reason;   # op => hold bucket => the reason of one such hold
 open my $fh, '<', $file or die "cannot read $file: $!";
 while ( my $line = <$fh> ) {
     my $h = JSON::PP->new->decode($line);
+    delete $h->{__no_calls};    # read by t/99-undeclared-calls.t
     my $r = delete $h->{__hold_reasons} // {};
     for my $op ( keys %$r ) { $reason{$op}{$_} //= $r->{$op}{$_} for keys %{ $r->{$op} } }
     for my $op ( keys %$h ) {

@@ -7,6 +7,7 @@ no warnings 'experimental::signatures';
 
 use File::Spec;
 use JSON::PP ();
+use Odoo::JSON ();
 use Scalar::Util qw(blessed);
 use HTTP::Tiny;
 use Time::Local ();
@@ -407,6 +408,7 @@ sub _static_checks ($class, $config) {
         ? _check( 'config.transport', 'ok', $tr )
         : _check( 'config.transport', 'fail', "unknown transport '$tr' (jsonrpc, xmlrpc, json2)" );
 
+    push @c, _json_check();
     push @c, _runs_dir_check($config);
 
     my $w = $config->get('allow_writes');
@@ -419,6 +421,14 @@ sub _static_checks ($class, $config) {
     push @c, $class->_credential_checks($config);
     push @c, $class->_tls_ca_check($config);
     return @c;
+}
+
+# which JSON encoder decodes Odoo's answers: the fast one is a Recommends, so its absence is a note, not a fault
+sub _json_check () {
+    my $be = Odoo::JSON->backend;
+    return $be eq 'JSON::PP'
+        ? _check( 'config.json', 'ok', 'JSON::PP (pure Perl); libcpanel-json-xs-perl (Cpanel::JSON::XS) decodes the same answers about a hundred times faster' )
+        : _check( 'config.json', 'ok', "$be (" . ( $be->VERSION // '?' ) . ')' );
 }
 
 sub _runs_dir_check ($config) {
@@ -629,7 +639,7 @@ sub _db_list ($self, $config) {
     if ( !$res->{success} ) {
         return _check( 'db.list', 'ok', "db/list is not served here (HTTP $res->{status})" );
     }
-    my $d = eval { JSON::PP->new->decode( $res->{content} ) };
+    my $d = eval { Odoo::JSON->new( utf8 => 0 )->decode( $res->{content} ) };
     return _check( 'db.list', 'ok', 'db/list answered something unreadable; treated as closed' ) if ref $d ne 'HASH';
     if ( my $e = $d->{error} ) {
         my $name = ref $e->{data} eq 'HASH' ? ( $e->{data}{name} // '' ) : '';
@@ -971,7 +981,7 @@ sub _runs_check ($self, $config) {
 sub _json_file ($path) {
     open my $fh, '<', $path or return undef;
     my $t = do { local $/; <$fh> };
-    return eval { JSON::PP->new->decode($t) };
+    return eval { Odoo::JSON->new( utf8 => 0 )->decode($t) };
 }
 
 # --- report assembly and output ---------------------------------------------

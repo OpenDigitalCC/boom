@@ -51,6 +51,7 @@ bold: 1
 17 | `/srv/projects/odoo/oom/tmp/ops-local17.conf` | `/srv/projects/odoo/oom/tmp/live-local17.conf` | no: it shares the host's one spare name with 18; record 17 as not probed
 18 | `/srv/projects/odoo/oom/tmp/ops-local18.conf` | `/srv/projects/odoo/oom/tmp/live-local18.conf` | yes
 19 | `/srv/projects/odoo/oom/tmp/ops-local19.conf` | `/srv/projects/odoo/oom/tmp/live-local19.conf` | yes
+hr18 | `/srv/projects/odoo/oom/tmp/ops-hr18-key.conf` (the API key of the stamped login `td34-hr18-test`; `ops-hr18.conf` is a password config and `live-proof.sh hr18` hands it to the files that need a session) | none | yes
 ```
 
 `oom-ops run <op> --conf <ops conf> --set k=v` plans; `oom-ops apply --conf <ops conf> --plan <plan.json>` applies. Everything on these instances may be written, created or installed (`/srv/projects/odoo/hosting/odoo-cluster/bin/odoo-instance.sh module-install <domain> <modules>` installs a module and restarts the slot; domains `demo16.localhost`, `demo.localhost` (19), `demo17.localhost`, `demo18.localhost`). Nothing else is a target: no production instance, no clone, no other project's credentials.

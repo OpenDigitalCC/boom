@@ -211,6 +211,7 @@ sub plan ($self) {
     $plan->add(
         bucket => 'post', action => 'custom', handler => $self->op_name, kind => 'post',
         model  => $p->model_name('channel'), id => $cid + 0, key => "channel:$cid",
+        calls  => [ [ $p->model_name('channel'), $p->action('post') ], [ $p->model_name('message'), 'read' ], ( @files ? ( [ $p->model_name('attachment'), 'create' ], [ $p->model_name('attachment'), 'unlink' ] ) : () ) ],    # unlink: the attachments of a post that fails
         vals   => {
             channel => $cid + 0, channel_name => $ch->{name}, body => $html,
             ( defined $reply ? ( reply_to => $reply + 0 ) : () ),
@@ -326,6 +327,7 @@ sub undo_custom ($class, $e) {
     return (
         {   bucket => 'undo-post', action => 'custom', handler => 'discuss.delete', kind => 'delete',
             model  => ( ref $e->{created} eq 'ARRAY' && $e->{created}[0] ? $e->{created}[0]{model} : 'mail.message' ), id => $mid, key => "undo:message:$mid", unmakes => 1,
+            calls  => [ [ ( ref $e->{created} eq 'ARRAY' && $e->{created}[0] ? $e->{created}[0]{model} : 'mail.message' ), 'read' ] ],
             vals   => { message => $mid, channel => $cid },
             line   => "empty message $mid of channel $cid: its body and attachments go, and Odoo keeps the message record",
             reason => "undo discuss.post: Odoo has no way to unsend a message; its own client empties it and removes its attachments, and the record stays",

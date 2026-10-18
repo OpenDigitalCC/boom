@@ -13,6 +13,7 @@ use Scalar::Util qw(blessed);
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Invariant;
+use Odoo::Ops::Guard ();
 use Odoo::Ops::Journal;
 use Odoo::Ops::Blob;
 use Odoo::Ops::Plan;
@@ -593,6 +594,8 @@ sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
     if ( $action eq 'custom' ) {
         # The operation that planned it knows how to carry it out.
         my $class = Odoo::Ops::Registry->new->class_for( $c->{handler} );
+        # OOM_STRICT_CALLS=1 (the offline suite sets it): the apply may make only the calls the change declared
+        local $Odoo::Ops::Guard::DECLARED = $ENV{OOM_STRICT_CALLS} && ref $c->{calls} eq 'ARRAY' ? { map { ( "$_->[0].$_->[1]" => 1 ) } @{ $c->{calls} } } : undef;
         my $out = $class->apply_custom( $client, $c );
         $entry->{id}       = $out->{id} if defined $out->{id};
         $entry->{returned} = $out->{returned} if exists $out->{returned};

@@ -9,6 +9,7 @@ use Cwd ();
 use File::Basename qw(basename dirname);
 use File::Spec;
 use JSON::PP ();
+use Odoo::JSON ();
 use Scalar::Util qw(blessed);
 use Time::HiRes ();
 
@@ -82,7 +83,7 @@ another instance than the config's is refused.
 
 =cut
 
-my $PRETTY = JSON::PP->new->utf8->canonical->pretty;
+my $PRETTY = Odoo::JSON->new( pretty => 1 );
 
 sub new ($class, %a) {
     my $config = $a{config} or Odoo::Error->throw( kind => 'config', message => 'service needs a config' );

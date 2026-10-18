@@ -9,6 +9,7 @@ use lib "$FindBin::RealBin/../lib";
 
 use Getopt::Long::Descriptive;
 use JSON::PP ();
+use Odoo::JSON ();
 use Scalar::Util qw(blessed);
 
 use Odoo::Ops::Trail;
@@ -109,7 +110,7 @@ my $rc = eval { Odoo::Ops::Trail->begin(\@ARGV); $impl->() } // do {
     if ($WANT_JSON) {
         my %o = $e ? ( kind => $e->kind, code => $e->code // $e->kind, message => $e->message, fix => $fix )
                    : ( kind => 'error', code => 'error', message => "$err" =~ s/\n+\z//r, fix => undef );
-        print JSON::PP->new->utf8->canonical->pretty->encode( { error => \%o } );
+        print Odoo::JSON->new( pretty => 1 )->encode( { error => \%o } );
     }
     elsif ($e) {
         print STDERR 'oom-mailshot: ', $e->kind, ( $e->code && $e->code ne $e->kind ? '/' . $e->code : '' ), ': ', $e->message, "\n";
