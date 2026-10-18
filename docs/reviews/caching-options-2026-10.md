@@ -4,6 +4,8 @@ subtitle: "Measured on the local Odoo 18 with Odoo under load, for the owner to 
 brand: plain
 ---
 
+> **Ruled by the owner 2026-10-18:** see the rulings at the end of this paper.
+
 # The answer
 
 ::: widebox
@@ -346,3 +348,14 @@ scripts/cache-bench.pl --report FILE.json
 ```
 
 The first limits the 18's container and restores it by a trap; the second prints the tables from a result file. The offline test is `t/63-cache-bench.t`. Seed and clean-up of the stamped records were done with throwaway scripts under `tmp/` (not committed): a category, 80 products, two attributes with three values each and one product with nine variants, all named `ca1-1018 ...`.
+
+# The owner's rulings, 2026-10-18
+
+| Question | Ruling |
+|---|---|
+| May OOM hold a data cache? | **Yes, opt-in.** A read-through cache for named reads, off unless a config turns it on. Every cached answer says `cached`, its age and how it was checked. Stock, reservations, pickings and order state never go through it. |
+| Who sets staleness? | **The caller, per read.** The caller names the bound on each read; `0` means it must be live. OOM sets no default. |
+| How is it kept true? | **The shared signal ("sigs").** A model's last-change date and count, checked once and shared between processes for the caller's bound. |
+| Odoo-pushed signals? | **Later, if needed.** Measure on the real shop first. A push needs a listener, and the owner has ruled out an event loop in oomd. |
+| Where is it held? | **Files, per login,** owner-only, in OOM's cache directory. Works in-process and under oomd, with no new dependency. |
+| Customer prices? | **Per customer only.** A price read is cached keyed by the login and the pricelist it resolves to, never shared across customers. Checkout always re-reads live. |
