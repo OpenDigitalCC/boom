@@ -1,0 +1,85 @@
+login: alice.shp@consumer.example
+## read product.template
+{"error":"fault | Odoo Server Error: You are not allowed to access 'Tax' (account.tax) records.\n\nThis operation is allowed for the following groups:\n\t- Invoicing/Billing\n\t- Invoicing/Billing Administrator\n\t- Sales/User: Own Documents Only\n\t- Technical/Show Accounting Features - Readonly\n\t- User types/Internal User\n\t- User types/Public\n\nContact your administrator to request access if necessary.","ok":0,"op":"core.read","stage":"plan","took":"0.88s"}
+
+## read product.product
+{"error":"fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.\n\nThis operation is allowed for the following groups:\n\t- Inventory/Administrator\n\t- Sales/User: Own Documents Only\n\t- User types/Internal User\n\nContact your administrator to request access if necessary.","ok":0,"op":"core.read","stage":"plan","took":"0.75s"}
+
+## read product.attribute
+{"ok":1,"op":"core.read","report":{"count":3,"first":{"id":1,"name":"Brand","value_ids":[]}},"took":"0.72s"}
+
+## read product.attribute.value
+{"ok":1,"op":"core.read","report":{"count":5,"first":{"attribute_id":2,"attribute_id_name":"Size","id":1,"name":"S"}},"took":"0.69s"}
+
+## read product.template.attribute.line
+{"ok":1,"op":"core.read","report":{"count":4,"first":{"attribute_id":2,"attribute_id_name":"Size","id":1,"product_tmpl_id":9,"product_tmpl_id_name":"Cotton tote bag (mistaken duplicate, archived)","value_ids":[1,2,3]}},"took":"0.69s"}
+
+## read product.template.attribute.value
+{"ok":1,"op":"core.read","report":{"count":10,"first":{"id":1,"name":"S","price_extra":0}},"took":"0.70s"}
+
+## read product.pricelist
+{"ok":1,"op":"core.read","report":{"count":3,"first":{"currency_id":144,"currency_id_name":"GBP","id":1,"item_ids":[],"name":"Public Pricelist"}},"took":"0.71s"}
+
+## read product.pricelist.item
+{"ok":1,"op":"core.read","report":{"count":3,"first":{"compute_price":"percentage","fixed_price":0,"id":3,"min_quantity":10,"percent_price":20,"pricelist_id":3,"pricelist_id_name":"Business (GBP) (GBP)","product_tmpl_id":4,"product_tmpl_id_name":"[SHP-RCE-KG] Basmati rice (per kg)"}},"took":"0.70s"}
+
+## read account.tax
+{"error":"fault | Odoo Server Error: You are not allowed to access 'Tax' (account.tax) records.\n\nThis operation is allowed for the following groups:\n\t- Invoicing/Billing\n\t- Invoicing/Billing Administrator\n\t- Sales/User: Own Documents Only\n\t- Technical/Show Accounting Features - Readonly\n\t- User types/Internal User\n\t- User types/Public\n\nContact your administrator to request access if necessary.","ok":0,"op":"core.read","stage":"plan","took":"0.66s"}
+
+## read account.fiscal.position
+{"ok":1,"op":"core.read","report":{"count":1,"first":{"id":1,"name":"Business (VAT shown separately)"}},"took":"0.68s"}
+
+## read delivery.carrier
+{"error":"fault | Odoo Server Error: You are not allowed to access 'Shipping Methods' (delivery.carrier) records.\n\nThis operation is allowed for the following groups:\n\t- Administration/Settings\n\t- Extra Rights/Contact Creation\n\t- Inventory/Administrator\n\t- Inventory/User\n\t- Sales/Administrator\n\t- Sales/User: Own Documents Only\n\nContact your administrator to request access if necessary.","ok":0,"op":"core.read","stage":"plan","took":"0.73s"}
+
+## read delivery.price.rule
+{"error":"fault | Odoo Server Error: You are not allowed to access 'Delivery Price Rules' (delivery.price.rule) records.\n\nThis operation is allowed for the following groups:\n\t- Inventory/Administrator\n\t- Sales/Administrator\n\t- Sales/User: Own Documents Only\n\nContact your administrator to request access if necessary.","ok":0,"op":"core.read","stage":"plan","took":"0.70s"}
+
+## read product.tag
+{"ok":1,"op":"core.read","report":{"count":0,"first":null},"took":"0.70s"}
+
+## read product.category
+{"ok":1,"op":"core.read","report":{"count":4,"first":{"id":1,"name":"All"}},"took":"0.75s"}
+
+## read uom.uom
+{"error":"fault | Odoo Server Error: You are not allowed to access 'Product Unit of Measure' (uom.uom) records.\n\nThis operation is allowed for the following groups:\n\t- Administration/Settings\n\t- Inventory/Administrator\n\t- Sales/Administrator\n\t- Sales/User: Own Documents Only\n\t- User types/Internal User\n\nContact your administrator to request access if necessary.","ok":0,"op":"core.read","stage":"plan","took":"0.72s"}
+
+## read stock.warehouse
+{"error":"fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.\n\nThis operation is allowed for the following groups:\n\t- Inventory/Administrator\n\t- Sales/User: Own Documents Only\n\t- User types/Internal User\n\nContact your administrator to request access if necessary.","ok":0,"op":"core.read","stage":"plan","took":"0.81s"}
+
+## read stock.quant
+{"error":"fault | Odoo Server Error: You are not allowed to access 'Quants' (stock.quant) records.\n\nThis operation is allowed for the following groups:\n\t- Inventory/User\n\t- User types/Internal User\n\nContact your administrator to request access if necessary.","ok":0,"op":"core.read","stage":"plan","took":"0.77s"}
+
+## read stock.lot
+{"error":"fault | Odoo Server Error: You are not allowed to access 'Lot/Serial' (stock.lot) records.\n\nThis operation is allowed for the following groups:\n\t- Inventory/User\n\nContact your administrator to request access if necessary.","ok":0,"op":"core.read","stage":"plan","took":"0.68s"}
+
+## read stock.location
+{"error":"fault | Odoo Server Error: You are not allowed to access 'Inventory Locations' (stock.location) records.\n\nThis operation is allowed for the following groups:\n\t- Extra Rights/Contact Creation\n\t- Inventory/Administrator\n\t- Sales/Administrator\n\t- Sales/User: Own Documents Only\n\t- User types/Internal User\n\nContact your administrator to request access if necessary.","ok":0,"op":"core.read","stage":"plan","took":"0.69s"}
+
+## read res.partner
+{"error":"usage | core.read: res.partner has no field 'credit_limit'","ok":0,"op":"core.read","stage":"plan","took":"0.68s"}
+
+## read res.users
+{"ok":1,"op":"core.read","report":{"count":1,"first":{"id":7,"login":"alice.shp@consumer.example"}},"took":"0.77s"}
+
+## read res.company
+{"ok":1,"op":"core.read","report":{"count":1,"first":{"id":1,"name":"Corner Provisions Ltd"}},"took":"0.75s"}
+
+## read sale.order
+{"ok":1,"op":"core.read","report":{"count":0,"first":null},"took":"0.75s"}
+
+## read sale.order.line
+{"ok":1,"op":"core.read","report":{"count":0,"first":null},"took":"0.74s"}
+
+## read account.move
+{"ok":1,"op":"core.read","report":{"count":0,"first":null},"took":"0.79s"}
+
+## read account.payment
+{"error":"fault | Odoo Server Error: You are not allowed to access 'Payments' (account.payment) records.\n\nThis operation is allowed for the following groups:\n\t- Invoicing/Billing\n\t- Technical/Show Accounting Features - Readonly\n\nContact your administrator to request access if necessary.","ok":0,"op":"core.read","stage":"plan","took":"0.72s"}
+
+## read stock.picking
+{"ok":1,"op":"core.read","report":{"count":0,"first":null},"took":"0.80s"}
+
+## read ir.config_parameter
+{"error":"fault | Odoo Server Error: You are not allowed to access 'System Parameter' (ir.config_parameter) records.\n\nThis operation is allowed for the following groups:\n\t- Administration/Settings\n\nContact your administrator to request access if necessary.","ok":0,"op":"core.read","stage":"plan","took":"0.70s"}
+

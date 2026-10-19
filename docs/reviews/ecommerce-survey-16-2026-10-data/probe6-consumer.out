@@ -1,0 +1,22 @@
+== consumer (order 14, partner 7) ==
+line add: rice 5.000 kg (first call in process) ok   1.12s
+line add: almonds 1.250 kg                     ok   0.23s
+line add: tea tin 2                            ok   0.22s
+    after three adds: total=134.69 (untaxed 114.15, tax 20.54) pricelist=Consumer (GBP) (GBP) lines: #23 [SHP-RCE-KG] Basmati r qty=12 unit=4.8; #25 [SHP-TEA-U] Loose leaf qty=2 unit=5.9; #27 [SHP-RCE-KG] Basmati r qty=5 unit=4.8; #28 [SHP-ALM-KG] Almonds,  qty=1.25 unit=14.4; #29 [SHP-TEA-U] Loose leaf qty=2 unit=5.9; #26 DELIVERY qty=1 unit=11.49
+quantity change, decimal: rice 5 -> 2.345      ok   0.25s
+    after 2.345: total=121.95 (untaxed 103.53, tax 18.42) pricelist=Consumer (GBP) (GBP) lines: #23 [SHP-RCE-KG] Basmati r qty=12 unit=4.8; #25 [SHP-TEA-U] Loose leaf qty=2 unit=5.9; #27 [SHP-RCE-KG] Basmati r qty=2.345 unit=4.8; #28 [SHP-ALM-KG] Almonds,  qty=1.25 unit=14.4; #29 [SHP-TEA-U] Loose leaf qty=2 unit=5.9; #26 DELIVERY qty=1 unit=11.49
+quantity change across a price break: rice -> 12.000 ok   0.21s
+    after 12: total=168.29 (untaxed 142.15, tax 26.14) pricelist=Consumer (GBP) (GBP) lines: #23 [SHP-RCE-KG] Basmati r qty=12 unit=4.8; #25 [SHP-TEA-U] Loose leaf qty=2 unit=5.9; #27 [SHP-RCE-KG] Basmati r qty=12 unit=4.8; #28 [SHP-ALM-KG] Almonds,  qty=1.25 unit=14.4; #29 [SHP-TEA-U] Loose leaf qty=2 unit=5.9; #26 DELIVERY qty=1 unit=11.49
+delivery 1/3: wizard update_price (by weight)  ok   0.37s
+delivery 2/3: read the wizard price            ok   0.05s
+delivery 3/3: wizard button_confirm (16.53)    ok   0.45s
+    after delivery: total=173.33 (untaxed 147.19, tax 26.14) pricelist=Consumer (GBP) (GBP) lines: #23 [SHP-RCE-KG] Basmati r qty=12 unit=4.8; #25 [SHP-TEA-U] Loose leaf qty=2 unit=5.9; #27 [SHP-RCE-KG] Basmati r qty=12 unit=4.8; #28 [SHP-ALM-KG] Almonds,  qty=1.25 unit=14.4; #29 [SHP-TEA-U] Loose leaf qty=2 unit=5.9; #30 DELIVERY qty=1 unit=16.53
+basket read: order, then its lines             ok   0.05s
+line remove: core.action unlink (almonds)      ok   0.24s
+    after remove: total=155.33 (untaxed 132.19, tax 23.14) pricelist=Consumer (GBP) (GBP) lines: #23 [SHP-RCE-KG] Basmati r qty=12 unit=4.8; #25 [SHP-TEA-U] Loose leaf qty=2 unit=5.9; #27 [SHP-RCE-KG] Basmati r qty=12 unit=4.8; #29 [SHP-TEA-U] Loose leaf qty=2 unit=5.9; #30 DELIVERY qty=1 unit=16.53
+empty the basket: unlink line 23               ok   0.24s
+empty the basket: unlink line 25               ok   0.25s
+empty the basket: unlink line 27               ok   0.26s
+empty the basket: unlink line 29               ok   0.26s
+empty the basket: unlink line 30               ok   0.23s
+    emptied: total=0 (untaxed 0, tax 0) pricelist=Consumer (GBP) (GBP) lines: 

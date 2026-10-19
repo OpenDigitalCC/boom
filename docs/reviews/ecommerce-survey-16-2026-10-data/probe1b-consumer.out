@@ -1,0 +1,49 @@
+login: alice.shp@consumer.example
+## product.template readable: name list_price alternative_product_ids accessory_product_ids uom_id website_published is_published available_threshold show_availability allow_out_of_stock_order out_of_stock_message weight tracking use_expiration_date description_sale categ_id product_variant_ids attribute_line_ids product_tag_ids sale_ok active detailed_type currency_id website_url website_ribbon_id barcode default_code optional_product_ids
+   refused: taxes_id => fault | Odoo Server Error: You are not allowed to access 'Tax' (account.tax) records.
+   refused: qty_available => fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.
+   refused: virtual_available => fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.
+   refused: incoming_qty => fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.
+   refused: outgoing_qty => fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.
+   refused: standard_price => usage | core.read: product.template has no field 'standard_price'
+## product.product readable: display_name lst_price list_price default_code barcode product_template_attribute_value_ids combination_indices volume weight
+   refused: price => usage | core.read: product.product has no field 'price'
+   refused: free_qty => fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.
+   refused: qty_available => fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.
+   refused: virtual_available => fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.
+   refused: incoming_qty => fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.
+   refused: outgoing_qty => fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.
+   refused: taxes_id => fault | Odoo Server Error: You are not allowed to access 'Tax' (account.tax) records.
+   refused: standard_price => usage | core.read: product.product has no field 'standard_price'
+   refused: packaging_ids => fault | Odoo Server Error: You are not allowed to access 'Product Packaging' (product.packaging) records.
+## res.partner readable: name ref type parent_id street city zip country_id email phone property_product_pricelist property_account_position_id child_ids commercial_partner_id is_company vat property_payment_term_id customer_rank
+   refused: credit_limit => usage | core.read: res.partner has no field 'credit_limit'
+   refused: use_partner_credit_limit => usage | core.read: res.partner has no field 'use_partner_credit_limit'
+   refused: credit => usage | core.read: res.partner has no field 'credit'
+   refused: debit => usage | core.read: res.partner has no field 'debit'
+   refused: total_invoiced => usage | core.read: res.partner has no field 'total_invoiced'
+## delivery.carrier readable: 
+   refused: name => fault | Odoo Server Error: You are not allowed to access 'Shipping Methods' (delivery.carrier) records.
+   refused: delivery_type => fault | Odoo Server Error: You are not allowed to access 'Shipping Methods' (delivery.carrier) records.
+   refused: fixed_price => fault | Odoo Server Error: You are not allowed to access 'Shipping Methods' (delivery.carrier) records.
+   refused: free_over => fault | Odoo Server Error: You are not allowed to access 'Shipping Methods' (delivery.carrier) records.
+   refused: price_rule_ids => fault | Odoo Server Error: You are not allowed to access 'Shipping Methods' (delivery.carrier) records.
+   refused: is_published => fault | Odoo Server Error: You are not allowed to access 'Shipping Methods' (delivery.carrier) records.
+   refused: website_published => fault | Odoo Server Error: You are not allowed to access 'Shipping Methods' (delivery.carrier) records.
+   refused: product_id => fault | Odoo Server Error: You are not allowed to access 'Shipping Methods' (delivery.carrier) records.
+## stock.warehouse readable: 
+   refused: name => fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.
+   refused: code => fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.
+   refused: lot_stock_id => fault | Odoo Server Error: You are not allowed to access 'Warehouse' (stock.warehouse) records.
+## stock.lot readable: 
+   refused: name => fault | Odoo Server Error: You are not allowed to access 'Lot/Serial' (stock.lot) records.
+## uom.uom readable: 
+   refused: name => fault | Odoo Server Error: You are not allowed to access 'Product Unit of Measure' (uom.uom) records.
+   refused: rounding => fault | Odoo Server Error: You are not allowed to access 'Product Unit of Measure' (uom.uom) records.
+## account.tax readable: 
+   refused: name => fault | Odoo Server Error: You are not allowed to access 'Tax' (account.tax) records.
+   refused: amount => fault | Odoo Server Error: You are not allowed to access 'Tax' (account.tax) records.
+   refused: price_include => fault | Odoo Server Error: You are not allowed to access 'Tax' (account.tax) records.
+## sale.order readable: name state partner_id partner_invoice_id partner_shipping_id amount_total amount_untaxed amount_tax order_line carrier_id delivery_status invoice_status warehouse_id pricelist_id fiscal_position_id invoice_ids picking_ids partner_credit_warning payment_term_id
+## sale.order.line readable: order_id product_id product_uom_qty price_unit price_subtotal price_total tax_id discount qty_delivered qty_invoiced is_delivery
+## account.move readable: name state payment_state amount_total move_type partner_id invoice_date_due amount_residual

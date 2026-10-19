@@ -1,0 +1,15 @@
+use feature qw(say signatures); no warnings "experimental::signatures"; our ($F,$T,$cfg);
+require '/srv/projects/odoo/oom/.claude/worktrees/sh1/tmp/shoplib.pl';
+say "login: ", $cfg->get('login');
+my ($mine,$theirs,$partner,$prod,$line) = @ENV{qw(P_ORDER P_OTHER_ORDER P_PARTNER P_PROD P_LINE)};
+my $brief = sub ($rep) { { count => $rep->{count}, rows => $rep->{rows} } };
+show( "read orders", attempt('core.read', model=>'sale.order', fields=>'name,state,partner_id,amount_total,carrier_id', limit=>20), $brief );
+show( "read order lines", attempt('core.read', model=>'sale.order.line', fields=>'order_id,product_id,product_uom_qty,price_unit', limit=>20), $brief );
+show( "read other order $theirs by id", attempt('core.read', model=>'sale.order', ids=>$theirs, fields=>'name'), $brief );
+show( "create a draft order for self", attempt('core.make', model=>'sale.order', 'set.partner_id'=>$partner) );
+show( "create a draft order with a line", attempt('core.make', model=>'sale.order', 'set.partner_id'=>$partner, 'lines.order_line'=>[{product_id=>$prod, product_uom_qty=>1}]) );
+show( "write own draft order (client_order_ref)", attempt('core.set', model=>'sale.order', id=>$mine, 'set.client_order_ref'=>'PO-1') );
+show( "add a line to own draft order", attempt('core.make', model=>'sale.order.line', 'set.order_id'=>$mine, 'set.product_id'=>$prod, 'set.product_uom_qty'=>1) );
+show( "change a line quantity", attempt('core.set', model=>'sale.order.line', id=>$line, 'set.product_uom_qty'=>3) );
+show( "choose delivery (wizard update_price)", attempt('core.wizard', model=>'choose.delivery.carrier', for=>'sale.order', records=>$mine, method=>'update_price', values=>{carrier_id=>2}) );
+show( "confirm own draft order (sale.confirm)", attempt('sale.confirm', order=>$mine) );

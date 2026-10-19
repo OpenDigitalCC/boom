@@ -1,0 +1,10 @@
+use feature qw(say signatures); no warnings "experimental::signatures"; our ($F,$T,$cfg);
+require '/srv/projects/odoo/oom/.claude/worktrees/sh1/tmp/shoplib.pl';
+my $o = admin();
+my ($tag) = @{ $o->model('product.tag')->search([['name','=','End of line']]) };
+my $feat = sub ($label, $dom, %o) { my $r = attempt('core.read', model=>'product.template', fields=>'default_code,sale_ok,is_published,website_published,active', domain=>[['default_code','like','SHP-EOL'],@$dom], limit=>20, %o); say "$label => ", ($r->{ok} ? join(', ', map { "$_->{default_code}(pub=$_->{is_published}/$_->{website_published},sale=$_->{sale_ok})" } @{ $r->{report}{rows} }) : "ERROR $r->{error}"); };
+$feat->('all active', []);
+$feat->('is_published', [['is_published','=',1]]);
+$feat->('website_published domain', [['website_published','=',1]]);
+$feat->('featured = is_published and sale_ok', [['is_published','=',1],['sale_ok','=',1]]);
+$feat->('featured, not tagged End of line', [['is_published','=',1],['sale_ok','=',1],['product_tag_ids','not in',[$tag]]]);
