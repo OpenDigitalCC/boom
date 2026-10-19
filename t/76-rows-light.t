@@ -40,7 +40,10 @@ require Odoo::Ops::Rows;
 require Odoo::Ops::Operation;
 my $decl = { type => 'rows', max => 2, row => { a => 'int', b => 'str?' } };
 is_deeply( Odoo::Ops::Rows->check( $decl, [ { a => '4' } ], 'x' ), [ { a => 4 } ], 'Rows->check types a row' );
-for my $bad ( [ { a => 'z' } ], [ {}, {}, {} ], [ { a => 1, c => 2 } ] ) {
+is_deeply( Odoo::Ops::Rows->check( $decl, [ { a => 1, b => "l1\nl2\t\r" } ], 'x' ), [ { a => 1, b => "l1\nl2\t\r" } ], 'Rows->check allows lines and tabs' );
+my $long = { type => 'rows', max => 1, row => { a => 'int', b => { type => 'str?', max => 9000 } } };
+is( length Odoo::Ops::Rows->check( $long, [ { a => 1, b => 'x' x 9000 } ], 'x' )->[0]{b}, 9000, 'Rows->check takes a key\'s own max' );
+for my $bad ( [ { a => 'z' } ], [ {}, {}, {} ], [ { a => 1, c => 2 } ], [ { a => 1, b => "a\x01" } ], [ { a => 1, b => 'x' x 4097 } ] ) {
     my $e1 = eval { Odoo::Ops::Rows->check( $decl, $bad, 'x' ); 1 } ? undef : $@;
     my $e2 = eval { Odoo::Ops::Operation->check_rows( $decl, $bad, 'x' ); 1 } ? undef : $@;
     ok( $e1 && $e2, 'both refuse' );

@@ -71,7 +71,7 @@ use Odoo::Ops::Pack;
 sub op_name { 'lab36.ask' }
 sub summary { 'what may this login do' }
 sub params { { model => { type => 'str', required => 1 }, op => { type => 'str', default => 'read' }, groups => { type => 'str' } } }
-sub read_scope { { 'res.users' => ['has_group'], 'ir.model.data' => ['check_object_reference'], 'hr.leave' => [ 'check_access_rights', 'has_access' ], 'res.partner' => [ 'check_access_rights', 'has_access' ] } }
+sub read_scope { { 'res.users' => ['has_group'], 'hr.leave' => [ 'check_access_rights', 'has_access' ], 'res.partner' => [ 'check_access_rights', 'has_access' ] } }
 sub report ($self) {
     return { may => Odoo::Ops::Pack->may( $self, $self->param('model'), $self->param('op') ),
         ( defined $self->param('groups') ? ( has => Odoo::Ops::Pack->has_groups( $self, split /,/, $self->param('groups') ) ) : () ) };
@@ -103,7 +103,6 @@ my $fake = Odoo::Test::FakeOdoo->new(
         'hr.leave.has_access' => sub ( $fk, $a, $kw ) { return $a->[1] eq 'read' ? JSON::PP::true : JSON::PP::false },
         'res.partner.has_access' => sub { JSON::PP::true },
         'res.users.has_group' => sub ( $fk, $a, $kw ) { return $a->[1] eq 'base.group_user' ? JSON::PP::true : JSON::PP::false },
-        'ir.model.data.check_object_reference' => sub { [ 'res.groups', 1 ] },
     },
 );
 sub ctx_for (%conf) {

@@ -2311,6 +2311,23 @@ Live, one series at a time (gate `ODOO_OOM_LIVE_LAB36=1`, set by `live-proof.sh`
 - Regression, the same series one at a time: `t/99-integration.t`, `t/98-integration-write.t`, `t/95-usecases.t` (on 16 and 19; on 18 `t/95` fails at its CRM lead create on demo18's known `county_id` fault) and `t/84-runner-fixes-live.t`, `t/79-core-has-groups-live.t`, `t/96-core-import-live.t` (on 16, 18 and 19) pass.
 
 Found: on 16, 18 and 19 a raw `search` with `id in ["12", "13"]` answers the rows (Odoo reads the strings as numbers) while `parent_id = "12"` answers no rows and no error; the access check is `check_access_rights` with `raise_exception=False` on 16 and `has_access` on the empty recordset on 18 and 19 (`check_access` is private there; `check_access_rights` is still answered); on 18 Odoo cancels a leave through the wizard only once it is validated (a leave in `confirm` is refused, "This time off cannot be cancelled.") and the undo `action_reset_confirm` leaves it in `confirm`; `hr.leave` has no `active` field on 18. 17 is not probed.
+## 2026-10-19 - core.has_groups drops unknown; rows text holds lines and tabs (fixes-37), live on 16 and 18
+
+From docs/specs/fixes-37.md. Offline: `t/79-core-has-groups.t` (8 subtests; the answer is `groups` only, an unknown id is 0, no `ir.model.data` call, the scope is `has_group`, three groups make three calls in the transaction audit), `t/76-rows-params.t` and `t/76-rows-light.t` (newline, carriage return and tab pass; chr 0 to 8, 11, 12, 14 to 31 and 127 are refused naming the row and key; a key declared `{ type => 'str?', max => N }` takes N and the refusal names N; a bad key max is `config`; `Rows->check` and `Operation->check_rows` agree; `%INC` unchanged). Live, `t/79-core-has-groups-live.t` (stamp `gr1-1019-N`, an internal and a portal user, 4 ids of which one is made up), transaction audit counted:
+
+```datatable
+columns: Series | Calls before | Calls after | 50 ids
+widths: 2cm | 4cm | 4cm | X
+bold: 1
+---
+16 internal | 6 (4 has_group, 2 check_object_reference) | 4 (has_group) | 2.4 to 3.3 s (4.8 s before)
+16 portal | 7 (4 + 3) | 4 | 2.8 to 3.0 s
+18 internal | 6 (4 + 2) | 4 | 2.4 s
+18 portal | 7 (4 + 3) | 4 | 2.4 s
+```
+
+The "before" is the same test run against the code of `main` before the change. `t/128-lab36-live.t` (`Pack->has_groups` as an internal login) passed on 16 and 18 with the answer carrying `groups` only. 19, hr18 and 17 not probed (the owner's live runs are on 16 and 18 for this piece). Found: `core.make` types the keys of a `lines.<field>` row from `fields_get` as `str` with the default 4096; its text keys now take newlines (no key there declares a longer `max`).
+
 ## 2026-10-19 - The generic pieces a shop needs (core-36), live on 16, 18, 19 and shop16
 
 From docs/specs/core-36.md. Offline: `./scripts/run-tests.sh --summary` passes (136 files, 9954 tests). `t/110-acting.t` (114 tests) holds C-1: no service credential refuses before any call; a key Odoo refuses, an unknown login and the service login itself are `no-person` (the service credential is not signed in for them); the person is Odoo's answer whatever `partner_id`, `login` and `uid` parameters say, and `Acting::person` reads no parameter; `own` returns the person's and the company's orders, refuses another customer's, a missing one and a mixed list as `not-yours` in words that name the model and the ids and nothing else; a plan carries the person and the service login in its seal (an edited person is `fingerprint`); another person's apply, revert and resume are `not-yours` with nothing written and no journal; the service credential makes the writes (`create_uid`); every audit line, at the transaction level and in the run folder, names the person, `via` and `acts_for` and each call its `client`; the scope binds the service client (twin guard); the daemon path with `act_as` (plan, refused apply, the service label as no person, the `refused` and `command` lines marked); `doctor`'s `act_as` line; the pack lint; no key in any file or warning. `t/111-core36.t` (97 tests) holds C-2 (every allowed key sent, the others refused naming the list, the pricelist parameter and `context.pricelist` one thing, the data cache keyed on the context), C-4 (`core.read`, `get`, `set` applied, `make` and `archive` on a model with no dot), C-3 on 16, 18 and 19 (demand, reserved, state, lot and location per line, `fully_reserved`, a cancelled move not counted, an order with no move, a server without `sale_stock`, a read that fails leaving the confirm done) and C-5 (counts, a quant made, the reason as the inventory name, unchanged and ambiguous rows, revert by counter-adjustment, a stale revert, a wizard, usage errors).

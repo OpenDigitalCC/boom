@@ -746,7 +746,7 @@ When the key has expired, or the login is archived, or the key was deleted, the 
 | `core.user` | write | users and portal users through Odoo's flows: create, password and API key from files, reset, reset-take (a reset link becomes a password), activate, groups |
 | `core.access` | write | an app's groups, model access and record rules from its role file (see "Roles"), the stage 0 of `oom-accounts provision` |
 | `core.whoami` | read | the identity the connection acts as and the groups that user holds, by name (see "The groups a session holds") |
-| `core.has_groups` | read | whether the login the context carries holds each of up to 50 groups, by xml id, as `{ groups, unknown }` (see "Whether the person holds a group") |
+| `core.has_groups` | read | whether the login the context carries holds each of up to 50 groups, by xml id, as `{ groups }` (see "Whether the person holds a group") |
 | `core.credential` | now | your own password changed, or two-factor turned on or off, at once, with nothing planned, stored or echoed (see "Credential changes") |
 | `core.attach` | write | files onto any record (path and checksum in the plan, never the bytes); `replace` swaps one of the same name |
 | `core.fetch` | read | a record's attachments written to files (0600), checksums compared |
@@ -1470,16 +1470,13 @@ exactly `module.name`, an empty list and a list over 50 are `usage` errors, rais
 before Odoo is asked. Duplicates are asked once. The answer is:
 
 ```
-{ "groups": { "base.group_user": 1, "x_none.group_x": 0 }, "unknown": [ "x_none.group_x" ] }
+{ "groups": { "base.group_user": 1, "x_none.group_x": 0 } }
 ```
 
-`1` is held and `0` is not held. An id Odoo has no group for is answered `0` and is
-also listed in `unknown`, so a caller can tell "not held" from "no such group"; Odoo's
-`has_group` answers false for it and does not raise. An id answered `0` is looked up with
-`ir.model.data.check_object_reference`, which any user may call: Odoo answers
-`External ID not found in the system` for an id it does not have, and that answer alone
-lists an id as unknown. A portal user is refused the group itself, which says it exists.
-Any other fault of either call is raised.
+`1` is held and `0` is not held. An id Odoo has no group for is answered `0`, like a
+group the person does not hold; Odoo's `has_group` answers false for it and does not
+raise, and the operation asks nothing else, so it makes one call for each id and none to
+`ir.model.data`. A fault of `has_group` is raised.
 
 Odoo's own method is used as the series gives it. Before 18 `res.users.has_group(xmlid)`
 is a model method that answers for the calling user. From 18 it is a record method called
@@ -1487,14 +1484,15 @@ on the user's own id (`[[uid], xmlid]`); an internal user may ask about another 
 record there and a portal user is refused. The `has_groups` method of 18 and 19 takes one
 comma spec and answers one boolean for all of it, so it cannot say which group is held, and
 the operation makes one `has_group` call for each id (about 50 ms each on the local
-cluster: 4 ids in about 0.3 s; 50 unknown ids, which need a second call each, in about
-4.8 s). `base.group_no_one` answers `0` on 18 and 19 outside debug mode, which an RPC call
+cluster: 4 ids in about 0.2 s, 50 ids in about 2.4 to 3.3 s). `base.group_no_one` answers `0` on 18 and 19 outside debug mode, which an RPC call
 never is.
 
 The audit line of the read records the operation and `groups_asked`, the count; the groups
 are not recorded. A read; nothing is written. Offline: `t/79-core-has-groups.t`; live:
 `t/79-core-has-groups-live.t` on 16, 18, 19 and hr18 (2026-10-18), with a stamped internal
-user and a stamped portal user each on their own session; 17 not probed.
+user and a stamped portal user each on their own session; the count of calls in the
+transaction audit (one for each id, none to `ir.model.data`) was proved on 16 and 18
+(2026-10-19); 17 not probed, 19 not probed for the count.
 
 ## Two-factor sign-in through the session transport
 
@@ -2131,7 +2129,7 @@ lines => { type => 'rows', max => 50, required => 1,
 ```
 
 Each row field is `str`, `int` or `bool`, with `?` for an optional key, and
-`max` is required. `oom-ops describe <op>` prints the declaration as it
+`max` is required (the number of rows). `oom-ops describe <op>` prints the declaration as it
 stands (the same object, under `params`), and a caller reads `type`, `max` and
 `row` from there.
 
@@ -2144,7 +2142,12 @@ stands (the same object, under `params`), and a caller reads `type`, `max` and
   present and each value of its type with no nesting. An `int` is a whole
   number; a `bool` is `1 0 yes no true false` (or a JSON true or false); a
   `str` is a plain value of at most 4096 characters holding no control
-  character (a newline is one). A `null` leaves an optional key out. A breach
+  character other than newline, carriage return and tab, so a note or an address
+  may run over several lines. A key that may be longer is declared as a hash,
+  `note => { type => 'str?', max => 20000 }`, with a `max` of at most 1,048,576
+  (a `max` on an `int` or `bool` key, or one out of range, is a `config` error),
+  and the refusal names that key's own limit: `row 2: key 'note' must be at most
+  20000 characters`. A `null` leaves an optional key out. A breach
   is `usage`, naming the parameter, the row number from 1 and the key:
   `test.quote: parameter 'lines' row 2: key 'qty' is required`.
 - **The same rule for a caller.** `Odoo::Ops::Rows->check($decl, $value,
@@ -2154,7 +2157,8 @@ stands (the same object, under `params`), and a caller reads `type`, `max` and
   has no registry, no operation and no client in `%INC`), as `Odoo::Ops::File`
   (`Odoo::Ops::File->check`, the file parameters below) and the daemon client
   `Odoo::Ops::Client::Daemon` do. `Odoo::Ops::Operation->check_rows` calls it
-  and answers the same. A declaration without a `max`, a row field of another
+  and answers the same, and the daemon checks a rows value through it, so a value
+  is allowed or refused alike in the library, on the command line and over `oomd`. A declaration without a `max`, a row field of another
   type or an empty `row` is a `config` error. `t/76-rows-light.t` loads each
   of the three in a fresh `perl` and lists what it brought in.
 
@@ -3472,7 +3476,7 @@ A pack is a directory of operations for a kind of app or a customer, loaded at r
 - **The contract.** A pack uses `Odoo::Ops::Operation`, the change kinds of `Odoo::Ops::Plan`, `Odoo::Error`, the helpers of `Odoo::Ops` and `Odoo::Ops::Pack`: `read`, which runs a core read operation (`core.get`, `core.read`) on the operation's own context, `wizard` and `action`, `has_groups` and `may` (below); and, for an operation that declares `acts_for`, `person`, `service_client`, `own` and `Odoo::Ops::Pack->service_read`, which the lint allows only to a file that declares `acts_for` ("Acting for a person"). `t/66-packs.t` reads every `packs/*/lib/**.pm` and fails on any other `Odoo::` module and on a call into a core `_private` sub.
 - **A wizard or an action in a pack's plan.** `Odoo::Ops::Pack->wizard($op, $plan, model => ..., for => ..., records => ..., values => {...}, method => ...)` and `Odoo::Ops::Pack->action($op, $plan, model => ..., record => ..., method => ...)` add to the pack's plan the changes `core.wizard` and `core.action` plan for those parameters (their own: `oom-ops describe core.wizard` and `core.action` list them) and answer how many rows they planned. A wizard is created and a method called on it; an action is a public method on records or on the model. The change is the core one, so the behaviour file's listing, the module check, the plan line (the state as read now), the apply's journal line, the read-back (state before and after, what Odoo made) and `revert` (by the behaviour file's `undo`, or held `irreversible`) are core's, unchanged. The pack's operation declares what the changes call: in `read_scope` the model acted on (`search_read`, `read`) and `ir.module.module` (`search_read`); in `write_scope` the wizard model (`create` and the method) or the model and the method, and any model the behaviour entry's `creates:` lists (`search_read`); the `buckets` the changes land in (`wizard`, `call`, `unknown-record`, or the one `bucket => NAME` names). A call outside what it declared is refused `scope` at plan time, naming each call. `t/124-pack-compose.t` cancels a leave through `hr.holidays.cancel.leave` and `action_cancel_leave` on a fake; `t/129-pack-compose-live.t` does it on hr18.
 - **A web route as a change.** Some of Odoo's own client works over a web route because the method behind it is private (Odoo refuses a private method over RPC) or its record rule refuses a plain write. `$plan->add( action => 'route', bucket => ..., key => ..., path => '/discuss/channel/mark_as_read', params => { ... }, precondition => { model, ids, fields => { field => value } }, verify => { model, ids, fields => { field => value } } )` is that call as a change of a plan: it is journalled (`path`, `params`), counted as a write, and has no inverse (a revert holds it `irreversible`, naming the path). The operation declares the paths it may call, `sub routes { [ '/discuss/channel/mark_as_read' ] }`; declaring one makes it a write operation with no `write_scope`, the plan is refused `scope` at plan time for a path it did not declare, and the guard refuses any other path at apply, before a byte leaves (the audit line is `route PATH`, never the parameters or the answer). The `precondition` is a read made at apply: each record's fields must hold those values (a `null` is an empty field; a many2one is its id), or the change fails refused `stale` with what changed, and the route is not called. The `verify` is read back after the route; the change counts as verified when it holds, and says `the read-back differs from the plan` when it does not. A change with no `verify` claims nothing was read back. The route needs a web session as the login (`credential = password`, or a login whose key is its password; the error names the fix). An optional `fault_note` is text that follows Odoo's own message when the route faults. `discuss.seen` is one: its precondition is the member's seen message and its verify the message it marks. `t/125-route-change.t` offline; `t/64-discuss-live.t` on 16, 18 and 19.
-- **What the login may do.** `Odoo::Ops::Pack->may($op, $model, $operation)` answers 1 or 0 for `read`, `write`, `create` or `unlink` of the physical model `$model`, as Odoo's own access check answers for the login the operation runs as; nothing is guessed. The check is Odoo's public one, and differs by series: on 16 (and 17, from its source) `check_access_rights(operation, raise_exception=False)`, from 18 `has_access(operation)` on an empty recordset (it replaces it; 18 and 19 keep the old name as a deprecated alias, and it is not used there). It answers for the model's access list (the groups of the login); a record rule restricts which records and `may` does not say which. A model the server does not have is Odoo's own fault. The operation declares both names in `read_scope`, `{ 'hr.leave' => [ 'check_access_rights', 'has_access' ] }`. `Odoo::Ops::Pack->has_groups($op, @xmlids)` is `core.has_groups` as a library call, answering `{ groups => { XMLID => 1|0 }, unknown => [...] }` (declare `res.users` `has_group` and `ir.model.data` `check_object_reference`). Proved on 16, 18 and 19 by `t/128-lab36-live.t`: the answers for an ordinary login (`base.group_user` only) are compared with what Odoo does when that login tries.
+- **What the login may do.** `Odoo::Ops::Pack->may($op, $model, $operation)` answers 1 or 0 for `read`, `write`, `create` or `unlink` of the physical model `$model`, as Odoo's own access check answers for the login the operation runs as; nothing is guessed. The check is Odoo's public one, and differs by series: on 16 (and 17, from its source) `check_access_rights(operation, raise_exception=False)`, from 18 `has_access(operation)` on an empty recordset (it replaces it; 18 and 19 keep the old name as a deprecated alias, and it is not used there). It answers for the model's access list (the groups of the login); a record rule restricts which records and `may` does not say which. A model the server does not have is Odoo's own fault. The operation declares both names in `read_scope`, `{ 'hr.leave' => [ 'check_access_rights', 'has_access' ] }`. `Odoo::Ops::Pack->has_groups($op, @xmlids)` is `core.has_groups` as a library call, answering `{ groups => { XMLID => 1|0 } }` (declare `res.users` `has_group`). Proved on 16, 18 and 19 by `t/128-lab36-live.t`: the answers for an ordinary login (`base.group_user` only) are compared with what Odoo does when that login tries.
 - **An operation not found in its pack.** An operation named for a loaded pack that the pack's folder does not hold is `usage`: `pack lab31 has no operation 'lab31.time_off_request': it looked in <pack>/lib/Odoo/Pack/Lab31/, which holds Hello.pm, and expected a module there (such as TimeOffRequest.pm) whose op_name is 'lab31.time_off_request'`, with a fix naming the folder. No other namespace is scanned for it. A name no loaded pack owns is looked for in every namespace once, and that is still said once on standard error.
 - **Testing.** `./scripts/run-tests.sh --pack <name>` runs `packs/<name>/t/` with the fake Odoo of `t/lib`; the whole suite runs every pack's offline tests. A pack's live tests are gated like core's and run by `./scripts/live-proof.sh <series> packs/<name>/t/<file>`.
 - **crm_page.** The CRM as a web page needs it, by id and plain `str`, `int` and `bool` parameters. Reads: `crm_page.leads` (the pipeline: `kind`, `stage` by name, `q`, `mine`, `limit`), `crm_page.stages` (the stages in order with the opportunities in each), `crm_page.lead` (one lead by `id`; none is `count` 0) and `crm_page.messages` (its notes and messages, newest first). Writes: `crm_page.stage` (`id`, `stage` by name; held `lead-gone` or `no-stage`), `crm_page.note` (`id`, `body`; an internal note created as a `mail.message` on the lead, as `crm.note` does, because the lead's `message_post` refuses a sender with no email address on 16 and 18 and escapes a string body on 19; `revert` removes it; held `empty` or `lead-gone`) and `crm_page.create` (`name`, `contact`, `company`, `email`, `phone`, `website`, `notes`, `source`, `kind`; an opportunity with a stated probability of 10, held `empty` when nothing names it). Its reads give html as text and an empty text, date or selection as the empty string, a many2one as its id and its label under `<field>_name` (`text`), and a monetary field with `digits` 16 and `places` 2 where Odoo states none. Its operations take no profile, so the invariants of the `crm` pack, which judge the writes of the `crm` pack's own operations, do not judge them (the plan of `crm_page.create` names none to check). Series 16, 18 and 19 are proved live by `packs/crm_page/t/20-crm_page-live.t` (`docs/TEST-RESULTS.md`).

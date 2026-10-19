@@ -62,8 +62,42 @@ refused( [ { product_id => [1], qty => 1 } ], qr/row 1: key 'product_id' must be
 refused( [ { product_id => 1, qty => 1, note => { a => 1 } } ], qr/row 1: key 'note' must be a plain str, not a nested value/, 'a nested object' );
 refused( [ { product_id => JSON::PP::true, qty => 1 } ], qr/row 1: key 'product_id' must be a plain int/, 'a boolean is not an int' );
 refused( [ { product_id => 1, qty => 1, note => "a\x01b" } ], qr/row 1: key 'note' must not hold a control character/, 'a control character in a str' );
-refused( [ { product_id => 1, qty => 1, note => "a\nb" } ], qr/row 1: key 'note' must not hold a control character/, 'a newline in a str' );
+is_deeply( rows( [ { product_id => 1, qty => 1, note => "line 1\nline 2\r\n\tindented" } ] ), [ { product_id => 1, qty => 1, note => "line 1\nline 2\r\n\tindented" } ], 'newline, carriage return and tab are text' );
+for my $c ( 0, 8, 11, 12, 14, 27, 31, 127 ) {
+    refused( [ { product_id => 1, qty => 1, note => 'a' . chr($c) . 'b' } ], qr/row 1: key 'note' must not hold a control character other than newline, carriage return or tab/, "chr($c) in a str" );
+}
 refused( [ { product_id => 1, qty => 1, note => 'x' x 4097 } ], qr/row 1: key 'note' must be at most 4096 characters/, 'a str that is too long' );
+is( length rows( [ { product_id => 1, qty => 1, note => 'x' x 4096 } ] )->[0]{note}, 4096, '4096 characters pass by default' );
+
+# a key can be declared longer; the refusal names the key's own limit
+{
+    my $long = { type => 'rows', max => 2, row => { id => 'int', body => { type => 'str?', max => 20000 }, req => { type => 'str', max => 5000 }, note => 'str?' } };
+    my $chk = sub ($v) { Odoo::Ops::Operation->check_rows( $long, $v, 'op' ) };
+    is( length $chk->( [ { id => 1, req => 'r', body => "a\n" x 9000 } ] )->[0]{body}, 18000, 'a declared longer key takes more than 4096' );
+    my $e = caught { $chk->( [ { id => 1, req => 'r', body => 'x' x 20001 } ] ) };
+    like( msg_of($e), qr/row 1: key 'body' must be at most 20000 characters/, 'the refusal names the key\'s own limit' );
+    $e = caught { $chk->( [ { id => 1, req => 'x' x 5001 } ] ) };
+    like( msg_of($e), qr/key 'req' must be at most 5000 characters/, 'a required key declared longer is held to its limit' );
+    $e = caught { $chk->( [ { id => 1, req => 'r', note => 'x' x 4097 } ] ) };
+    like( msg_of($e), qr/key 'note' must be at most 4096 characters/, 'a key without a max stays at 4096' );
+    $e = caught { $chk->( [ { id => 1, req => 'r', body => "a\x01" } ] ) };
+    like( msg_of($e), qr/row 1: key 'body' must not hold a control character/, 'a longer key still refuses a control character' );
+    is( length $chk->( [ { id => 1, req => 'r', body => 'x' x 20000 } ] )->[0]{body}, 20000, 'the limit itself passes' );
+    is( kind_of($e), 'usage', 'usage' );
+    for my $bad (
+        [ { id => 'int', a => { type => 'str', max => 1_048_577 } }, qr/row key 'a' with a max that is not a whole number from 1 to 1048576/ ],
+        [ { id => 'int', a => { type => 'str', max => 0 } },         qr/row key 'a' with a max/ ],
+        [ { id => 'int', a => { type => 'str', max => 'many' } },    qr/row key 'a' with a max/ ],
+        [ { id => { type => 'int', max => 5 } },                     qr/a max for row key 'id', which is not a str/ ],
+        [ { a => { type => 'float', max => 5 } },                    qr/row key 'a' as 'float'/ ],
+    ) {
+        $e = caught { Odoo::Ops::Operation->check_rows( { type => 'rows', max => 1, row => $bad->[0] }, [], 'op' ) };
+        is( kind_of($e), 'config', 'a bad key max is config' );
+        like( msg_of($e), $bad->[1], '... and says which' );
+    }
+    is( length $chk->( [ { id => 1, req => 'r', body => 'x' x 20000 } ] )->[0]{body}, 20000, 'the declaration is not changed by a check' );
+    is( length Odoo::Ops::Rows->check( { type => 'rows', max => 1, row => { a => { type => 'str', max => 1_048_576 } } }, [ { a => 'x' x 1_048_576 } ], 'x' )->[0]{a}, 1_048_576, 'the largest declared max passes' );
+}
 
 # a declaration that is wrong is a config error, named
 for my $bad (

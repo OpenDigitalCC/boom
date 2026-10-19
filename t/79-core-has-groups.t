@@ -15,8 +15,8 @@ use Odoo::Ops::Trail;
 use Odoo::Test::AccountsFixture qw(make_instance ctx_for);
 use Odoo::Test::FakeOdoo;
 
-# docs/specs/groups-1.md offline: core.has_groups. The answer shape, the cap, malformed ids, an unknown id told
-# from a group not held, the per-series path of has_group (a model method before 18, a method on the user's own
+# docs/specs/groups-1.md and fixes-37.md offline: core.has_groups. The answer shape, the cap, malformed ids, an unknown id
+# answered 0 like a group not held, no existence call, the per-series path of has_group (a model method before 18, a method on the user's own
 # record from 18), a portal user refused the group itself, and what the audit records.
 
 sub caught :prototype(&) ($code) { my $r = eval { $code->(); 1 }; return $r ? undef : $@ }
@@ -40,13 +40,6 @@ sub install ( $fake, $series, %opt ) {
         my $u = $fk->record( 'res.users', $fk->{caller_uid} // 0 );
         return ( $u && grep { $_ == $d->{res_id} } @{ $u->{$g} // [] } ) ? 1 : 0;
     };
-    $fake->{methods}{'ir.model.data.check_object_reference'} = sub ( $fk, $args, $kw ) {
-        my ( $m, $n ) = @$args;
-        my ($d) = grep { $_->{module} eq $m && $_->{name} eq $n } map { $fk->record( 'ir.model.data', $_ ) } @{ $fk->all_ids('ir.model.data') };
-        Odoo::Test::FakeOdoo::_fault( 'ValueError', "External ID not found in the system: $m.$n" ) if !$d;
-        Odoo::Test::FakeOdoo::_fault( 'AccessError', "You are not allowed to access 'Access Groups' (res.groups) records." ) if $opt{portal};
-        return [ $d->{model}, $d->{res_id} ];
-    };
 }
 
 sub run_op ( $ctx, $groups ) { Odoo::Ops::Registry->new->class_for('core.has_groups')->new( ctx => $ctx, params => { groups => $groups } )->run }
@@ -60,8 +53,7 @@ for my $series ( 16, 18, 19 ) {
         my $r = run_op( $ctx, [ 'base.group_user', 'base.group_portal', 'sales_team.group_sale_salesman', 'x_none.group_x' ] );
         is_deeply( $r->{groups}, { 'base.group_user' => 1, 'base.group_portal' => 0, 'sales_team.group_sale_salesman' => 0, 'x_none.group_x' => 0 },
             'held 1, not held 0, an unknown id 0' );
-        is_deeply( $r->{unknown}, ['x_none.group_x'], 'only the id Odoo has no group for is unknown' );
-        is_deeply( [ sort keys %$r ], [qw(groups unknown)], 'the answer carries groups and unknown only' );
+        is_deeply( [ sort keys %$r ], [qw(groups)], 'the answer carries groups only' );
         my $json = JSON::PP->new->canonical->encode($r);
         like( $json, qr/"base.group_user":1/, 'the values are numbers 1 and 0' );
         unlike( $json, qr/true|false/, '... never booleans' );
@@ -71,17 +63,15 @@ for my $series ( 16, 18, 19 ) {
         $fake->{has_group_calls} = 0;
         $r = run_op( $ctx, 'base.group_user, base.group_user,base.group_system' );
         is_deeply( $r->{groups}, { 'base.group_user' => 1, 'base.group_system' => 1 }, 'a comma string is split and duplicates collapse' );
-        is_deeply( $r->{unknown}, [], 'nothing unknown' );
         is( $fake->{has_group_calls}, 2, 'two calls for two distinct ids' );
 
-        # a group that is held is not looked up
-        my $before = scalar @{ $fake->object_calls('check_object_reference') };
-        run_op( $ctx, ['base.group_user'] );
-        is( scalar @{ $fake->object_calls('check_object_reference') }, $before, 'a held group makes no existence call' );
+        # a group Odoo does not know makes no existence call: has_group is the only call
+        is( scalar @{ $fake->object_calls('check_object_reference') }, 0, 'no ir.model.data call is made' );
+        is( scalar @{ $fake->object_calls('has_group') }, 4 + 2, 'the calls are has_group only' ) or diag explain $fake->object_calls('has_group');
     };
 }
 
-subtest 'a portal user is refused the group itself, which says it exists' => sub {
+subtest 'a portal user is answered like any other' => sub {
     my $tmp  = tempdir( CLEANUP => 1 );
     my $fake = make_instance( 18, portal => 1 );
     install( $fake, 18, portal => 1 );
@@ -90,20 +80,17 @@ subtest 'a portal user is refused the group itself, which says it exists' => sub
         credential => { login => q(portal@acme.example), api_key => "PORTAL-KEY" }, transport => $fake, retries => [0] );
     my $r = run_op( $ctx, [ "base.group_portal", "base.group_user", "x_none.group_x" ] );
     is( $r->{groups}{"base.group_portal"}, 1, "base.group_portal held" );
-    is_deeply( $r->{unknown}, ['x_none.group_x'], 'an access refusal is not unknown; Odoo\'s not-found is' );
+    is_deeply( [ sort keys %$r ], ['groups'], 'the answer carries groups only' );
     is( $r->{groups}{'base.group_user'}, 0, 'base.group_user not held' );
 };
 
-subtest 'faults other than not-found die' => sub {
+subtest 'a fault of has_group is raised' => sub {
     my $tmp  = tempdir( CLEANUP => 1 );
     my $fake = make_instance(16);
     install( $fake, 16 );
     my $ctx = ctx_for( $fake, "$tmp/runs" );
-    $fake->{fail}{'ir.model.data.check_object_reference'} = Odoo::Error->new( kind => 'fault', message => 'boom', fault_class => 'odoo.exceptions.UserError' );
-    like( '' . caught { run_op( $ctx, ['x_none.group_x'] ) }, qr/boom/, 'a fault that is not the not-found answer is not swallowed' );
-    delete $fake->{fail}{'ir.model.data.check_object_reference'};
     $fake->{fail}{'res.users.has_group'} = Odoo::Error->new( kind => 'fault', message => 'nope', fault_class => 'odoo.exceptions.UserError' );
-    like( '' . caught { run_op( $ctx, ['base.group_user'] ) }, qr/nope/, 'nor a fault of has_group' );
+    like( '' . caught { run_op( $ctx, ['base.group_user'] ) }, qr/nope/, 'a fault of has_group is not swallowed' );
 };
 
 subtest 'usage' => sub {
@@ -127,11 +114,11 @@ subtest 'usage' => sub {
     like( $e->fix // '', qr/describe core\.has_groups/, 'with the describe fix line' );
 };
 
-subtest 'the scope is has_group and the existence call, nothing else' => sub {
+subtest 'the scope is has_group, nothing else' => sub {
     my $class = Odoo::Ops::Registry->new->class_for('core.has_groups');
     is( $class->op_name, 'core.has_groups', 'registered' );
     ok( !$class->writes, 'a read' );
-    is_deeply( $class->read_scope, { 'res.users' => ['has_group'], 'ir.model.data' => ['check_object_reference'] }, 'the declared scope' );
+    is_deeply( $class->read_scope, { 'res.users' => ['has_group'] }, 'the declared scope' );
 };
 
 subtest 'the audit records the count, not the groups' => sub {
@@ -147,6 +134,8 @@ subtest 'the audit records the count, not the groups' => sub {
     ok( $read, 'a read line for the operation' ) or diag slurp($audit);
     is( $read->{groups_asked}, 3, 'groups_asked is the count' );
     unlike( slurp($audit), qr/group_user|group_sale_salesman|group_x/, 'no group is named in the audit' );
+    my @calls = grep { ( $_->{event} // '' ) eq 'call' && ( $_->{op} // '' ) eq 'core.has_groups' && ( $_->{service} // '' ) eq 'object' } @l;
+    is_deeply( [ map { "$_->{model}.$_->{method}" } @calls ], [ ('res.users.has_group') x 3 ], 'three groups asked, three calls in the transaction audit, none to ir.model.data' ) or diag explain \@calls;
     Odoo::Ops::Trail->reset;
 };
 

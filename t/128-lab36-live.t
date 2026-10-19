@@ -157,7 +157,7 @@ my $p2  = make( 'res.partner', { name => "$stamp child", parent_id => $p1, categ
         my @models = qw(res.partner ir.cron ir.model res.partner.category);
         my $r = Odoo::Ops::Registry->new->class_for('test.mayask')->new( ctx => $ctx, params => { models => \@models, groups => [qw(base.group_user base.group_system x_none.group_x)] } )->run;
         is_deeply( $r->{has}{groups}, { 'base.group_user' => 1, 'base.group_system' => 0, 'x_none.group_x' => 0 }, 'O-29 has_groups: an internal user, not an administrator, no such group' );
-        is_deeply( $r->{has}{unknown}, ['x_none.group_x'], '... the made-up group is unknown' );
+        is_deeply( [ sort keys %{ $r->{has} } ], ['groups'], '... and the answer carries groups only' );
         diag 'FACT ' . $series . ' may (an internal user, base.group_user only): ' . JSON::PP->new->canonical->encode( $r->{may} );
         my $user = $op->client;
         my ( $yes, $no ) = ( 0, 0 );
