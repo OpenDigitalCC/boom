@@ -404,6 +404,54 @@ for my $role (qw(consumer business)) {
     like( msg($q), qr/unknown parameter 'partner_id'/, 'shop.basket takes no partner parameter' );
 }
 
+# ---- the service login never deletes (docs/specs/shop-3.md) ---------------------------------------------------------------------------------
+# The login holds Sales User only: Odoo lets it unlink an order line of a draft quotation but not a quotation. So the revert of a basket
+# the pack made cancels it, removing a line unlinks the line, and nothing the pack does deletes an order.
+{
+    my ($mgr) = @{ $odoo->model('ir.model.data')->search_read( [ [ 'module', '=', 'sales_team' ], [ 'name', '=', 'group_sale_manager' ] ], ['res_id'] ) };
+    my ($u) = @{ $odoo->model('res.users')->read( [$svc_uid], ['groups_id'] ) };
+    ok( $mgr && !( grep { $_ == $mgr->{res_id} } @{ $u->{groups_id} } ), 'the service login holds no Sales Administrator (sales_team.group_sale_manager)' );
+    my %gname = map { $_->{res_id} => "$_->{module}.$_->{name}" } @{ $odoo->model('ir.model.data')->search_read( [ [ 'model', '=', 'res.groups' ], [ 'res_id', 'in', $u->{groups_id} ] ], [qw(module name res_id)] ) };
+    fact( 'the service login holds', join ', ', sort values %gname );
+    my $mine = basket_order('consumer');
+    admin_go( 'sale.cancel', order => $mine ) if $mine;
+    is( basket_order('consumer'), undef, 'the consumer has no basket now' );
+    my $plan = run_as( consumer => 'shop.basket_from', lines => JSON::PP->new->encode( [ { variant => $seed{'SHP-TEA-U'}{id}, quantity => 2 }, { variant => $seed{'SHP-ALM-KG'}{id}, quantity => 1.5 } ] ) );
+    my ( $res, $dir ) = apply_as( consumer => $plan );
+    ok( $res->ok, 'shop.basket_from makes a basket with two lines' ) or diag explain $res->to_hash;
+    my ($oid) = @{ $res->to_hash->{created}{'sale.order'} };
+    $order{revert_basket} = $oid;
+    my @lids = map { $_->{id} } @{ $odoo->model('sale.order.line')->search_read( [ [ 'order_id', '=', $oid ] ], ['id'] ) };
+    is( scalar @lids, 2, '... two lines' );
+    my $cx = ctx_as('consumer');
+    my $undo = Odoo::Ops::Runner->revert_plan( $cx, "$dir/journal.jsonl" );
+    ok( ( grep { $_->{bucket} eq 'undo-basket' && $_->{line} =~ /\Acancel the basket sale\.order $oid / } @{ $undo->changes } ), 'the revert plan cancels the basket' );
+    is( scalar( grep { $_->{action} eq 'unlink' && $_->{model} eq 'sale.order' } @{ $undo->changes } ), 0, '... and deletes no order' );
+    my $udir = sprintf '%s/runs-consumer/undo%03d', $tmp, ++$n;
+    mkdir $udir;
+    my $ur = Odoo::Ops::Runner->apply( $cx, $undo, dir => $udir );
+    ok( $ur->ok, 'the revert applies as the consumer, through the service login (Sales User)' ) or diag explain $ur->to_hash;
+    is( $odoo->model('sale.order')->read_one( $oid, ['state'] )->{state}, 'cancel', 'Odoo holds the basket as cancelled' );
+    is( scalar @{ $odoo->model('sale.order.line')->search( [ [ 'order_id', '=', $oid ] ] ) }, 0, '... its lines are unlinked (the lines of a draft are the login\'s to delete)' );
+    is( basket_order('consumer'), undef, '... and the consumer has no basket' );
+    fact( 'the revert of a basket', "order $oid is cancel, " . scalar(@lids) . ' lines unlinked, no order deleted' );
+    # Odoo itself refuses the delete to this login, which is why nothing in the pack asks
+    my $sc = odoo_for($svc);
+    my $del = caught { $sc->model('sale.order')->unlink( [$oid] ) };
+    like( msg($del), qr/not allowed to delete/i, 'Odoo refuses the service login the delete of a quotation' );
+    fact( 'service login unlink of a cancelled quotation', ( msg($del) =~ s/\s+/ /gr ) =~ s/^(.{0,160}).*/$1/r );
+    ok( $odoo->model('sale.order')->read( [$oid], ['state'] )->[0], '... and the order is still there' );
+    # removing a line is an unlink of the line, which the login may do
+    my ( $p2, $r2 ) = go_as( consumer => 'shop.line', variant => $seed{'SHP-TEA-U'}{id}, quantity => '2' );
+    my $lb = basket_order('consumer');
+    my ( $p3, $r3 ) = go_as( consumer => 'shop.line', variant => $seed{'SHP-TEA-U'}{id}, quantity => '0' );
+    is_deeply( [ map { $_->{action} } @{ $p3->changes } ], ['unlink'], 'quantity 0 unlinks the line' );
+    ok( $r3->ok, '... as Sales User' ) or diag explain $r3->to_hash;
+    is( scalar @{ $odoo->model('sale.order.line')->search( [ [ 'order_id', '=', $lb ] ] ) }, 0, '... the line is gone from the draft order' );
+    is( $odoo->model('sale.order')->read_one( $lb, ['state'] )->{state}, 'draft', '... and the order is a draft, not deleted' );
+    $order{revert_basket2} = $lb;
+}
+
 # ---- the audit: the person, and via the service login ----------------------------------------------------------------------------------------
 {
     my @l = lines($audit);

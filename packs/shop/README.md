@@ -20,8 +20,31 @@ Every operation declares `acts_for` (`docs/OPS.md`, "Acting for a person"), so a
 - **The person is Odoo's answer.** The request's own credential (a customer's web session) is asked who it is. No operation takes a person, a partner, a login or a uid as a parameter, and a call that names one is refused as an unknown parameter.
 - **Reads as the customer where Odoo lets them.** The catalogue records (`product.template`, ribbons, orders and order lines) are read through the customer's own login, so Odoo's record rules apply: a customer reads their own orders and a published product. What a customer's login cannot read (stock, the reorder rules, taxes, the delivery methods and their prices, the other half of a price) is read through the service credential, and only for the question the operation answers.
 - **Writes through the service credential, scoped to the customer.** A basket is a draft `sale.order` of the website for the person's own partner (the partner of a business contact is the contact's own, as Odoo's shop makes it). An operation that names an order or an address calls `own` first: the order's `partner_id` must be the customer's partner or their company, and an address's commercial partner likewise, else `refused/not-yours`, naming the model and the id and nothing about whose it is. A record that is not there is refused in the same words.
+- **The person is remembered, not assumed.** `oomd` keeps who a session is, with the commercial partner Odoo gave for their partner, for `cache_ttl_session` seconds (default 60; 0 asks every time), under a digest of the session id and in the worker's memory only. It is Odoo's answer for that very session; a session Odoo refuses is forgotten at once, and a partner other than the one the answer was read for is asked again.
 - **The audit** names the person (`login`, `uid`) and the service login (`via`) on every line of such a run.
 - **An anonymous visitor** is a request signed in as a visitor login: a portal user whose partner carries the public pricelist (the seed makes `visitor.shp@shop.example`). An operation that acts for a person refuses a request that runs as the service login itself (`refused/no-person`), so a visitor is a person with the public pricelist, and the pack prices them at it. (Odoo's own public user was not probed as a request credential.)
+
+# The service login's rights
+
+The service login holds Sales User and never deletes an order. Odoo allows the group `sales_team.group_sale_salesman_all_leads` (Sales: User, all documents) to create and write a quotation and to create, write and unlink the lines of a draft one, and allows only Sales Administrator (`sales_team.group_sale_manager`) to delete a quotation. The login holds no Sales Administrator, and nothing in the pack asks Odoo to delete an order:
+
+- a basket that `shop.basket_from` or `shop.line` made is reverted by cancelling it (`action_cancel`, with the context that stops Odoo asking for confirmation), and the revert plan says `cancel the basket sale.order N (draft -> cancel); a quotation is cancelled, never deleted`;
+- a line removed (quantity 0) is an `unlink` of the line on the draft order, which Sales User may do (proved on shop16: the line is gone, the order stays a draft);
+- an abandoned or emptied basket is not touched by the pack: the caller cancels it with `sale.cancel`, and a cancelled order is no longer a basket.
+
+What the pack asks of Odoo through the login, and the right each needs (checked on shop16 with `check_access_rights` and by `packs/shop/t/20-shop-live.t` with the login as Sales User only):
+
+```text
+sale.order                        read, create, write, and the action_cancel and action_confirm methods
+sale.order.line                   read, create, write, unlink
+res.partner                       read, create, write (a new address is a child contact)
+product.product, product.template read (free_qty is read with the website's warehouse in the context)
+uom.uom, account.tax, product.pricelist, res.currency, product.ribbon, product.tag, website, delivery.carrier   read
+stock.warehouse.orderpoint, stock.move, stock.move.line   read
+choose.delivery.carrier           read, create, write (Odoo's delivery wizard)
+```
+
+The login the pack was proved with holds `sales_team.group_sale_salesman`, `sales_team.group_sale_salesman_all_leads`, `base.group_user`, `base.group_partner_manager` (Contact Creation), the stock and product technical groups of the seeded shop (`stock.group_stock_multi_warehouses`, `stock.group_stock_multi_locations`, `stock.group_production_lot`, `stock.group_lot_on_delivery_slip`, `product.group_product_variant`, `product.group_product_pricelist`, `uom.group_uom`, `base.group_multi_currency`, `account.group_delivery_invoice_address`, `account.group_show_line_subtotals_tax_excluded`, `product_expiry.group_expiry_date_on_delivery_slip`, `mail.group_mail_template_editor`, `base.group_no_one`) and `website.group_website_restricted_editor`. Each of the technical groups was left as seeded and was not probed one by one; the rights in the table are the ones the pack uses. It cannot read `ir.module.module`, which the pack does not need.
 
 # What Odoo is asked, and what the pack decides
 
@@ -84,15 +107,16 @@ Each is planned (`run`) and applied (`apply`) like any OOM write, by the person 
 
 ## shop.basket_from
 
-At sign-in, the browser's basket becomes the customer's quotation. Parameters: `lines` (json: a list of `{"variant": id, "quantity": number}`, at most 50; the same variant twice is summed), `website`. A new basket is made if there is none, which the customer follows; with one, a line of a variant the basket holds has its quantity raised by the quantity given, and other variants are added. Each line is priced by Odoo when it is made. A row that cannot be ordered is held and named, with the reason, and the other rows are made.
+At sign-in, the browser's basket becomes the customer's quotation. Parameters: `lines` (json: a list of `{"variant": id, "quantity": number}`, at most 50; the same variant twice is summed), `website`. A new basket is made if there is none (a `custom` change of the operation, which the customer follows; its revert cancels the order); with one, a line of a variant the basket holds has its quantity raised by the quantity given, and other variants are added. Each line is priced by Odoo when it is made. A row that cannot be ordered is held and named, with the reason, and the other rows are made.
 
 - Buckets: `basket` (the quotation is made; a support change), `add`, `increase` (`raise <name> from 1 to 3`); hold `unavailable`, whose reason is `<code>: <message>` with the code one of `no-longer-available`, `out-of-stock`, `insufficient-stock` (counting what the basket already holds) or `quantity`.
 - Plan lines: `make the basket of <login> on <website>, in <warehouse>; the customer follows it`; `add 1.25 x <name> at the price Odoo gives the customer`.
 
 ## shop.line
 
-Set a variant's quantity on the basket: `variant` (integer, required), `quantity` (text, a number; `0` removes the line), `order`, `website`. With no basket a new one is made. The shop's rules are refused as errors, because a customer's one request is one answer: `refused/no-longer-available`, `refused/out-of-stock`, `refused/insufficient-stock` (`<name>: 5 asked, 4 free`) and `refused/quantity` (`<name> is sold in multiples of 0.001 kg, not 2.3456`). Removing a line is never refused.
+Set a variant's quantity on the basket: `variant` (integer, required), `quantity` (text, a number; `0` removes the line), `order`, `website`. With no basket a new one is made. The shop's rules are refused as errors, because a customer's one request is one answer: `refused/no-longer-available`, `refused/out-of-stock`, `refused/insufficient-stock` (`<name>: 5 asked, 4 free`) and `refused/quantity` (`<name> is sold in multiples of 0.001 kg, not 2.3456`). Removing a line is never refused. The line is unlinked from the draft order (Sales User may); the order is not deleted, and a basket with no line left stays the customer's basket.
 
+- A basket the change makes is reverted by cancelling it, not deleting it ("The service login's rights"). A change of the quantity of a line on a basket that exists is 8 requests to Odoo: for the plan the website, the basket, its lines, the variant (read with its template's fields) and its unit; for the apply the line read for the stale check, written and read back. A removal needs no stock: its plan is three requests. The customer's own verification is remembered by `oomd` with the session. With `order` named, one read proves the order the customer's and gives its rows.
 - Buckets: `basket` (support), `add`, `change` (`set <name> from 1.25 to 2.5`), `remove` (a second line of the same variant, which Odoo's own shop never makes, is removed with it), `unchanged` (a skip: the basket already holds that quantity or has no line to remove).
 
 ## shop.address
@@ -138,4 +162,4 @@ A held row of `shop.basket_from` carries the same four product codes as its reas
 
 # What the site does
 
-At sign-in: `shop.basket_from` with the browser's rows, read the plan's holds (named rows with reasons, for the page to tell the customer) and apply the rest. The page then draws `shop.basket` and, as the customer changes it, `shop.line` (a plan, then its apply; each is a quick request through `oomd`, see `docs/TEST-RESULTS.md`). Checkout: `shop.address`, `shop.delivery_methods` then `shop.delivery`; the site authorises the card, then `shop.confirm` for the basket's `order`: `confirmed` means capture, `short` means void and tell the customer, a failed apply means neither and the office is told. Availability on a product page is `shop.availability` or the bands of `shop.product`, asked again each time. A product the customer reorders that is no longer available is `no-longer-available` in `shop.product`, with its alternatives, and `refused/no-longer-available` in `shop.line`.
+At sign-in: `shop.basket_from` with the browser's rows, read the plan's holds (named rows with reasons, for the page to tell the customer) and apply the rest. The page then draws `shop.basket` and, as the customer changes it, `shop.line` (a plan, then its apply; each is a quick request through `oomd`, see `docs/TEST-RESULTS.md`). An abandoned or emptied basket is cancelled by the caller with `sale.cancel` (the pack deletes nothing). Checkout: `shop.address`, `shop.delivery_methods` then `shop.delivery`; the site authorises the card, then `shop.confirm` for the basket's `order`: `confirmed` means capture, `short` means void and tell the customer, a failed apply means neither and the office is told. Availability on a product page is `shop.availability` or the bands of `shop.product`, asked again each time. A product the customer reorders that is no longer available is `no-longer-available` in `shop.product`, with its alternatives, and `refused/no-longer-available` in `shop.line`.
