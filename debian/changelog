@@ -42,6 +42,34 @@ libodoo-oom-perl (0.36) UNRELEASED; urgency=medium
   * `oom-ops run --json` writes nothing to standard error that belongs in the
     answer (lab-36 O-30): `apply --json` carries its closing note as `hints`;
     without `--json` the fields hint follows the flushed answer.
+  * An operation that acts for a person (core-36 C-1): it declares
+    `acts_for`, writes with a service credential (`act_as_conf` in an ops
+    config, `act_as` in an oomd config) and is refused
+    `refused/no-service-credential` without one. The person is what Odoo says
+    the request's own credential is (`refused/no-person` otherwise, and for the
+    service login itself); no parameter names one. `$self->person`,
+    `$self->service_client`, `$self->own` (`refused/not-yours`, naming the
+    model and ids and nothing of another customer) and
+    `Odoo::Ops::Pack->service_read`; the pack lint allows them only to a file
+    that declares `acts_for`. The plan records the person and the service
+    login in its seal, and apply, revert and resume are refused `not-yours`
+    for anyone else. Every audit line carries the person's `login` and `uid`,
+    `via` and `acts_for`, and a call line says which `client` made it;
+    `doctor` reports `act_as`. `t/110-acting.t`, `t/112-core36-live.t`.
+  * `core.read` and `core.get` take `context` (`warehouse`, `location`,
+    `lot_id`, `pricelist`, `partner_id`, `quantity`, `lang`, `tz`,
+    `active_test`, `to_date`, `from_date`); another key is refused naming it
+    and the list, and the data cache keys on the context.
+  * `sale.confirm` reports what the confirm reserved (`returned.reservation`:
+    per order line `demand`, `reserved`, `state`, lot, location and quantity,
+    and `fully_reserved` per order), read after the action in the same run
+    from a new `sale_stock` profile.
+  * A model name without a dot (`website`) is accepted by `core.read`, `get`,
+    `set`, `make`, `archive`, `unarchive`, `action`, `wizard`, `import`,
+    `fetch`, `attach` and `skeleton`; Odoo says whether the server has it.
+  * New operation `stock.adjust`: a count applied through Odoo's inventory
+    mode (`inventory_quantity`, then `action_apply_inventory`), reverted by a
+    counter-adjustment, saying the lot totals before and after.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 09:00:00 +0100
 

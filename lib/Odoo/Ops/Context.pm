@@ -14,6 +14,7 @@ use Odoo::Cache;
 use Odoo::Client;
 use Odoo::Error;
 use Odoo::Ops;
+use Odoo::Ops::Acting;
 use Odoo::Ops::Audit;
 use Odoo::Ops::Credential;
 use Odoo::Ops::Config;
@@ -104,14 +105,18 @@ sub new ($class, %args) {
 
     my ( $actor, $actor_from ) = defined $args{actor} ? ( $args{actor}, 'option' ) : Odoo::Ops::Trail->resolve_actor($config);
     # the shared audit of the config, opened (and, when required, proved writable) before any call
-    my $trail = Odoo::Ops::Trail->for_config( $config, now => $now, actor => $actor, actor_from => $actor_from, login => $login );
-    my $audit = Odoo::Ops::Audit->new( now => $now, trail => $trail );
+    # the service context of a run that acts for a person (Odoo::Ops::Acting) is given the person's trail and audit
+    # sink, so its calls and its events are one record of one run
+    my $trail = exists $args{trail} ? $args{trail} : Odoo::Ops::Trail->for_config( $config, now => $now, actor => $actor, actor_from => $actor_from, login => $login );
+    my $audit = $args{audit} // Odoo::Ops::Audit->new( now => $now, trail => $trail );
     my $guard = Odoo::Ops::Guard->new(
         inner => $inner,
         audit => $audit,
         actor => $actor,
         login => $login,
     );
+    # the service context of a run that acts for a person says so from its first call (a password sign-in is made below)
+    $guard->acting( @{ $args{acting} } ) if $args{acting};
 
     my %ctx;
     $ctx{lang} = $config->get('lang') if $config->get('lang');
@@ -135,7 +140,7 @@ sub new ($class, %args) {
         context   => \%ctx,
         ( $args{retries} ? ( retries => $args{retries} ) : () ),
     );
-    $trail->set_uid_source($client) if $trail;
+    $trail->set_uid_source($client) if $trail && !exists $args{trail};
 
     my $self = bless {
         config   => $config,
@@ -153,6 +158,7 @@ sub new ($class, %args) {
         cache           => $cache,
         stamp_source    => $stamp{stamp_source},
         stamp_via       => $stamp{stamp_source_name},
+        service_args    => $args{service_args},
     }, $class;
     # a session that expires mid-run is opened again, once, for the call that met it
     if ( $by_login && $inner->can('set_reauth') ) {
@@ -165,6 +171,42 @@ sub new ($class, %args) {
         if $by_login && !$args{defer_login} && !( $inner->can('session_id') && defined $inner->session_id );
     return $self;
 }
+
+=head2 Acting for a person
+
+An operation that declares C<acts_for> (L<Odoo::Ops::Operation>) runs on this context as
+L<Odoo::Ops::Acting> describes. The context holds what it needs:
+
+=over 4
+
+=item person
+
+The verified identity of the one this context's credential belongs to: C<uid>, C<login>, C<name>,
+C<partner_id>, C<commercial_partner_id>, as Odoo says them. Refused C<refused/no-person> when Odoo does
+not know the credential. Never taken from anything a caller passes.
+
+=item service_context
+
+The context of the service credential, built when first needed: from the config's C<act_as_conf> (an ops
+config of the same server), or from the builder a program gave with C<set_service_builder> (oomd gives
+the credential of its C<act_as> label). It carries this context's trail and audit sink.
+
+=item set_service_builder(\&build, name =E<gt> N, via =E<gt> LOGIN)
+
+C<&build(%extra)> returns a L<Odoo::Ops::Context> for the service credential, passing C<%extra>
+(C<trail>, C<audit>) to its constructor. C<name> says what the doctor reports, C<via> the login it
+signs in as.
+
+=back
+
+C<service_args> given to C<new> are passed to the service context's constructor (a test double
+transport).
+
+=cut
+
+sub person ($self) { Odoo::Ops::Acting->person($self) }
+sub service_context ($self) { Odoo::Ops::Acting->service($self) }
+sub set_service_builder ($self, $code, %o) { $self->{service_builder} = { code => $code, %o }; return }
 
 =head2 build_transport($config, $name, %opts)
 
@@ -477,6 +519,7 @@ sub use_run_dir ($self, $dir) {
     $self->{audit} = $file;
     $self->{guard}->set_audit($file);
     $self->{run_dir} = $dir;
+    Odoo::Ops::Acting->adopt($self) if $self->{act};
     return $dir;
 }
 

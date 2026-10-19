@@ -174,6 +174,7 @@ sub new ($class, %args) {
         actor       => $args{actor},
         changes     => [],
         blob_min    => $args{blob_min},
+        ( $args{acts_for} ? ( acts_for => $args{acts_for} ) : () ),
         blobs       => {},
         notes       => [],
         effects     => undef,
@@ -189,6 +190,16 @@ sub applied     ($self) { 0 }
 sub effects     ($self) { $self->{effects} // {} }
 sub notes       ($self) { $self->{notes} }
 sub input_count ($self) { $self->{input_count} }
+
+=head2 acts_for
+
+C<< { uid, login, name, partner_id, commercial_partner_id, via } >> for a plan an operation that acts for a person
+made (L<Odoo::Ops::Acting>): the person the writes are for and the service login that applies them, or undef.
+The seal covers it, so an edited person is an edited plan; the runner applies the plan only for that person.
+
+=cut
+
+sub acts_for ($self) { $self->{acts_for} }
 
 # not sealed: see the DESCRIPTION
 sub set_effects ($self, $effects) {
@@ -361,6 +372,8 @@ sub write_blobs ($self, $dir) { return Odoo::Ops::Blob->write( $dir, $self->{blo
 
 sub _sealed_part ($self) {
     my $part = { map { $_ => $self->{$_} } qw(format op params instance profile scope input_count changes) };
+    # present only on a plan made for a person, so the seal of every other plan is what it was
+    $part->{acts_for} = $self->{acts_for} if $self->{acts_for};
     $part->{changes} = [ map { my %c = %$_; delete $c{effects_ref}; \%c } @{ $part->{changes} } ];
     return $part;
 }

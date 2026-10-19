@@ -94,6 +94,7 @@ sub new ($class, %a) {
         mode        => $a{mode} // 'local',
         credentials => $a{credentials} // {},
         name        => $a{name},
+        act_as      => $a{act_as},
         transports  => {},
         stamp_memory => {},
         http_store  => {},
@@ -299,7 +300,21 @@ sub _test_args ($self, %o) {
     return $pkg->context_args(%o);
 }
 
+# The context a request runs in. With act_as (a daemon's label), an operation that acts for a person
+# finds its service credential there, built when it first needs it (Odoo::Ops::Acting).
 sub context ($self, $req = {}, %extra) {
+    my $ctx = $self->_context( $req, %extra );
+    if ( defined $self->{act_as} && $self->{mode} ne 'local' ) {
+        my $label = $self->{act_as};
+        my $held  = $self->{credentials}{$label};
+        my $via   = ( $held ? $held->{login} : undef ) // $self->{config}->get('login');
+        $ctx->set_service_builder( sub (%more) { $self->_context( { credential => { label => $label }, actor => $ctx->actor }, %more ) },
+            name => $label, via => $via );
+    }
+    return $ctx;
+}
+
+sub _context ($self, $req = {}, %extra) {
     my $config = $self->{config};
     my $sess = ref $req->{credential} eq 'HASH' && defined $req->{credential}{session};
     my @test   = $self->_test_args( $sess ? ( session => 1 ) : () );

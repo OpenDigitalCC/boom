@@ -46,7 +46,7 @@ my %fields = (
     'ir.model.data'      => { name => { type => 'char', store => 1 } },
     'ir.cron'            => { name => { type => 'char', store => 1 } },
 );
-for my $pack (qw(crm stock mailing sale purchase account discuss)) {
+for my $pack (qw(crm stock mailing sale sale_stock purchase account discuss)) {
     my $p = Odoo::Ops::Profile->load( pack => $pack, series => 16 );
     for my $lm ( $p->models ) {
         $fields{ $p->model_name($lm) } = { %{ $fields{ $p->model_name($lm) } // {} }, map { $_ => { type => 'char', store => 1 } } @{ $p->physical_fields($lm) } };
@@ -63,7 +63,7 @@ sub fake (%o) {
         series => $o{series} // 16,
         fields => \%fields,
         records => {
-            'ir.module.module' => [ map { { name => $_, state => 'installed' } } qw(crm sale_management account stock hr_expense portal product_expiry base_vat mail contacts stock_account sale purchase mass_mailing) ],
+            'ir.module.module' => [ map { { name => $_, state => 'installed' } } qw(crm sale_management account stock hr_expense portal product_expiry base_vat mail contacts stock_account sale sale_stock purchase mass_mailing) ],
             'ir.config_parameter' => [
                 { key => 'web.base.url',         value => $o{base_url} // 'https://odoo.example' },
                 { key => 'mail.catchall.domain', value => 'odoo.example' },
@@ -432,7 +432,7 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
 # --- a pack the series does not cover ----------------------------------------
 {
     my $f18 = fake( series => 18 );
-    for my $pack (qw(crm stock sale purchase account discuss)) {
+    for my $pack (qw(crm stock sale sale_stock purchase account discuss)) {
         my $p = Odoo::Ops::Profile->load( pack => $pack, series => 18 );
         for my $lm ( $p->models ) {
             my $m = $p->model_name($lm);

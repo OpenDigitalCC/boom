@@ -448,6 +448,7 @@ sub cmd_describe () {
         ( $here ? ( here => $here->{text}, ( defined $here->{module} ? ( module => $here->{module} ) : () ) ) : () ),
         writes      => $class->writes ? 1 : 0,
         ( $class->immediate ? ( immediate => 1 ) : () ),
+        ( $class->acts_for ? ( acts_for => 1 ) : () ),
         params      => $class->params,
         read_scope  => $class->read_scope,
         write_scope => $class->write_scope,

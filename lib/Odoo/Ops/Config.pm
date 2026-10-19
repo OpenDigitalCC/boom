@@ -75,6 +75,9 @@ line, C<#> comments, blank lines ignored. Recognised keys:
     pack_dirs             a colon list of directories that hold packs (docs/OPS.md, Packs); default
                           $ODOO_OOM_PACK_DIRS, else /usr/share/odoo-oom/packs when odoo-oom-packs is installed
     pack                  a comma list limiting which packs of those directories load; default all
+    act_as_conf           path of an ops config whose login is the service credential an operation that
+                          declares acts_for writes with (docs/OPS.md, Acting for a person); it names the
+                          same url and db as this config. oomd names it with act_as, a label (default: none)
 
 An unknown key is refused, so a typo in C<allow_writes> can never
 silently read as "writes off" or "writes on".
@@ -91,7 +94,7 @@ my %KNOWN = map { $_ => 1 } qw(
     approval plan_ttl mailcatcher record_reads blob_min
     audit_log audit_syslog audit_syslog_facility audit_level audit_required
     cache cache_dir cache_ttl_version cache_ttl_fields_stamp cache_stamp_conf cache_ttl_session data_cache data_cache_max_mb
-    pack_dirs pack
+    pack_dirs pack act_as_conf
 );
 
 sub load ($class, $path) {
@@ -175,6 +178,8 @@ sub new ($class, %conf) {
         if defined $conf{pack_dirs} && $conf{pack_dirs} !~ /[^:\s]/;
     Odoo::Error->throw( kind => q(config), message => "pack must be a comma list of pack names, not '$conf{pack}'" )
         if defined $conf{pack} && $conf{pack} !~ /\A\s*[a-z][a-z0-9_-]*(?:\s*,\s*[a-z][a-z0-9_-]*)*\s*\z/;
+    Odoo::Error->throw( kind => q(config), message => 'act_as_conf must be a path to an ops config, not empty' )
+        if defined $conf{act_as_conf} && $conf{act_as_conf} eq '';
     Odoo::Error->throw( kind => q(config), message => 'cache_dir must be a path, not empty' )
         if defined $conf{cache_dir} && $conf{cache_dir} eq '';
     Odoo::Error->throw( kind => q(config), message => "audit_syslog must be 0 or 1, not '$conf{audit_syslog}'" )
@@ -231,6 +236,7 @@ sub cache_ttl_version ($self) { $self->{cache_ttl_version} // 300 }
 sub cache_ttl_fields_stamp ($self) { $self->{cache_ttl_fields_stamp} // 5 }
 sub cache_stamp_conf ($self) { $self->{cache_stamp_conf} }
 sub cache_ttl_session ($self) { $self->{cache_ttl_session} // 60 }
+sub act_as_conf       ($self) { $self->{act_as_conf} }
 # the data cache (docs/OPS.md, Data cache): off unless data_cache = 1
 sub data_cache        ($self) { ( $self->{data_cache} // 0 ) eq '1' }
 sub data_cache_max_mb ($self) { $self->{data_cache_max_mb} // 200 }

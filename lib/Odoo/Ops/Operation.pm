@@ -7,6 +7,7 @@ no warnings 'experimental::signatures';
 
 use Odoo::Error;
 use Odoo::JSON ();
+use Odoo::Ops::Acting;
 use Odoo::Ops;
 use Odoo::Ops::Plan;
 use Odoo::Ops::Invariant;
@@ -62,6 +63,9 @@ An operation declares, as class methods:
                  plan, run folder or journal; core.credential), else false
     buckets_from 'dynamic' with a reason, for an operation whose bucket
                  names cannot be listed; no shipped operation needs it
+    acts_for     true for an operation that acts for a person: its writes are made
+                 with a service credential, scoped to the person the request's own
+                 credential proves (see Odoo::Ops::Acting); else false
 
 Scope keys are logical profile models (C<lead>) or, where a key
 contains a dot, physical Odoo models (C<ir.module.module>). The guard
@@ -91,6 +95,7 @@ sub buckets     ($class) { [] }
 sub holds       ($class) { [] }
 sub fields      ($class) { [] }
 sub buckets_from ($class) { undef }
+sub acts_for    ($class) { 0 }
 
 =head2 undo_custom($journal_entry)
 
@@ -125,6 +130,33 @@ sub client ($self) { $self->{ctx}->client }
 sub param  ($self, $name) { $self->{params}{$name} }
 sub all_params ($self) { $self->{params} }
 
+=head2 person, service_client, own
+
+For an operation that declares C<acts_for> only (any other dies C<usage>; the pack lint refuses the
+words in a file that declares no C<acts_for>). L<Odoo::Ops::Acting> says how each is made.
+
+C<< $self->person >> is the verified identity of the one the request is for, C<< { uid, login, name,
+partner_id, commercial_partner_id } >>. It has no source but Odoo's answer to the request's own credential.
+
+C<< $self->service_client >> is the client of the service credential, for the writes and for the reads the
+person may not make; C<< $self->client >> stays the person's own.
+
+C<< $self->own( model =E<gt> M, ids =E<gt> [...], field =E<gt> 'partner_id' ) >> returns the ids when every record's
+C<field> is the person's partner or commercial partner, else dies C<refused/not-yours> naming the model and
+ids (and nothing of another customer). A pack calls it before any write to a record the person names.
+
+=cut
+
+sub _need_acts_for ($self, $what) {
+    Odoo::Error->throw( kind => 'usage', message => $self->op_name . " does not declare acts_for, so it has no $what",
+        fix => 'an operation that acts for a person declares sub acts_for { 1 }' ) if !$self->acts_for;
+    return;
+}
+
+sub person ($self) { $self->_need_acts_for('person'); return $self->{ctx}->person }
+sub service_client ($self) { $self->_need_acts_for('service client'); return $self->{ctx}->service_context->client }
+sub own ($self, %a) { $self->_need_acts_for('own'); return Odoo::Ops::Acting->own( $self, %a ) }
+
 sub profile ($self) {
     my $pack = $self->pack
         or Odoo::Error->throw( kind => 'usage', message => $self->op_name . ' has no profile pack' );
@@ -136,8 +168,20 @@ sub model ($self, $name) {
     return $self->client->model( $self->physical_model($name) );
 }
 
+=head2 is_model_name($name)
+
+True when C<$name> has the shape of an Odoo model name: lower case letters, digits and C<_>, in segments
+joined by dots, the first starting with a letter. A model without a dot (C<website>) is a model; whether
+this server has it is Odoo's answer (C<fields_get>, then L<Odoo::Ops::Modules/absent_model>), as for any other.
+
+=cut
+
+sub is_model_name ($class, $name) { return defined $name && !ref $name && $name =~ /\A[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*\z/ ? 1 : 0 }
+
+# a logical (profile) name has no dot, so for an operation of a pack a name without a dot is a profile's; an
+# operation of no pack has no profile, and every name it is given is a physical model
 sub physical_model ($self, $name) {
-    return $name if $name =~ /\./;
+    return $name if $name =~ /\./ || !defined $self->pack;
     return $self->profile->model_name($name);
 }
 
@@ -292,6 +336,11 @@ sub _cache_says ($self, $report) {
 }
 
 sub _run ($self) {
+    return Odoo::Ops::Acting->around( $self, sub { $self->_run_scoped } ) if $self->acts_for;
+    return $self->_run_scoped;
+}
+
+sub _run_scoped ($self) {
     my $scope = $self->scope_for('read');
     return $self->{ctx}->guard->with_scope( $scope, $self->op_name, sub {
         # an operation of a pack whose module this server lacks is not applicable here; that is said before anything else
@@ -310,6 +359,9 @@ sub _run ($self) {
         $self->check_plan_scope( $plan, $scope );
         $self->mark_irreversible($plan);
         $plan->note( 'invariants checked at apply: ' . join( ', ', map { "$_->{name} ($_->{model})" } @inv ) ) if @inv;
+        if ( my $a = $plan->acts_for ) {
+            $plan->note( "acts for $a->{login} (uid $a->{uid}); the service login $a->{via} applies it, and only $a->{login} may apply it" );
+        }
         $plan->set_scope($scope);
         return $plan->finalize;
     } );
@@ -469,6 +521,7 @@ sub new_plan ($self, %args) {
         created  => Odoo::Ops::iso_time( $self->{ctx}->now ),
         actor    => $self->{ctx}->actor,
         blob_min => $self->{ctx}->config->blob_min,
+        ( $self->acts_for ? ( acts_for => Odoo::Ops::Acting->plan_stamp($self) ) : () ),
         %args,
     );
 }
