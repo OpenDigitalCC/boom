@@ -16,6 +16,7 @@ use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Audit;
 use Odoo::Ops::Credential;
+use Odoo::Ops::Config;
 use Odoo::Ops::Guard;
 use Odoo::Ops::Profile;
 use Odoo::Ops::Trail;
@@ -92,7 +93,9 @@ sub new ($class, %args) {
     my $by_login  = defined $password;
     # a session credential selects the session transport
     my $inner = $args{transport} // $class->build_transport(
-        $config, ( $cred{session} || $by_login ? 'session' : undef ), ( $cred{session} ? ( session => $cred{session} ) : () ) );
+        $config, ( $cred{session} || $by_login ? 'session' : undef ),
+        ( $cred{session} ? ( session => $cred{session}, ( $args{session_identity} ? ( identity => $args{session_identity} ) : () ) ) : () ),
+        ( $args{http} ? ( http => $args{http} ) : () ) );
     delete $cred{session};
     if ($by_login) {
         # the session answers who is calling; no login or key rides the calls
@@ -121,11 +124,13 @@ sub new ($class, %args) {
     $cache = undef if !$args{cache_dir} && $args{transport};
     $cache = undef if defined $args{cache} && !$args{cache};
 
+    # who reads the state of ir.model.fields for this login, when it may not (docs/OPS.md, Speed)
+    my %stamp = $class->_stamp_source( $config, \%args );
     my $client = Odoo::Client->new(
         url       => $config->get('url'),
         db        => $config->get('db'),
         %cred,
-        ( $cache ? ( cache => $cache, cache_ttl_version => $config->cache_ttl_version, cache_ttl_fields_stamp => $config->cache_ttl_fields_stamp, ( $args{stamp_memory} ? ( stamp_memory => $args{stamp_memory} ) : () ) ) : () ),
+        ( $cache ? ( cache => $cache, cache_ttl_version => $config->cache_ttl_version, cache_ttl_fields_stamp => $config->cache_ttl_fields_stamp, ( $args{stamp_memory} ? ( stamp_memory => $args{stamp_memory} ) : () ), %stamp ) : () ),
         transport => $guard,
         context   => \%ctx,
         ( $args{retries} ? ( retries => $args{retries} ) : () ),
@@ -146,6 +151,8 @@ sub new ($class, %args) {
         login         => $login,
         credential_kind => $kind,
         cache           => $cache,
+        stamp_source    => $stamp{stamp_source},
+        stamp_via       => $stamp{stamp_source_name},
     }, $class;
     # a session that expires mid-run is opened again, once, for the call that met it
     if ( $by_login && $inner->can('set_reauth') ) {
@@ -185,8 +192,51 @@ sub build_transport ($class, $config, $name = undef, %opts) {
         max_response_bytes => $config->get('max_response_bytes'),
         ssl_ca_file        => $config->get('ssl_ca_file'),
         ssl_verify         => $config->get('ssl_verify'),
+        ( $opts{http} ? ( http => $opts{http} ) : () ),
+        ( $opts{identity} ? ( identity => $opts{identity} ) : () ),
         ( $opts{session} ? ( session => $opts{session} ) : () ),
     );
+}
+
+=head2 stamp_via
+
+The name of the login the state of C<ir.model.fields> is read through for this context's login
+(C<daemon>: oomd's own connection credential; C<conf:NAME>: the config C<cache_stamp_conf> names), or
+undef when this login reads it for itself. Never a credential.
+
+=head2 stamp_state
+
+The state of C<ir.model.fields> as that other login reads it, or undef when none is named or it
+cannot be read.
+
+=cut
+
+sub stamp_via   ($self) { $self->{stamp_via} }
+sub stamp_state ($self) { my $s = $self->{stamp_source}; return $s ? $s->() : undef }
+
+=head2 _stamp_source
+
+C<( stamp_source =E<gt> CODE, stamp_source_name =E<gt> NAME )> for a client: the state of
+C<ir.model.fields> read through a login that may read it. A program that has one gives it as
+C<stamp_source> (and C<stamp_source_name>); else the config's C<cache_stamp_conf> names an ops config
+whose login is used, opened on first need and never for anything else. A config that names
+none gives nothing, and a login that may not read the state keeps no field definitions.
+
+=cut
+
+sub _stamp_source ($class, $config, $args) {
+    return ( stamp_source => $args->{stamp_source}, stamp_source_name => $args->{stamp_source_name} // 'source' ) if $args->{stamp_source};
+    my $path = $config->cache_stamp_conf or return ();
+    my $ctx;
+    my $src = sub {
+        $ctx //= do {
+            my $c = Odoo::Ops::Config->load($path);
+            Odoo::Ops::Context->new( config => $c, cache => 0 );
+        };
+        return $ctx->client->fields_stamp;
+    };
+    my $name = 'conf:' . ( $path =~ s{.*/}{}r );
+    return ( stamp_source => sub { my $s = eval { $src->() }; return $s }, stamp_source_name => $name );
 }
 
 sub config ($self) { $self->{config} }
