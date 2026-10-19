@@ -654,6 +654,139 @@ rows:
     18: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 18 (demo18 and hr18, three stamped users): a message emptied over the web route as its author and as an administrator, 404 for anyone else, the record stays holding only Odoo's edited marker, which counts as empty" }
     19: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 19 (demo19, three stamped users): a message emptied over the web route as its author and as an administrator, 404 for anyone else, the record stays holding only Odoo's edited marker, which counts as empty; Odoo also clears the parent" }
     20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/discuss/20.yaml)" }
+  - name: helpdesk.teams
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): the teams with their members, SLA flag and calendar" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): the teams with their members, SLA flag and calendar" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.stages
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): the stages with closed, portal-close, template and the fields each requires, by team" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): the stages with closed, portal-close, template and the fields each requires, by team" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.categories
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): the categories" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): the categories" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.tags
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): the tags" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): the tags" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.tickets
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): tickets by text, team, state, priority, partner, tag, SLA due, paged" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): tickets by text, team, state, priority, partner, tag, SLA due, paged" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.ticket
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): one ticket with its conversation (reply, note), files, followers and SLA" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): one ticket with its conversation (reply, note), files, followers and SLA" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.create
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): a ticket with a file, an unknown sender, three tickets from rows, reverted" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): a ticket with a file, an unknown sender, three tickets from rows, reverted" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.update
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): priority, title, tags, category, team; the before-image refuses a stale plan; rows; reverted" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): priority, title, tags, category, team; the before-image refuses a stale plan; rows; reverted" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.assign
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): a member, a non-member held naming the team, unassign, rows; reverted" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): a member, a non-member held naming the team, unassign, rows; reverted" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.stage
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): a stage held with the module's words, then moved with the fields set; rows; reverted" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): a stage held with the module's words, then moved with the fields set; rows; reverted" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.close
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): to the first closed stage, mailing its template; a named stage; reverted" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): to the first closed stage, mailing its template; a named stage; reverted" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.reopen
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): back to the first open stage; closed_date left as it was" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): back to the first open stage; closed_date left as it was" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.reply
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): a reply with a file to the customer, the customer a recipient; held irreversible" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): a reply with a file to the customer, the customer a recipient; held irreversible" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.note
+    kind: operation
+    16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): a note with no recipient; as a helpdesk user's own login" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 135/135 on 18 (demo18): a note with no recipient; as a helpdesk user's own login" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.my_tickets
+    kind: operation
+    16: { grade: live, evidence: "t/131-helpdesk-customer-live.t 2026-10-19: 58/58 on 16 (demo16): a portal login's tickets (its company's and those it follows), and the other company's refused" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/131-helpdesk-customer-live.t 2026-10-19: 58/58 on 18 (demo18): a portal login's tickets (its company's and those it follows), and the other company's refused" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.my_ticket
+    kind: operation
+    16: { grade: live, evidence: "t/131-helpdesk-customer-live.t 2026-10-19: 58/58 on 16 (demo16): a colleague's ticket with the public conversation, no note, the file named" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/131-helpdesk-customer-live.t 2026-10-19: 58/58 on 18 (demo18): a colleague's ticket with the public conversation, no note, the file named" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.raise
+    kind: operation
+    16: { grade: live, evidence: "t/131-helpdesk-customer-live.t 2026-10-19: 58/58 on 16 (demo16): a ticket with a file for the verified person, never a parameter; a plan applied by another person refused" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/131-helpdesk-customer-live.t 2026-10-19: 58/58 on 18 (demo18): a ticket with a file for the verified person, never a parameter; a plan applied by another person refused" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.my_reply
+    kind: operation
+    16: { grade: live, evidence: "t/131-helpdesk-customer-live.t 2026-10-19: 58/58 on 16 (demo16): a reply with a file authored by the customer; the other company's ticket held" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/131-helpdesk-customer-live.t 2026-10-19: 58/58 on 18 (demo18): a reply with a file authored by the customer; the other company's ticket held" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
+  - name: helpdesk.my_close
+    kind: operation
+    16: { grade: live, evidence: "t/131-helpdesk-customer-live.t 2026-10-19: 58/58 on 16 (demo16): a colleague's ticket closed to a portal stage, not-yours for the other company's and for a followed one; reverted by the person" }
+    17: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    18: { grade: live, evidence: "t/131-helpdesk-customer-live.t 2026-10-19: 58/58 on 18 (demo18): a colleague's ticket closed to a portal stage, not-yours for the other company's and for a followed one; reverted by the person" }
+    19: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only (t/132-helpdesk.t)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Helpdesk::Common refuses by name: the helpdesk pack is probed on Odoo 16 and 18 only" }
   - name: behaviours
     kind: feature
     16: { grade: source, evidence: "behaviours/<model>/16.yaml for crm.lead, mail.activity, res.partner, stock.move.line, stock.picking, stock.quant; some effects met live (t/92-partner-behaviour-live.t 28/28 2026-10-13, the no-email probe) but each file mixes live and source rules, so the row takes the weaker grade" }

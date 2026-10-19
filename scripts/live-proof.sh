@@ -71,6 +71,10 @@ export ODOO_OOM_LIVE_DATACACHE=1
 export ODOO_OOM_LIVE_ATTACH=1
 export ODOO_OOM_LIVE_LATENCY=1
 export ODOO_OOM_LIVE_LAB36=1
+export ODOO_OOM_LIVE_HELPDESK=1
+# the directory of the helpdesk portal and service configs (ops-hd<series>-a1, -a2, -b1, -svc)
+export ODOO_OOM_HD_DIR
+ODOO_OOM_HD_DIR=$(dirname -- "$conf")
 # (the user and accounts tests make a user and send Odoo's reset mail: the catcher takes it)
 # the documents test needs a password-credential config beside the key one
 session=$repo/tmp/ops-session$series.conf

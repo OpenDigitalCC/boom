@@ -2449,3 +2449,32 @@ Tool | `prepare --parts --part americas` read the partition, made the draft (Odo
 What Odoo did with the domain. 16: `mailing_domain` is stored and writable; the default after a create is `[('list_ids', 'in', [ids])]` with no blacklist term (the term is added only for a model that has `is_blacklisted`, and the model named is `mailing.list`); writing `contact_list_ids` recomputes the domain, even to the same lists, and a domain given in the same create or write is kept; Python-literal and JSON texts read back verbatim; `total` and the send follow it. 18: read from the 18.0 source only (the same code, `mailing.contact.country_id` present); demo18 has no `mass_mailing` and the pack has a profile for 16 only, so nothing was run there (the new operations answer `refused/not-applicable` naming the module). 19: no `mass_mailing` here either, not probed.
 
 Found: (1) the default domain has no blacklist term, unlike the spec's reading; (2) `mailing.send`, `mailing.preview` and `mailing.status` counted a filtered mailing over every contact of its lists (`over-max` would have refused a part of a large list, and a preview showed a contact of another part), so they follow the mailing's domain now; (3) three parts share subject and lists, so `exists` and `sent before` would have held the second part and `prepare` would have updated the first part's draft in place: both compare the domain; (4) a `mail.mail` made with no document (`model` and `res_id` empty) cannot be deleted even by the administrator (`Document type: Message, Operation: unlink`), so the live test makes its exception mail on the mailing's thread and one earlier run left a mail (3711) on demo16, which was attached to a throwaway mailing and deleted with it; (5) the runner's after-image was never compared with the plan, so a domain Odoo rewrote would have read as verified: a create or write that names `compare` fields now fails verification and lists `read-back differs`; (6) a `like` domain on an address is case-sensitive, so the test's own cleanup uses `ilike`; (7) the SMTP disconnect of the filing was not reproduced (Odoo 16's `_send` re-raising it is read from the source).
+## 2026-10-19 — OCA helpdesk on Odoo 16 and 18 (helpdesk-1)
+
+Targets: demo16 and demo18 of the local odoo-cluster, with the OCA/helpdesk 16.0 and 18.0 branches of 2026-10-19 (`helpdesk_mgmt`,
+`helpdesk_mgmt_sla`, `helpdesk_mgmt_stage_validation`) installed. Stamped fixtures under a fresh stamp each run; three portal logins
+in two companies and a helpdesk service login (Helpdesk "User") made once under the stamp `HD1a`. The mail catcher answered the
+connection but not a request (Mailpit hung), so the runs sent Odoo's mail to a server that refuses at once and the catcher checks
+were skipped: the mail that reaches the catcher is not proved in this run.
+
+- `t/130-helpdesk-live.t` (operator operations): 133/133 on 16, 135/135 on 18. The reference lists; a ticket with a file, an unknown
+  sender, a held team and a held non-member; update with the before-image refusing a stale plan; assign (unknown, non-member, member,
+  unassign); a reply with a file naming the customer and a note with no recipient, the reply held irreversible by a revert;
+  the stage rule (held with the module's own words and the same fields Odoo names when the write is made, then moved with the
+  fields set); close mailing the stage's template (a `mail.mail` made), reopen leaving `closed_date`; a change of team (16 resets the
+  stage and keeps the user, 18 keeps the stage and removes the user); the SLA deadline read against the rule (16 after the cron body,
+  18 as a row in progress); three tickets made, assigned, moved and updated from rows and the four runs reverted last first; the
+  Helpdesk "User" login's own login reading and posting a note.
+- `t/131-helpdesk-customer-live.t` (customer operations): 58/58 on 16, 58/58 on 18. `helpdesk.my_tickets` for two logins of one
+  company and one of another; `helpdesk.my_ticket` with the public conversation, no note and the file named; `helpdesk.raise` for the
+  verified person with a file (a person is never a parameter; a plan applied by another person refused `not-yours`);
+  `helpdesk.my_reply` with a file authored by the customer; `helpdesk.my_close` (not-yours for another company's ticket and for one
+  only followed; reverted by the person only); the audit names the person and the service login; no password in any file.
+- `t/132-helpdesk.t` (offline, 16 and 18): 225 checks on `t/lib/Odoo/Test/HelpdeskFixture.pm`, and the refusal of 17 and 19.
+
+Findings: the portal rule reads followers by company, so a ticket another company's customer follows is seen by every login of the
+follower's company (probed: with `message_partner_ids in [user.partner_id.id]` in its place the logins read exactly their company's
+tickets and those they follow; the rule was written through `ir.rule` and put back); a portal login cannot post on 16 (`Access
+Denied`), can on 18, and cannot attach a file on either; 18's `notes` field and `helpdesk.sla` read for a portal login; `/ticket/close`
+checks no ownership; a team's membership is cached in a user's record rules; Odoo lower-cases a portal login; the follower field is
+not in a portal login's `fields_get`. The operator user each run makes is archived, not deleted (Odoo keeps a user that has acted).

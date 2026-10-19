@@ -46,7 +46,7 @@ my %fields = (
     'ir.model.data'      => { name => { type => 'char', store => 1 } },
     'ir.cron'            => { name => { type => 'char', store => 1 } },
 );
-for my $pack (qw(crm stock mailing sale sale_stock purchase account discuss)) {
+for my $pack (qw(crm stock mailing sale sale_stock purchase account discuss helpdesk)) {
     my $p = Odoo::Ops::Profile->load( pack => $pack, series => 16 );
     for my $lm ( $p->models ) {
         $fields{ $p->model_name($lm) } = { %{ $fields{ $p->model_name($lm) } // {} }, map { $_ => { type => 'char', store => 1 } } @{ $p->physical_fields($lm) } };
@@ -224,7 +224,7 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     like( by_name($none)->{'config.mailcatcher'}{detail}, qr/no mailcatcher key: oom-mailshot test shows mailing\.preview's rendering instead; on a development cluster add `mailcatcher = http:\/\/127\.0\.0\.1:8025`/, '... saying what the test does and what to add' ) if 1;
     is( $none->{summary}{exit}, $have_ssl ? 0 : 2, '... and the exit code is unchanged' );
     like( Odoo::Ops::Core::Doctor->format_text($none), qr/^info\s+config\.mailcatcher\s/m, '... printed as an info line' );
-    is( scalar( grep { $_->{status} eq 'info' && $_->{name} !~ /^module\./ } @{ $none->{checks} } ), 5, '... counted apart from the warnings (with transport.session, config.cache, config.data_cache and config.fields_cache, also information)' );
+    is( scalar( grep { $_->{status} eq 'info' && $_->{name} !~ /^module\./ } @{ $none->{checks} } ), 6, '... counted apart from the warnings (with transport.session, config.cache, config.data_cache and config.fields_cache, also information, and profile.helpdesk, not applicable without its module)' );
 
     my $up = CatcherHttp->new;
     my $r  = examine( conf( extra => ['mailcatcher = http://127.0.0.1:8025'] ), fake => fake(), catcher_http => $up );
@@ -432,7 +432,7 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
 # --- a pack the series does not cover ----------------------------------------
 {
     my $f18 = fake( series => 18 );
-    for my $pack (qw(crm stock sale sale_stock purchase account discuss)) {
+    for my $pack (qw(crm stock sale sale_stock purchase account discuss helpdesk)) {
         my $p = Odoo::Ops::Profile->load( pack => $pack, series => 18 );
         for my $lm ( $p->models ) {
             my $m = $p->model_name($lm);
