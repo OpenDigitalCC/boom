@@ -12,7 +12,7 @@ use Odoo::Pack::CrmPage::Text;
 
 =head1 NAME
 
-Odoo::Pack::CrmPage::Leads - crm-page.leads: the pipeline list for a page
+Odoo::Pack::CrmPage::Leads - crm_page.leads: the pipeline list for a page
 
 =head1 DESCRIPTION
 
@@ -22,7 +22,7 @@ request. Composes C<core.read>.
 
 =cut
 
-sub op_name ($class) { 'crm-page.leads' }
+sub op_name ($class) { 'crm_page.leads' }
 sub summary ($class) { 'List CRM opportunities for a page: by stage, search text, or mine' }
 sub params ($class) {
     return {

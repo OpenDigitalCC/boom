@@ -12,7 +12,7 @@ use Odoo::Pack::CrmPage::Text;
 
 =head1 NAME
 
-Odoo::Pack::CrmPage::Stages - crm-page.stages: the pipeline's stages in order, with a count
+Odoo::Pack::CrmPage::Stages - crm_page.stages: the pipeline's stages in order, with a count
 
 =head1 DESCRIPTION
 
@@ -21,7 +21,7 @@ stages are read through C<core.read>; the counts are one C<read_group>.
 
 =cut
 
-sub op_name ($class) { 'crm-page.stages' }
+sub op_name ($class) { 'crm_page.stages' }
 sub summary ($class) { 'The CRM stages in order, with a count of opportunities in each' }
 sub params ($class) { {} }
 sub read_scope ($class) { { 'crm.stage' => ['search_read'], 'crm.lead' => ['read_group'] } }

@@ -12,17 +12,17 @@ use Odoo::Pack::CrmPage::Text;
 
 =head1 NAME
 
-Odoo::Pack::CrmPage::Lead - crm-page.lead: one lead or opportunity by id, for a detail page
+Odoo::Pack::CrmPage::Lead - crm_page.lead: one lead or opportunity by id, for a detail page
 
 =head1 DESCRIPTION
 
 Composes C<core.get> with the fields a detail page shows, and gives the
 description as text. A lead that cannot be read is C<count> 0 with no rows, not
-a refusal. Its notes and messages are C<crm-page.messages>.
+a refusal. Its notes and messages are C<crm_page.messages>.
 
 =cut
 
-sub op_name ($class) { 'crm-page.lead' }
+sub op_name ($class) { 'crm_page.lead' }
 sub summary ($class) { 'One CRM lead by id, for a detail page' }
 sub params ($class) { { id => { type => 'int', required => 1, help => 'the lead id' } } }
 sub read_scope ($class) { { 'crm.lead' => ['search_read'] } }

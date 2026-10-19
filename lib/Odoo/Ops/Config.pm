@@ -169,7 +169,7 @@ sub new ($class, %conf) {
     Odoo::Error->throw( kind => q(config), message => 'pack_dirs must be a colon list of directories, not empty' )
         if defined $conf{pack_dirs} && $conf{pack_dirs} !~ /[^:\s]/;
     Odoo::Error->throw( kind => q(config), message => "pack must be a comma list of pack names, not '$conf{pack}'" )
-        if defined $conf{pack} && $conf{pack} !~ /\A\s*[a-z][a-z0-9-]*(?:\s*,\s*[a-z][a-z0-9-]*)*\s*\z/;
+        if defined $conf{pack} && $conf{pack} !~ /\A\s*[a-z][a-z0-9_-]*(?:\s*,\s*[a-z][a-z0-9_-]*)*\s*\z/;
     Odoo::Error->throw( kind => q(config), message => 'cache_dir must be a path, not empty' )
         if defined $conf{cache_dir} && $conf{cache_dir} eq '';
     Odoo::Error->throw( kind => q(config), message => "audit_syslog must be 0 or 1, not '$conf{audit_syslog}'" )

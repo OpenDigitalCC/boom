@@ -11,7 +11,7 @@ Odoo::Pack::CrmPage::Text - rows as a page draws them
 
 =head1 DESCRIPTION
 
-Helpers of the crm-page operations (not an operation). C<plain> turns the HTML
+Helpers of the crm_page operations (not an operation). C<plain> turns the HTML
 Odoo holds (a lead's description, a chatter body) into text, C<to_html> turns
 text a person typed into HTML safe to send, and C<for_page> shapes the rows and
 schema of a core read for a page: html as text, an empty text as the empty

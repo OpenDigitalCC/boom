@@ -310,7 +310,7 @@ sub _scan_all ($self) {
 sub class_for ($self, $name) {
     my $pkg = $self->_load($name);
     # an operation of a pack that was refused says why, by the pack's name, before any scan
-    if ( !$pkg && $name =~ /\A([a-z][a-z0-9-]*)\./ ) {
+    if ( !$pkg && $name =~ /\A([a-z][a-z0-9_-]*)\./ ) {
         my $n = $1;
         my ($r) = grep { $_->{name} eq $n } $self->refused;
         Odoo::Error->throw( kind => 'config', message => $r->{reason}, fix => 'oom-ops doctor --conf <conf> lists the packs and why one was refused' ) if $r;

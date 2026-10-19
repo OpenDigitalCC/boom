@@ -12,7 +12,7 @@ use Odoo::Pack::CrmPage::Text;
 
 =head1 NAME
 
-Odoo::Pack::CrmPage::Note - crm-page.note: log one internal note on a lead
+Odoo::Pack::CrmPage::Note - crm_page.note: log one internal note on a lead
 
 =head1 DESCRIPTION
 
@@ -25,7 +25,7 @@ with the tags escaped. Because the note is a create, C<revert> removes it.
 
 =cut
 
-sub op_name ($class) { 'crm-page.note' }
+sub op_name ($class) { 'crm_page.note' }
 sub summary ($class) { 'Log an internal note on one CRM lead' }
 sub params ($class) {
     return {
@@ -51,7 +51,7 @@ sub plan ($self) {
     my ($lead) = @{ $self->client->model('crm.lead')->search_read( [ [ 'id', '=', $id ] ], ['id'], limit => 1 ) };
     if ( !$lead ) { $plan->add( bucket => 'lead-gone', action => 'hold', key => "lead:$id", reason => 'lead not readable' ); return $plan }
     my ($note) = @{ $self->client->model('mail.message.subtype')->search_read( [ [ 'name', '=', 'Note' ], [ 'internal', '=', JSON::PP::true ] ], ['id'], limit => 1 ) };
-    Odoo::Error->throw( kind => 'usage', message => 'crm-page.note: no internal "Note" message subtype found',
+    Odoo::Error->throw( kind => 'usage', message => 'crm_page.note: no internal "Note" message subtype found',
         fix => 'the server has no mail subtype named Note; the lead\'s chatter cannot take an internal note' ) if !$note;
     $plan->add( bucket => 'note', action => 'create', model => 'mail.message', key => "lead:$id",
         vals => {

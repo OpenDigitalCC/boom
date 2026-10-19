@@ -18,13 +18,13 @@ packs/<name>/
 
 `pack.yaml` is checked when the pack is loaded:
 
-- `name` is the directory's name (lower-case letters, digits and hyphens);
+- `name` is the directory's name: lower-case letters, digits and `_`, starting with a letter (`^[a-z][a-z0-9_]*$`), the rule a lazysite binding applies to an operation name. A pack with another name is refused (`pack crm-page: a pack name is lower case letters, digits and _, starting with a letter (rename it crm_page)`; the fix replaces each `-` with `_` and lower-cases it);
 - `version` is dotted numbers (`1.0.0`);
-- `oom_min` is the OOM the pack needs, dotted numbers, and not newer than the OOM running: a pack that needs more is refused by name (`pack crm-page needs OOM 0.31, this is 0.30`);
-- `namespace` is `Odoo::Pack::<Name>`, the name in camel case (`crm-page` is `Odoo::Pack::CrmPage`);
+- `oom_min` is the OOM the pack needs, dotted numbers, and not newer than the OOM running: a pack that needs more is refused by name (`pack crm_page needs OOM 0.31, this is 0.30`);
+- `namespace` is `Odoo::Pack::<Name>`, the name in camel case (`crm_page` is `Odoo::Pack::CrmPage`);
 - `series` is a list of the Odoo series the pack covers.
 
-An operation of a pack is named `<name>.<op>` (`crm-page.lead`), so it never clashes with core's. A name two pack directories share refuses both, naming both. A pack that fails a check is refused and the others load; `oom-ops list` and `oom-ops doctor` say which pack and why, and asking for one of its operations gives the same reason.
+An operation of a pack is named `<name>.<op>` (`crm_page.lead`), so it never clashes with core's; each dotted segment is `[a-z][a-z0-9_]*`, and the lint (`t/66-packs.t`) names any `op_name` that is not. A name two pack directories share refuses both, naming both. A pack that fails a check is refused and the others load; `oom-ops list` and `oom-ops doctor` say which pack and why, and asking for one of its operations gives the same reason.
 
 A pack's `behaviours/` and `profiles/` are search roots after core's. A behaviour file for a model core lists (or a profile under a name core has) refuses the pack: `core lists hr.leave; a pack may not replace it`. A pack adds models and actions.
 
@@ -34,7 +34,7 @@ A config names the directories that hold packs:
 
 ```text
 pack_dirs = /srv/site/packs:/usr/share/odoo-oom/packs
-pack = crm-page
+pack = crm_page
 ```
 
 `pack_dirs` is a colon list (or `ODOO_OOM_PACK_DIRS`; the default is `/usr/share/odoo-oom/packs` when `odoo-oom-packs` is installed). `pack` is a comma list that limits which packs of those directories load; the default is all. A site that wants one pack points `pack_dirs` at a directory that holds just that one. A pack is replaced or updated by replacing its directory and raising its version; core is not touched.
@@ -57,15 +57,15 @@ Any other `Odoo::` module, and any call into a core `_private` sub, fails the li
 ## Testing a pack
 
 ```bash
-./scripts/run-tests.sh --pack crm-page
+./scripts/run-tests.sh --pack crm_page
 ```
 
-runs `packs/crm-page/t/` with OOM's harness against the fake Odoo (`t/lib`); the whole suite runs every pack's offline tests too. A live test in a pack is gated as core's are (`ODOO_OOM_OPS_CONF`, `ODOO_OOM_LIVE_IMPORT=1`) and runs by `./scripts/live-proof.sh 16 packs/<name>/t/<file>`.
+runs `packs/crm_page/t/` with OOM's harness against the fake Odoo (`t/lib`); the whole suite runs every pack's offline tests too. A live test in a pack is gated as core's are (`ODOO_OOM_OPS_CONF`, `ODOO_OOM_LIVE_IMPORT=1`) and runs by `./scripts/live-proof.sh 16 packs/<name>/t/<file>`.
 
 ## The packs
 
 | Pack | Holds |
 |---|---|
-| `crm-page` | The CRM as a web page needs it: the pipeline (`crm-page.leads`, `crm-page.stages`), one lead (`crm-page.lead`, `crm-page.messages`), move a stage (`crm-page.stage`), a note (`crm-page.note`) and a new lead (`crm-page.create`), by id and plain `str`, `int` and `bool` parameters. |
+| `crm_page` | The CRM as a web page needs it: the pipeline (`crm_page.leads`, `crm_page.stages`), one lead (`crm_page.lead`, `crm_page.messages`), move a stage (`crm_page.stage`), a note (`crm_page.note`) and a new lead (`crm_page.create`), by id and plain `str`, `int` and `bool` parameters. |
 
 A pack stays here when it is meant for more than one app. A pack that encodes one customer's rules stays with that app's own tree and is loaded the same way; moving a pack between the two is copying a directory.

@@ -2,6 +2,13 @@ libodoo-oom-perl (0.35) UNRELEASED; urgency=medium
 
   * Pack names a lazysite binding accepts, and live tests that do not
     depend on the instance: docs/specs/packs-2.md, fixes-35.md.
+  * A pack's name is `[a-z][a-z0-9_]*` and each segment of its operations'
+    names is too, the rule a lazysite binding applies; a pack named
+    otherwise is refused with the rule and the fix, and the lint names an
+    `op_name` that does not fit. The pack `crm-page` is `crm_page` (2.0.0):
+    `crm_page.leads`, `crm_page.stages`, `crm_page.lead`, `crm_page.messages`,
+    `crm_page.stage`, `crm_page.note`, `crm_page.create`, with no alias for
+    the old names. `t/66-packs.t`, `packs/crm_page/t/20-crm_page-live.t`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 12:00:00 +0100
 
