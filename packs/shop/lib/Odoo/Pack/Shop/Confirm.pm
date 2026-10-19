@@ -1,0 +1,123 @@
+package Odoo::Pack::Shop::Confirm;
+
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+
+use parent 'Odoo::Ops::Operation';
+use JSON::PP ();
+use Odoo::Error;
+use Odoo::Pack::Shop::Common;
+
+=head1 NAME
+
+Odoo::Pack::Shop::Confirm - shop.confirm: confirm the basket if every line is reserved, else cancel it and say it is short
+
+=head1 DESCRIPTION
+
+For the customer's own draft quotation: the free stock of every line is read for the shop's warehouse, the order is confirmed by
+Odoo's own action, and what the confirm reserved is read (per line: the demand, the reserved quantity and the move lines). When
+every line that Odoo keeps stock of is fully reserved the answer is C<confirmed>. When any is not, the order is cancelled by Odoo's
+own action (which releases the reservation) and the answer is C<short> with the lines. The site voids or captures the card itself;
+this pack holds no payment. A line of a product Odoo keeps no stock of is never short. The answer is in the result's custom entry
+(C<returned>). The confirm is not undone by a revert. The credit warning Odoo computes on the draft is a note of the plan, never a
+block. See F<packs/shop/README>.
+
+=cut
+
+sub op_name ($class) { 'shop.confirm' }
+sub summary ($class) { 'Confirm the customer\'s basket; if any line is short, cancel it and answer short' }
+sub acts_for ($class) { 1 }
+sub params ($class) {
+    return {
+        order   => { type => 'int', required => 1, help => 'the basket to confirm (the customer\'s own draft quotation)' },
+        website => { type => 'int', help => 'the website; default the first' },
+    };
+}
+sub read_scope ($class) { Odoo::Pack::Shop::Common->scope( 'stock', 'basket', { 'stock.move' => ['search_read'], 'stock.move.line' => ['search_read'] } ) }
+sub write_scope ($class) {
+    return { 'sale.order' => [ 'action_confirm', 'action_cancel' ] };
+}
+sub buckets ($class) { [ { name => 'confirm', meaning => 'the order is confirmed; if a line is short it is cancelled and the answer says short' } ] }
+sub holds ($class) { [ { name => 'empty', meaning => 'the basket has no lines to confirm' } ] }
+
+sub plan ($self) {
+    my $C = 'Odoo::Pack::Shop::Common';
+    $C->need($self);
+    my $o = $C->target( $self, $self->param('order') );
+    my @lines = grep { !$_->{is_delivery} } @{ $C->lines( $self, $o->{id} ) };
+    my $plan = $self->new_plan;
+    if ( !@lines ) {
+        $plan->add( bucket => 'empty', action => 'hold', key => "order:$o->{id}", reason => 'the basket has no lines to confirm' );
+        return $plan;
+    }
+    my $st = $C->stock( $self, [ map { $_->{variant} } @lines ] );
+    my %want;
+    $want{ $_->{variant} } += $_->{quantity} for @lines;
+    for my $v ( sort { $a <=> $b } keys %want ) {
+        my $s = $st->{$v} or next;
+        $plan->note( "short now: $s->{name} wants $want{$v}, " . Odoo::Pack::Shop::Common::_n( $s->{free} ) . ' free' ) if $s->{tracked} && $want{$v} > $s->{free} + 1e-9;
+    }
+    my $warn = Odoo::Pack::Shop::Common::text( $o->{partner_credit_warning} );
+    $plan->note("credit warning (Odoo's, not a block): $warn") if length $warn;
+    $plan->add( bucket => 'confirm', action => 'custom', kind => 'confirm', handler => 'shop.confirm', model => 'sale.order', id => $o->{id}, key => "order:$o->{id}",
+        vals => { order => $o->{id} }, before => { state => 'draft' },
+        calls => [ [ 'sale.order', 'read' ], [ 'sale.order.line', 'search_read' ], [ 'product.product', 'read' ], [ 'sale.order', 'action_confirm' ], [ 'sale.order', 'action_cancel' ],
+            [ 'stock.move', 'search_read' ], [ 'stock.move.line', 'search_read' ] ],
+        line => 'confirm the basket (' . ( Odoo::Pack::Shop::Common::text( $o->{name} ) || "order $o->{id}" ) . ', ' . scalar(@lines) . ' lines); if any line is not fully reserved, cancel it and answer short' );
+    return $plan;
+}
+
+my $EPS = 1e-9;
+
+sub apply_custom ($class, $client, $c) {
+    my $id = $c->{id};
+    my ($o) = @{ $client->model('sale.order')->read( [$id], [qw(state warehouse_id name)] ) };
+    my $wh = Odoo::Pack::Shop::Common::id_of( $o->{warehouse_id} );
+    my $lines = $client->model('sale.order.line')->search_read( [ [ 'order_id', '=', $id ] ], [qw(product_id product_qty is_delivery display_type name)], order => 'sequence, id' );
+    $lines = [ grep { !Odoo::Pack::Shop::Common::text( $_->{display_type} ) && !Odoo::Pack::Shop::Common::flag( $_->{is_delivery} ) } @$lines ];
+    my @pids = do { my %s; grep { !$s{$_}++ } map { Odoo::Pack::Shop::Common::id_of( $_->{product_id} ) } @$lines };
+    my %p = map { $_->{id} => $_ } @{ $client->model('product.product')->read( \@pids, [qw(free_qty detailed_type)], context => { warehouse => $wh } ) };
+    my %free_before = map { $_ => Odoo::Pack::Shop::Common::num( $p{$_}{free_qty} ) } keys %p;
+    $client->model('sale.order')->call( 'action_confirm', [ [$id] ] );
+    # what the confirm reserved, per line, from the order's own moves
+    my @lid = map { $_->{id} } @$lines;
+    my $moves = @lid ? $client->model('stock.move')->search_read( [ [ 'sale_line_id', 'in', \@lid ], [ 'state', '!=', 'cancel' ] ], [qw(sale_line_id product_qty state)] ) : [];
+    my $mls = @$moves ? $client->model('stock.move.line')->search_read( [ [ 'move_id', 'in', [ map { $_->{id} } @$moves ] ] ], [qw(move_id reserved_qty location_id lot_id)] ) : [];
+    my %moves_of;
+    push @{ $moves_of{ Odoo::Pack::Shop::Common::id_of( $_->{sale_line_id} ) } }, $_ for @$moves;
+    my %mls_of;
+    push @{ $mls_of{ Odoo::Pack::Shop::Common::id_of( $_->{move_id} ) } }, $_ for @$mls;
+    my ( @out, $short );
+    for my $l (@$lines) {
+        my $pid = Odoo::Pack::Shop::Common::id_of( $l->{product_id} );
+        my $tracked = ( $p{$pid}{detailed_type} // '' ) eq 'product' ? 1 : 0;
+        my @mv = @{ $moves_of{ $l->{id} } // [] };
+        my @ml = map { @{ $mls_of{ $_->{id} } // [] } } @mv;
+        my $reserved = 0;
+        $reserved += Odoo::Pack::Shop::Common::num( $_->{reserved_qty} ) for @ml;
+        my $demand = Odoo::Pack::Shop::Common::num( $l->{product_qty} );
+        my $lack = $tracked && $reserved + $EPS < $demand ? $demand - $reserved : 0;
+        $short = 1 if $lack;
+        my %states = map { $_->{state} => 1 } @mv;
+        push @out, {
+            line => $l->{id}, variant => $pid, name => Odoo::Pack::Shop::Common::text( $l->{name} ), tracked => $tracked, demand => $demand,
+            free_before => $free_before{$pid}, reserved => $reserved, short => $lack ? $lack : 0, state => ( keys %states == 1 ? ( keys %states )[0] : ( %states ? 'mixed' : '' ) ),
+            lines => [ map { { location => Odoo::Pack::Shop::Common::id_of( $_->{location_id} ), lot => Odoo::Pack::Shop::Common::id_of( $_->{lot_id} ), quantity => Odoo::Pack::Shop::Common::num( $_->{reserved_qty} ) } } @ml ],
+        };
+    }
+    # for an order that is not a draft Odoo's cancel opens its confirmation wizard unless the context says not to: the order stays
+    # confirmed. So the state is read back, and an order that is short and not cancelled is a failure the caller must see.
+    $client->model('sale.order')->call( 'action_cancel', [ [$id] ], context => { disable_cancel_warning => JSON::PP::true } ) if $short;
+    my ($after) = @{ $client->model('sale.order')->read( [$id], [qw(state)] ) };
+    Odoo::Error->throw( kind => 'fault', message => "shop.confirm: order $o->{name} is short and Odoo did not cancel it (it is $after->{state})",
+        fix => 'cancel the order in Odoo before any card is captured: its reservation is still held' ) if $short && $after->{state} ne 'cancel';
+    return {
+        id => $id, after => { state => $after->{state} },
+        returned => { outcome => $short ? 'short' : 'confirmed', order => $id, name => Odoo::Pack::Shop::Common::text( $o->{name} ), state => $after->{state}, cancelled => $short ? 1 : 0,
+            fully_reserved => $short ? 0 : 1, lines => \@out },
+    };
+}
+
+1;

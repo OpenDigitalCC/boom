@@ -1,0 +1,141 @@
+# The shop pack
+
+`shop` is the online shop as a web page needs it, on Odoo 16: the catalogue, a product, the availability bands, the signed-in customer's basket, address, delivery method and confirm, and their own orders. Its operations are `shop.<op>`. The site holds no business data and no price: every price, every quantity and every rule is Odoo's, read at the moment it is asked. Payment is not in the pack: the site authorises, voids or captures the card itself and asks the pack to confirm.
+
+It is for the sites agent. Each operation lists its parameters, what its report holds (with portable types), what it refuses and why, and the plan lines it writes.
+
+```text
+packs/shop/
+  pack.yaml        name shop, version 1.0.0, series [16]
+  lib/Odoo/Pack/Shop/*.pm
+  t/               10-shop.t (offline), 20-shop-live.t and 30-shop-latency-live.t (shop16)
+```
+
+A server that is not Odoo 16, or that lacks the models of `website_sale`, `website_sale_stock`, `delivery`, `sale_stock` and `website_sale_delivery`, is refused `refused/not-applicable` by every operation, naming the series or the module. 17, 18 and 19 are not probed.
+
+# Who each call runs as
+
+Every operation declares `acts_for` (`docs/OPS.md`, "Acting for a person"), so a daemon or a config needs a service credential (`act_as` in an `oomd` config, `act_as_conf` in an ops config) and every request carries the credential of the person it is for.
+
+- **The person is Odoo's answer.** The request's own credential (a customer's web session) is asked who it is. No operation takes a person, a partner, a login or a uid as a parameter, and a call that names one is refused as an unknown parameter.
+- **Reads as the customer where Odoo lets them.** The catalogue records (`product.template`, ribbons, orders and order lines) are read through the customer's own login, so Odoo's record rules apply: a customer reads their own orders and a published product. What a customer's login cannot read (stock, the reorder rules, taxes, the delivery methods and their prices, the other half of a price) is read through the service credential, and only for the question the operation answers.
+- **Writes through the service credential, scoped to the customer.** A basket is a draft `sale.order` of the website for the person's own partner (the partner of a business contact is the contact's own, as Odoo's shop makes it). An operation that names an order or an address calls `own` first: the order's `partner_id` must be the customer's partner or their company, and an address's commercial partner likewise, else `refused/not-yours`, naming the model and the id and nothing about whose it is. A record that is not there is refused in the same words.
+- **The audit** names the person (`login`, `uid`) and the service login (`via`) on every line of such a run.
+- **An anonymous visitor** is a request signed in as a visitor login: a portal user whose partner carries the public pricelist (the seed makes `visitor.shp@shop.example`). An operation that acts for a person refuses a request that runs as the service login itself (`refused/no-person`), so a visitor is a person with the public pricelist, and the pack prices them at it. (Odoo's own public user was not probed as a request credential.)
+
+# What Odoo is asked, and what the pack decides
+
+The pack decides nothing about the shop beyond the owner's rulings; each is read from Odoo.
+
+- **The warehouse** is the website's own `warehouse_id` (the field `website_sale_stock` reads). The website is the `website` parameter, else the first by sequence. A website with no warehouse is `refused/no-warehouse`.
+- **Free stock** is `free_qty` read with the context `warehouse` of that warehouse. It is read for each question and never kept.
+- **The bands.** `none` at or below 0; `low` above 0 and up to the product's `available_threshold`; `good` at or above the greatest `product_max_qty` of the product's reorder rules in the shop's warehouse (a product with no rule there is never `good`); else `available`. A product Odoo keeps no stock of (not `detailed_type` `product`) is `available` and `tracked` 0.
+- **What can be ordered** (`orderable`, with `reason`): a variant or template that is archived, not for sale (`sale_ok`) or not published is `no-longer-available`; a stocked product with no free stock whose `allow_out_of_stock_order` is off is `out-of-stock`. Everything else can be ordered, up to the free quantity when out-of-stock orders are off (`insufficient-stock` beyond it), in multiples of the unit of measure's rounding (`quantity`).
+- **End of line** is the product's own flags and its ribbon. A product the owner no longer sells is unpublished or not for sale; its ribbon (`website_ribbon_id`, else the ribbon of its first tag that has one) carries a per-product message.
+- **A customer reordering an unavailable product** is told so (`no-longer-available`) and offered its alternatives: Odoo's record rule hides an unpublished product from the customer, so `shop.product` answers for it with its name, `orderable` 0, the reason and the alternatives that are still published, and nothing else.
+
+## The price
+
+A price is what Odoo would charge: its own `onchange` of a new `sale.order` for the customer's partner with those lines, asked in memory through the service credential (`sale.order.onchange`, a public method of Odoo's ORM; nothing is written). It is asked twice, because Odoo prices the lines under the pricelist the order carries: first for the partner alone (which answers the pricelist and fiscal position the partner gives), then with the lines and those values. The answer is the order line the order would hold: `price_unit`, `price_subtotal`, `price_total`, the taxes (`tax_included` is 1 when one of them is tax-included).
+
+- For a consumer the price is the pricelist's, tax included. For a business customer whose fiscal position swaps a tax-included tax for a tax-excluded one it is the price with the tax taken out (10.80 for almonds whose pricelist price is 12.96), as the order line is. `price_total` carries the tax.
+- It is for a quantity (`quantity`, default 1): a quantity break is found by it (rice at 12 kg is 3.20 for the business pricelist, at 5 kg 4.00).
+- `get_contextual_price` was not used: it takes no partner, fiscal position or tax and differs from the line for a business customer (survey, `docs/reviews/ecommerce-survey-16-2026-10.md` section 4.2).
+- Proof: on shop16, for both seeded customers, `shop.product` and `shop.catalogue` give the `price_unit` and `price_total` of the order line `shop.basket_from` and `shop.line` made, at every quantity tried (`packs/shop/t/20-shop-live.t`).
+
+# Reads
+
+All reads answer `live` 1 and cache nothing. Types are portable: `text`, `integer`, `decimal`, `boolean` (1 or 0), `list`, `map`; an empty text is the empty string and an absent id is null.
+
+## shop.catalogue
+
+Published, saleable products (templates), a page at a time. Parameters: `category` (integer, a website category and its children), `search` (text found in the name, the code or the description), `page` (integer, from 1), `page_size` (integer, 1 to 100, default 20), `quantity` (text, a positive number, default `1`), `website` (integer).
+
+Report: `count` (all matches), `page`, `page_size`, `pages`, `currency` (`code`, `symbol`, `position`, `places`), `pricelist` (`id`, `name`), `warehouse` (`id`, `name`), `live`, and `rows`, one per template in the website's order: `template` (integer), `name`, `code`, `description` (text), `variant` (the first variant, which the price is for), `variants` (integer), `price` (the line's `price_unit`), `price_subtotal`, `price_total` (decimals, for the quantity), `tax_included` (boolean), `quantity`, `ribbon` (`id`, `text`, `bg_color`, `text_color`, `class`, or null), `band`, `orderable`, `reason`, `categories` (list of `id`, `name`). The band of a template is the best band of its variants that can be ordered.
+
+## shop.product
+
+One template. Parameters: `template` (integer, required), `quantity`, `website`. A template that is not there is `count` 0. Report: `count`, `currency`, `pricelist`, `warehouse`, `live`, `rows` of one: `template`, `name`, `code`, `description`, `orderable`, `reason`, `ribbon`, `variants`, `alternatives` and `accessories`.
+
+- `variants`: `variant`, `name`, `code`, `attributes` (list of `attribute`, `value`), `price`, `price_subtotal`, `price_total`, `tax_included`, `quantity`, `band`, `orderable`, `reason`, `free_qty` (decimal, only where the product shows its availability, else null), `message` (the product's out-of-stock message), `uom`.
+- `alternatives`: `template`, `variant`, `name`, `band`, `orderable`; `accessories`: `variant`, `template`, `name`, `band`, `orderable`. Only products that are still published and for sale are listed.
+
+## shop.availability
+
+The band of each variant. Parameters: `variants` (list of ids, at most 200, required), `website`. Report: `count`, `warehouse`, `live`, `rows`: `variant`, `found` (boolean), `template`, `name`, `band`, `orderable`, `reason`, `tracked` (boolean), `low_level` (decimal), `good_level` (decimal or null), `free_qty` (decimal, only where the product shows its availability), `allow_out_of_stock_order`, `message`. A variant that is not there is `found` 0, `none`, not orderable, `no-longer-available`.
+
+## shop.basket
+
+The customer's newest draft quotation of the website for their own partner, or none (`count` 0). Parameters: `website`. Report: `count`, `live`, `rows` of one: `order`, `name`, `state`, `quantity` (the goods), `invoice_address` and `delivery_address` (`id`, `name`, `type`, `street`, `street2`, `city`, `zip`, `country`, `phone`), `pricelist` (text), `carrier` (`id`, `name`, or null), `amount_untaxed`, `amount_tax`, `amount_delivery`, `amount_total`, `credit_warning` (the text Odoo computes on a draft order; reported, never acted on), `currency`, `lines`: `id`, `variant`, `name`, `quantity`, `uom`, `price_unit`, `price_subtotal`, `price_total`, `discount`, `is_delivery`, `band`, `orderable`, `reason` (the stock fields are null or empty on a delivery line).
+
+## shop.delivery_methods
+
+The delivery methods Odoo offers for the basket (its delivery address and weight decide) that are published on the website, each with the price Odoo's delivery wizard (`choose.delivery.carrier`) reads for it, asked through the wizard's own `onchange` with nothing written. Parameters: `order` (the basket; default the current one), `website`. Report: `count`, `order`, `currency`, `live`, `rows`: `carrier`, `name`, `type`, `price`, `message` (Odoo's, empty when the rate is quoted), `selected` (boolean). No basket is `count` 0.
+
+## shop.orders, shop.order
+
+The customer's own orders, as the customer: Odoo's record rules say which (a customer sees an order of theirs while they follow it, which a confirmed order and every basket of this pack are). Parameters of `shop.orders`: `page`, `page_size`. Draft baskets are not orders. Report: `count`, `page`, `page_size`, `pages`, `live`, `rows`: `order`, `name`, `state`, `date`, `amount_total`, `currency` (text), `delivery_status`, `invoice_status`.
+
+`shop.order` takes `order` (integer, required). An order that is not the customer's, or not there, is `count` 0 and says nothing of whose it is. Report: `count`, `live`, `rows` of one: `order`, `name`, `state`, `date`, `amount_untaxed`, `amount_tax`, `amount_total`, `currency`, `delivery_status`, `invoice_status`, `carrier`, `lines` (`id`, `variant`, `name`, `quantity`, `delivered`, `uom`, `price_unit`, `price_subtotal`, `price_total`, `is_delivery`) and `invoices` (`id`, `name`, `state`, `payment_state`, `amount_total`, `date`).
+
+# Writes
+
+Each is planned (`run`) and applied (`apply`) like any OOM write, by the person who planned it and no one else, and writes through the service credential. The `order` parameter, where an operation takes one, names a basket of the customer's own (a draft quotation, `own` checked); without it the operation acts on their current basket. Every write names what Odoo made in its result (`created`, and `made:` in the plan's printed lines).
+
+## shop.basket_from
+
+At sign-in, the browser's basket becomes the customer's quotation. Parameters: `lines` (json: a list of `{"variant": id, "quantity": number}`, at most 50; the same variant twice is summed), `website`. A new basket is made if there is none, which the customer follows; with one, a line of a variant the basket holds has its quantity raised by the quantity given, and other variants are added. Each line is priced by Odoo when it is made. A row that cannot be ordered is held and named, with the reason, and the other rows are made.
+
+- Buckets: `basket` (the quotation is made; a support change), `add`, `increase` (`raise <name> from 1 to 3`); hold `unavailable`, whose reason is `<code>: <message>` with the code one of `no-longer-available`, `out-of-stock`, `insufficient-stock` (counting what the basket already holds) or `quantity`.
+- Plan lines: `make the basket of <login> on <website>, in <warehouse>; the customer follows it`; `add 1.25 x <name> at the price Odoo gives the customer`.
+
+## shop.line
+
+Set a variant's quantity on the basket: `variant` (integer, required), `quantity` (text, a number; `0` removes the line), `order`, `website`. With no basket a new one is made. The shop's rules are refused as errors, because a customer's one request is one answer: `refused/no-longer-available`, `refused/out-of-stock`, `refused/insufficient-stock` (`<name>: 5 asked, 4 free`) and `refused/quantity` (`<name> is sold in multiples of 0.001 kg, not 2.3456`). Removing a line is never refused.
+
+- Buckets: `basket` (support), `add`, `change` (`set <name> from 1.25 to 2.5`), `remove` (a second line of the same variant, which Odoo's own shop never makes, is removed with it), `unchanged` (a skip: the basket already holds that quantity or has no line to remove).
+
+## shop.address
+
+Set the basket's invoice (`invoice`) and delivery (`delivery`) address from the customer's own, and add an address. Parameters: `order`, `invoice`, `delivery` (res.partner ids; `own` says each belongs to the customer or their company), `add` (`invoice`, `delivery` or `other`), `name`, `street`, `street2`, `city`, `zip`, `country` (the ISO code, `GB`), `phone`, `website`. `add` makes a child contact of the customer's commercial partner, as Odoo's own shop does, and a new `invoice` or `delivery` address becomes the basket's. With no basket an address is still added; setting one on no basket is `refused/no-basket`. Odoo works the fiscal position out again from the delivery address when the order is written.
+
+- Buckets: `new-address` (`add the delivery address <name>, <street>, GB, to the customer`), `set` (`set the basket's invoice address and delivery address`), `unchanged`.
+- Errors: `usage` for a missing field of an add, an unknown country code, or an add and the same kind named together.
+
+## shop.delivery
+
+Set one of the methods `shop.delivery_methods` lists, in one call: `carrier` (integer, required), `order`, `website`. The wizard's steps are inside the operation: its price is read, the wizard is made with that price and its `button_confirm` adds the delivery line at that price, replacing an earlier one. The price is read again when the change is applied and the line is made at the price Odoo then gives; the result's custom entry says `carrier`, `price`, `price_planned` and the lines. A method Odoo does not offer for the basket (or does not publish) is `refused/carrier-unavailable`; no basket is `refused/no-basket`. There is no revert (the plan line ends `revert: none`).
+
+- Bucket `delivery`; plan line `set delivery <name> on the basket at <price> (Odoo's wizard)`.
+
+## shop.confirm
+
+Confirm the basket, and answer short when stock is. Parameters: `order` (required: the basket the card was authorised for), `website`. When the change is applied, in one run: the free stock of every goods line is read for the order's warehouse; Odoo's own `action_confirm` runs and reserves what is free (it never refuses for stock); what it reserved is read per line from the order's moves and move lines; and if any line of a stocked product is not fully reserved the order is cancelled by Odoo's own `action_cancel` (with the context that stops Odoo asking for confirmation, which releases the reservation) and the answer is `short`. Otherwise it is `confirmed`.
+
+The answer is the custom entry of the result (`custom[0].returned`): `outcome` (`confirmed` or `short`), `order`, `name`, `state` (Odoo's, read after), `cancelled` (boolean), `fully_reserved` (boolean) and `lines`: `line`, `variant`, `name`, `tracked`, `demand` (the product's unit), `free_before`, `reserved`, `short` (how much), `state` (of its moves), `lines` (`location`, `lot`, `quantity` of the move lines). A line of a product Odoo keeps no stock of is never short. A short order that Odoo did not cancel is a failed change (`fault`, "is short and Odoo did not cancel it"): the caller cancels it before any card is captured.
+
+The plan holds `empty` for a basket with no lines, carries a note for each line that is short at planning (a fact, not a decision), and a note with the credit warning Odoo computed on the draft (`credit warning (Odoo's, not a block): ...`); the confirm is planned in either case. The bucket is `confirm`. The confirm is not undone by a revert (`revert: none`). The site voids the card on `short`, captures it on `confirmed`, and treats a failed apply as neither.
+
+# Refusals
+
+```text
+refused/not-applicable          the server is not Odoo 16, or lacks a module the pack stands on (names it)
+refused/no-service-credential   the config names no act_as_conf or act_as (OOM, before any call)
+refused/no-person               no person: the credential is not accepted, or the request runs as the service login
+refused/not-yours               the order or address named is not the customer's, or is not there (names the model and id only)
+refused/not-a-basket            the order named is not a draft quotation
+refused/no-basket               the customer has no basket to set an address or a delivery method on
+refused/no-website, no-warehouse   the website, or its warehouse, is not there
+refused/no-longer-available     archived, not for sale or not published (shop.line)
+refused/out-of-stock            stocked, none free, out-of-stock orders off (shop.line)
+refused/insufficient-stock      more than is free (shop.line)
+refused/quantity                not a multiple of the unit's rounding (shop.line)
+refused/carrier-unavailable     a delivery method Odoo does not offer for the basket (shop.delivery)
+usage                           a parameter is missing, mistyped or unknown; a person is never a parameter
+```
+
+A held row of `shop.basket_from` carries the same four product codes as its reason.
+
+# What the site does
+
+At sign-in: `shop.basket_from` with the browser's rows, read the plan's holds (named rows with reasons, for the page to tell the customer) and apply the rest. The page then draws `shop.basket` and, as the customer changes it, `shop.line` (a plan, then its apply; each is a quick request through `oomd`, see `docs/TEST-RESULTS.md`). Checkout: `shop.address`, `shop.delivery_methods` then `shop.delivery`; the site authorises the card, then `shop.confirm` for the basket's `order`: `confirmed` means capture, `short` means void and tell the customer, a failed apply means neither and the office is told. Availability on a product page is `shop.availability` or the bands of `shop.product`, asked again each time. A product the customer reorders that is no longer available is `no-longer-available` in `shop.product`, with its alternatives, and `refused/no-longer-available` in `shop.line`.

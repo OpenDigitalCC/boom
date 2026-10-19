@@ -1,0 +1,511 @@
+package Odoo::Pack::Shop::Common;
+
+use strict;
+use warnings;
+use feature qw(signatures);
+no warnings 'experimental::signatures';
+
+use JSON::PP ();
+use Odoo::Error;
+
+=head1 NAME
+
+Odoo::Pack::Shop::Common - what the shop operations share (not an operation)
+
+=head1 DESCRIPTION
+
+Helpers of the C<shop.*> operations. Each takes the operation (C<$op>), which declares C<acts_for>, so the
+reads that need rights a customer lacks (stock, taxes, delivery methods, a price) go through
+C<< $op->service_client >> for the person the request proved, and the catalogue is read through
+C<< $op->client >>, the customer's own. Nothing here names a customer by a parameter: the partner of a
+basket is C<< $op->person->{partner_id} >>.
+
+=head2 What is asked of Odoo, and not decided here
+
+=over 4
+
+=item * the price of a line is what Odoo's C<sale.order> C<onchange> answers for a new order of the customer's
+partner with that line, in memory, nothing written (C<price>);
+
+=item * free stock is C<free_qty> read with the context C<warehouse> (C<stock>);
+
+=item * the low level is the product's C<available_threshold>, the good level the product's reorder rule
+maximum for the shop's warehouse (C<stock>);
+
+=item * the shop's warehouse is the website's C<warehouse_id> (C<website>).
+
+=back
+
+=cut
+
+# what the shop stands on: the module, and a model or field it brings (fields_get is Odoo's own answer; the service login
+# may not read ir.module.module, so the modules are not asked for by name)
+my @STANDS_ON = (
+    [ website_sale          => 'product.ribbon' ],
+    [ website_sale_stock    => 'product.template', 'allow_out_of_stock_order' ],
+    [ delivery              => 'choose.delivery.carrier' ],
+    [ sale_stock            => 'sale.order', 'warehouse_id' ],
+    [ website_sale_delivery => 'delivery.carrier', 'website_published' ],
+);
+my %GATE;    # "url|db" => time the server was last seen to hold them
+
+=head2 need($op)
+
+Refuses C<refused/not-applicable> unless the server is Odoo 16 and holds what the shop pack stands on (the models and fields
+of C<website_sale>, C<website_sale_stock>, C<delivery>, C<sale_stock> and C<website_sale_delivery>, asked of Odoo with
+C<fields_get>). Asked once in five minutes.
+
+=cut
+
+sub need ($class, $op) {
+    my $series = $op->client->server_series;
+    Odoo::Error->throw( kind => 'refused', code => 'not-applicable',
+        message => $op->op_name . " is not applicable here: the shop pack is proved on Odoo 16 and this server is $series",
+        fix => 'run the shop pack against an Odoo 16 server' ) if $series != 16;
+    my $cfg = $op->ctx->config;
+    my $key = join '|', map { $cfg->get($_) // '' } qw(url db);
+    return 1 if ( $GATE{$key} // 0 ) > time - 300;
+    my @lack;
+    for my $c (@STANDS_ON) {
+        my ( $module, $model, $field ) = @$c;
+        my $f = eval { $op->service_client->model($model)->fields };
+        push @lack, $module if !$f || ( defined $field && !$f->{$field} );
+    }
+    my %seen;
+    @lack = grep { !$seen{$_}++ } @lack;
+    Odoo::Error->throw( kind => 'refused', code => 'not-applicable',
+        message => $op->op_name . ' is not applicable here: the module' . ( @lack > 1 ? 's ' : ' ' ) . join( ', ', @lack ) . ( @lack > 1 ? ' are' : ' is' ) . ' not installed',
+        fix => 'install ' . join( ', ', @lack ) . ' on the Odoo server' ) if @lack;
+    return $GATE{$key} = time;
+}
+
+# a many2one as read: [ id, name ], or false
+sub id_of ($v) { return ref $v eq 'ARRAY' ? $v->[0] : ( ref $v || !$v ? undef : $v ) }
+sub name_of ($v) { return ref $v eq 'ARRAY' ? $v->[1] : undef }
+
+# Odoo's false for an empty text, date or selection is the empty string; for a many2one, undef
+sub text ($v) { return ( ref $v || !defined $v || $v eq '0' || $v eq '' ) ? '' : "$v" }
+sub flag ($v) { return ( ref $v ? ( $v ? 1 : 0 ) : ( $v ? 1 : 0 ) ) }
+sub num ($v) { return defined $v && !ref $v ? 0 + $v : 0 }
+
+=head2 scope(@groups_and_maps)
+
+The read scope an operation declares: the models and methods the groups of helpers call (C<stock>, C<price>, C<ribbons>, C<basket>)
+and the maps given, merged.
+
+=cut
+
+my %GROUP = (
+    gate    => { website => ['search_read'] },
+    stock   => { 'product.product' => ['read'], 'product.template' => ['read'], 'stock.warehouse.orderpoint' => ['search_read'], 'uom.uom' => ['read'] },
+    price   => { 'sale.order' => ['onchange'], 'account.tax' => ['read'], 'product.pricelist' => ['read'], 'res.currency' => ['read'] },
+    ribbons => { 'product.tag' => ['read'], 'product.ribbon' => ['read'] },
+    basket  => { 'sale.order' => [ 'read', 'search_read' ], 'sale.order.line' => ['search_read'] },
+);
+
+sub scope ($class, @args) {
+    my %s;
+    my $add = sub ($m) { for my $k ( keys %$m ) { $s{$k}{$_} = 1 for @{ $m->{$k} } } };
+    $add->( $GROUP{gate} );
+    for my $a (@args) {
+        if ( ref $a eq 'HASH' ) { $add->($a) }
+        else { $add->( $GROUP{$a} // Odoo::Error->throw( kind => 'usage', message => "shop scope group '$a' is not known" ) ) }
+    }
+    return { map { $_ => [ sort keys %{ $s{$_} } ] } keys %s };
+}
+
+=head2 website($op)
+
+The shop's website and warehouse: C<< { id, name, warehouse_id, warehouse, pricelist_id } >>. The website is the
+operation's C<website> parameter, else the first by sequence. The warehouse is the website's own
+C<warehouse_id> (what C<website_sale_stock> reads); a website with none is C<refused/no-warehouse>.
+
+=cut
+
+sub website ($class, $op) {
+    return $op->{shop_website} if $op->{shop_website};
+    my $id = $op->param('website');
+    my ($w) = @{ $op->service_client->model('website')->search_read( ( defined $id ? [ [ 'id', '=', $id ] ] : [] ),
+            [qw(name warehouse_id pricelist_id salesteam_id)], order => 'sequence, id', limit => 1 ) };
+    Odoo::Error->throw( kind => 'refused', code => 'no-website', message => defined $id ? "website $id is not there" : 'the server has no website',
+        fix => 'make the website in Odoo (the website_sale module), or name one with the website parameter' ) if !$w;
+    my $wh = id_of( $w->{warehouse_id} );
+    Odoo::Error->throw( kind => 'refused', code => 'no-warehouse', message => "website $w->{name} has no warehouse",
+        fix => 'set the website\'s warehouse in Odoo (Website settings, Shop, Warehouse): every availability is read for it' ) if !$wh;
+    return $op->{shop_website} = { id => $w->{id}, name => $w->{name}, warehouse_id => $wh, warehouse => name_of( $w->{warehouse_id} ), pricelist_id => id_of( $w->{pricelist_id} ), team_id => id_of( $w->{salesteam_id} ) };
+}
+
+=head2 stock($op, \@variant_ids)
+
+Per variant, read live (never kept): C<< { variant, template, name, code, tracked, free, low, good, band, orderable, reason,
+allow_out_of_stock_order, out_of_stock_message, show_availability, uom, uom_rounding, sale_ok, published, active } >>.
+
+=over 4
+
+=item * C<free> is C<free_qty> with the context C<warehouse> of the shop;
+
+=item * C<low> is the template's C<available_threshold>, C<good> the greatest C<product_max_qty> of the product's
+reorder rules in the shop's warehouse (undef where it has none: such a product is never C<good>);
+
+=item * C<band>: C<none> at or below 0, C<low> up to C<low>, C<good> at or above C<good>, else C<available>. A product
+Odoo does not keep stock of (not C<detailed_type> C<product>) is C<available> and C<tracked> 0;
+
+=item * C<orderable> and C<reason>: C<no-longer-available> for an archived variant or template, or one not for sale
+or not published; C<out-of-stock> for a stocked product with no free stock that does not allow out-of-stock orders.
+
+=back
+
+=cut
+
+# Common is not an operation. The operations that call it declare acts_for, and the pack lint reads this file for the calls it
+# makes on their behalf (person, service_client, own), so it declares the same.
+sub acts_for ($class) { 1 }
+
+my $EPS = 1e-9;
+
+sub band ($free, $low, $good, $tracked) {
+    return 'available' if !$tracked;
+    return 'none' if $free <= $EPS;
+    return 'low'  if $free <= $low + $EPS;
+    return 'good' if defined $good && $good > 0 && $free + $EPS >= $good;
+    return 'available';
+}
+
+sub stock ($class, $op, $ids) {
+    my @ids = do { my %s; grep { !$s{$_}++ } @$ids };
+    return {} if !@ids;
+    my $web = $class->website($op);
+    my $svc = $op->service_client;
+    my $vars = $svc->model('product.product')->read( \@ids, [qw(product_tmpl_id active free_qty detailed_type display_name default_code)],
+        context => { warehouse => $web->{warehouse_id}, active_test => JSON::PP::false } );
+    my %tids = map { id_of( $_->{product_tmpl_id} ) => 1 } @$vars;
+    my $tmpls = @$vars ? $svc->model('product.template')->read( [ sort { $a <=> $b } keys %tids ],
+        [qw(name sale_ok is_published active available_threshold show_availability allow_out_of_stock_order out_of_stock_message uom_id)],
+        context => { active_test => JSON::PP::false } ) : [];
+    my %t = map { $_->{id} => $_ } @$tmpls;
+    my $rules = @$vars ? $svc->model('stock.warehouse.orderpoint')->search_read( [ [ 'product_id', 'in', [ map { $_->{id} } @$vars ] ], [ 'warehouse_id', '=', $web->{warehouse_id} ] ], [qw(product_id product_max_qty)] ) : [];
+    my %good;
+    for my $r (@$rules) {
+        my $p = id_of( $r->{product_id} );
+        my $m = num( $r->{product_max_qty} );
+        $good{$p} = $m if !defined $good{$p} || $m > $good{$p};
+    }
+    my $uoms = $svc->model('uom.uom')->read( [ grep { defined } map { id_of( $_->{uom_id} ) } values %t ], [qw(name rounding)] );
+    my %uom = map { $_->{id} => $_ } @$uoms;
+    my %out;
+    for my $v (@$vars) {
+        my $t = $t{ id_of( $v->{product_tmpl_id} ) } // {};
+        my $tracked = ( $v->{detailed_type} // '' ) eq 'product' ? 1 : 0;
+        my $free = num( $v->{free_qty} );
+        my $low  = num( $t->{available_threshold} );
+        my $good = $good{ $v->{id} };
+        my $active = flag( $v->{active} ) && flag( $t->{active} );
+        my $allow  = flag( $t->{allow_out_of_stock_order} );
+        my $band   = band( $free, $low, $good, $tracked );
+        my ( $orderable, $reason ) = ( 1, undef );
+        if ( !$active || !flag( $t->{sale_ok} ) || !flag( $t->{is_published} ) ) { ( $orderable, $reason ) = ( 0, 'no-longer-available' ) }
+        elsif ( $tracked && !$allow && $free <= $EPS ) { ( $orderable, $reason ) = ( 0, 'out-of-stock' ) }
+        my $u = $uom{ id_of( $t->{uom_id} ) // 0 } // {};
+        $out{ $v->{id} } = {
+            variant => $v->{id}, template => id_of( $v->{product_tmpl_id} ), name => text( $v->{display_name} ), code => text( $v->{default_code} ),
+            tracked => $tracked, free => $free, low => $low, good => $good, band => $band, orderable => $orderable ? 1 : 0, reason => $reason,
+            allow_out_of_stock_order => $allow, out_of_stock_message => text( $t->{out_of_stock_message} ), show_availability => flag( $t->{show_availability} ),
+            uom => text( $u->{name} ), uom_rounding => num( $u->{rounding} ) || 0.01, sale_ok => flag( $t->{sale_ok} ), published => flag( $t->{is_published} ), active => $active ? 1 : 0,
+        };
+    }
+    return \%out;
+}
+
+=head2 quantity_ok($stock, $quantity)
+
+Whether C<$quantity> is a whole multiple of the unit of measure's rounding (3 kg of rice to the gram, a tin in whole units).
+
+=cut
+
+sub quantity_ok ($class, $s, $q) {
+    my $r = $s->{uom_rounding} || 0.01;
+    my $n = $q / $r;
+    return abs( $n - sprintf( '%.0f', $n ) ) < 1e-6 ? 1 : 0;
+}
+
+=head2 refuse_unorderable($op, $stock, $quantity, $total)
+
+The refusal of a quantity of a variant the shop does not sell, as an error:
+C<refused/no-longer-available> (archived, not for sale, not published), C<refused/out-of-stock> (no free stock and out-of-stock
+orders not allowed), C<refused/insufficient-stock> (C<$total>, the basket's whole quantity of it, is more than is free: the
+message says how much is) and C<refused/quantity> (not a multiple of the unit's rounding).
+
+=cut
+
+sub refuse_unorderable ($class, $op, $s, $quantity, $total = $quantity) {
+    my $name = $s->{name};
+    Odoo::Error->throw( kind => 'refused', code => 'no-longer-available', message => "$name is no longer available",
+        fix => 'offer the product\'s alternatives (shop.product); the customer may enquire' ) if $s->{reason} && $s->{reason} eq 'no-longer-available';
+    Odoo::Error->throw( kind => 'refused', code => 'out-of-stock', message => "$name is out of stock",
+        fix => 'offer the product\'s alternatives (shop.product); stock is read live, ask again later' ) if $s->{reason} && $s->{reason} eq 'out-of-stock';
+    Odoo::Error->throw( kind => 'refused', code => 'quantity', message => "$name is sold in multiples of $s->{uom_rounding} $s->{uom}, not $quantity",
+        fix => "ask for a quantity that is a multiple of $s->{uom_rounding}" ) if !$class->quantity_ok( $s, $quantity );
+    Odoo::Error->throw( kind => 'refused', code => 'insufficient-stock', message => "$name: $total asked, " . _n( $s->{free} ) . ' free',
+        fix => 'ask for no more than is free; stock is read live' ) if $s->{tracked} && !$s->{allow_out_of_stock_order} && $total > $s->{free} + $EPS;
+    return 1;
+}
+
+sub _n ($x) { my $s = sprintf '%.6f', $x; $s =~ s/0+\z//; $s =~ s/\.\z//; return $s }
+
+=head2 reason_of($stock, $quantity, $total)
+
+As C<refuse_unorderable>, as a hash C<< { code, message } >> or undef (a row that cannot be ordered, named, in a plan's hold).
+
+=cut
+
+sub reason_of ($class, $op, $s, $quantity, $total = $quantity) {
+    my $ok = eval { $class->refuse_unorderable( $op, $s, $quantity, $total ); 1 };
+    return undef if $ok;
+    my $e = $@;
+    die $e if !( ref $e && $e->can('code') && ( $e->kind // '' ) eq 'refused' );
+    return { code => $e->code, message => $e->message };
+}
+
+my $ORDER_SPEC = {
+    partner_id => '1', pricelist_id => '1', fiscal_position_id => '1', order_line => '1',
+    'order_line.product_id' => '1', 'order_line.product_uom_qty' => '1', 'order_line.product_uom' => '', 'order_line.price_unit' => '',
+    'order_line.tax_id' => '1', 'order_line.price_subtotal' => '', 'order_line.price_total' => '', 'order_line.discount' => '', 'order_line.name' => '',
+};
+
+=head2 price($op, $partner_id, \@rows)
+
+Prices C<< [ { product_id, qty }, ... ] >> for the customer's partner as Odoo would charge them: Odoo's own C<onchange> of a
+new C<sale.order> with those lines, in memory, nothing written, through the service credential. The answer is the line
+the order would carry: C<< { lines => [ { price_unit, price_subtotal, price_total, discount, tax_included, taxes } ], pricelist, fiscal_position, currency } >>. For
+a customer whose fiscal position swaps a tax-included tax for a tax-excluded one this is the price without tax, as the
+order line is. It is the same number as the order line's C<price_unit> (proved on the seeded consumer and business customer).
+
+=cut
+
+sub price ($class, $op, $partner, $rows) {
+    return { lines => [] } if !@$rows;
+    my $svc = $op->service_client;
+    # the order of this customer as Odoo opens it: its pricelist and fiscal position come from the partner, and the lines
+    # are priced under them, so they are asked first (Odoo's onchange of the partner) and given with the lines
+    my $open = $svc->execute_kw( 'sale.order', 'onchange', [ [], { partner_id => $partner }, [], $ORDER_SPEC ], {} );
+    my %head = ( partner_id => $partner );
+    for my $k (qw(pricelist_id fiscal_position_id company_id)) {
+        my $x = ref $open eq 'HASH' ? id_of( $open->{value}{$k} ) : undef;
+        $head{$k} = $x if $x;
+    }
+    my @cmd = map { [ 0, 0, { product_id => $_->{product_id}, product_uom_qty => $_->{qty} } ] } @$rows;
+    my $r = $svc->execute_kw( 'sale.order', 'onchange', [ [], { %head, order_line => \@cmd }, [], $ORDER_SPEC ], {} );
+    my $v = ref $r eq 'HASH' ? $r->{value} : undef;
+    my @got = grep { ref $_ eq 'ARRAY' && $_->[0] == 0 && ref $_->[2] eq 'HASH' } @{ $v->{order_line} // [] };
+    Odoo::Error->throw( kind => 'fault', message => 'Odoo priced ' . scalar(@got) . ' of ' . scalar(@$rows) . ' lines for the customer',
+        fix => 'ask again; if it persists the products cannot be priced for this customer in Odoo' ) if @got != @$rows;
+    my %taxid;
+    for my $g (@got) { for my $c ( @{ $g->[2]{tax_id} // [] } ) { $taxid{ $c->[1] } = 1 if $c->[0] == 4 } }
+    my %incl;
+    if (%taxid) {
+        $incl{ $_->{id} } = flag( $_->{price_include} ) for @{ $svc->model('account.tax')->read( [ sort { $a <=> $b } keys %taxid ], ['price_include'] ) };
+    }
+    my @lines;
+    for my $i ( 0 .. $#got ) {
+        my $l = $got[$i][2];
+        Odoo::Error->throw( kind => 'fault', message => "Odoo priced another product than line " . ( $i + 1 ) . ' asked' )
+            if id_of( $l->{product_id} ) != $rows->[$i]{product_id};
+        my @tax = map { $_->[1] } grep { $_->[0] == 4 } @{ $l->{tax_id} // [] };
+        push @lines, { price_unit => num( $l->{price_unit} ), price_subtotal => num( $l->{price_subtotal} ), price_total => num( $l->{price_total} ),
+            discount => num( $l->{discount} ), taxes => \@tax, tax_included => ( grep { $incl{$_} } @tax ) ? 1 : 0 };
+    }
+    my $plid = id_of( $v->{pricelist_id} );
+    my $cur;
+    if ($plid) {
+        my ($pl) = @{ $svc->model('product.pricelist')->read( [$plid], [qw(name currency_id)] ) };
+        if ( $pl && id_of( $pl->{currency_id} ) ) {
+            my ($c) = @{ $svc->model('res.currency')->read( [ id_of( $pl->{currency_id} ) ], [qw(name symbol position decimal_places)] ) };
+            $cur = { code => $c->{name}, symbol => text( $c->{symbol} ), position => text( $c->{position} ), places => $c->{decimal_places} + 0 } if $c;
+        }
+    }
+    return { lines => \@lines, pricelist => $plid ? { id => $plid, name => name_of( $v->{pricelist_id} ) } : undef,
+        fiscal_position => id_of( $v->{fiscal_position_id} ), currency => $cur };
+}
+
+=head2 ribbons($op, \@templates)
+
+The ribbon of each template row (C<website_ribbon_id>, else the ribbon of its first tag that has one), as
+C<< { template_id => { id, text, bg_color, text_color, class } } >>.
+
+=cut
+
+sub ribbons ($class, $op, $tmpls) {
+    my $cl = $op->client;
+    my %want;
+    my %tags;
+    for my $t (@$tmpls) { $tags{$_} = 1 for @{ $t->{product_tag_ids} // [] } }
+    my %tagribbon;
+    if (%tags) {
+        for my $g ( @{ $cl->model('product.tag')->read( [ sort { $a <=> $b } keys %tags ], [qw(ribbon_id)] ) } ) { $tagribbon{ $g->{id} } = id_of( $g->{ribbon_id} ) }
+    }
+    my %pick;
+    for my $t (@$tmpls) {
+        my $own = id_of( $t->{website_ribbon_id} );
+        $own //= ( map { $tagribbon{$_} } grep { $tagribbon{$_} } sort { $a <=> $b } @{ $t->{product_tag_ids} // [] } )[0];
+        next if !$own;
+        $pick{ $t->{id} } = $own;
+        $want{$own} = 1;
+    }
+    return {} if !%want;
+    my %rb = map { $_->{id} => $_ } @{ $cl->model('product.ribbon')->read( [ sort { $a <=> $b } keys %want ], [qw(html bg_color text_color html_class)] ) };
+    return { map { $_ => do { my $r = $rb{ $pick{$_} }; $r ? { id => $r->{id}, text => text( $r->{html} ), bg_color => text( $r->{bg_color} ), text_color => text( $r->{text_color} ), class => text( $r->{html_class} ) } : () } } keys %pick };
+}
+
+=head2 basket($op)
+
+The person's current basket as a row of C<sale.order>, or undef: their newest draft quotation of the shop's website for
+their own partner. The domain names the partner of the verified person, so no other customer's order can be named.
+
+=cut
+
+my @ORDER_FIELDS = qw(name state partner_id partner_invoice_id partner_shipping_id pricelist_id fiscal_position_id website_id warehouse_id carrier_id
+    amount_untaxed amount_tax amount_total amount_delivery currency_id partner_credit_warning order_line write_date);
+
+sub order_fields { @ORDER_FIELDS }
+
+sub basket ($class, $op) {
+    my $web = $class->website($op);
+    my ($o) = @{ $op->service_client->model('sale.order')->search_read(
+        [ [ 'partner_id', '=', $op->person->{partner_id} ], [ 'state', '=', 'draft' ], [ 'website_id', '=', $web->{id} ] ],
+        \@ORDER_FIELDS, order => 'id desc', limit => 1 ) };
+    return $o;
+}
+
+=head2 target($op, $order_param)
+
+The order a basket write acts on: the one named (C<own> must say it is the person's, and it must be a draft quotation:
+C<refused/not-a-basket> otherwise) or the person's current basket. Undef when no order is named and there is no basket.
+
+=cut
+
+sub target ($class, $op, $id) {
+    return $class->basket($op) if !defined $id;
+    my ($oid) = $op->own( model => 'sale.order', ids => [$id], field => 'partner_id' );
+    my ($o) = @{ $op->service_client->model('sale.order')->read( [$oid], \@ORDER_FIELDS ) };
+    Odoo::Error->throw( kind => 'refused', code => 'not-a-basket', message => "sale.order $oid is " . ( $o->{state} eq 'draft' ? 'not a draft quotation' : "$o->{state}, not a draft quotation" ),
+        fix => 'a basket is a draft quotation; shop.basket names the current one' ) if !$o || $o->{state} ne 'draft';
+    return $o;
+}
+
+my @LINE_FIELDS = qw(product_id name product_uom_qty product_uom price_unit price_subtotal price_total discount is_delivery display_type sequence);
+
+sub line_fields { @LINE_FIELDS }
+
+=head2 lines($op, $order_id)
+
+The lines of an order as read through the service credential: C<< { id, variant, name, quantity, uom, price_unit, price_subtotal, price_total, discount, is_delivery } >>.
+
+=cut
+
+sub lines ($class, $op, $order_id, %o) {
+    my $rows = $op->service_client->model('sale.order.line')->search_read( [ [ 'order_id', '=', $order_id ] ], \@LINE_FIELDS, order => 'sequence, id' );
+    return [ map { +{
+        id => $_->{id}, variant => id_of( $_->{product_id} ), name => text( $_->{name} ), quantity => num( $_->{product_uom_qty} ), uom => name_of( $_->{product_uom} ) // '',
+        price_unit => num( $_->{price_unit} ), price_subtotal => num( $_->{price_subtotal} ), price_total => num( $_->{price_total} ),
+        discount => num( $_->{discount} ), is_delivery => flag( $_->{is_delivery} ),
+    } } grep { !text( $_->{display_type} ) } @$rows ];
+}
+
+=head2 currency($op, $id)
+
+The currency as C<< { code, symbol, position, places } >>, read through the service credential.
+
+=cut
+
+sub currency ($class, $op, $id) {
+    return undef if !$id;
+    my ($c) = @{ $op->service_client->model('res.currency')->read( [$id], [qw(name symbol position decimal_places)] ) };
+    return $c ? { code => $c->{name}, symbol => text( $c->{symbol} ), position => text( $c->{position} ), places => $c->{decimal_places} + 0 } : undef;
+}
+
+=head2 address($op, $id)
+
+A partner as an address: C<< { id, name, type, street, street2, city, zip, country, phone } >>, through the service credential. Only
+for an id an order of the person holds, or one C<own> said is theirs.
+
+=cut
+
+sub address ($class, $op, $id) {
+    return undef if !$id;
+    my ($p) = @{ $op->service_client->model('res.partner')->read( [$id], [qw(name type street street2 city zip country_id phone)] ) };
+    return undef if !$p;
+    return { id => $p->{id}, name => text( $p->{name} ), type => text( $p->{type} ), street => text( $p->{street} ), street2 => text( $p->{street2} ), city => text( $p->{city} ),
+        zip => text( $p->{zip} ), country => name_of( $p->{country_id} ) // '', phone => text( $p->{phone} ) };
+}
+
+=head2 add_basket($op, $plan)
+
+Adds to C<$plan> the change that makes the person's basket (a support change, C<ref> C<basket>): a draft C<sale.order> of the
+website for their own partner, in the shop's warehouse and the website's sales team, which the customer follows (so they see it in
+Odoo's portal too). Odoo fills the pricelist, the fiscal position and the addresses from the partner. Later changes name it as
+C<< { '$ref' => 'basket' } >>.
+
+=cut
+
+sub add_basket ($class, $op, $plan) {
+    my $web = $class->website($op);
+    my $p   = $op->person;
+    $plan->add( bucket => 'basket', action => 'create', model => 'sale.order', key => 'basket', ref => 'basket', support => 1,
+        vals => { partner_id => $p->{partner_id}, website_id => $web->{id}, warehouse_id => $web->{warehouse_id}, ( $web->{team_id} ? ( team_id => $web->{team_id} ) : () ),
+            message_partner_ids => [ [ 4, $p->{partner_id} ] ] },
+        readback => [qw(partner_id state website_id)],
+        line => "make the basket of $p->{login} on $web->{name}, in $web->{warehouse}; the customer follows it" );
+    return;
+}
+
+=head2 quantity($op, $text, $what)
+
+A quantity from a parameter: a number, as text; C<usage> otherwise.
+
+=cut
+
+sub quantity ($class, $op, $q, $what = 'quantity') {
+    Odoo::Error->throw( kind => 'usage', message => $op->op_name . ": $what must be a number, got '" . ( $q // '' ) . "'", fix => 'give a decimal number such as 2 or 1.250' )
+        if !defined $q || ref $q || $q !~ /\A[0-9]+(?:\.[0-9]+)?\z/;
+    return 0 + $q;
+}
+
+my $WIZ_SPEC = { order_id => '1', carrier_id => '1', available_carrier_ids => '1', delivery_price => '', delivery_type => '', delivery_message => '', invoicing_message => '', partner_id => '', company_id => '', currency_id => '' };
+
+=head2 delivery_price($client, $order_id, $carrier_id)
+
+What Odoo's delivery wizard (C<choose.delivery.carrier>) would read for the carrier on the order: its own C<onchange> of a new
+wizard, which the form of Odoo's wizard runs when a carrier is chosen. Nothing is written. Answers C<< { price, type, message } >>.
+
+=cut
+
+sub delivery_price ($class, $client, $order, $carrier) {
+    my $r = $client->execute_kw( 'choose.delivery.carrier', 'onchange', [ [], { order_id => $order, carrier_id => $carrier }, ['carrier_id'], $WIZ_SPEC ], { context => { default_order_id => $order } } );
+    my $v = ref $r eq 'HASH' ? $r->{value} : {};
+    return { price => num( $v->{delivery_price} ), type => text( $v->{delivery_type} ), message => text( $v->{delivery_message} ) };
+}
+
+=head2 carriers($op, $order_id)
+
+The delivery methods Odoo offers for the order, published ones only (as Odoo's website lists them), each with the price its wizard reads:
+C<< [ { carrier, name, type, price, message, selected } ] >>.
+
+=cut
+
+sub carriers ($class, $op, $order) {
+    my $svc = $op->service_client;
+    my $r = $svc->execute_kw( 'choose.delivery.carrier', 'onchange', [ [], { order_id => $order }, [], $WIZ_SPEC ], { context => { default_order_id => $order } } );
+    my @ids = map { $_->[1] } grep { ref $_ eq 'ARRAY' && $_->[0] == 4 } @{ ( ref $r eq 'HASH' ? $r->{value}{available_carrier_ids} : undef ) // [] };
+    return [] if !@ids;
+    my $rows = $svc->model('delivery.carrier')->read( \@ids, [qw(name delivery_type is_published)] );
+    my ($o) = @{ $svc->model('sale.order')->read( [$order], ['carrier_id'] ) };
+    my $sel = id_of( $o->{carrier_id} ) // 0;
+    my @out;
+    for my $c ( grep { flag( $_->{is_published} ) } @$rows ) {
+        my $p = $class->delivery_price( $svc, $order, $c->{id} );
+        push @out, { carrier => $c->{id}, name => text( $c->{name} ), type => text( $c->{delivery_type} ), price => $p->{price}, message => $p->{message}, selected => $sel == $c->{id} ? 1 : 0 };
+    }
+    return \@out;
+}
+
+1;

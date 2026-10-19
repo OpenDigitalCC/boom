@@ -165,7 +165,8 @@ imp( 'attribute values', 'product.attribute.value', [ 'attribute_id', 'name' ],
 
 # --- products --------------------------------------------------------------------------------
 my $p = sub ($c) { "$stamp-$c" };
-my %base = ( detailed_type => 'product', sale_ok => $T, website_published => $T, taxes_id => ['Standard rate sales (20%, VAT included)'] );
+# out of stock cannot be ordered (the owner's ruling): allow_out_of_stock_order is off on the shop's goods
+my %base = ( detailed_type => 'product', sale_ok => $T, website_published => $T, allow_out_of_stock_order => $F, taxes_id => ['Standard rate sales (20%, VAT included)'] );
 my @prod = (
     { default_code => $p->('ALM-KG'), name => 'Almonds, whole (per kg)',   list_price => '14.40', uom_id => 'kg', uom_po_id => 'kg', tracking => 'lot', use_expiration_date => $T, expiration_time => 240, use_time => 180, removal_time => 60, alert_time => 30, weight => '1', available_threshold => 5, show_availability => $T },
     { default_code => $p->('CSH-KG'), name => 'Cashews, raw (per kg)',     list_price => '16.80', uom_id => 'kg', uom_po_id => 'kg', tracking => 'lot', use_expiration_date => $T, expiration_time => 240, use_time => 180, removal_time => 60, alert_time => 30, weight => '1', available_threshold => 5, show_availability => $T },
@@ -196,6 +197,20 @@ imp( 'alternatives and accessories', 'product.template', ['default_code'],
     ),
     lookup => { alternative_product_ids => 'default_code', accessory_product_ids => 'default_code' } );
 my %pid = map { $_->{default_code} => $_->{id} } @{ $odoo->model('product.product')->search_read( [ [ 'default_code', 'in', [ map { $_->{default_code} } @prod ] ] ], ['default_code'] ) };
+
+# the good level of availability is the reorder rule's maximum for the shop's warehouse (a manual rule: no purchase is made from it)
+my $stockloc0 = need( 'SHOP/Stock', one( 'stock.location', [ [ 'complete_name', '=', 'SHOP/Stock' ] ] ) );
+my %rule = ( 'ALM-KG' => [ 10, 40 ], 'CSH-KG' => [ 5, 20 ], 'RCE-KG' => [ 20, 60 ], 'SAF-KG' => [ 1, 3 ], 'TEA-U' => [ 10, 30 ], 'INF-U' => [ 10, 40 ], 'GRN-U' => [ 5, 20 ] );
+for my $c ( sort keys %rule ) {
+    my $pv = $pid{ $p->($c) } // next;
+    next if one( 'stock.warehouse.orderpoint', [ [ 'product_id', '=', $pv ], [ 'warehouse_id', '=', $wh ] ] );
+    step( "reorder rule $c", 'core.make', model => 'stock.warehouse.orderpoint', 'set.product_id' => $pv, 'set.warehouse_id' => $wh, 'set.location_id' => $stockloc0,
+        'set.product_min_qty' => $rule{$c}[0], 'set.product_max_qty' => $rule{$c}[1], 'set.trigger' => 'manual' );
+}
+# a ribbon for a per-product message (the owner: ribbons carry them)
+my $newrib = one( 'product.ribbon', [ [ 'html', '=', 'New!' ] ] );
+step( 'ribbon on the spice grinder', 'core.set', model => 'product.template', id => $tmpl{ $p->('GRN-U') }, 'set.website_ribbon_id' => $newrib )
+    if $newrib && ( ( $odoo->model('product.template')->read_one( $tmpl{ $p->('GRN-U') }, ['website_ribbon_id'] )->{website_ribbon_id} // [0] )->[0] // 0 ) != $newrib;
 
 # --- lots, then stock on hand across bins -------------------------------------------------------
 my @lots = (
@@ -307,7 +322,9 @@ sub rand_pw () {
     close $fh;
     return 'Sp-' . unpack( 'H*', $raw );
 }
-my %portal = ( consumer => [ "alice.$mail\@consumer.example", "$stamp-C001" ], business => [ "ben.$mail\@bramble.example", "$stamp-B001-BEN" ] );
+# the visitor: a portal login for the anonymous visitor, whose partner carries the public pricelist  (an operation that acts for a person refuses the service login as the person)
+imp( 'visitor', 'res.partner', ['ref'], rows( { ref => "$stamp-V001", name => 'Shop Visitor', email => "visitor.$mail\@shop.example", country_id => $uk } ), lookup => { country_id => 'code' } );
+my %portal = ( consumer => [ "alice.$mail\@consumer.example", "$stamp-C001" ], business => [ "ben.$mail\@bramble.example", "$stamp-B001-BEN" ], visitor => [ "visitor.$mail\@shop.example", "$stamp-V001" ] );
 for my $role ( sort keys %portal ) {
     my ( $login, $ref ) = @{ $portal{$role} };
     my $pw = "$keys_dir/ops-shop16-$role-pw.conf";

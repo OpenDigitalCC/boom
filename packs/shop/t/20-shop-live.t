@@ -1,0 +1,447 @@
+use strict;
+use warnings;
+use feature qw(signatures say);
+no warnings 'experimental::signatures';
+use Test::More;
+use Cwd ();
+use File::Find ();
+use File::Temp qw(tempdir);
+use JSON::PP ();
+
+# The shop pack (packs/shop, docs/specs/shop-2.md) live on shop16 (Odoo 16): the seeded consumer and business customers, the
+# visitor login and the shop service login, through the library as oomd would run them (each person's own credential, the service
+# credential from act_as_conf). Under a fresh stamp it makes stocked products and a reorder rule, brings stock to known figures
+# with stock.adjust, and proves: the bands against the levels read by hand; the price the pack shows equal to the order line's
+# price for both customers (and across a quantity break); a full basket through to confirm for each customer (the consumer
+# confirms; the business customer's order is short after a competing order takes the stock and is cancelled); the refusals; what
+# no other customer can do; the audit naming the person with via. The orders and products it made are cancelled and archived
+# at the end (Odoo does not delete a stocked product or an order with moves); the seed is left as it was.
+#
+#   ODOO_OOM_LIVE_SHOP=1 ODOO_OOM_OPS_CONF=<administrator ops config> ODOO_OOM_SHOP_DIR=<dir with ops-shop16-consumer.conf,
+#   ops-shop16-business.conf, ops-shop16-visitor.conf and ops-shop16-service.conf> prove -l packs/shop/t/20-shop-live.t
+#
+# Run from the repository root. FACT lines are what the run saw.
+
+BEGIN { $ENV{ODOO_OOM_PACK_DIRS} = Cwd::abs_path('packs') // 'packs' }
+$ENV{OOM_STRICT_CALLS} = 1;    # an apply makes only the calls its change declared
+
+plan skip_all => 'set ODOO_OOM_LIVE_SHOP=1 to run the shop pack live test' if ( $ENV{ODOO_OOM_LIVE_SHOP} // '' ) ne '1';
+my $conf_path = $ENV{ODOO_OOM_OPS_CONF} // '';
+plan skip_all => 'set ODOO_OOM_OPS_CONF to the administrator ops config of shop16' if !-r $conf_path;
+my $shopdir = $ENV{ODOO_OOM_SHOP_DIR} // '';
+plan skip_all => 'set ODOO_OOM_SHOP_DIR to the directory holding the shop16 role configs' if !-r "$shopdir/ops-shop16-service.conf" || !-r "$shopdir/ops-shop16-consumer.conf" || !-r "$shopdir/ops-shop16-business.conf";
+
+use Odoo::Client;
+use Odoo::Ops::Config;
+use Odoo::Ops::Context;
+use Odoo::Ops::Registry;
+use Odoo::Ops::Runner;
+use Odoo::Ops::Runs;
+use Odoo::Ops::Trail;
+
+my $T = JSON::PP::true;
+my $F = JSON::PP::false;
+my $admin = Odoo::Ops::Config->load($conf_path);
+plan skip_all => 'config does not set allow_writes = 1' if !$admin->allow_writes;
+my $tmp = tempdir( 'shop2-XXXX', DIR => $admin->get('runs_dir') // '/tmp', CLEANUP => 0 );
+mkdir "$tmp/runs-$_" for qw(admin consumer business visitor);
+my $reg = Odoo::Ops::Registry->new( pack_dirs => [ Cwd::abs_path('packs') ] );
+
+sub slurp ($path) { open my $fh, '<', $path or die "$path: $!"; local $/; my $t = <$fh>; close $fh; $t }
+sub caught :prototype(&) ($code) { my $r = eval { $code->(); 1 }; return $r ? undef : $@ }
+sub code_of ($e) { ref $e && $e->can('code') ? join( '/', $e->kind, $e->code // '' ) : ( defined $e ? "not an error: $e" : 'no error' ) }
+sub msg ($e) { ref $e && $e->can('message') ? $e->message : "$e" }
+sub lines ($path) { return -e $path ? map { JSON::PP->new->decode($_) } split /\n/, slurp($path) : () }
+sub fact ( $what, $value ) { ( my $v = $value ) =~ s/[^\x00-\x7f]/'/g; diag "FACT $what: $v" }
+sub odoo_for ($cfg) {
+    my %o = map { $_ => $cfg->get($_) } grep { defined $cfg->get($_) } qw(url db login ssl_ca_file);
+    return Odoo::Client->new( %o, api_key_file => $cfg->get('api_key_file'), transport => 'jsonrpc' ) if defined $cfg->get('api_key_file');
+    my $pw = slurp( $cfg->get('password_file') );
+    chomp $pw;
+    return Odoo::Client->new( %o, password => $pw, transport => 'jsonrpc' );
+}
+my $odoo   = odoo_for($admin);
+my $series = $odoo->server_series;
+plan skip_all => "the shop pack is proved on Odoo 16, this is $series" if $series != 16;
+ok( $odoo->uid, "signed in on Odoo $series" );
+my $stamp = 'SH2' . substr( time, -6 );
+diag "stamp $stamp, tmp $tmp";
+
+# ---- a person's context: their own credential, the service credential from act_as_conf --------------------------------------------
+my $audit = "$tmp/audit.jsonl";
+my %conf = map { $_ => "$shopdir/ops-shop16-$_.conf" } qw(consumer business visitor service);
+my %pw;
+for my $role (qw(consumer business visitor)) { next if !-r $conf{$role}; my $c = Odoo::Ops::Config->load( $conf{$role} ); $pw{$role} = slurp( $c->get('password_file') ); chomp $pw{$role} }
+my $svc = Odoo::Ops::Config->load( $conf{service} );
+my $svc_pw = slurp( $svc->get('password_file') );
+chomp $svc_pw;
+my $cfg_shared;    # one config for every person: the credential is each person's own, so a plan's instance is one
+sub cfg_for ( $role, %o ) {
+    my $c = Odoo::Ops::Config->load( $conf{$role} );
+    return Odoo::Ops::Config->new( ( map { $_ => $c->get($_) } grep { defined $c->get($_) } qw(url db login credential password_file ssl_ca_file ssl_verify) ),
+        runs_dir => "$tmp/runs-$role", allow_writes => 1, approval => 'none', actor => "live-shop2:$role", cache => 0,
+        act_as_conf => $conf{service}, audit_log => $audit, audit_level => 'transaction', %o );
+}
+sub ctx_as ( $role, %o ) {
+    Odoo::Ops::Trail->reset;
+    my $c = Odoo::Ops::Config->load( $conf{$role} );
+    return Odoo::Ops::Context->new( config => ( $o{shared} ? ( $cfg_shared //= cfg_for('consumer') ) : cfg_for($role) ), credential => { login => $c->get('login'), password => $pw{$role} } );
+}
+sub run_as ( $role, $op, %p ) { $reg->class_for($op)->new( ctx => ctx_as($role), params => \%p )->run }
+my $n = 0;
+sub apply_as ( $role, $plan, %o ) {
+    my $ctx = ctx_as( $role, %o );
+    my $dir = sprintf '%s/runs-%s/run%03d', $tmp, $role, ++$n;
+    mkdir $dir;
+    $plan->save("$dir/plan.json");
+    Odoo::Ops::Runs->index_plan( $dir, $plan, now => time, by => "live-shop2:$role" );
+    return ( Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir ), $dir );
+}
+sub go_as ( $role, $op, %p ) { my $plan = run_as( $role, $op, %p ); my ($res) = apply_as( $role, $plan ); return ( $plan, $res ) }
+
+# ---- the administrator's context, for the world and the ground truth -------------------------------------------------------------
+sub actx () { Odoo::Ops::Trail->reset; Odoo::Ops::Context->new( config => Odoo::Ops::Config->new( ( map { $_ => $admin->get($_) } grep { defined $admin->get($_) } qw(url db login credential password_file api_key_file transport ssl_ca_file ssl_verify) ),
+        runs_dir => "$tmp/runs-admin", allow_writes => 1, approval => 'none', actor => 'live-shop2', cache => 0 ) ) }
+sub admin_go ( $op, %p ) {
+    my $ctx = actx();
+    my $plan = $reg->class_for($op)->new( ctx => $ctx, params => \%p )->run;
+    my $dir = sprintf '%s/runs-admin/run%03d', $tmp, ++$n;
+    mkdir $dir;
+    $plan->save("$dir/plan.json");
+    Odoo::Ops::Runs->index_plan( $dir, $plan, now => time, by => 'live-shop2' );
+    return Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir );
+}
+
+my ($wh) = @{ $odoo->model('stock.warehouse')->search_read( [ [ 'code', '=', 'SHOP' ] ], [ 'name', 'lot_stock_id' ] ) };
+plan skip_all => 'the SHOP warehouse (scripts/shop16-seed.pl) is not on this instance' if !$wh;
+my $stock_name = $odoo->model('stock.location')->read_one( $wh->{lot_stock_id}[0], ['complete_name'] )->{complete_name};
+my ($vat_in) = @{ $odoo->model('account.tax')->search( [ [ 'name', 'like', 'Standard rate sales (20%, VAT included)' ] ], limit => 1 ) };
+my %seed = map { $_->{default_code} => $_ } @{ $odoo->model('product.product')->search_read( [ [ 'default_code', 'in', [qw(SHP-ALM-KG SHP-TEA-U SHP-RCE-KG)] ] ], [ 'default_code', 'product_tmpl_id' ] ) };
+ok( 3 == keys %seed, 'the seeded almonds, tea and rice are there' );
+my %who;
+for my $role (qw(consumer business)) {
+    my $c = Odoo::Ops::Config->load( $conf{$role} );
+    my ($u) = @{ $odoo->model('res.users')->search_read( [ [ 'login', '=', $c->get('login') ] ], [ 'partner_id' ] ) };
+    $who{$role} = { login => $c->get('login'), partner => $u->{partner_id}[0], uid => $u->{id} };
+}
+my $svc_uid = $odoo->model('res.users')->search( [ [ 'login', '=', $svc->get('login') ] ] )->[0];
+
+# ---- the world: stocked products, a reorder rule, known stock ---------------------------------------------------------------------
+my %prod;
+for my $k (qw(P1 P2 P3 P4)) {
+    my $code = "$stamp-$k";
+    my $tid = $odoo->model('product.template')->create( { name => "$stamp $k goods", default_code => $code, list_price => 10, detailed_type => 'product', sale_ok => $T, is_published => $T,
+        available_threshold => 5, show_availability => $T, allow_out_of_stock_order => $F, taxes_id => [ [ 6, 0, [$vat_in] ] ] } );
+    my ($vid) = @{ $odoo->model('product.product')->search( [ [ 'product_tmpl_id', '=', $tid ] ] ) };
+    $prod{$k} = { code => $code, tmpl => $tid, var => $vid };
+}
+$odoo->model('stock.warehouse.orderpoint')->create( { product_id => $_->{var}, warehouse_id => $wh->{id}, location_id => $wh->{lot_stock_id}[0], product_min_qty => 5, product_max_qty => 30, trigger => 'manual' } ) for @prod{qw(P1 P2)};
+$odoo->model('product.template')->write( [ $prod{P4}{tmpl} ], { is_published => $F } );    # no longer for sale on the site
+sub set_stock ( $k, $q ) {
+    my $r = admin_go( 'stock.adjust', reason => "$stamp $k to $q", rows => [ { product => $prod{$k}{code}, location => $stock_name, quantity => "$q" } ] );
+    die "stock.adjust failed: " . JSON::PP->new->canonical->encode( $r->to_hash ) if !$r->ok;
+}
+sub free_of ($vid) { $odoo->model('product.product')->read( [$vid], ['free_qty'], context => { warehouse => $wh->{id} } )->[0]{free_qty} }
+set_stock( $_->[0], $_->[1] ) for ( [ P1 => 40 ], [ P2 => 12 ], [ P4 => 7 ] );
+is( free_of( $prod{P1}{var} ), 40, 'a known stock: P1 holds 40 in the shop warehouse' );
+is( free_of( $prod{P3}{var} ), 0, '... P3 holds none' );
+
+# ---- the bands, against the levels read by hand -----------------------------------------------------------------------------------
+sub by_hand ($k) {
+    my $vid = $prod{$k}{var};
+    my $free = free_of($vid);
+    my $low  = $odoo->model('product.template')->read_one( $prod{$k}{tmpl}, ['available_threshold'] )->{available_threshold};
+    my ($max) = map { $_->{product_max_qty} } @{ $odoo->model('stock.warehouse.orderpoint')->search_read( [ [ 'product_id', '=', $vid ], [ 'warehouse_id', '=', $wh->{id} ] ], ['product_max_qty'] ) };
+    return $free <= 0 ? 'none' : $free <= $low ? 'low' : ( defined $max && $free >= $max ) ? 'good' : 'available';
+}
+sub band_of ( $role, $k ) { run_as( $role, 'shop.availability', variants => $prod{$k}{var} )->{rows}[0] }
+for my $q ( 0, 3, 5, 6, 29, 30, 41 ) {
+    set_stock( P1 => $q );
+    my $r = band_of( consumer => 'P1' );
+    is( $r->{band}, by_hand('P1'), "band at $q (low level 5, good level 30): $r->{band}" );
+    is( $r->{free_qty}, $q, '... read live: free_qty is what Odoo holds now' );
+}
+is_deeply( [ map { by_hand('P1') } 1 ], ['good'], 'the last count (41) is good' );
+{
+    my $r = band_of( consumer => 'P3' );
+    is_deeply( [ @$r{qw(band orderable reason)} ], [ 'none', 0, 'out-of-stock' ], 'a stocked product with no stock and out-of-stock orders off: none, cannot be ordered' );
+    $r = band_of( consumer => 'P2' );
+    is( $r->{good_level}, 30, 'the good level is the reorder rule maximum for the shop warehouse' );
+    is( $r->{low_level}, 5, '... the low level the product\'s available_threshold' );
+    $r = band_of( consumer => 'P4' );
+    is_deeply( [ @$r{qw(orderable reason)} ], [ 0, 'no-longer-available' ], 'an unpublished product is no longer available' );
+    my ($row) = @{ run_as( consumer => 'shop.product', template => $prod{P4}{tmpl} )->{rows} };
+    is_deeply( [ $row->{orderable}, $row->{reason} ], [ 0, 'no-longer-available' ], 'shop.product says it too: the customer who reorders it is told' );
+}
+set_stock( P1 => 40 );
+fact( 'bands', 'none at or below 0, low up to the product\'s available_threshold, good at or above the reorder rule maximum, else available; read live' );
+
+# ---- the visitor: the public pricelist ----------------------------------------------------------------------------------------------
+SKIP: {
+    skip 'no visitor login (scripts/shop16-seed.pl makes it)', 3 if !$pw{visitor};
+    my $v = run_as( visitor => 'shop.catalogue', page_size => 50 );
+    is( $v->{pricelist}{name}, 'Public Pricelist (GBP)', 'the visitor login is priced at the public pricelist' );
+    ok( ( grep { $_->{template} == $seed{'SHP-TEA-U'}{product_tmpl_id}[0] && $_->{price} == 6.5 } @{ $v->{rows} } ), '... the tea tin at 6.50, not the consumer\'s 5.90' );
+    my $c = run_as( consumer => 'shop.catalogue', page_size => 50 );
+    ok( ( grep { $_->{template} == $seed{'SHP-TEA-U'}{product_tmpl_id}[0] && $_->{price} == 5.9 } @{ $c->{rows} } ), '... and the consumer sees 5.90' );
+    ok( !( grep { $_->{template} == $prod{P4}{tmpl} } @{ $c->{rows} } ), 'an unpublished product is not in the catalogue' );
+    ok( ( grep { $_->{template} == $prod{P1}{tmpl} && $_->{band} eq 'good' } @{ $c->{rows} } ), 'a published, saleable one is, with its band' );
+}
+
+my %order;
+# ---- the catalogue's filters and ribbons ---------------------------------------------------------------------------------------------------
+{
+    my $cat = $odoo->model('product.public.category')->create( { name => "$stamp Pantry" } );
+    my ($rib) = @{ $odoo->model('product.ribbon')->search( [ [ 'html', '=', 'New!' ] ], limit => 1 ) };
+    $odoo->model('product.template')->write( [ $prod{P1}{tmpl} ], { public_categ_ids => [ [ 6, 0, [$cat] ] ], ( $rib ? ( website_ribbon_id => $rib ) : () ) } );
+    my $r = run_as( consumer => 'shop.catalogue', category => $cat );
+    is_deeply( [ map { $_->{template} } @{ $r->{rows} } ], [ $prod{P1}{tmpl} ], 'shop.catalogue by category gives the products of that category' );
+    is( $r->{rows}[0]{categories}[0]{name}, "$stamp Pantry", '... naming it' );
+    is( $r->{rows}[0]{ribbon}{text}, 'New!', '... and the product\'s ribbon, the way Odoo\'s shop carries a per-product message' ) if $rib;
+    $r = run_as( consumer => 'shop.catalogue', search => "$stamp P2" );
+    is_deeply( [ map { $_->{template} } @{ $r->{rows} } ], [ $prod{P2}{tmpl} ], 'shop.catalogue by search text finds the product by name' );
+    $r = run_as( consumer => 'shop.catalogue', page => 2, page_size => 1 );
+    is( scalar @{ $r->{rows} }, 1, 'a page of one product' );
+    cmp_ok( $r->{pages}, '>=', 3, '... of several' );
+    $order{category} = $cat;
+}
+
+# ---- prices: what the pack shows is what the line charges, for both customers ---------------------------------------------------------
+sub line_price ( $order, $vid ) { my ($l) = @{ $odoo->model('sale.order.line')->search_read( [ [ 'order_id', '=', $order ], [ 'product_id', '=', $vid ] ], [ 'price_unit', 'price_subtotal', 'price_total' ] ) }; $l }
+sub basket_order ($role) { my $b = run_as( $role => 'shop.basket' ); return $b->{count} ? $b->{rows}[0]{order} : undef }
+for my $role (qw(consumer business)) {
+    my @want = ( [ 'SHP-ALM-KG', 3.5 ], [ 'SHP-TEA-U', 12 ], [ 'SHP-RCE-KG', 12 ] );
+    my ( $plan, $res ) = go_as( $role, 'shop.basket_from', lines => JSON::PP->new->encode( [ map { { variant => $seed{ $_->[0] }{id}, quantity => $_->[1] } } @want ] ) );
+    ok( $res->ok, "$role: the browser's basket becomes a quotation (shop.basket_from)" ) or diag explain $res->to_hash;
+    my ($oid) = @{ $res->to_hash->{created}{'sale.order'} // [] };
+    $order{$role} = $oid;
+    my $o = $odoo->model('sale.order')->read_one( $oid, [ 'partner_id', 'create_uid', 'state', 'website_id', 'message_partner_ids', 'pricelist_id', 'fiscal_position_id' ] );
+    is( $o->{partner_id}[0], $who{$role}{partner}, "$role: the quotation is for their own partner" );
+    is( $o->{create_uid}[0], $svc_uid, '... made by the service login' );
+    ok( ( grep { $_ == $who{$role}{partner} } @{ $o->{message_partner_ids} } ), '... which the customer follows' );
+    ok( $o->{website_id}, '... a website quotation' );
+    is( basket_order($role), $oid, '... and shop.basket finds it as their current basket' );
+    for my $w (@want) {
+        my $vid = $seed{ $w->[0] }{id};
+        my $p = run_as( $role => 'shop.product', template => $seed{ $w->[0] }{product_tmpl_id}[0], quantity => $w->[1] )->{rows}[0]{variants}[0];
+        my $l = line_price( $oid, $vid );
+        is( $p->{price}, $l->{price_unit}, "$role: shop.product price of $w->[0] x$w->[1] ($p->{price}) equals the order line's price_unit" );
+        is( $p->{price_total}, $l->{price_total}, '... and the line total' );
+    }
+    my $cat = run_as( $role => 'shop.catalogue', quantity => '12', page_size => 50 );
+    my ($tea) = grep { $_->{template} == $seed{'SHP-TEA-U'}{product_tmpl_id}[0] } @{ $cat->{rows} };
+    is( $tea->{price}, line_price( $oid, $seed{'SHP-TEA-U'}{id} )->{price_unit}, "$role: shop.catalogue at quantity 12 gives the tea's line price too" );
+    fact( "$role price", join ', ', map { "$_->[0] x$_->[1] = " . line_price( $oid, $seed{ $_->[0] }{id} )->{price_unit} } @want );
+}
+{
+    # a quantity break: rice for the business pricelist, 5 kg then 12 kg
+    my $role = 'business';
+    my $oid = $order{$role};
+    my $line = run_as( $role => 'shop.basket' )->{rows}[0]{lines};
+    for my $q ( 5, 12 ) {
+        my ( $plan, $res ) = go_as( $role, 'shop.line', variant => $seed{'SHP-RCE-KG'}{id}, quantity => "$q" );
+        ok( $res->ok, "business: shop.line sets rice to $q kg" );
+        my $shown = run_as( $role => 'shop.product', template => $seed{'SHP-RCE-KG'}{product_tmpl_id}[0], quantity => "$q" )->{rows}[0]{variants}[0]{price};
+        is( $shown, line_price( $oid, $seed{'SHP-RCE-KG'}{id} )->{price_unit}, "the business price of rice at $q kg ($shown) is the line's" );
+    }
+    my ($ben_rice12) = map { $_->{price_unit} } grep { $_->{variant} == $seed{'SHP-RCE-KG'}{id} } @{ run_as( $role => 'shop.basket' )->{rows}[0]{lines} };
+    is( $ben_rice12, 3.2, 'rice at 12 kg is 3.20 for the business customer (the survey\'s figure)' );
+}
+
+# ---- the consumer: address, delivery, confirm ----------------------------------------------------------------------------------------
+{
+    my $role = 'consumer';
+    my $oid  = $order{$role};
+    # swap the basket's contents: tea and almonds stay, P1 is added, rice goes
+    my ( $p, $r ) = go_as( $role, 'shop.line', variant => $prod{P1}{var}, quantity => '3' );
+    ok( $r->ok, 'consumer: shop.line adds a stocked product' );
+    ( $p, $r ) = go_as( $role, 'shop.line', variant => $seed{'SHP-RCE-KG'}{id}, quantity => '0' );
+    ok( $r->ok, '... and removes rice (0)' );
+    is( scalar( grep { $_->{variant} == $seed{'SHP-RCE-KG'}{id} } @{ run_as( $role => 'shop.basket' )->{rows}[0]{lines} } ), 0, '... the line is gone' );
+    ( $p, $r ) = go_as( $role, 'shop.line', variant => $prod{P1}{var}, quantity => '3' );
+    is_deeply( $p->buckets, { unchanged => 1 }, '... asking for what the basket holds changes nothing' );
+    # an address of their own, then a new one
+    my ($own_inv) = @{ $odoo->model('res.partner')->search( [ [ 'parent_id', '=', $who{$role}{partner} ], [ 'type', '=', 'invoice' ] ], limit => 1 ) };
+    ( $p, $r ) = go_as( $role, 'shop.address', invoice => $own_inv );
+    ok( $r->ok || $p->buckets->{unchanged}, 'consumer: shop.address sets an address of their own' );
+    ( $p, $r ) = go_as( $role, 'shop.address', add => 'delivery', name => "$stamp at work", street => '3 Office Park', city => 'Bath', zip => 'BA3 3AA', country => 'gb' );
+    ok( $r->ok, 'consumer: shop.address adds a delivery address' ) or diag explain $r->to_hash;
+    my ($new) = @{ $r->to_hash->{created}{'res.partner'} // [] };
+    my $np = $odoo->model('res.partner')->read_one( $new, [ 'parent_id', 'type', 'commercial_partner_id' ] );
+    is( $np->{parent_id}[0], $who{$role}{partner}, '... a child contact of their own partner' );
+    is( $odoo->model('sale.order')->read_one( $oid, ['partner_shipping_id'] )->{partner_shipping_id}[0], $new, '... which is now the basket\'s delivery address' );
+    $order{consumer_address} = $new;
+    # delivery
+    my $dm = run_as( $role => 'shop.delivery_methods' );
+    ok( $dm->{count} >= 2, "consumer: shop.delivery_methods lists $dm->{count} methods with prices" );
+    my ($weight) = grep { $_->{type} eq 'base_on_rule' } @{ $dm->{rows} };
+    ( $p, $r ) = go_as( $role, 'shop.delivery', carrier => $weight->{carrier} );
+    ok( $r->ok, 'consumer: shop.delivery sets the method in one call' ) or diag explain $r->to_hash;
+    my @dl = @{ $odoo->model('sale.order.line')->search_read( [ [ 'order_id', '=', $oid ], [ 'is_delivery', '=', $T ] ], [ 'price_unit' ] ) };
+    is( scalar @dl, 1, '... one delivery line' );
+    is( $dl[0]{price_unit}, $weight->{price}, "... at the price Odoo's wizard read ($weight->{price})" );
+    ( $p, $r ) = go_as( $role, 'shop.delivery', carrier => ( grep { $_->{type} eq 'fixed' && $_->{name} =~ /Standard/ } @{ $dm->{rows} } )[0]{carrier} );
+    is( scalar @{ $odoo->model('sale.order.line')->search( [ [ 'order_id', '=', $oid ], [ 'is_delivery', '=', $T ] ] ) }, 1, '... a second method replaces the line' );
+    # the basket as read
+    my $b = run_as( $role => 'shop.basket' )->{rows}[0];
+    is( $b->{delivery_address}{id}, $new, 'consumer: shop.basket reports the delivery address' );
+    ok( defined $b->{credit_warning}, '... and the credit warning Odoo computes (reported, never acted on)' );
+    # confirm
+    my ($cp, $cr) = go_as( $role, 'shop.confirm', order => $oid );
+    ok( $cr->ok, 'consumer: shop.confirm applies' ) or diag explain $cr->to_hash;
+    my $ret = $cr->to_hash->{custom}[0]{returned};
+    is( $ret->{outcome}, 'confirmed', 'the answer is confirmed' );
+    is( $odoo->model('sale.order')->read_one( $oid, ['state'] )->{state}, 'sale', '... and Odoo says the order is a sales order' );
+    my $by_hand = 0;
+    for my $l (@{ $ret->{lines} }) {
+        my @mv = @{ $odoo->model('stock.move')->search_read( [ [ 'sale_line_id', '=', $l->{line} ] ], [ 'move_line_ids' ] ) };
+        my $got = 0;
+        $got += $_->{reserved_qty} for @{ $odoo->model('stock.move.line')->search_read( [ [ 'move_id', 'in', [ map { $_->{id} } @mv ] ] ], ['reserved_qty'] ) };
+        is( $l->{reserved}, $got, "... line $l->{variant}: reserved $l->{reserved} is what the move lines hold read by hand" );
+        is( $l->{short}, 0, '... and not short' );
+    }
+    my $seen = run_as( $role => 'shop.order', order => $oid );
+    is( $seen->{rows}[0]{state}, 'sale', 'consumer: shop.order shows their order as them' );
+    ok( scalar @{ $seen->{rows}[0]{lines} } >= 4, '... with its lines and the delivery line' );
+    ok( ( grep { $_->{order} == $oid } @{ run_as( $role => 'shop.orders' )->{rows} } ), '... and shop.orders lists it' );
+    is( basket_order($role), undef, 'the confirmed order is no longer a basket' );
+    is( run_as( business => 'shop.order', order => $oid )->{count}, 0, 'the business customer cannot read the consumer\'s order (Odoo\'s own rules): count 0' );
+    $order{consumer_confirmed} = $oid;
+    fact( 'consumer confirm', "outcome $ret->{outcome}, order $oid, " . scalar( @{ $ret->{lines} } ) . ' goods lines reserved' );
+}
+
+# ---- the business customer: short stock at confirm ----------------------------------------------------------------------------------------
+{
+    my $role = 'business';
+    # the browser's basket becomes the quotation again after the earlier basket: shop.basket_from adds to it
+    my $oid = $order{$role};
+    my ( $p, $r ) = go_as( $role, 'shop.line', variant => $seed{'SHP-RCE-KG'}{id}, quantity => '0' );
+    ( $p, $r ) = go_as( $role, 'shop.line', variant => $seed{'SHP-TEA-U'}{id}, quantity => '0' );
+    ( $p, $r ) = go_as( $role, 'shop.line', variant => $seed{'SHP-ALM-KG'}{id}, quantity => '0' );
+    ( $p, $r ) = go_as( $role, 'shop.basket_from', lines => JSON::PP->new->encode( [ { variant => $prod{P2}{var}, quantity => 10 } ] ) );
+    ok( $r->ok, 'business: P2 x10 is in the basket (12 free)' );
+    my ($own_del) = @{ $odoo->model('res.partner')->search( [ [ 'parent_id', '=', $odoo->model('res.partner')->read_one( $who{$role}{partner}, ['commercial_partner_id'] )->{commercial_partner_id}[0] ], [ 'type', '=', 'delivery' ] ], limit => 1 ) };
+    ( $p, $r ) = go_as( $role, 'shop.address', delivery => $own_del );
+    ok( $r->ok || $p->buckets->{unchanged}, 'business: the delivery address is the company\'s own' );
+    ( $p, $r ) = go_as( $role, 'shop.delivery', carrier => run_as( $role => 'shop.delivery_methods' )->{rows}[1]{carrier} );
+    ok( $r->ok, 'business: a delivery method is set' );
+    # the competing order takes the stock after the plan of the confirm was made
+    my $plan = run_as( $role => 'shop.confirm', order => $oid );
+    my $comp_partner = $odoo->model('res.partner')->create( { name => "$stamp Competitor" } );
+    my $comp = $odoo->model('sale.order')->create( { partner_id => $comp_partner, warehouse_id => $wh->{id}, order_line => [ [ 0, 0, { product_id => $prod{P2}{var}, product_uom_qty => 8 } ] ] } );
+    my $cres = admin_go( 'sale.confirm', order => $comp );
+    ok( $cres->ok, 'a competing order for 8 of P2 is confirmed and reserves them' );
+    is( free_of( $prod{P2}{var} ), 4, '... P2 has 4 free now, read by hand' );
+    $order{competitor} = $comp;
+    $order{competitor_partner} = $comp_partner;
+    my ($res) = apply_as( $role, $plan );
+    ok( $res->ok, 'business: the confirm is applied' ) or diag explain $res->to_hash;
+    my $ret = $res->to_hash->{custom}[0]{returned};
+    is( $ret->{outcome}, 'short', 'the answer is short' );
+    is( $ret->{cancelled}, 1, '... the order was cancelled' );
+    my ($short) = grep { $_->{variant} == $prod{P2}{var} } @{ $ret->{lines} };
+    is( $short->{demand}, 10, '... the line wanted 10' );
+    is( $short->{reserved}, 4, '... 4 were reserved' );
+    is( $short->{short}, 6, '... 6 short' );
+    is( $odoo->model('sale.order')->read_one( $oid, ['state'] )->{state}, 'cancel', 'Odoo holds the order as cancelled' );
+    is( free_of( $prod{P2}{var} ), 4, '... and the reservation was released: P2 free is still 4, the competitor\'s 8 are the only ones held' );
+    is( basket_order($role), undef, '... and the cancelled order is no longer their basket' );
+    $order{business_short} = $oid;
+    fact( 'business confirm', "outcome $ret->{outcome}: wanted $short->{demand}, reserved $short->{reserved}, short $short->{short}; free after the cancel " . free_of( $prod{P2}{var} ) );
+}
+
+# ---- the refusals ------------------------------------------------------------------------------------------------------------------------
+{
+    my $role = 'consumer';
+    my $e = caught { run_as( $role, 'shop.line', variant => $prod{P3}{var}, quantity => '1' ) };
+    is( code_of($e), 'refused/out-of-stock', 'out of stock cannot be ordered' );
+    like( msg($e), qr/out of stock/, '... in words' );
+    $e = caught { run_as( $role, 'shop.line', variant => $prod{P4}{var}, quantity => '1' ) };
+    is( code_of($e), 'refused/no-longer-available', 'a product no longer for sale is refused: no longer available' );
+    $e = caught { run_as( $role, 'shop.line', variant => $seed{'SHP-RCE-KG'}{id}, quantity => '2.3456' ) };
+    is( code_of($e), 'refused/quantity', 'a quantity off the unit\'s precision is refused' );
+    $e = caught { run_as( $role, 'shop.line', variant => $prod{P2}{var}, quantity => '5' ) };
+    is( code_of($e), 'refused/insufficient-stock', 'more than is free is refused (P2 has 4 free)' );
+    like( msg($e), qr/5 asked, 4 free/, '... saying how much is free' );
+    my $plan = run_as( $role, 'shop.basket_from', lines => JSON::PP->new->encode( [ { variant => $prod{P3}{var}, quantity => 1 }, { variant => $prod{P4}{var}, quantity => 1 }, { variant => $seed{'SHP-TEA-U'}{id}, quantity => 1 } ] ) );
+    my @holds = grep { $_->{action} eq 'hold' } @{ $plan->changes };
+    is( scalar @holds, 2, 'shop.basket_from names the rows that cannot be ordered, each with its reason' );
+    like( join( ' | ', map { $_->{reason} } @holds ), qr/out-of-stock.*no-longer-available/, '... out-of-stock and no-longer-available' );
+    # the consumer has no basket now: a new line makes one
+    my ( $p2, $r2 ) = go_as( $role, 'shop.line', variant => $seed{'SHP-TEA-U'}{id}, quantity => '1' );
+    ok( $r2->ok, 'a new basket is made by shop.line when the customer has none' );
+    my $mine = basket_order($role);
+    $order{consumer_basket2} = $mine;
+
+    # what no other customer can do: the business customer's orders are not the consumer's to name
+    my $bo = $odoo->model('sale.order')->create( { partner_id => $odoo->model('res.partner')->read_one( $who{business}{partner}, ['commercial_partner_id'] )->{commercial_partner_id}[0], order_line => [] } );
+    $order{business_other} = $bo;
+    for my $call ( [ 'shop.line', variant => $seed{'SHP-TEA-U'}{id}, quantity => '1', order => $bo ], [ 'shop.address', delivery => $order{consumer_address}, order => $bo ],
+        [ 'shop.delivery', carrier => 2, order => $bo ], [ 'shop.confirm', order => $bo ] ) {
+        my ( $op, @p ) = @$call;
+        my $x = caught { run_as( consumer => $op, @p ) };
+        is( code_of($x), 'refused/not-yours', "$op on another customer's order is refused not-yours" );
+        like( msg($x), qr/\Asale\.order $bo is not yours\z/, '... naming the order, and nothing of the other customer' );
+        unlike( msg($x) . ( $x->fix // '' ), qr/Bramble|Bakery|Ben\b|bramble/i, '... no word of who the other customer is' );
+    }
+    my ($bram_inv) = @{ $odoo->model('res.partner')->search( [ [ 'name', 'like', 'Bramble Bakery (accounts)' ] ], limit => 1 ) };
+    my $x = caught { run_as( consumer => 'shop.address', invoice => $bram_inv ) };
+    is( code_of($x), 'refused/not-yours', 'an address of another customer cannot be the basket\'s' );
+    is( $odoo->model('sale.order')->read_one( $bo, ['state'] )->{state}, 'draft', 'and their order is unchanged' );
+    # a plan made by one person is applied only by that person
+    my $pl = run_as( consumer => 'shop.line', variant => $seed{'SHP-TEA-U'}{id}, quantity => '2', );
+    my $y = caught { apply_as( business => $pl, shared => 1 ) };
+    is( code_of($y), 'refused/not-yours', 'a plan the consumer made cannot be applied by the business customer' );
+    is( $odoo->model('sale.order.line')->search_read( [ [ 'order_id', '=', $mine ], [ 'product_id', '=', $seed{'SHP-TEA-U'}{id} ] ], ['product_uom_qty'] )->[0]{product_uom_qty}, 1, '... and nothing was written' );
+    # confirm of an order that is not a draft: a basket is a draft quotation
+    my $z = caught { run_as( consumer => 'shop.confirm', order => $order{consumer_confirmed} ) };
+    is( code_of($z), 'refused/not-a-basket', 'a confirmed order is not a basket' );
+    # a carrier Odoo does not offer
+    my $w = caught { run_as( consumer => 'shop.delivery', carrier => 999999 ) };
+    is( code_of($w), 'refused/carrier-unavailable', 'a delivery method Odoo does not offer is refused' );
+    # the person is never a parameter
+    my $q = caught { run_as( consumer => 'shop.basket', partner_id => $who{business}{partner} ) };
+    like( msg($q), qr/unknown parameter 'partner_id'/, 'shop.basket takes no partner parameter' );
+}
+
+# ---- the audit: the person, and via the service login ----------------------------------------------------------------------------------------
+{
+    my @l = lines($audit);
+    ok( @l > 100, 'the audit has the run\'s lines (' . scalar(@l) . ')' );
+    my @acting = grep { $_->{acts_for} } @l;
+    ok( scalar(@acting) > 100, '... most carry acts_for' );
+    is( scalar( grep { ( $_->{via} // '' ) ne $svc->get('login') } @acting ), 0, '... each names the service login in via' );
+    for my $role (qw(consumer business)) {
+        ok( ( grep { $_->{event} eq 'apply' && $_->{login} eq $who{$role}{login} && $_->{via} eq $svc->get('login') && $_->{op} eq 'shop.confirm' } @acting ), "... shop.confirm's apply is $role\'s, via the service login" );
+        ok( ( grep { ( $_->{client} // '' ) eq 'service' && $_->{login} eq $who{$role}{login} && $_->{uid} == $who{$role}{uid} && ( $_->{method} // '' ) eq 'create' } @acting ), "... a create by the service client is a line of $role (login and uid)" );
+    }
+    my @files;
+    File::Find::find( { wanted => sub { push @files, $File::Find::name if -f }, no_chdir => 1 }, $tmp );
+    my @hits;
+    for my $f (@files) {
+        my $t = slurp($f);
+        for my $p ( $svc_pw, values %pw ) { push @hits, $f if length $p && index( $t, $p ) >= 0 }
+    }
+    is_deeply( \@hits, [], 'no password (the service\'s or a person\'s) is in the audit, a plan, a journal or a run file' );
+}
+
+# ---- what the run made is cancelled and archived -----------------------------------------------------------------------------------------------
+END {
+    local $@;
+    return if !$odoo || !$stamp;
+    for my $k ( sort keys %order ) {
+        next if $k =~ /address|partner|category/;
+        my $id = $order{$k} or next;
+        my $o = eval { $odoo->model('sale.order')->read_one( $id, ['state'] ) } or next;
+        next if $o->{state} eq 'cancel';
+        eval { admin_go( 'sale.cancel', order => $id ) };
+        diag "LEFT sale.order $id: $@" if $@;
+    }
+    eval { $odoo->model('product.public.category')->unlink( [ $order{category} ] ) } if $order{category};
+    eval { $odoo->model('res.partner')->write( [ grep { $_ } @order{qw(consumer_address competitor_partner)} ], { active => $F } ) };
+    eval { $odoo->model('product.template')->write( [ map { $_->{tmpl} } values %prod ], { active => $F } ) } if %prod;
+    eval { admin_go( 'stock.adjust', reason => "$stamp cleared", rows => [ map { { product => $prod{$_}{code}, location => $stock_name, quantity => '0' } } qw(P1 P2 P4) ] ) };
+    diag "stamp $stamp: orders cancelled, products archived" . ( $@ ? " (cleanup: $@)" : '' );
+}
+
+done_testing;
