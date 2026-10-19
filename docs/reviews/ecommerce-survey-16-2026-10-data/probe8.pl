@@ -1,0 +1,15 @@
+use feature qw(say signatures); no warnings "experimental::signatures"; our ($F,$T,$cfg);
+require '/srv/projects/odoo/oom/.claude/worktrees/sh1/tmp/shoplib.pl';
+my $o = admin();
+my %pid = map { $_->{default_code} => $_->{id} } @{ $o->model('product.product')->search_read([['default_code','like','SHP-']],['default_code']) };
+say_json($o->model('res.partner')->search_read([['ref','=','SHP-B001']],[qw(name credit credit_limit use_partner_credit_limit)]));
+say_json($o->model('res.company')->search_read([],[qw(account_use_credit_limit)]));
+my $r = attempt('core.make', model=>'sale.order', 'set.partner_id'=>8, 'lines.order_line'=>[{product_id=>$pid{'SHP-SAF-KG'}, product_uom_qty=>'0.600'}, {product_id=>$pid{'SHP-RCE-KG'}, product_uom_qty=>'5.000'}]);
+show('make Bramble order over the 1,500 limit', $r);
+my ($id) = @{ $r->{created}{'sale.order'} };
+my $rd = attempt('core.read', model=>'sale.order', ids=>"$id", fields=>'name,state,amount_untaxed,amount_total,partner_credit_warning');
+show('read the order as OOM reports it', $rd, sub ($x) { $x->{rows} });
+show('confirm the order', attempt('sale.confirm', order=>"$id"));
+my $rd2 = attempt('core.read', model=>'sale.order', ids=>"$id", fields=>'name,state,amount_total,partner_credit_warning');
+show('read after confirm', $rd2, sub ($x) { $x->{rows} });
+say "order id $id";

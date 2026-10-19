@@ -1,0 +1,20 @@
+== business (order 8, partner 8) ==
+line add: rice 5.000 kg (first call in process) ok   1.25s
+line add: almonds 1.250 kg                     ok   0.23s
+line add: tea tin 2                            ok   0.25s
+    after three adds: total=53.21 (untaxed 44.34, tax 8.87) pricelist=Business (GBP) (GBP) lines: #31 [SHP-RCE-KG] Basmati r qty=5 unit=4; #32 [SHP-ALM-KG] Almonds,  qty=1.25 unit=10.8; #33 [SHP-TEA-U] Loose leaf qty=2 unit=5.42
+quantity change, decimal: rice 5 -> 2.345      ok   0.22s
+    after 2.345: total=40.47 (untaxed 33.72, tax 6.75) pricelist=Business (GBP) (GBP) lines: #31 [SHP-RCE-KG] Basmati r qty=2.345 unit=4; #32 [SHP-ALM-KG] Almonds,  qty=1.25 unit=10.8; #33 [SHP-TEA-U] Loose leaf qty=2 unit=5.42
+quantity change across a price break: rice -> 12.000 ok   0.21s
+    after 12: total=75.29 (untaxed 62.74, tax 12.55) pricelist=Business (GBP) (GBP) lines: #31 [SHP-RCE-KG] Basmati r qty=12 unit=3.2; #32 [SHP-ALM-KG] Almonds,  qty=1.25 unit=10.8; #33 [SHP-TEA-U] Loose leaf qty=2 unit=5.42
+delivery 1/3: wizard update_price (by weight)  ok   0.36s
+delivery 2/3: read the wizard price            ok   0.05s
+delivery 3/3: wizard button_confirm (11.49)    ok   0.41s
+    after delivery: total=86.78 (untaxed 74.23, tax 12.55) pricelist=Business (GBP) (GBP) lines: #31 [SHP-RCE-KG] Basmati r qty=12 unit=3.2; #32 [SHP-ALM-KG] Almonds,  qty=1.25 unit=10.8; #33 [SHP-TEA-U] Loose leaf qty=2 unit=5.42; #34 DELIVERY qty=1 unit=11.49
+basket read: order, then its lines             ok   0.06s
+line remove: core.action unlink (almonds)      ok   0.25s
+    after remove: total=70.58 (untaxed 60.73, tax 9.85) pricelist=Business (GBP) (GBP) lines: #31 [SHP-RCE-KG] Basmati r qty=12 unit=3.2; #33 [SHP-TEA-U] Loose leaf qty=2 unit=5.42; #34 DELIVERY qty=1 unit=11.49
+empty the basket: unlink line 31               ok   0.25s
+empty the basket: unlink line 33               ok   0.22s
+empty the basket: unlink line 34               ok   0.25s
+    emptied: total=0 (untaxed 0, tax 0) pricelist=Business (GBP) (GBP) lines: 

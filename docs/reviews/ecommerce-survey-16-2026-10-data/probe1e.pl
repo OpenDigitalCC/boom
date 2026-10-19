@@ -1,0 +1,12 @@
+use feature qw(say signatures); no warnings "experimental::signatures"; our ($F,$T,$cfg);
+require '/srv/projects/odoo/oom/.claude/worktrees/sh1/tmp/shoplib.pl';
+say "login: ", $cfg->get('login');
+my $brief = sub ($rep) { { count => $rep->{count}, rows => $rep->{rows} } };
+show( "read invoices", attempt('core.read', model=>'account.move', fields=>'name,state,payment_state,amount_total,move_type,partner_id,invoice_origin', limit=>20), $brief );
+show( "read invoice lines", attempt('core.read', model=>'account.move.line', fields=>'move_id,name,quantity,price_unit', limit=>3), $brief );
+show( "read my orders", attempt('core.read', model=>'sale.order', fields=>'name,state,invoice_status,delivery_status', limit=>20), $brief );
+show( "read deliveries", attempt('core.read', model=>'stock.picking', fields=>'name,state,origin', limit=>20), $brief );
+show( "read payments", attempt('core.read', model=>'account.payment', fields=>'name', limit=>20), $brief );
+show( "read pickings' moves", attempt('core.read', model=>'stock.move', fields=>'product_id,state', limit=>5), $brief );
+show( "read order's followers fields", attempt('core.read', model=>'sale.order', fields=>'message_follower_ids', limit=>1), $brief );
+show( "write an invoice (ref)", attempt('core.set', model=>'account.move', id=>1, 'set.ref'=>'x') );

@@ -1,0 +1,10 @@
+use feature qw(say signatures); no warnings "experimental::signatures"; our ($F,$T,$cfg);
+require '/srv/projects/odoo/oom/.claude/worktrees/sh1/tmp/shoplib.pl';
+my $o = admin();
+my ($alm) = @{ $o->model('product.product')->search([['default_code','=','SHP-ALM-KG']]) };
+my $r = attempt('core.make', model=>'stock.warehouse.orderpoint', 'set.product_id'=>$alm, 'set.warehouse_id'=>2, 'set.location_id'=>18, 'set.product_min_qty'=>'10.000', 'set.product_max_qty'=>'40.000', 'set.trigger'=>'manual');
+show('reorder rule almonds SHOP min 10 max 40', $r);
+show('read it', attempt('core.read', model=>'stock.warehouse.orderpoint', fields=>'product_id,warehouse_id,location_id,product_min_qty,product_max_qty,qty_on_hand,qty_forecast,qty_to_order,trigger', limit=>5), sub ($x) { $x->{rows} });
+my ($sp) = @{ $o->model('ir.config_parameter')->search([['key','=','shop.band_good_factor']]) };
+say "system parameter present: ", $sp ? 'yes' : 'no';
+show('core.configure params (system parameter as the band factor)', attempt('core.configure', file=>'/srv/projects/odoo/oom/.claude/worktrees/sh1/tmp/cfg3.yaml'));

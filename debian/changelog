@@ -22,6 +22,15 @@ libodoo-oom-perl (0.35) UNRELEASED; urgency=medium
     Request` with no message); `t/36` skips its `/web/content` refusal check
     on an instance whose route serves the bytes (hr18); `live-proof.sh` sets
     `ODOO_OOM_LIVE_ATTACH=1` and `live-series.sh` runs the checkout it is in.
+  * Behaviour files for the shop on Odoo 16 (docs/specs/shop-1.md,
+    docs/reviews/ecommerce-survey-16-2026-10.md): sale.order gains the
+    effects of a confirm (the reservation, FIFO and FEFO, no refusal for
+    stock, no credit-limit block), message_subscribe, and the wizards
+    choose.delivery.carrier and sale.advance.payment.inv; sale.order.line
+    lists unlink; account.move lists the account.payment.register wizard;
+    product.product lists get_contextual_price; and choose.delivery.carrier,
+    sale.advance.payment.inv and account.payment.register have files of
+    their own.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 12:00:00 +0100
 

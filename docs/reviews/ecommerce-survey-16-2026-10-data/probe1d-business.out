@@ -1,0 +1,31 @@
+login: ben.shp@bramble.example
+## read orders
+{"ok":1,"op":"core.read","report":{"count":1,"rows":[{"amount_total":119.38,"carrier_id":null,"carrier_id_name":null,"id":2,"name":"S00002","partner_id":8,"partner_id_name":"Bramble Bakery Ltd","state":"draft"}]},"took":"0.96s"}
+
+## read order lines
+{"ok":1,"op":"core.read","report":{"count":3,"rows":[{"id":4,"order_id":2,"order_id_name":"S00002","price_unit":10.8,"product_id":2,"product_id_name":"[SHP-ALM-KG] Almonds, whole (per kg)","product_uom_qty":3.5},{"id":5,"order_id":2,"order_id_name":"S00002","price_unit":3.2,"product_id":4,"product_id_name":"[SHP-RCE-KG] Basmati rice (per kg)","product_uom_qty":12.5},{"id":6,"order_id":2,"order_id_name":"S00002","price_unit":5.42,"product_id":6,"product_id_name":"[SHP-TEA-U] Loose leaf tea, 250 g tin","product_uom_qty":4}]},"took":"0.80s"}
+
+## read other order 1 by id
+{"ok":1,"op":"core.read","report":{"count":0,"rows":[]},"took":"0.80s"}
+
+## create a draft order for self
+{"counts":{"done":0,"failed":1,"held":0,"not_attempted":0,"skipped":0},"created":{},"custom":[],"error":{"category":"access","kind":"fault","message":"Odoo Server Error: You are not allowed to access 'Sequence' (ir.sequence) records.\n\nThis operation is allowed for the following groups:\n\t- Administration/Settings\n\t- User types/Internal User\n\nContact your administrator to request access if necessary."},"ok":0,"op":"core.make","plan_buckets":{"make":1},"stage":"apply","took":"1.50s"}
+
+## create a draft order with a line
+{"counts":{"done":0,"failed":1,"held":0,"not_attempted":0,"skipped":0},"created":{},"custom":[],"error":{"category":"access","kind":"fault","message":"Odoo Server Error: You are not allowed to access 'Sequence' (ir.sequence) records.\n\nThis operation is allowed for the following groups:\n\t- Administration/Settings\n\t- User types/Internal User\n\nContact your administrator to request access if necessary."},"ok":0,"op":"core.make","plan_buckets":{"make":1},"stage":"apply","took":"1.49s"}
+
+## write own draft order (client_order_ref)
+{"counts":{"done":0,"failed":1,"held":0,"not_attempted":0,"skipped":0},"created":{},"custom":[],"error":{"category":"access","kind":"fault","message":"Odoo Server Error: You are not allowed to modify 'Sales Order' (sale.order) records.\n\nThis operation is allowed for the following groups:\n\t- Inventory/User\n\t- Invoicing/Billing\n\t- Sales/Administrator\n\t- Sales/User: Own Documents Only\n\t- Technical/Show Full Accounting Features\n\nContact your administrator to request access if necessary."},"ok":0,"op":"core.set","plan_buckets":{"set":1},"stage":"apply","took":"1.60s"}
+
+## add a line to own draft order
+{"counts":{"done":0,"failed":1,"held":0,"not_attempted":0,"skipped":0},"created":{},"custom":[],"error":{"category":"access","kind":"fault","message":"Odoo Server Error: You are not allowed to create 'Sales Order Line' (sale.order.line) records.\n\nThis operation is allowed for the following groups:\n\t- Sales/User: Own Documents Only\n\nContact your administrator to request access if necessary."},"ok":0,"op":"core.make","plan_buckets":{"make":1},"stage":"apply","took":"1.42s"}
+
+## change a line quantity
+{"counts":{"done":0,"failed":1,"held":0,"not_attempted":0,"skipped":0},"created":{},"custom":[],"error":{"category":"access","kind":"fault","message":"Odoo Server Error: You are not allowed to modify 'Sales Order Line' (sale.order.line) records.\n\nThis operation is allowed for the following groups:\n\t- Inventory/User\n\t- Invoicing/Billing\n\t- Sales/User: Own Documents Only\n\t- Technical/Show Full Accounting Features\n\nContact your administrator to request access if necessary."},"ok":0,"op":"core.set","plan_buckets":{"set":1},"stage":"apply","took":"1.56s"}
+
+## choose delivery (wizard update_price)
+{"counts":{"done":0,"failed":1,"held":0,"not_attempted":0,"skipped":0},"created":{},"custom":[],"error":{"category":"access","kind":"fault","message":"Odoo Server Error: You are not allowed to create 'Delivery Carrier Selection Wizard' (choose.delivery.carrier) records.\n\nThis operation is allowed for the following groups:\n\t- Inventory/User\n\t- Sales/User: Own Documents Only\n\nContact your administrator to request access if necessary."},"ok":0,"op":"core.wizard","plan_buckets":{"wizard":1},"stage":"apply","took":"1.63s"}
+
+## confirm own draft order (sale.confirm)
+{"counts":{"done":0,"failed":1,"held":0,"not_attempted":0,"skipped":0},"created":{},"custom":[],"error":{"category":"access","kind":"fault","message":"Odoo Server Error: You do not have enough rights to access the fields \"message_follower_ids\" on Sales Order (sale.order). Please contact your system administrator.\n\n(Operation: read)"},"ok":0,"op":"sale.confirm","plan_buckets":{"transition":1},"stage":"apply","took":"1.80s"}
+

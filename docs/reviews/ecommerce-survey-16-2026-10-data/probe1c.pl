@@ -1,0 +1,15 @@
+use feature qw(say signatures); no warnings "experimental::signatures"; our ($F,$T,$cfg);
+require '/srv/projects/odoo/oom/.claude/worktrees/sh1/tmp/shoplib.pl';
+say "login: ", $cfg->get('login');
+my ($own,$inv,$del,$other) = @ENV{qw(P_OWN P_INV P_DEL P_OTHER)};
+my $brief = sub ($rep) { my $rows = $rep->{rows} // []; { count => $rep->{count}, rows => $rows } };
+show( "read own partner family", attempt('core.read', model=>'res.partner', fields=>'name,type,parent_id,street,city,zip,email,phone', limit=>50), $brief );
+show( "read other's partner $other by id", attempt('core.read', model=>'res.partner', ids=>$other, fields=>'name', archived=>1), $brief );
+show( "write own invoice address street (id $inv)", attempt('core.set', model=>'res.partner', id=>$inv, 'set.street'=>'2 Orchard Row') );
+show( "write own delivery address street (id $del)", attempt('core.set', model=>'res.partner', id=>$del, 'set.street'=>'8 Hill View') );
+show( "write own partner phone (id $own)", attempt('core.set', model=>'res.partner', id=>$own, 'set.phone'=>'01632 960002') );
+show( "write own partner name (id $own)", attempt('core.set', model=>'res.partner', id=>$own, 'set.name'=>'Alice Consumer') );
+show( "add a delivery address under own partner", attempt('core.make', model=>'res.partner', 'set.parent_id'=>$own, 'set.type'=>'delivery', 'set.name'=>'Alice Consumer (work)', 'set.street'=>'3 Quay Street', 'set.city'=>'Bath', 'set.zip'=>'BA1 2XY') );
+show( "write someone else's partner (id $other)", attempt('core.set', model=>'res.partner', id=>$other, 'set.phone'=>'0000') );
+show( "set own pricelist (property) id $own", attempt('core.set', model=>'res.partner', id=>$own, 'set.property_product_pricelist'=>1) );
+show( "set own pricelist (property) id $own", attempt('core.set', model=>'res.partner', id=>$own, 'set.property_product_pricelist'=>1) );
