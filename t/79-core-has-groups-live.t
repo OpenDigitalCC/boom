@@ -5,6 +5,7 @@ no warnings 'experimental::signatures';
 use Test::More;
 use File::Temp qw(tempdir);
 use Time::HiRes ();
+use JSON::PP ();
 use lib q(t/lib);
 
 # docs/specs/groups-1.md live: core.has_groups on a disposable Odoo. A stamped internal user and a stamped portal user
@@ -30,6 +31,13 @@ my $runs = $cfg->get('runs_dir') or plan skip_all => 'config has no runs_dir';
 mkdir $runs if !-d $runs;
 
 sub caught :prototype(&) ($code) { my $r = eval { $code->(); 1 }; return $r ? undef : $@ }
+sub audit_calls ($path) {
+    return () if !-r $path;
+    open my $fh, '<', $path or die "$path: $!";
+    my @l = map { JSON::PP->new->decode($_) } grep { length } <$fh>;
+    close $fh;
+    return grep { ( $_->{event} // '' ) eq 'call' && ( $_->{op} // '' ) eq 'core.has_groups' && ( $_->{service} // '' ) eq 'object' } @l;
+}
 sub why ($e) { ref $e && $e->isa('Odoo::Error') ? ( $e->fault_category // $e->kind ) . ': ' . $e->message : "$e" }
 
 my %http = map { $_ => $cfg->get($_) } grep { defined $cfg->get($_) } qw(url ssl_ca_file);
@@ -81,15 +89,21 @@ my %want = (
 for my $k (qw(internal portal)) {
     subtest "$k user on $series, on their own session" => sub {
         my $tmp = tempdir( 'groups-XXXX', DIR => $runs, CLEANUP => 1 );
-        my $c   = Odoo::Ops::Config->new( %http, db => $db, login => $cfg->get('login'), runs_dir => "$tmp/runs" );
+        my $audit = "$tmp/audit.jsonl";
+        my $c   = Odoo::Ops::Config->new( %http, db => $db, login => $cfg->get('login'), runs_dir => "$tmp/runs", audit_log => $audit, audit_level => 'transaction' );
         my $ctx = Odoo::Ops::Context->new( config => $c, credential => { login => $login{$k}, password => $pw{$k} } );
         is( $ctx->credential_kind, 'password', 'their own password, over a web session' );
         my $op = Odoo::Ops::Registry->new->class_for('core.has_groups');
         my $t0 = Time::HiRes::time();
         my $r  = $op->new( ctx => $ctx, params => { groups => \@ask } )->run;
         diag sprintf 'FACT %s %s: %d ids answered in %.0f ms', $series, $k, scalar(@ask), 1000 * ( Time::HiRes::time() - $t0 );
+        # the transaction audit: one has_group call for each id and no ir.model.data call
+        my @calls = audit_calls($audit);
+        diag sprintf 'FACT %s %s: %d object calls for %d ids (%s)', $series, $k, scalar @calls, scalar @ask, join ' ', map { "$_->{model}.$_->{method}" } @calls;
+        is( scalar @calls, scalar @ask, 'one call for each id, the made-up one included' );
+        is( scalar( grep { $_->{model} eq 'ir.model.data' } @calls ), 0, 'no ir.model.data call' );
         is_deeply( $r->{groups}, $want{$k}, 'the answers match the groups the user holds' ) or diag explain $r;
-        is_deeply( $r->{unknown}, ['x_none.group_x'], 'only the made-up id is unknown' );
+        is_deeply( [ sort keys %$r ], ['groups'], 'the answer carries groups only; the made-up id is 0' );
 
         # the administrator's read of what the user holds agrees
         my $held = $users->read_one( $uid{$k}, [$gfield] )->{$gfield};
@@ -104,7 +118,7 @@ for my $k (qw(internal portal)) {
         my $big = $op->new( ctx => $ctx, params => { groups => \@many } )->run;
         diag sprintf 'FACT %s %s: 50 ids answered in %.0f ms', $series, $k, 1000 * ( Time::HiRes::time() - $t0 );
         is( scalar keys %{ $big->{groups} }, 50, '50 ids answered' );
-        is( scalar @{ $big->{unknown} }, 47, '47 of them unknown' );
+        is( scalar( grep { $big->{groups}{$_} == 0 } grep { /\Ax_none\./ } keys %{ $big->{groups} } ), 47, 'all 47 made-up ids answered 0' );
 
         my $e = caught { $op->new( ctx => $ctx, params => { groups => [ @many, 'x_none.g47' ] } )->run };
         ok( ref $e && $e->kind eq 'usage', '51 ids: usage' ) or diag why($e);

@@ -3,6 +3,21 @@ libodoo-oom-perl (0.37) UNRELEASED; urgency=medium
   * Regional parts of a list mailing, a basket change in fewer round trips,
     the owner's rulings on three defaults, and OCA helpdesk on 16 and 18:
     docs/specs/mail-37.md, shop-3.md, fixes-37.md, helpdesk-1.md.
+  * `core.has_groups` answers `{ groups => { XMLID => 1|0 } }` only (fixes-37
+    R-1): a group Odoo does not know answers `0`, like a group the person does
+    not hold, and the `unknown` list is gone from the operation,
+    `Odoo::Ops::Pack->has_groups` and the daemon's answer. The
+    `ir.model.data` `check_object_reference` call and its declared scope are
+    gone, so the operation makes one call for each group and no more. Live on
+    16 and 18: `t/79-core-has-groups-live.t` counts the calls in the
+    transaction audit.
+  * A rows `str` holds lines and tabs (fixes-37 R-2): newline, carriage return
+    and tab are allowed, every other control character is still refused
+    naming the row and key. A row key can be declared longer,
+    `note => { type => 'str?', max => N }` with N up to 1,048,576, and the
+    refusal names the key's own limit; the default stays 4096.
+    `Odoo::Ops::Rows->check` holds the rule for the library, the command line
+    and the daemon; `t/76-rows-light.t` still holds.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 18:30:00 +0100
 
