@@ -9,6 +9,11 @@ libodoo-oom-perl (0.35) UNRELEASED; urgency=medium
     `crm_page.leads`, `crm_page.stages`, `crm_page.lead`, `crm_page.messages`,
     `crm_page.stage`, `crm_page.note`, `crm_page.create`, with no alias for
     the old names. `t/66-packs.t`, `packs/crm_page/t/20-crm_page-live.t`.
+  * The core operation `stock.link-stranded` is `stock.link_stranded`, so
+    every core operation name fits the rule a lazysite binding applies
+    (`t/66-packs.t` now requires it of all). `oom-ops run`, `list` and
+    `describe` know the new name only; `oom-ops revert` and a resumed apply
+    still find the handler of a journal or plan written under the old name.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 12:00:00 +0100
 

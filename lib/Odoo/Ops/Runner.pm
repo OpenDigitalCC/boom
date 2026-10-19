@@ -593,7 +593,7 @@ sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
     }
     if ( $action eq 'custom' ) {
         # The operation that planned it knows how to carry it out.
-        my $class = Odoo::Ops::Registry->new->class_for( $c->{handler} );
+        my $class = Odoo::Ops::Registry->new->class_for_handler( $c->{handler} );
         # OOM_STRICT_CALLS=1 (the offline suite sets it): the apply may make only the calls the change declared
         local $Odoo::Ops::Guard::DECLARED = $ENV{OOM_STRICT_CALLS} && ref $c->{calls} eq 'ARRAY' ? { map { ( "$_->[0].$_->[1]" => 1 ) } @{ $c->{calls} } } : undef;
         my $out = $class->apply_custom( $client, $c );
@@ -1196,7 +1196,7 @@ sub _inbound_words ($r) {
 # What the handler of a done custom entry says about undoing it:
 # (change) or (undef, reason, class).
 sub _undo_custom ($class, $entry) {
-    my $h = eval { Odoo::Ops::Registry->new->class_for( $entry->{handler} ) };
+    my $h = eval { Odoo::Ops::Registry->new->class_for_handler( $entry->{handler} ) };
     return ( undef, "$entry->{handler} is not a known operation here; its change has no known inverse", undef ) if !$h;
     return ( undef, "$entry->{handler} has no inverse: the operation defines no undo_custom, so oom-ops revert holds its change as irreversible (e.g. a sent email)", $h ) if !$h->can('undo_custom');
     my ( $undo, $why ) = $h->undo_custom($entry);

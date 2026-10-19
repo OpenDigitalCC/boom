@@ -464,7 +464,7 @@ sub mark_irreversible ($self, $plan) {
     for my $c ( @{ $plan->changes } ) {
         next if $c->{action} ne 'custom' || !$c->{handler};
         $can{ $c->{handler} } //= do {
-            my $h = eval { Odoo::Ops::Registry->new->class_for( $c->{handler} ) };
+            my $h = eval { Odoo::Ops::Registry->new->class_for_handler( $c->{handler} ) };
             $h && $h->can('undo_custom') ? 1 : 0;
         };
         next if $can{ $c->{handler} };

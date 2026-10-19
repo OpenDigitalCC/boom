@@ -6,7 +6,7 @@ use Test::More;
 use File::Temp qw(tempdir);
 use JSON::PP ();
 
-# stock.dispatch and stock.link-stranded live, on a disposable Odoo. The test
+# stock.dispatch and stock.link_stranded live, on a disposable Odoo. The test
 # seeds what it needs under a fresh stamp: the warehouse set to deliver in two
 # steps, lot-tracked products with stock in the bay (quants created directly,
 # as t/94 does), a customer and confirmed sale orders (so Odoo makes the pick
@@ -214,7 +214,7 @@ is( $smove->{state}, 'done', 'SA3: the line added to the done pick made a done m
 ok( !$smove->{sale_line_id}, 'with no sale line' );
 ok( !@{ $smove->{move_dest_ids} }, 'and no onward move' );
 is( $odoo->model('sale.order.line')->read_one( $o1->{line}, ['qty_delivered'] )->{qty_delivered}, 60, 'qty_delivered did not move' );
-my $lp = run_op( 'stock.link-stranded', orders => $o1->{name} );
+my $lp = run_op( 'stock.link_stranded', orders => $o1->{name} );
 is_deeply( $lp->buckets, { link => 1 }, 'one link planned' ) or diag explain $lp->to_hash->{changes};
 is_deeply( [ @{ $lp->changes->[0]{vals} }{qw(delivered_before delivered_after)} ], [ 60, 70 ], 'the expected delivered quantity after' );
 my $lr = apply($lp);
@@ -226,7 +226,7 @@ my ($linked) = grep { $_->{sale_line_id} && grep { $_ == $smove->{id} } @{ $_->{
 ok( $linked, 'a done move on the delivery carries the sale line and the stranded move as its origin' );
 is( substr( $linked->{date}, 0, 10 ), '2026-09-07', 'dated to the delivery' );
 is( scalar @{ $odoo->model('stock.move')->read_one( $smove->{id}, ['move_dest_ids'] )->{move_dest_ids} }, 1, 'and the stranded move has its onward move' );
-is_deeply( run_op( 'stock.link-stranded', orders => $o1->{name} )->buckets, { 'no-stranded' => 1 }, 're-plan: nothing stranded' );
+is_deeply( run_op( 'stock.link_stranded', orders => $o1->{name} )->buckets, { 'no-stranded' => 1 }, 're-plan: nothing stranded' );
 
 # restore what the test changed on shared settings
 # put the setting back when Odoo allows it (it refuses while the output location holds stock)
