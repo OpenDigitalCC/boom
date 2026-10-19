@@ -11,7 +11,7 @@ use Odoo::Pack::CrmPage::Text;
 
 =head1 NAME
 
-Odoo::Pack::CrmPage::Create - crm-page.create: one new lead from plain fields
+Odoo::Pack::CrmPage::Create - crm_page.create: one new lead from plain fields
 
 =head1 DESCRIPTION
 
@@ -22,7 +22,7 @@ when nothing names the lead.
 
 =cut
 
-sub op_name ($class) { 'crm-page.create' }
+sub op_name ($class) { 'crm_page.create' }
 sub summary ($class) { 'Create one CRM lead from plain fields' }
 sub params ($class) {
     return {

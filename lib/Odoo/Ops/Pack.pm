@@ -23,7 +23,7 @@ Odoo::Ops::Pack - the contract a pack stands on, and the loading of packs
     use Odoo::Error;
     use Odoo::Ops::Pack;
 
-    sub op_name ($class) { 'crm-page.lead' }
+    sub op_name ($class) { 'crm_page.lead' }
     sub report  ($self)  {
         return Odoo::Ops::Pack->read( $self, 'core.get', model => 'crm.lead', id => $self->param('id'), fields => 'name' );
     }
@@ -160,7 +160,7 @@ The checked C<pack.yaml> of the pack directory C<$dir>, as a hash with
 C<name version oom_min namespace series summary dir lib>. A config error
 names the pack and the line that is wrong: the name is the directory's, the
 version dotted numbers, C<oom_min> not newer than the running OOM
-(C<pack crm-page needs OOM 0.31, this is 0.30>), the namespace
+(C<pack crm_page needs OOM 0.31, this is 0.30>), the namespace
 C<Odoo::Pack::E<lt>NameE<gt>> and the series a list.
 
 =cut
@@ -176,12 +176,15 @@ sub manifest ($class, $dir) {
     for my $k (qw(name version oom_min namespace series summary)) {
         $bad->("pack.yaml has no $k") if !defined $m->{$k} || ( ref $m->{$k} eq '' && !length $m->{$k} );
     }
+    if ( $name !~ /\A[a-z][a-z0-9_]*\z/ ) {
+        ( my $fix = lc $name ) =~ s/-/_/g;
+        $bad->("a pack name is lower case letters, digits and _, starting with a letter (rename it $fix)");
+    }
     $bad->("pack.yaml name '$m->{name}' is not the directory name '$name'") if $m->{name} ne $name;
-    $bad->( "the name must be lower-case letters, digits and hyphens, starting with a letter" ) if $name !~ /\A[a-z][a-z0-9-]*\z/;
     for my $k (qw(version oom_min)) {
         $bad->("pack.yaml $k '$m->{$k}' is not dotted numbers (such as 0.30)") if $m->{$k} !~ /\A\d+(?:\.\d+)*\z/;
     }
-    ( my $camel = join '', map { ucfirst } split /-/, $name );
+    ( my $camel = join '', map { ucfirst } split /_/, $name );
     $bad->("pack.yaml namespace must be Odoo::Pack::$camel, not '$m->{namespace}'") if $m->{namespace} ne "Odoo::Pack::$camel";
     $bad->('pack.yaml series must be a list') if ref $m->{series} ne 'ARRAY' || !@{ $m->{series} };
     my $running = _running();
@@ -321,11 +324,46 @@ sub lint_pack ($class, $dir) {
         for my $e ( sort grep { !/^\./ } readdir $dh ) {
             my $p = File::Spec->catfile( $d, $e );
             if    ( -d $p )        { $walk->($p) }
-            elsif ( $e =~ /\.pm\z/ ) { push @bad, $class->lint_file( $p, $own ) }
+            elsif ( $e =~ /\.pm\z/ ) {
+                push @bad, $class->lint_file( $p, $own );
+                push @bad, $class->_lint_op_name( $p, $m->{name} );
+            }
         }
         closedir $dh;
     };
     $walk->( $m->{lib} );
+    return @bad;
+}
+
+=head2 op_name_violations($pack, $op_name)
+
+The rule for the name of an operation of the pack C<$pack>: C<E<lt>packE<gt>.E<lt>segmentE<gt>>,
+the pack's own name first, each dotted segment lower case letters, digits and
+C<_> starting with a letter (C<[a-z][a-z0-9_]*>, the rule a binding applies to an
+operation name). Answers the reason, or nothing when the name fits.
+
+=cut
+
+sub op_name_violations ($class, $pack, $op_name) {
+    return "operation name '$op_name' must start with '$pack.'" if index( $op_name, "$pack." ) != 0;
+    for my $seg ( split /\./, $op_name, -1 ) {
+        return "operation name '$op_name' has a segment '$seg' that is not lower case letters, digits and _, starting with a letter"
+            if $seg !~ /\A[a-z][a-z0-9_]*\z/;
+    }
+    return;
+}
+
+sub _lint_op_name ($class, $path, $pack) {
+    open my $fh, '<', $path or return;
+    my ( @bad, $pod );
+    while ( my $line = <$fh> ) {
+        if ( $line =~ /\A=(\w+)/ ) { $pod = $1 ne 'cut'; next }
+        next if $pod;
+        next if $line !~ /\bsub\s+op_name\b[^{]*\{\s*['"]([^'"]*)['"]/;
+        my $why = $class->op_name_violations( $pack, $1 ) or next;
+        push @bad, "$path:$.: $why";
+    }
+    close $fh;
     return @bad;
 }
 

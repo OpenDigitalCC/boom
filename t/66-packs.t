@@ -32,7 +32,7 @@ sub put ( $path, $text ) {
     print {$fh} $text;
     close $fh;
 }
-sub camel ($n) { join '', map { ucfirst } split /-/, $n }
+sub camel ($n) { join '', map { ucfirst } split /_/, $n }
 
 # a pack of one operation (name.hello) under $root
 sub make_pack ( $root, $name, %o ) {
@@ -62,16 +62,16 @@ PM
 # ---- the manifest -------------------------------------------------------------------------
 {
     my $root = "$tmp/m";
-    my $ok = Odoo::Ops::Pack->manifest( make_pack( $root, 'good-pack' ) );
-    is_deeply( [ @$ok{qw(name version oom_min namespace)} ], [ 'good-pack', '1.0.0', '0.30', 'Odoo::Pack::GoodPack' ], 'a good manifest' );
+    my $ok = Odoo::Ops::Pack->manifest( make_pack( $root, 'good_pack' ) );
+    is_deeply( [ @$ok{qw(name version oom_min namespace)} ], [ 'good_pack', '1.0.0', '0.30', 'Odoo::Pack::GoodPack' ], 'a good manifest' );
     is_deeply( $ok->{series}, [ 16, 18 ], 'the series is a list' );
 
     my @bad = (
-        [ 'the name is not the directory', 'bad-1', { name => 'other', version => '1.0.0', oom_min => '0.30', namespace => 'Odoo::Pack::Other', series => '[16]', summary => 'x' }, qr/name 'other' is not the directory name 'bad-1'/ ],
-        [ 'a version that is not dotted', 'bad-2', { name => 'bad-2', version => 'one', oom_min => '0.30', namespace => 'Odoo::Pack::Bad2', series => '[16]', summary => 'x' }, qr/version 'one' is not dotted numbers/ ],
-        [ 'a namespace that is not the name', 'bad-3', { name => 'bad-3', version => '1.0', oom_min => '0.30', namespace => 'LzLab::Crm', series => '[16]', summary => 'x' }, qr/namespace must be Odoo::Pack::Bad3, not 'LzLab::Crm'/ ],
-        [ 'series that is not a list', 'bad-4', { name => 'bad-4', version => '1.0', oom_min => '0.30', namespace => 'Odoo::Pack::Bad4', series => '16', summary => 'x' }, qr/series must be a list/ ],
-        [ 'a missing key', 'bad-5', { name => 'bad-5', version => '1.0', oom_min => '0.30', namespace => 'Odoo::Pack::Bad5', series => '[16]' }, qr/pack\.yaml has no summary/ ],
+        [ 'the name is not the directory', 'bad_1', { name => 'other', version => '1.0.0', oom_min => '0.30', namespace => 'Odoo::Pack::Other', series => '[16]', summary => 'x' }, qr/name 'other' is not the directory name 'bad_1'/ ],
+        [ 'a version that is not dotted', 'bad_2', { name => 'bad_2', version => 'one', oom_min => '0.30', namespace => 'Odoo::Pack::Bad2', series => '[16]', summary => 'x' }, qr/version 'one' is not dotted numbers/ ],
+        [ 'a namespace that is not the name', 'bad_3', { name => 'bad_3', version => '1.0', oom_min => '0.30', namespace => 'LzLab::Crm', series => '[16]', summary => 'x' }, qr/namespace must be Odoo::Pack::Bad3, not 'LzLab::Crm'/ ],
+        [ 'series that is not a list', 'bad_4', { name => 'bad_4', version => '1.0', oom_min => '0.30', namespace => 'Odoo::Pack::Bad4', series => '16', summary => 'x' }, qr/series must be a list/ ],
+        [ 'a missing key', 'bad_5', { name => 'bad_5', version => '1.0', oom_min => '0.30', namespace => 'Odoo::Pack::Bad5', series => '[16]' }, qr/pack\.yaml has no summary/ ],
     );
     for my $case (@bad) {
         my ( $why, $name, $y, $re ) = @$case;
@@ -352,6 +352,65 @@ PM
     like( $v[0] // '', qr/uses Odoo::Ops::Runner/, 'a comment on the line before does not hide the next' );
     put( $pm, $body );
     is_deeply( [ Odoo::Ops::Pack->lint_pack($dir) ], [], 'put back, it passes again' );
+}
+
+# ---- the name rule (packs-2) --------------------------------------------------------------------------------
+{
+    my $root = "$tmp/nr";
+    for my $good (qw(crm_page a a1 a_b_2)) {
+        ok( !caught { Odoo::Ops::Pack->manifest( make_pack( $root, $good ) ) }, "pack name '$good' is accepted" );
+    }
+    for my $case ( [ 'crm-page', 'crm_page' ], [ 'Crm', 'crm' ], [ 'Crm-Page', 'crm_page' ], [ '1pack', '1pack' ], [ '_pack', '_pack' ] ) {
+        my ( $name, $fix ) = @$case;
+        ( my $c = $name ) =~ s/\W//g;
+        my $dir = "$root/$name";
+        put( "$dir/pack.yaml", "name: $name\nversion: 1.0.0\noom_min: \"0.30\"\nnamespace: Odoo::Pack::X\nseries: [16]\nsummary: x\n" );
+        my $e = caught { Odoo::Ops::Pack->manifest($dir) };
+        is( msg_of($e), "pack $name: a pack name is lower case letters, digits and _, starting with a letter (rename it $fix)", "pack name '$name' is refused, naming the pack, the rule and the fix" );
+    }
+    # refused at load, not thrown: the other packs load
+    my $lr = "$tmp/nr2";
+    make_pack( $lr, 'fine_one' );
+    put( "$lr/crm-page/pack.yaml", "name: crm-page\nversion: 1.0.0\noom_min: \"0.30\"\nnamespace: Odoo::Pack::CrmPage\nseries: [16]\nsummary: x\n" );
+    my $reg = Odoo::Ops::Registry->new( pack_dirs => [$lr], cache_dir => $cache );
+    is_deeply( [ sort keys %{ { $reg->packs } } ], ['fine_one'], 'a pack with a hyphen is not loaded and the others are' );
+    like( ( $reg->refused )[0]{reason}, qr/\Apack crm-page: a pack name is lower case letters, digits and _, starting with a letter \(rename it crm_page\)\z/, 'it is refused with the rule and the fix' );
+    like( msg_of( caught { $reg->class_for('crm-page.lead') } ), qr/rename it crm_page/, 'and asking for its operation says why' );
+}
+
+# ---- the operation name rule (the lint) ---------------------------------------------------------------------
+{
+    my $dir = make_pack( "$tmp/on", 'names' );
+    my $pm  = "$dir/lib/Odoo/Pack/Names/Hello.pm";
+    my $body = do { open my $fh, '<', $pm or die; local $/; <$fh> };
+    for my $case (
+        [ 'a good name',               'names.hello_2',   0 ],
+        [ 'a hyphen in a segment',     'names.hello-two', 1 ],
+        [ 'a capital',                 'names.Hello',     1 ],
+        [ 'a leading digit',           'names.2hello',    1 ],
+        [ 'an empty segment',          'names..hello',    1 ],
+        [ 'a trailing dot',            'names.',          1 ],
+        [ 'a segment after the op',    'names.a.b',       0 ],
+        [ 'another pack\'s name',      'other.hello',     1 ],
+    ) {
+        my ( $label, $op, $bad ) = @$case;
+        put( $pm, $body =~ s/names\.hello/$op/r );
+        my @v = Odoo::Ops::Pack->lint_pack($dir);
+        is( scalar @v, $bad, "lint: $label" );
+        like( $v[0], qr/Hello\.pm:\d+: operation name '\Q$op\E'/, "lint: $label, naming the operation" ) if $bad;
+    }
+    put( $pm, $body );
+    is_deeply( [ Odoo::Ops::Pack->lint_pack($dir) ], [], 'put back, it passes' );
+}
+
+# core's own operation names fit the rule, so a core name never breaks a binding
+{
+    my @names = Odoo::Ops::Registry->new( pack_dirs => [], cache_dir => $cache )->names;
+    cmp_ok( scalar @names, '>', 50, 'core operations are listed' );
+    my @misfits = grep { $_ !~ /\A[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\z/ } @names;
+    # stock.link-stranded predates the rule and is journalled by that name; renaming it is the owner's call
+    # (in the packs-2 report). This list shrinks to empty when it is renamed.
+    is_deeply( \@misfits, ['stock.link-stranded'], 'every core operation name is [a-z][a-z0-9_]* per dotted segment, but the one known name' );
 }
 
 # ---- run-tests.sh --pack ----------------------------------------------------------------------------------

@@ -1,5 +1,5 @@
-name: crm-page
-version: 1.0.0
+name: crm_page
+version: 2.0.0
 oom_min: "0.30"
 namespace: Odoo::Pack::CrmPage
 series: [16, 18, 19]

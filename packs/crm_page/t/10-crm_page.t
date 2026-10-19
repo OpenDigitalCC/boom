@@ -15,8 +15,8 @@ use Odoo::Ops::Registry;
 use Odoo::Ops::Runner;
 use Odoo::Ops::Runs;
 
-# crm-page (offline, on OOM's fake): the pipeline, one lead, move a stage, notes, a new lead - by id and
-# plain fields. Run from the repository root: ./scripts/run-tests.sh --pack crm-page
+# crm_page (offline, on OOM's fake): the pipeline, one lead, move a stage, notes, a new lead - by id and
+# plain fields. Run from the repository root: ./scripts/run-tests.sh --pack crm_page
 
 my $tmp = tempdir( CLEANUP => 1 );
 mkdir "$tmp/runs";
@@ -103,20 +103,20 @@ sub ids ($r) { [ map { $_->{id} } @{ $r->{rows} } ] }
 
 # ---- the pack ---------------------------------------------------------------------------------------------
 my %packs = $reg->packs;
-ok( $packs{'crm-page'}, 'crm-page loads' );
-is( $packs{'crm-page'}{version}, '1.0.0', 'version 1.0.0' );
-is_deeply( [ grep { /^crm-page\./ } $reg->names ], [ map { "crm-page.$_" } qw(create lead leads messages note stage stages) ], 'the seven operations, named crm-page.<op>' );
-is_deeply( [ Odoo::Ops::Pack->lint_pack('packs/crm-page') ], [], 'and only the public contract is used' );
-for my $op ( grep { /^crm-page\./ } $reg->names ) {
+ok( $packs{'crm_page'}, 'crm_page loads' );
+is( $packs{'crm_page'}{version}, '2.0.0', 'version 2.0.0' );
+is_deeply( [ grep { /^crm_page\./ } $reg->names ], [ map { "crm_page.$_" } qw(create lead leads messages note stage stages) ], 'the seven operations, named crm_page.<op>' );
+is_deeply( [ Odoo::Ops::Pack->lint_pack('packs/crm_page') ], [], 'and only the public contract is used' );
+for my $op ( grep { /^crm_page\./ } $reg->names ) {
     my $cls = $reg->class_for($op);
     is( $cls->pack, undef, "$op has no profile pack: it needs no profile" );
     is_deeply( [ grep { !/\A(?:str|int|bool)\z/ } map { $_->{type} } values %{ $cls->params } ], [], "$op takes only str, int and bool, so a binding can feed it" );
 }
 
-# ---- crm-page.lead ----------------------------------------------------------------------------------------------
+# ---- crm_page.lead ----------------------------------------------------------------------------------------------
 {
     my $f = make_fake();
-    my $r = run_op( $f, 'crm-page.lead', id => 1 );
+    my $r = run_op( $f, 'crm_page.lead', id => 1 );
     is( $r->{count}, 1, 'one lead' );
     my $row = $r->{rows}[0];
     is( $row->{name}, 'Alpha', 'the name' );
@@ -132,55 +132,55 @@ for my $op ( grep { /^crm-page\./ } $reg->names ) {
     is( $r->{fields}{expected_revenue}{portable_type}, 'decimal', 'money is decimal' );
     is_deeply( [ @{ $r->{fields}{expected_revenue} }{qw(digits places)} ], [ 16, 2 ], 'with places where Odoo states none' );
     is( $r->{fields}{priority}{portable_type}, 'enum', 'a selection is an enum' );
-    my $gone = run_op( $f, 'crm-page.lead', id => 99 );
+    my $gone = run_op( $f, 'crm_page.lead', id => 99 );
     is_deeply( [ $gone->{count}, $gone->{rows} ], [ 0, [] ], 'a lead that cannot be read is count 0, not a refusal' );
-    my $e = caught { run_op( $f, 'crm-page.lead', id => 'x' ) };
+    my $e = caught { run_op( $f, 'crm_page.lead', id => 'x' ) };
     like( msg_of($e), qr/'id' must be int/, 'an id that is not a number is refused' );
     is( scalar( grep { $_ ne 'search_read' && $_ ne 'fields_get' && $_ ne 'read' } map { $_->[6] } @{ $f->object_calls } ), 0, 'a read makes only reads' );
 }
 
-# ---- crm-page.leads ---------------------------------------------------------------------------------------------
+# ---- crm_page.leads ---------------------------------------------------------------------------------------------
 {
     my $f = make_fake();
-    is_deeply( ids( run_op( $f, 'crm-page.leads' ) ), [ 3, 2, 1 ], 'the pipeline: opportunities, newest first' );
-    is_deeply( ids( run_op( $f, 'crm-page.leads', kind => 'lead' ) ), [4], 'kind=lead lists the leads to qualify' );
-    is_deeply( ids( run_op( $f, 'crm-page.leads', stage => 'Proposal' ) ), [ 3, 2 ], 'one stage by name' );
-    is_deeply( ids( run_op( $f, 'crm-page.leads', q => 'alpha' ) ), [1], 'a search text, found in the name, company, contact or email' );
-    is_deeply( ids( run_op( $f, 'crm-page.leads', q => 'bea' ) ), [2], 'the contact' );
-    is_deeply( ids( run_op( $f, 'crm-page.leads', mine => 1 ) ), [ 3, 1 ], 'only the caller\'s own' );
-    is_deeply( ids( run_op( $f, 'crm-page.leads', limit => 1 ) ), [3], 'limit' );
-    is( scalar @{ run_op( $f, 'crm-page.leads', limit => 0 )->{rows} }, 3, 'a limit out of range is the default' );
-    my $r = run_op( $f, 'crm-page.leads' );
+    is_deeply( ids( run_op( $f, 'crm_page.leads' ) ), [ 3, 2, 1 ], 'the pipeline: opportunities, newest first' );
+    is_deeply( ids( run_op( $f, 'crm_page.leads', kind => 'lead' ) ), [4], 'kind=lead lists the leads to qualify' );
+    is_deeply( ids( run_op( $f, 'crm_page.leads', stage => 'Proposal' ) ), [ 3, 2 ], 'one stage by name' );
+    is_deeply( ids( run_op( $f, 'crm_page.leads', q => 'alpha' ) ), [1], 'a search text, found in the name, company, contact or email' );
+    is_deeply( ids( run_op( $f, 'crm_page.leads', q => 'bea' ) ), [2], 'the contact' );
+    is_deeply( ids( run_op( $f, 'crm_page.leads', mine => 1 ) ), [ 3, 1 ], 'only the caller\'s own' );
+    is_deeply( ids( run_op( $f, 'crm_page.leads', limit => 1 ) ), [3], 'limit' );
+    is( scalar @{ run_op( $f, 'crm_page.leads', limit => 0 )->{rows} }, 3, 'a limit out of range is the default' );
+    my $r = run_op( $f, 'crm_page.leads' );
     is( $r->{count}, 3, 'count' );
     is( $r->{rows}[2]{stage_id_name}, 'New', 'labels' );
     is( $r->{fields}{stage_id_name}{portable_type}, 'text', 'typed' );
 }
 
-# ---- crm-page.stages --------------------------------------------------------------------------------------------
+# ---- crm_page.stages --------------------------------------------------------------------------------------------
 {
-    my $r = run_op( make_fake(), 'crm-page.stages' );
+    my $r = run_op( make_fake(), 'crm_page.stages' );
     is_deeply( [ map { $_->{name} } @{ $r->{rows} } ], [qw(New Proposal Won)], 'the stages in sequence order' );
     is_deeply( [ map { $_->{count} } @{ $r->{rows} } ], [ 1, 2, 0 ], 'with the opportunities in each' );
     is( $r->{fields}{count}{portable_type}, 'integer', 'the count is described' );
     is( $r->{fields}{name}{portable_type}, 'text', 'and the name' );
 }
 
-# ---- crm-page.messages ------------------------------------------------------------------------------------------
+# ---- crm_page.messages ------------------------------------------------------------------------------------------
 {
     my $f = make_fake();
-    my $r = run_op( $f, 'crm-page.messages', id => 1 );
+    my $r = run_op( $f, 'crm_page.messages', id => 1 );
     is_deeply( ids($r), [ 2, 1 ], 'the lead\'s comments and emails, newest first, not its notifications nor another lead\'s' );
     is( $r->{rows}[1]{body}, 'First note', 'the body is text' );
     is( $r->{rows}[1]{author_id_name}, 'Ann', 'with the author' );
     is( $r->{fields}{body}{portable_type}, 'text', 'typed' );
-    is_deeply( ids( run_op( $f, 'crm-page.messages', id => 1, limit => 1 ) ), [2], 'limit' );
-    is_deeply( ids( run_op( $f, 'crm-page.messages', id => 3 ) ), [], 'a lead with none' );
+    is_deeply( ids( run_op( $f, 'crm_page.messages', id => 1, limit => 1 ) ), [2], 'limit' );
+    is_deeply( ids( run_op( $f, 'crm_page.messages', id => 3 ) ), [], 'a lead with none' );
 }
 
-# ---- crm-page.stage ---------------------------------------------------------------------------------------------
+# ---- crm_page.stage ---------------------------------------------------------------------------------------------
 {
     my $f = make_fake();
-    my $plan = run_op( $f, 'crm-page.stage', id => 1, stage => 'Proposal' );
+    my $plan = run_op( $f, 'crm_page.stage', id => 1, stage => 'Proposal' );
     is_deeply( $plan->buckets, { move => 1 }, 'one move' );
     my $ch = $plan->changes->[0];
     is_deeply( [ $ch->{action}, $ch->{model}, $ch->{id}, $ch->{vals} ], [ 'write', 'crm.lead', 1, { stage_id => 2 } ], 'a write of stage_id' );
@@ -188,23 +188,23 @@ for my $op ( grep { /^crm-page\./ } $reg->names ) {
     is( $f->record( 'crm.lead', 1 )->{stage_id}, 1, 'planning wrote nothing' );
     my ( $res, $dir, $ctx ) = go( $f, $plan );
     is_deeply( [ $res->counts->{done}, $res->verified ], [ 1, 1 ], 'applied and read back' );
-    is_deeply( run_op( $f, 'crm-page.lead', id => 1 )->{rows}[0]{stage_id_name}, 'Proposal', 'the lead is in the stage' );
-    is_deeply( run_op( $f, 'crm-page.stage', id => 1, stage => 'Proposal' )->buckets, { unchanged => 1 }, 'already there: unchanged' );
-    is_deeply( run_op( $f, 'crm-page.stage', id => 99, stage => 'Proposal' )->buckets, { 'lead-gone' => 1 }, 'a lead that cannot be read is held lead-gone' );
-    my $nos = run_op( $f, 'crm-page.stage', id => 1, stage => 'Nowhere' );
+    is_deeply( run_op( $f, 'crm_page.lead', id => 1 )->{rows}[0]{stage_id_name}, 'Proposal', 'the lead is in the stage' );
+    is_deeply( run_op( $f, 'crm_page.stage', id => 1, stage => 'Proposal' )->buckets, { unchanged => 1 }, 'already there: unchanged' );
+    is_deeply( run_op( $f, 'crm_page.stage', id => 99, stage => 'Proposal' )->buckets, { 'lead-gone' => 1 }, 'a lead that cannot be read is held lead-gone' );
+    my $nos = run_op( $f, 'crm_page.stage', id => 1, stage => 'Nowhere' );
     is_deeply( $nos->buckets, { 'no-stage' => 1 }, 'a stage no one has is held no-stage' );
     like( $nos->changes->[0]{reason}, qr/no stage named Nowhere/, 'naming it' );
     # a stale plan is refused: the lead moved between plan and apply
-    my $stale = run_op( $f, 'crm-page.stage', id => 2, stage => 'Won' );
+    my $stale = run_op( $f, 'crm_page.stage', id => 2, stage => 'Won' );
     $f->record( 'crm.lead', 2 )->{stage_id} = 1;
     like( msg_of( caught { go( $f, $stale ) } ), qr/plan is stale: live data differs from the before-image of change\(s\) 1 \(crm\.lead 2: stage_id: 2 -> 1\)/, 'a lead changed since the plan is refused as stale, not moved' );
     is( $f->record( 'crm.lead', 2 )->{stage_id}, 1, 'and left as it is' );
 }
 
-# ---- crm-page.note ----------------------------------------------------------------------------------------------
+# ---- crm_page.note ----------------------------------------------------------------------------------------------
 {
     my $f = make_fake();
-    my $plan = run_op( $f, 'crm-page.note', id => 1, body => "Rang <Ann> & she said yes\n\nSecond paragraph" );
+    my $plan = run_op( $f, 'crm_page.note', id => 1, body => "Rang <Ann> & she said yes\n\nSecond paragraph" );
     my $ch = $plan->changes->[0];
     is_deeply( [ @{$ch}{qw(action model)} ], [ 'create', 'mail.message' ], 'a mail.message created on the lead, as crm.note does (message_post refuses a sender with no email on 16 and 18, and escapes a string body on 19)' );
     is_deeply( [ @{ $ch->{vals} }{qw(model res_id message_type subtype_id is_internal)} ], [ 'crm.lead', 1, 'comment', 1, JSON::PP::true ], 'a comment on the lead, subtype Note, internal' );
@@ -212,20 +212,20 @@ for my $op ( grep { /^crm-page\./ } $reg->names ) {
     my ( $res, $dir ) = go( $f, $plan );
     is( $res->counts->{done}, 1, 'applied' );
     is( $res->verified, 1, 'and read back' );
-    my ($m) = grep { $_->{body} =~ /Rang/ } @{ run_op( $f, 'crm-page.messages', id => 1 )->{rows} };
+    my ($m) = grep { $_->{body} =~ /Rang/ } @{ run_op( $f, 'crm_page.messages', id => 1 )->{rows} };
     is( $m->{body}, "Rang <Ann> & she said yes\nSecond paragraph", 'read as the same words, a paragraph to a line' );
     my $rctx = ctx_for( $f, allow_writes => 1, approval => 'none' );
     mkdir "$tmp/runs/rev-note";
     Odoo::Ops::Runner->apply( $rctx, Odoo::Ops::Runner->revert_plan( $rctx, "$dir/journal.jsonl" ), dir => "$tmp/runs/rev-note" );
-    ok( !( grep { $_->{body} =~ /Rang/ } @{ run_op( $f, 'crm-page.messages', id => 1 )->{rows} } ), 'revert removes the note' );
-    is_deeply( run_op( $f, 'crm-page.note', id => 1, body => "  \n " )->buckets, { empty => 1 }, 'an empty note is held empty' );
-    is_deeply( run_op( $f, 'crm-page.note', id => 99, body => 'x' )->buckets, { 'lead-gone' => 1 }, 'a lead that cannot be read is held lead-gone' );
+    ok( !( grep { $_->{body} =~ /Rang/ } @{ run_op( $f, 'crm_page.messages', id => 1 )->{rows} } ), 'revert removes the note' );
+    is_deeply( run_op( $f, 'crm_page.note', id => 1, body => "  \n " )->buckets, { empty => 1 }, 'an empty note is held empty' );
+    is_deeply( run_op( $f, 'crm_page.note', id => 99, body => 'x' )->buckets, { 'lead-gone' => 1 }, 'a lead that cannot be read is held lead-gone' );
 }
 
-# ---- crm-page.create ----------------------------------------------------------------------------------------------
+# ---- crm_page.create ----------------------------------------------------------------------------------------------
 {
     my $f = make_fake();
-    my $plan = run_op( $f, 'crm-page.create', contact => ' Cy ', company => 'Cee Ltd', email => 'cy@cee.example', phone => '123', website => 'https://cee.example',
+    my $plan = run_op( $f, 'crm_page.create', contact => ' Cy ', company => 'Cee Ltd', email => 'cy@cee.example', phone => '123', website => 'https://cee.example',
         notes => 'Wants <pricing>', source => 'Spring Expo' );
     is_deeply( $plan->buckets, { create => 1 }, 'one create' );
     my $ch = $plan->changes->[0];
@@ -235,9 +235,9 @@ for my $op ( grep { /^crm-page\./ } $reg->names ) {
         email_from => 'cy@cee.example', phone => '123', website => 'https://cee.example',
         description => '<p>Wants &lt;pricing&gt;</p><p>Source: Spring Expo</p>',
     }, 'the title from company and source, an opportunity with probability 10, the notes as escaped html' );
-    is( run_op( $f, 'crm-page.create', name => 'Named', kind => 'lead' )->changes->[0]{vals}{type}, 'lead', 'kind=lead' );
-    is( run_op( $f, 'crm-page.create', name => 'Named', kind => 'whatever' )->changes->[0]{vals}{type}, 'opportunity', 'any other kind is an opportunity' );
-    my $empty = run_op( $f, 'crm-page.create', phone => '123' );
+    is( run_op( $f, 'crm_page.create', name => 'Named', kind => 'lead' )->changes->[0]{vals}{type}, 'lead', 'kind=lead' );
+    is( run_op( $f, 'crm_page.create', name => 'Named', kind => 'whatever' )->changes->[0]{vals}{type}, 'opportunity', 'any other kind is an opportunity' );
+    my $empty = run_op( $f, 'crm_page.create', phone => '123' );
     is_deeply( $empty->buckets, { empty => 1 }, 'nothing that names the lead: held empty' );
 
     # O-4: no invariant of the crm pack judges it, and the plan says which it will check
@@ -249,10 +249,10 @@ for my $op ( grep { /^crm-page\./ } $reg->names ) {
     my ($id) = @{ $res->created->{'crm.lead'} };
     ok( $id, 'the new lead is named' );
     is( @{ $f->all_ids('crm.lead') }, $before + 1, 'one lead made' );
-    my $row = run_op( $f, 'crm-page.lead', id => $id )->{rows}[0];
+    my $row = run_op( $f, 'crm_page.lead', id => $id )->{rows}[0];
     is( $row->{name}, 'Cee Ltd - Spring Expo', 'it reads back' );
     is( $row->{description}, "Wants <pricing>\nSource: Spring Expo", 'with its notes as text' );
-    ok( !( grep { ( $_->{name} // '' ) eq 'Cee Ltd - Spring Expo' } @{ run_op( $f, 'crm-page.leads', kind => 'lead' )->{rows} } ), 'and it is on the pipeline, not among the leads to qualify' );
+    ok( !( grep { ( $_->{name} // '' ) eq 'Cee Ltd - Spring Expo' } @{ run_op( $f, 'crm_page.leads', kind => 'lead' )->{rows} } ), 'and it is on the pipeline, not among the leads to qualify' );
     unlike( $JSON->encode( $ctx->audit->records ), qr/cy\@cee\.example|Cee Ltd/, 'the audit holds no value' );
 }
 

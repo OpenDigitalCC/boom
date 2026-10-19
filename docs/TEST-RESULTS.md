@@ -2237,3 +2237,11 @@ Findings:
 - A real API key opens no web session (Odoo's own login takes passwords). The hr18 test login's password is set to the same text as its key, which the files that open a session as the key login need.
 
 The hr18 test login `td34-hr18-test@oom.example` stays (the key config needs it). Its key is in a 0600 file under the main checkout's `tmp/` and `tmp/ops-hr18-key.conf` (0600) names it. It holds `base.group_system` (so it creates users and fields), the contact-creation and invoicing groups, the manager group of sales, purchase, stock, products, projects, accounting, HR (employees, attendance, contracts, expenses, time off, timesheets, recruitment, shifts), payroll, resource booking, surveys, documents and exceptions, 64 groups with what they imply against the administrator's 72. It lacks nine of the administrator's (export, bank-account validation, the OCA appraisal, knowledge attachment, sale-line exclusion, MIS annotation and payment-order groups) and is not uid 2.
+
+## 2026-10-19 - Pack names a lazysite binding accepts (packs-2), live on 16, 18 and 19
+
+From docs/specs/packs-2.md. Offline: `./scripts/run-tests.sh --summary` passes (131 files, 9640 tests). `t/66-packs.t` holds the name rule (good names; a hyphen, a capital, a leading digit and an underscore start refused at load with the rule and the fix, the other packs loading), the lint of an `op_name` (a hyphen, a capital, a leading digit, an empty segment, another pack's prefix) and the check of core's names against `[a-z][a-z0-9_]*` per segment.
+
+Live, `./scripts/live-proof.sh <S> packs/crm_page/t/20-crm_page-live.t` (the pack renamed `crm_page`, version 2.0.0): 16, 18 and 19 pass (6 tests each, as before the rename). 17 and hr18 are not probed.
+
+Found: the core operation `stock.link-stranded` has a hyphen, so a lazysite binding cannot take it; `t/66-packs.t` lists it as the one known exception.

@@ -10,7 +10,7 @@ use Odoo::Error;
 
 =head1 NAME
 
-Odoo::Pack::CrmPage::Stage - crm-page.stage: move one lead to a stage by its name
+Odoo::Pack::CrmPage::Stage - crm_page.stage: move one lead to a stage by its name
 
 =head1 DESCRIPTION
 
@@ -20,7 +20,7 @@ C<no-stage>, a lead already there is C<unchanged>.
 
 =cut
 
-sub op_name ($class) { 'crm-page.stage' }
+sub op_name ($class) { 'crm_page.stage' }
 sub summary ($class) { 'Move one CRM lead to a stage, by stage name' }
 sub params ($class) {
     return {

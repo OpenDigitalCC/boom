@@ -12,7 +12,7 @@ use Odoo::Pack::CrmPage::Text;
 
 =head1 NAME
 
-Odoo::Pack::CrmPage::Messages - crm-page.messages: a lead's notes and messages as text
+Odoo::Pack::CrmPage::Messages - crm_page.messages: a lead's notes and messages as text
 
 =head1 DESCRIPTION
 
@@ -21,7 +21,7 @@ Composes C<core.read>.
 
 =cut
 
-sub op_name ($class) { 'crm-page.messages' }
+sub op_name ($class) { 'crm_page.messages' }
 sub summary ($class) { "A lead's notes and messages, newest first" }
 sub params ($class) {
     return {

@@ -30,13 +30,13 @@ dpkg -L libodoo-oom-perl | grep -E 'Odoo/Tools|Odoo/Accounts.pm|oom-accounts|oom
 dpkg -L odoo-oom-tools | grep -q 'usr/bin/oom-mailshot' && echo "ownership: ok"
 ls /usr/share/odoo-oom/profiles/crm/
 # the packs: owned by odoo-oom-packs alone, without their tests, found with no configuration, listed by oom-ops
-dpkg -L odoo-oom-packs | grep -q 'usr/share/odoo-oom/packs/crm-page/pack.yaml' || { echo "odoo-oom-packs lacks crm-page"; exit 1; }
-dpkg -L odoo-oom-packs | grep -q '/crm-page/t/' && { echo "odoo-oom-packs ships a pack's tests"; exit 1; }
+dpkg -L odoo-oom-packs | grep -q 'usr/share/odoo-oom/packs/crm_page/pack.yaml' || { echo "odoo-oom-packs lacks crm_page"; exit 1; }
+dpkg -L odoo-oom-packs | grep -q '/crm_page/t/' && { echo "odoo-oom-packs ships a pack's tests"; exit 1; }
 dpkg -L libodoo-oom-perl | grep -q 'odoo-oom/packs' && { echo "library package owns a pack file"; exit 1; }
 echo "ownership of the packs: ok"
-oom-ops list | grep '^crm-page\.' | sed 's/ .*//' | tr '\n' ' '; echo
-oom-ops describe crm-page.lead > /dev/null || { echo "oom-ops describe crm-page.lead failed"; exit 1; }
-echo "packs: crm-page listed and described from the installed default directory"
+oom-ops list | grep '^crm_page\.' | sed 's/ .*//' | tr '\n' ' '; echo
+oom-ops describe crm_page.lead > /dev/null || { echo "oom-ops describe crm_page.lead failed"; exit 1; }
+echo "packs: crm_page listed and described from the installed default directory"
 # oomd: its help and man page, the unit template shipped and not enabled, then a daemon started, asked for its health and
 # stopped (the instance behind it is not needed for that: the config only has to load)
 oomd --help > /dev/null || { echo "oomd --help failed"; exit 1; }
