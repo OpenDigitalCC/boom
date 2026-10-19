@@ -3419,6 +3419,110 @@ a password config both run it). 17 is not probed. Offline: `t/64-discuss.t` (16)
 and `t/64-discuss-series.t` (18, 19 and the 17 refusal) on
 `t/lib/Odoo/Test/DiscussFixture.pm`.
 
+## Helpdesk (`helpdesk.*`)
+
+The OCA `helpdesk_mgmt` tickets, with `helpdesk_mgmt_sla` and `helpdesk_mgmt_stage_validation`, on Odoo 16 and 18
+(`profiles/helpdesk/16.yaml` and `18.yaml`; `core.check --set pack=helpdesk` validates one). Any other series is refused
+`refused/not-applicable`, naming it, and a server without `helpdesk_mgmt` is refused the same way, naming the module. The pack
+serves any caller: the library, `oom-ops` or `oomd`. It has two kinds of operation, for two kinds of person, each with their own
+Odoo login.
+
+**Operator operations** run as the login of the config, like the CRM ones: a support user's own login or key.
+
+- `helpdesk.teams`, `helpdesk.stages`, `helpdesk.categories`, `helpdesk.tags` read the reference lists with what a caller chooses
+  by: a team's members, a stage's closed flag, portal-close flag, email template and the fields it requires.
+- `helpdesk.tickets` reads tickets, filtered and paged: team, stage, user, partner, category, tag, priority, open or closed, SLA
+  expired or due before a date, text. `helpdesk.ticket` reads one in full: fields, SLA, the conversation (replies, notes, emails, authors,
+  files named) and followers.
+- `helpdesk.create` makes tickets (partner or sender, team, category, tags, priority, channel, user, description, files),
+  `helpdesk.update` sets priority, category, tags, team, subject or description with the before-image, `helpdesk.assign` gives a user
+  and/or team, `helpdesk.stage` moves tickets to a stage; each takes `rows` for many tickets in one plan.
+- `helpdesk.close` and `helpdesk.reopen` move to the first closed (open) stage the ticket's team may use, or the one named.
+- `helpdesk.reply` is a message to the customer (mailed) and `helpdesk.note` an internal note (no mail), both with `files`.
+
+**Customer operations** are for a customer who signs in with an Odoo portal login. The caller keeps no user database: the customer
+is the person Odoo knows the request's own credential as (see "Acting for a person"). The reads run as the customer, so Odoo's
+record rules decide what they see; the writes a portal login cannot make run through a helpdesk service login named in the config
+(`act_as_conf`), scoped to the verified person.
+
+- `helpdesk.my_tickets` (as the customer) reads the tickets Odoo gives the login, filtered and paged.
+- `helpdesk.my_ticket` (acts for) reads one ticket and its public conversation as the customer; the service login reads only the
+  names of the files whose ids the customer's own read of the messages returned.
+- `helpdesk.raise` (acts for) makes a ticket for the person (never a parameter): team, category, subject, description, files; the
+  customer follows it.
+- `helpdesk.my_reply` (acts for) posts a public message on a ticket the customer can read, with files, authored by the
+  customer's partner.
+- `helpdesk.my_close` (acts for) closes a ticket of the customer's company to a stage with `close_from_portal` on.
+
+### What a plan holds
+
+A write is a plan like any other (approved where the config says, applied once, journalled, read back, revertible where Odoo
+allows). `helpdesk.create` reads back the ticket Odoo made: its number, team, stage, user, partner and SLA fields. A message posted
+is held `irreversible` by a revert, as `discuss.post` is. A record is named by an id or a name; a name that matches nothing or several
+is held in its own bucket (`unknown-team`, `unknown-category`, `unknown-tag`, `unknown-user`, `unknown-partner`, `unknown-ticket`,
+`unknown-stage`, `ambiguous-stage`), and a read that cannot find one is refused `unknown-record` (`unknown-tag` for a tag). A ticket
+is an id or its number (`HT00012`). The operations with `rows` take `rows` (a flat object each) or the parameters of one ticket, never
+both, and hold what cannot be done row by row.
+
+- **A message to the customer.** The customer is not a follower of a ticket made through the API, so `helpdesk.reply` names the
+  ticket's partner in `partner_ids` (`to_customer`, on by default); Odoo mails the followers too. A body is plain text, in a paragraph
+  with its markup escaped, or HTML with `html`. 18 escapes a str body unless `body_is_html` is sent; the profile says so.
+- **The stage rule.** With `helpdesk_mgmt_stage_validation` a stage can require fields. Odoo refuses to put a ticket in it while
+  they are empty, in the words `Ticket <title> can't be moved to the stage <stage> until the following fields are set: <labels>.`
+  The plan reads the stage's fields and the ticket's values and holds the row `missing-fields` with those words (the labels are
+  the field labels Odoo gives), so the caller sets the fields (`helpdesk.update`) and plans again. One write that sets the fields and
+  the stage together passes in Odoo; here they are two operations. Closing is the stage write: there is no close method, and a stage
+  with an email template makes Odoo mail the ticket's partner, which the plan line says. A reopen leaves `closed_date` as it was.
+- **Assigning.** Odoo accepts any user as a ticket's user, a member of the team or not; its form offers only members, so
+  `helpdesk.assign` and `helpdesk.create` hold a user outside the team (`not-a-member`), naming the team and its members. The
+  assignment mail is off unless `notify`. A change of team has the series' effects, which the plan carries: on 16 the ticket goes
+  back to the new team's first stage and keeps its user, on 18 it keeps its stage and loses a user who is not in the new team.
+- **SLA.** On 16 the ticket's `sla_deadline` and `sla_expired` are written only by the module's cron (`helpdesk.sla.check_sla`,
+  every 5 minutes; an administrator can call it through `core.action`), so a ticket made after the rule has no deadline until it
+  runs. On 18 the ticket has a row per rule (`helpdesk.ticket.sla`: state, deadline, hours, consumed time), made when the ticket is
+  made; a rule made later reaches a ticket through `refresh_sla`. `helpdesk.ticket` reports the deadline and, on 18, the rows;
+  `helpdesk.tickets` filters on `sla_expired` and `sla_due_before`.
+- **Raising.** `helpdesk.raise` makes the ticket the way the module's portal form does: the customer's partner, name and address,
+  the channel Web, the customer's company, the customer a follower, and on 18 `user_id` false (18 gives a new ticket to its creator
+  otherwise). A portal login reads only the teams with `show_in_portal`; the category list has no rule on 16 or 18.
+
+### What Odoo gives a portal login
+
+Read as the customer on both series (the helpdesk rows of `docs/MAPPER-SPEC.md` section 9 hold the evidence):
+
+- **Visibility.** The module's rule "Portal Personal Tickets" gives a login the tickets whose partner is its company (the
+  commercial partner) or one of the company's contacts, and the tickets whose followers include the company. Nothing crosses
+  companies by the first clause. The second clause reads wider than "a follower sees the ticket": a ticket another company's customer
+  follows is seen by every login of the follower's company. OOM adds no rule of its own to either. The change that gives exactly "the
+  company's tickets and the tickets the login follows" is the rule domain `['|', ('partner_id', 'child_of',
+  [user.commercial_partner_id.id]), ('message_partner_ids', 'in', [user.partner_id.id])]`, set on the rule record through Odoo's own
+  models.
+- **Writes.** A portal login cannot create or write a ticket, post a note, or read or create an attachment. On 16 its own
+  `message_post` is refused (`Access Denied`: the portal mixin's notification calls a method an internal user only may); on 18 it
+  posts a comment but cannot attach a file. So `helpdesk.my_reply` serves both series through the service login, with the customer's
+  partner as the author, as Odoo's own portal chatter does through the superuser.
+- **Reading.** A login reads the ticket's fields by name (a read naming all fields faults on `attachment_ids`), the public messages
+  but not the notes, the ids of a message's attachments but not their records, and on 18 the field `notes` (Internal notes),
+  `helpdesk.sla` and `helpdesk.ticket.sla`. `helpdesk.my_tickets` and `helpdesk.my_ticket` read none of these. The follower field
+  `message_partner_ids` is not in a portal login's `fields_get`, so it is not in the profile.
+- **Closing.** The portal page closes a ticket through `/ticket/close`, a session route that writes the stage as the superuser after
+  checking only that the stage has `close_from_portal`; it does not check that the ticket is the caller's. `helpdesk.my_close` checks
+  (`own` on the ticket's commercial partner: another company's ticket, a ticket the customer only follows, and a ticket that does not
+  exist are refused `not-yours` alike).
+
+### The service login
+
+A login in the Helpdesk "User" group (all tickets) does everything the customer operations ask: create and write tickets, post for a
+customer, attach files. The least that works on both series is "User: Team tickets" with the login a member of each team it serves;
+"Personal tickets" is not enough where a ticket's user is not the login. Odoo caches a record rule's domain, which reads the user's
+teams, so a member added to a team is not seen by that user's rules until a group of the user is written again (or the server restarts).
+
+Live on 16 and 18 (2026-10-19): `t/130-helpdesk-live.t` (the operator operations) and `t/131-helpdesk-customer-live.t` (the customer
+operations, two companies), gated by `ODOO_OOM_LIVE_HELPDESK=1`, `ODOO_OOM_OPS_CONF` and `ODOO_OOM_HD_DIR` (the directory of the
+portal and service configs); `live-proof.sh SERIES t/130-helpdesk-live.t t/131-helpdesk-customer-live.t` sets the gates. Offline:
+`t/132-helpdesk.t` on `t/lib/Odoo/Test/HelpdeskFixture.pm` (16 and 18, and the refusal of 17 and 19).
+
+
 ## Acting for a person (`acts_for`)
 
 Odoo's own shop reads as the customer and writes with elevated rights that its code scopes to the signed-in customer. OOM gives a pack the means to work the same way; the scoping is the pack's. An operation that acts for a person declares `sub acts_for ($class) { 1 }` (`oom-ops describe` shows `acts_for`). A read operation may declare it too.

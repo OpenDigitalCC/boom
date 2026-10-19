@@ -2367,3 +2367,33 @@ HTTP requests per change | 12 each (10 on `/jsonrpc`, 2 `res.partner` reads with
 ```
 
 Found: (1) The service login (`sales_team.group_sale_manager`) cannot read `ir.module.module` (`Administration/Settings`), so the pack asks `fields_get` of the models it stands on instead of the modules. (2) Odoo's record rule hides an unpublished product from a portal login: `product.template` `read` faults `You are not allowed to access 'Product' (product.template) records` for it and `search_read` leaves it out, so `shop.product` answers a customer's reorder of an unpublished product from the service credential with its name and alternatives only. (3) `sale.order.action_cancel` of a confirmed order opens the `sale.order.cancel` wizard and cancels nothing unless the context carries `disable_cancel_warning`: the first live run of `shop.confirm` answered a short order cancelled while Odoo held it as `sale` with the reservation; the pack now sends the context and reads the state back, and a short order that is not cancelled is a failed change. (4) An operation that acts for a person refuses the service login itself as the request's person (`no-person`), so an anonymous visitor cannot be the service credential: the site signs the visitor in as a portal login whose partner has the public pricelist (the seed makes it). (5) Odoo's `sale.order` `onchange` prices the lines under the pricelist the order carries: asked once with only the partner, the lines were priced at the public pricelist (consumer tea 6.50, business almonds 14.40); the pack asks for the partner's pricelist and fiscal position first and gives them with the lines. (6) An operation is a read or a write, so the delivery methods and prices are `shop.delivery_methods` (a read) and `shop.delivery` sets one. (7) A `call` change cannot name a record an earlier change made (only a `custom` change can, `id_ref`), so the customer follows a new basket through `message_partner_ids` in the create's values, which the portal customer reads at once. (8) The `plan` audit line that `Runs->index_plan` writes after an `acts_for` operation has run carries the person's `login` but not `via` or `acts_for` (the lines of the run itself carry both). (9) The pack's `oom_min` is 0.35, the running OOM's version, because `lib/Odoo/Ops.pm` is still 0.35 while the open changelog entry is 0.36; the pack needs the 0.36 `acts_for`, so the release raises both. (10) `core.user api-key-revoke` keeps the newest key of a name, so a key a run mints cannot be taken back by it: the latency run keeps one 0600 key file beside the role configs, and two keys minted by its first attempts (`LAT422607`, `LAT422625` for `svc.c36@shop.example`, whose files are gone) are left on the disposable instance. 17, 18 and 19 are not probed (the pack is for 16).
+
+## 2026-10-19 — OCA helpdesk on Odoo 16 and 18 (helpdesk-1)
+
+Targets: demo16 and demo18 of the local odoo-cluster, with the OCA/helpdesk 16.0 and 18.0 branches of 2026-10-19 (`helpdesk_mgmt`,
+`helpdesk_mgmt_sla`, `helpdesk_mgmt_stage_validation`) installed. Stamped fixtures under a fresh stamp each run; three portal logins
+in two companies and a helpdesk service login (Helpdesk "User") made once under the stamp `HD1a`. The mail catcher answered the
+connection but not a request (Mailpit hung), so the runs sent Odoo's mail to a server that refuses at once and the catcher checks
+were skipped: the mail that reaches the catcher is not proved in this run.
+
+- `t/130-helpdesk-live.t` (operator operations): 133/133 on 16, 135/135 on 18. The reference lists; a ticket with a file, an unknown
+  sender, a held team and a held non-member; update with the before-image refusing a stale plan; assign (unknown, non-member, member,
+  unassign); a reply with a file naming the customer and a note with no recipient, the reply held irreversible by a revert;
+  the stage rule (held with the module's own words and the same fields Odoo names when the write is made, then moved with the
+  fields set); close mailing the stage's template (a `mail.mail` made), reopen leaving `closed_date`; a change of team (16 resets the
+  stage and keeps the user, 18 keeps the stage and removes the user); the SLA deadline read against the rule (16 after the cron body,
+  18 as a row in progress); three tickets made, assigned, moved and updated from rows and the four runs reverted last first; the
+  Helpdesk "User" login's own login reading and posting a note.
+- `t/131-helpdesk-customer-live.t` (customer operations): 58/58 on 16, 58/58 on 18. `helpdesk.my_tickets` for two logins of one
+  company and one of another; `helpdesk.my_ticket` with the public conversation, no note and the file named; `helpdesk.raise` for the
+  verified person with a file (a person is never a parameter; a plan applied by another person refused `not-yours`);
+  `helpdesk.my_reply` with a file authored by the customer; `helpdesk.my_close` (not-yours for another company's ticket and for one
+  only followed; reverted by the person only); the audit names the person and the service login; no password in any file.
+- `t/132-helpdesk.t` (offline, 16 and 18): 225 checks on `t/lib/Odoo/Test/HelpdeskFixture.pm`, and the refusal of 17 and 19.
+
+Findings: the portal rule reads followers by company, so a ticket another company's customer follows is seen by every login of the
+follower's company (probed: with `message_partner_ids in [user.partner_id.id]` in its place the logins read exactly their company's
+tickets and those they follow; the rule was written through `ir.rule` and put back); a portal login cannot post on 16 (`Access
+Denied`), can on 18, and cannot attach a file on either; 18's `notes` field and `helpdesk.sla` read for a portal login; `/ticket/close`
+checks no ownership; a team's membership is cached in a user's record rules; Odoo lower-cases a portal login; the follower field is
+not in a portal login's `fields_get`. The operator user each run makes is archived, not deleted (Odoo keeps a user that has acted).

@@ -473,10 +473,10 @@ hold/ambiguous      a state operation (name=), or core.import (the key, or a val
 hold/posted         account.cancel: the move is posted            oom-ops run account.draft first
 refused/unknown-list  no list has that id or name                   oom-ops run mailing.lists lists them
 refused/unknown-contact  no contact has that id or email            oom-ops run mailing.contacts lists them
-refused/unknown-tag  no CRM tag has that name                       name one that exists; crm.tag makes one
+refused/unknown-tag  no CRM or helpdesk tag has that name                       name one that exists; crm.tag makes one
 refused/unknown-product  stock.net: no product has that default_code  name a product that exists
 refused/unknown-lot  stock.net: no lot has that name                name a lot that exists
-refused/unknown-record  core.configure or core.report: a named record, group or id does not exist  name one that exists on the instance
+refused/unknown-record  core.configure, core.report or helpdesk.*: a named record, group, id, ticket, team, stage, user or partner does not exist  name one that exists on the instance
 refused/needs-session  core.report render, and core.credential's two-factor actions, need a web session, and the connection has none  credential = password with login and password_file, or source=attachment for a report
 refused/unknown-report  core.report: no report has that report_name or xml id  oom-ops run core.reports lists them
 refused/no-stored-copy  core.report: source=attachment, and the report has no attachment expression or the record holds no attachment (the message says which)  source=render, or source=auto

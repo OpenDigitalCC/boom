@@ -3,6 +3,19 @@ libodoo-oom-perl (0.37) UNRELEASED; urgency=medium
   * Regional parts of a list mailing, a basket change in fewer round trips,
     the owner's rulings on three defaults, and OCA helpdesk on 16 and 18:
     docs/specs/mail-37.md, shop-3.md, fixes-37.md, helpdesk-1.md.
+  * OCA helpdesk on 16 and 18 (docs/specs/helpdesk-1.md): the `helpdesk` pack
+    (`profiles/helpdesk`, `behaviours/helpdesk.*`) and nineteen operations.
+    Operators (as their own login): `helpdesk.teams`, `stages`, `categories`,
+    `tags`, `tickets`, `ticket`, `create`, `update`, `assign`, `stage`, `close`,
+    `reopen`, `reply`, `note`, with `rows` on the four that change many tickets.
+    Customers (portal logins): `helpdesk.my_tickets` as the customer, and
+    `my_ticket`, `raise`, `my_reply`, `my_close` acting for the verified person
+    through a service login. A stage that `helpdesk_mgmt_stage_validation`
+    would refuse is held at plan in the module's words; a user outside the
+    team is held; the portal's visibility is Odoo's own (its follower clause
+    reads by company, reported in docs/MAPPER-SPEC.md). Live on 16 and 18
+    (`t/130-helpdesk-live.t`, `t/131-helpdesk-customer-live.t`), offline
+    `t/132-helpdesk.t`. Any other series is refused `not-applicable`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 18:30:00 +0100
 
