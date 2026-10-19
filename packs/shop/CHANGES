@@ -1,0 +1,10 @@
+shop 1.0.0
+  First release: the online shop as a web page needs it, on Odoo 16 (docs/specs/shop-2.md, built on core-36's acts_for):
+  - Reads: shop.catalogue, shop.product, shop.availability, shop.basket, shop.delivery_methods, shop.orders and shop.order.
+    A price is Odoo's own onchange of a new sale.order for the customer's partner, in memory; the bands read free_qty in
+    the website's warehouse against available_threshold (low) and the reorder rule maximum (good), live each time.
+  - Writes through the service credential, scoped to the signed-in customer with own: shop.basket_from, shop.line,
+    shop.address, shop.delivery and shop.confirm. Out of stock cannot be ordered, a product no longer for sale is refused
+    as no longer available, and a confirm that leaves a stocked line not fully reserved cancels the order and answers
+    short.
+  - Series 16 only: every other series is refused not-applicable.

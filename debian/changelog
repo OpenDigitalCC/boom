@@ -70,6 +70,23 @@ libodoo-oom-perl (0.36) UNRELEASED; urgency=medium
   * New operation `stock.adjust`: a count applied through Odoo's inventory
     mode (`inventory_quantity`, then `action_apply_inventory`), reverted by a
     counter-adjustment, saying the lot totals before and after.
+  * The shop pack (shop-2, `packs/shop` 1.0.0, in `odoo-oom-packs`): the
+    online shop on Odoo 16 for a web page, every operation acting for the
+    person the request is. Reads `shop.catalogue`, `product`, `availability`,
+    `basket`, `delivery_methods`, `orders` and `order`; writes
+    `shop.basket_from`, `line`, `address`, `delivery` and `confirm`, scoped to
+    the signed-in customer with `own`. A price is Odoo's own `onchange` of a
+    new order for the customer's partner (the order line's price, for a
+    business customer too); the bands read `free_qty` for the website's
+    warehouse against `available_threshold` and the reorder rule maximum,
+    live each time; out of stock cannot be ordered and a product no longer
+    for sale is refused as no longer available; `shop.confirm` cancels a confirm that leaves a
+    stocked line not fully reserved and answers `short`. Every other series
+    is `refused/not-applicable`. `packs/shop/README.md`,
+    `packs/shop/t/10-shop.t`, `20-shop-live.t` and `30-shop-latency-live.t`.
+  * `scripts/shop16-seed.pl` turns out-of-stock orders off on the shop's
+    goods, adds a reorder rule for each (the good level), a ribbon and a
+    visitor login.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 09:00:00 +0100
 

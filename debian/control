@@ -75,5 +75,6 @@ Description: operation packs for the Odoo object mapper (OOM)
  operations, and optionally behaviour files and profiles for models
  core does not list. This package holds every pack in the OOM
  repository, each in its own directory under /usr/share/odoo-oom/packs;
- crm_page is the first, the CRM as a web page needs it. A site that
+ crm_page is the first, the CRM as a web page needs it; shop is the
+ online shop on Odoo 16. A site that
  wants one pack points pack_dirs at that directory alone.
