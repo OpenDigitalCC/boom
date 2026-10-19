@@ -271,10 +271,10 @@ rows:
     20: { grade: not-probed }
   - name: stock.adjust
     kind: operation
-    16: { grade: not-probed }
+    16: { grade: live, evidence: "t/112-core36-live.t 2026-10-19: 41/41 on the local 16 and 78/78 on shop16 (two counts of a stamped product, one making the quant, applied through Odoo's inventory mode and read back, a re-plan finding both unchanged)" }
     17: { grade: not-probed }
-    18: { grade: not-probed }
-    19: { grade: not-probed }
+    18: { grade: live, evidence: "t/112-core36-live.t 2026-10-19: 41/41 on the local 18 (the same counts; the inventory move reads the reason)" }
+    19: { grade: live, evidence: "t/112-core36-live.t 2026-10-19: 41/41 on the local 19 (the same counts; the inventory move reads the reason)" }
     20: { grade: not-probed }
   - name: stock.dispatch
     kind: operation

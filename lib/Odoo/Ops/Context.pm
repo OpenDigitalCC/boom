@@ -115,6 +115,8 @@ sub new ($class, %args) {
         actor => $actor,
         login => $login,
     );
+    # the service context of a run that acts for a person says so from its first call (a password sign-in is made below)
+    $guard->acting( @{ $args{acting} } ) if $args{acting};
 
     my %ctx;
     $ctx{lang} = $config->get('lang') if $config->get('lang');

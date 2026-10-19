@@ -50,6 +50,7 @@ A pack uses only OOM's public interface; a core release that keeps it cannot bre
 - `Odoo::Error`;
 - the helpers `json` and `iso_time` of `Odoo::Ops`;
 - `Odoo::Ops::Pack->read($self, 'core.get', %params)`, which runs a core read operation (`core.get`, `core.read`) on the operation's own context and inside its declared scope;
+- for an operation that declares `sub acts_for { 1 }` (it acts for a person, with a service credential; `docs/OPS.md`, "Acting for a person"): `$self->person`, `$self->service_client`, `$self->own(...)` and `Odoo::Ops::Pack->service_read(...)`, which the lint allows only to a file that declares `acts_for`;
 - the pack's own namespace.
 
 Any other `Odoo::` module, and any call into a core `_private` sub, fails the lint (`t/66-packs.t` reads every `packs/*/lib/**.pm`). A pack's operations declare `read_scope` and `write_scope` honestly: the guard refuses a call outside them, a composed `core.read` included.

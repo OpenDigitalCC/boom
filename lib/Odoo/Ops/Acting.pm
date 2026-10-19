@@ -198,7 +198,8 @@ sub service ($class, $ctx) {
 }
 
 sub _build ($class, $ctx, $src) {
-    return $src->{builder}->( trail => $ctx->trail, audit => $ctx->audit ) if $src->{builder};
+    my @acting = $ctx->{act}{info} ? ( acting => [ $ctx->{act}{info}, 'service' ] ) : ();
+    return $src->{builder}->( trail => $ctx->trail, audit => $ctx->audit, @acting ) if $src->{builder};
     require Odoo::Ops::Context;
     my $conf = $src->{conf};
     my $mine = $ctx->config;
@@ -213,6 +214,7 @@ sub _build ($class, $ctx, $src) {
         actor      => $ctx->actor,
         trail      => $ctx->trail,
         audit      => $ctx->audit,
+        @acting,
         now        => $ctx->{now},
         %{ $ctx->{service_args} // {} },
     );

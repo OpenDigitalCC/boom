@@ -513,7 +513,7 @@ asked `inline=1` (default 10485760, 10 MiB); a larger document is
 `refused/too-large`.
  The audit keys (`audit_log`, `audit_syslog`, `audit_syslog_facility`, `audit_level`, `audit_required`) are described under "Audit".
  The cache keys (`cache`, `cache_dir`, `cache_ttl_version`, `cache_ttl_fields_stamp`, `cache_stamp_conf`, `cache_ttl_session`) are described under "Speed" and "oomd", and `data_cache` and `data_cache_max_mb` under "Data cache".
- The pack keys (`pack_dirs`, `pack`) are described under "Packs". The keys of a daemon's config (`workers`, `max_requests`, `shutdown_deadline`, `socket`, `log`, `credentials`) are described under "oomd".
+ The pack keys (`pack_dirs`, `pack`) are described under "Packs". `act_as_conf` names the service credential of an operation that acts for a person, described under "Acting for a person". The keys of a daemon's config (`workers`, `max_requests`, `shutdown_deadline`, `socket`, `log`, `credentials`, `act_as`) are described under "oomd".
 
 ## Speed: what a cold process pays
 
@@ -564,7 +564,7 @@ A config can ask for one audit trail that every command run with it appends to: 
 
 ### Who
 
-Every line carries `actor`, the name the calling program gives for the person it serves, and `actor_from`, which of the four sources gave it: `--actor NAME` on the command line (`option`), `ODOO_OOM_ACTOR` in the environment (`env`), the config's `actor` (`config`), or `$USER` (`user`). `--actor` is a global option of `oom-ops`, `oom-mailshot` and `oom-accounts`, and stands before or after the command; `oom-ops runs` keeps its own `--actor` filter (the runs a person planned or approved) after the command, and takes the global one before it. OOM cannot verify a person: the name is the caller's, recorded beside what OOM reads for itself: `os_user`, the Unix user of the process, read from the system and never from the environment; `login` and `uid`, the Odoo login and the Odoo user id once the session has one; `host` and `pid`; `instance`, the config's `name` or else the URL's host; and `db`. A write an administrator makes undoing another login's run also carries `for_login`.
+Every line carries `actor`, the name the calling program gives for the person it serves, and `actor_from`, which of the four sources gave it: `--actor NAME` on the command line (`option`), `ODOO_OOM_ACTOR` in the environment (`env`), the config's `actor` (`config`), or `$USER` (`user`). `--actor` is a global option of `oom-ops`, `oom-mailshot` and `oom-accounts`, and stands before or after the command; `oom-ops runs` keeps its own `--actor` filter (the runs a person planned or approved) after the command, and takes the global one before it. OOM cannot verify a person: the name is the caller's, recorded beside what OOM reads for itself: `os_user`, the Unix user of the process, read from the system and never from the environment; `login` and `uid`, the Odoo login and the Odoo user id once the session has one; `host` and `pid`; `instance`, the config's `name` or else the URL's host; and `db`. A write an administrator makes undoing another login's run also carries `for_login`. Every line of a run of an operation that acts for a person ("Acting for a person") carries that person's `login` and `uid`, `via` (the service login that made the writes) and `acts_for` (`1`); a call line also says `client`, `person` or `service`, whose connection made the call. The identity calls that find out who the person is are lines of the run too, and say `via` and `acts_for`.
 
 ### The core events
 
@@ -1878,6 +1878,37 @@ Holds, each with the reason a person acts on:
 - `unknown-<model>`: no record matches (`unknown-sale.order`,
   `unknown-purchase.order`, `unknown-account.move`).
 
+`sale.confirm` also says what the confirm reserved. After the action, in the
+same run and through the operation's own client, it reads the moves of the
+order's lines (`stock.move` with the `sale_line_id` of the order, those not
+cancelled counted) and their move lines, and the change's `returned.reservation`
+(in the result's `custom` and in the journal) is
+
+    { fully_reserved: 1|0, moves: N,
+      order_lines: [ { order_line, product_id, demand, reserved, state,
+                       moves: [ { id, state, demand, reserved } ],
+                       lines: [ { lot, lot_name, location, location_name, quantity } ] } ] }
+
+`demand` and `reserved` are in the product's unit of measure: the sum of the
+moves' `product_qty` and of their move lines' reserved quantity (`reserved_qty`
+on 16, `quantity_product_uom` on 18 and 19, from `profiles/sale_stock/`).
+`state` is the state the line's moves share, `mixed` when they differ.
+`fully_reserved` is `1` when the order has at least one move and every line's
+`reserved` reaches its `demand`; an order with no move (a service, a product
+that is not stocked) reads `0` with `moves` `0`, which tells it from a short
+one. It decides nothing: a confirm that left a line short is a confirm, and
+what to do with a short order is the caller's. The read is made only where the
+server has the module `sale_stock`; where it has not, nothing is read and
+nothing is said, and where its profile does not match the server the plan notes
+why. If the read fails the result says so (`returned.reservation_not_read`,
+Odoo's words) and the confirm stands. In a warehouse that delivers in one step
+the order's move is reserved at once; in two or three steps the order's move is
+the last step and the report says what the line's moves hold: on the 16 demo
+(`pick_ship`) the move is `waiting` with nothing reserved (the picking upstream
+holds the reservation), on the 18 and 19 demos the same warehouse reserves on
+the order's move. Probed live on 16, 18 and 19 and on shop16 against the move
+lines read by hand (`t/112-core36-live.t`, 2026-10-19).
+
 Apply reads the state back and verifies it. A purchase order that Odoo left
 in `to approve` (double validation) is reported unverified with the state it
 reached in the journal's `returned`. `account.post` records the number Odoo
@@ -1980,7 +2011,9 @@ the fix `oom-ops describe core.read` and `fields_get`. The read scope is the
 model's `search_read` and `fields_get`, nothing else; with `max_age` it adds the
 model's `read_group` (and that of the pricelist models for `pricelist`), the
 signal of "Data cache", which also says what `cached`, `age`, `checked` and
-`live` in the report mean. `core.get` takes `max_age` and `pricelist` the same way.
+`live` in the report mean. `core.get` takes `max_age`, `pricelist` and `context` the same way.
+
+`context` is a JSON object of Odoo context keys, sent with the read, from a short list: `warehouse`, `location`, `lot_id`, `pricelist` and `partner_id` (a whole number above 0, an id), `quantity` (a number), `lang` and `tz` (text), `active_test` (true or false) and `to_date` and `from_date` (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`). Odoo computes some fields for a context, so the read is how a caller asks for them: `free_qty` and `qty_available` of a product for one `warehouse`, `location` or `lot_id`. A key outside the list is a `usage` error naming it and the list; a value of the wrong kind names the key. `pricelist` is the same as `context.pricelist`: both given and different is refused, and `archived=1` is `active_test` false (with `context.active_test` true it is refused). The data cache keys on the context: a read for one warehouse is not answered from the file of another, and the order of the keys is no difference. Probed live on 16, 18 and 19 (`t/112-core36-live.t`, 2026-10-19): `qty_available` with `warehouse` and with `location` equals the figure read by hand; on shop16 the survey's almonds read 37.75 for the shop warehouse and 137.75 with no context.
 
 Series: probed live on 16, 18 and 19 (`t/50-core-archive-read-live.t`,
 2026-10-16); 17 not probed.
@@ -1989,7 +2022,8 @@ Series: probed live on 16, 18 and 19 (`t/50-core-archive-read-live.t`,
 
 Three operations take one record and nothing but strings and whole numbers, so
 a page binding (lazysite feeds only `str`, `int` and `bool` from a request) can
-call them (`core.make`'s `lines.<field>` is the one rows parameter, below). Each value is typed from the model's `fields_get`.
+call them (`core.make`'s `lines.<field>` is the one rows parameter, below; `core.get`'s optional `context` is JSON text, see `core.read`). Each value is typed from the model's `fields_get`.
+`model` is a model name: `crm.lead`, or one without a dot such as `website`. A name of lower case letters, digits and `_` in dotted segments is a model; whether the server has it is Odoo's answer (`fields_get`), then the module that provides it, as for any model. The same holds for `core.read`, `core.archive`, `core.unarchive`, `core.action`, `core.wizard`, `core.import`, `core.fetch`, `core.attach` and `core.skeleton`. On the demo instances of 16, 18 and 19 the only models without a dot are `base` (abstract) and `_unknown`; `website` reads, writes and reverts through `core.get`, `core.set` and `core.read` on shop16 (`t/112-core36-live.t`, 2026-10-19).
 
 ```bash
 oom-ops run core.get  --conf C --set model=crm.lead --set id=12 --set fields=name,stage_id,expected_revenue
@@ -2520,6 +2554,46 @@ at plan naming the row. Odoo's own refusals (stock that is not there, a package
 in two places) come at apply in Odoo's words. A transfer is undone by the
 opposite transfer of the same lines (`oom-ops revert`). Live on 16, 18, 19 and
 hr18 (`t/81-stock-6-live.t`, a pallet of three quants moved and put back).
+
+### `stock.adjust`: a count through Odoo's inventory mode
+
+`stock.adjust` sets what is on hand to what was counted, as Odoo's Physical
+Inventory screen does. Parameters: `reason` (it names the inventory move) and
+`rows` (at most 50), each row a `product` (`default_code`), a `location` (a
+complete name, an internal one), optionally a `lot` (a lot name of the product)
+and a `package` (a package name), and `quantity`, the counted quantity (0 or
+more).
+
+    oom-ops run stock.adjust --conf C --set reason='count 2026-10-19' \
+        --set 'rows=[{"product":"ALM-1","location":"SHOP/Stock/A1","quantity":"24.500"}]'
+
+A row whose quant holds that quantity is `unchanged` (skipped); a row whose
+product, location, lot and package match more than one quant (another owner) is
+the hold `ambiguous`; any other is one `custom` change of kind `adjust`, bucket
+`adjust`. The apply creates the quant in the quant's inventory mode
+(`stock.quant.create` with `inventory_quantity`, context `inventory_mode`, as
+the Physical Inventory screen does: Odoo finds the quant or makes it and sets
+the counted quantity), then calls `action_apply_inventory`. Odoo makes the
+inventory move, named by the context `inventory_name` (the `reason`); the
+quantity is never written. The quant is read back and the change is verified
+when it holds the count; the change's `returned` says `on_hand`, `counted`,
+`quantity` and the total of the product and lot over the internal locations
+before and after (`lot_total_before`, `lot_total_after`). A count changes a
+lot's total by its difference, so the invariant `lot-totals-internal` (a move
+leaves each total as it was) is not applied to it; the plan says so.
+
+A revert is a counter-adjustment: a change of kind `adjust` (bucket
+`undo-adjust`) counting the quantity that was on hand before, planned from the
+quantity the run left, so a count that moved since is a stale plan, not applied
+over. Where Odoo asks something instead of applying (the inventory conflict
+wizard, the tracked-product wizard) the change fails naming the wizard's model
+and nothing further is applied; the quant is left with its counted quantity set,
+as Odoo's screen leaves it before Apply. The login needs Odoo's inventory
+rights (`stock.group_stock_user`): without them Odoo takes the create for an
+ordinary one and refuses it. Count lines below what is reserved are applied;
+the plan line says `(reserved N)`. Probed live on 16, 18 and 19 and on shop16
+(`t/112-core36-live.t`, 2026-10-19; offline `t/111-core36.t`): two counts, one
+of them making the quant, read back, a re-plan finding both `unchanged`.
 
 ### Validating with a backorder choice
 
@@ -3322,6 +3396,20 @@ a password config both run it). 17 is not probed. Offline: `t/64-discuss.t` (16)
 and `t/64-discuss-series.t` (18, 19 and the 17 refusal) on
 `t/lib/Odoo/Test/DiscussFixture.pm`.
 
+## Acting for a person (`acts_for`)
+
+Odoo's own shop reads as the customer and writes with elevated rights that its code scopes to the signed-in customer. OOM gives a pack the means to work the same way; the scoping is the pack's. An operation that acts for a person declares `sub acts_for ($class) { 1 }` (`oom-ops describe` shows `acts_for`). A read operation may declare it too.
+
+- **The service credential.** Named in the config. `act_as_conf = /path/to/ops.conf` in an ops config names another ops config of the same Odoo url and database (anything else is a `config` error): its login and its credential are the service's, nothing else of that file is read. `act_as = LABEL` in an oomd config names one of its `credentials` (or `conn`). Without either the operation is `refused/no-service-credential` before any call to Odoo, naming both keys. `oom-ops doctor` reports `act_as`: the label or the config's name, whether it signs in and its login, never the credential. A login's rights are Odoo's: on 16 a Sales/User may create and write orders and a Sales/Administrator may delete one (the live run's service login holds both groups).
+- **The person.** The request's own credential (a session or a key) is asked who it is: `uid`, `login`, `name`, `partner_id` and `commercial_partner_id`, as Odoo answers them (a session carries its own identity; the partner is then read through the person, so Odoo answers for the session at least once in a run). A credential Odoo does not accept, a user with no partner, a user who cannot read their own partner, and a request that runs as the service login itself are `refused/no-person`, before anything else. No parameter names the person: `$self->person` has no other source, and a `partner_id`, `login` or `uid` parameter an operation takes is data.
+- **What the operation sees.** `$self->person`; `$self->client`, the person's own, for reads Odoo's rules scope to them; `$self->service_client`, the service credential's, for writes and for reads the person may not make; and `Odoo::Ops::Pack->service_read($self, 'core.read', %params)`, a core read as the service credential. The operation's `read_scope` and `write_scope` bind both clients: a call outside them is refused by the guard whichever client made it. An operation that does not declare `acts_for` has none of these (`usage`), and a pack file that names `person`, `service_client`, `own` or `service_read` without declaring `acts_for` fails the pack lint.
+- **Scoping.** `$self->own( model => 'sale.order', ids => \@ids, field => 'partner_id' )` reads the records through the service client and returns the ids when every record's `field` is the person's partner or their commercial partner (a business contact owns the company's orders). Otherwise it is `refused/not-yours`: `sale.order 101 is not yours`, naming the model and the ids that failed. A record that does not exist is refused in the same words, and neither the message nor the fix names another customer. A pack calls it before any write to a record the person names; OOM cannot know which records a pack's operation means to touch, so the call is the pack's. The operation declares `read` of the model.
+- **The plan and the runner.** A plan made by such an operation records `acts_for` (the person's `uid`, `login`, `name`, `partner_id`, `commercial_partner_id` and the service login `via`) in its seal, and says so in a note. Apply, revert and resume of such a run use the service credential, and are `refused/not-yours` ("made for another person", naming nobody) unless the person who asks is the person who planned: a person's plan is theirs. The journal's header records whom the run was for, so `oom-ops revert` and `resume` follow the same rule and a revert plan is for the same person. A plan is also bound to its config's instance (url, db and login), so with a config for each person that refusal comes first; with one config and a credential for each person (oomd's labels and sessions) the person is the wall. The seal is a digest, as for every plan: it is no defence against someone who can write the runs directory.
+- **The audit.** Every line of such a run has `login` and `uid` of the person, `via` and `acts_for`, and a transaction-level call line says `client` (see "Audit"). The service credential is in no line, plan, journal, report or error, and no parameter or file holds it: it is a key file or password file as any credential is.
+- **What it does not do.** It does not decide what a shop may do for a customer, scope a pack's calls for it, or work around Odoo's rights for the service login. The data cache keeps the service login's files apart from the person's; a pack that caches a service read keys it by what it asks, so it never answers one person with another's rows.
+
+Probed live on 16 (shop16, 2026-10-19, `t/112-core36-live.t`): the consumer's draft quotation made by the service login (`create_uid`) for her own partner, the business customer's order refused as `not-yours` for the consumer and written by the business contact (commercial partner), a plan applied and a run reverted only by its own person, the audit naming the person and the service login, no password in any file. Offline: `t/110-acting.t` (a key in memory, a session label through the daemon's `act_as`), `t/111-core36.t`. 17, 18 and 19 are not probed for it (the shop is 16).
+
 ## oomd
 
 `oomd` is OOM kept resident: a host for the operations that exist, reached over a unix socket. It adds no behaviour. A request produces the report, the plan or the result `oom-ops` produces in its own process, through the same guard, plans, journals, audit and refusals (`Odoo::Ops::Service` answers both). What it saves is what a new process pays ("Speed"): loading OOM and the operations, the sign-in, the TLS connection and the field definitions are paid once, by a worker that stays.
@@ -3330,6 +3418,7 @@ and `t/64-discuss-series.t` (18, 19 and the 17 refusal) on
 - **The boundary.** A socket is guarded by its file mode (0600) and its directory (0700, the user's own). Anyone running as the same Unix user can open it, and can equally read the key files the daemon reads, so a peer check or a per-socket token adds nothing between programs that share a user: several lazysite sites that run as one user (`www-data`) share one trust, whatever their sockets. Sites that must be kept apart run as different Unix users, each with its own daemons. Beyond the mode, the daemon reads the connecting process's uid (`SO_PEERCRED`, with core Perl's `Socket`, on Linux) and closes a connection from another uid than its own, writing a line to the log; that defends against a mistake in a mode or a directory, not against the same user. Where the platform gives no peer uid the file mode is the whole guard.
 - **One instance, several daemons.** A daemon serves the one Odoo database its config names and refuses a request for another (`refused/instance`, naming both): by `instance` in the request, or `url` or `db` among its parameters. Any number of daemons may serve the same instance, each with its own name, config, Unix user, credentials and packs: one per lazysite site, one for an agent, one for a scheduled job. A daemon holds no lock and no state another needs, so two daemons on one instance behave as two in-process callers do, and Odoo's own rules and the stale-plan check (`refused/stale`) arbitrate between them.
 - **The config.** An ops config (the same keys, including `pack_dirs`, `audit_*`, `cache_*` and `runs_dir`) with `workers` (default 4), `max_requests` (requests a worker serves before it is replaced, default 500), `shutdown_deadline` (seconds SIGTERM waits, default 30), `socket`, `log` (absolute paths) and `credentials`: `label:/path/to/key-file`, comma separated (`label=` is read the same), or `label:login:/path` for a key that is another login's. An unknown key is refused, and so is a key written inline: a credential is a path to a file that group and other cannot read, checked at start and again each time a request names it. The label `conn` without an entry is the config's own `api_key_file`.
+- **A service credential.** `act_as = LABEL` in the daemon's config names one of its `credentials` (or `conn`) as the service credential of an operation that acts for a person ("Acting for a person"); the daemon builds it when a request first needs it, from the key file the label names, and a request that runs as that label is no person (`refused/no-person`). An `act_as` that names no label the daemon holds is refused when the daemon starts.
 - **The protocol.** One JSON object per line in, one per line out. A request is `{"v":1, "op":"core.get", "phase":"run", "params":{...}, "credential":{"label":"conn"} or {"session":"ID"}, "actor":"...", "id":"..."}`; `idem` (on `run`, `apply` and `approve`) is the caller's key ("Repeat-safe requests"); `phase` is `run` (a read is answered, a write is planned), `check` (the same without a run folder), `apply` and `approve` (with `plan`: a run id or a path under `runs_dir`, and for apply `options`: `continue_on_error`, `batch`, `stop_after`, `only`; for approve `note`), `revert` and `resume` (with `journal`, a path under `runs_dir`, and `check`). `{"v":1, "verb":"health"}` answers the daemon's name, OOM version, pid, uptime, instance, workers (total, busy, idle and their pids), request counts (served, recycled, crashed), the packs and their versions and the credential labels. A response is `{"id", "ok":true, "result":{...}}` or `{"id", "ok":false, "error":{"kind","code","message","fix"}}`, the structures the library returns: `result.kind` is `plan` (with `plan`, `path`, `run_id`), `report`, `now`, `result`, `approved`, `nothing` or `needs-secrets` (an operation applied at once, `core.credential`, names the secrets it needs; the request is sent again with `secrets`). A plan or a journal outside `runs_dir` is refused (`refused/path`).
 - **Credentials.** A key is never sent: a request names a label of the config. A person's session id is used for that request only and kept nowhere (not in the log, the audit, a run folder or the cache). No data is held across logins: a worker keeps the open connection of a key label (and the web session of the label `conn` when the config's credential is `password`, opened once and opened again when Odoo ends it), and uid, version and field definitions come from the cache directory, which is keyed by login as "Speed" says. A worker also remembers, per login, the state of `ir.model.fields` it last read, for `cache_ttl_version` seconds (default 300) instead of reading it for each request: a module installed while the daemon runs is seen within that time, at once with `cache_ttl_version = 0` or after a SIGHUP. A person's request is answered with the cost of its queries and no more ("What a request costs", below). The actor of a request is the audit's actor for it.
 - **What a request costs.** Through `oomd` the Odoo queries an operation makes are the round trips a request makes, as a person as much as as the connection login. Three things are kept in a worker, none on disk and none across logins:
@@ -3357,7 +3446,7 @@ A pack is a directory of operations for a kind of app or a customer, loaded at r
 - **What is refused.** A pack is refused, by name, when its `pack.yaml` is wrong (the name is not the directory's, the version is not dotted numbers, the namespace is not `Odoo::Pack::<Name>`, `series` is not a list), when its `oom_min` is newer than the OOM running (`pack crm_page needs OOM 0.31, this is 0.30`), when one of its operations is not named `<pack>.<op>`, when two pack directories hold the same name (both are refused, naming both), and when its `behaviours/` or `profiles/` hold what core already has (`core lists hr.leave; a pack may not replace it`). The other packs and core load as usual. `oom-ops list` prints `pack refused: <reason>`, `oom-ops doctor` has a line `pack.<name>` for each pack (`ok` with its version, `oom_min`, series and operations; `warn` with the reason for a refused one, `fail` when the config's `pack` names it), and asking for an operation of a refused pack answers with its reason.
 - **Behaviours and profiles.** A pack's `behaviours/` and `profiles/` are search roots after core's: a pack adds models and actions for models core does not list.
 - **Loading.** The registry keeps its scan of a pack in `pack-index.json` in the cache directory (0600), checked on every start against the pack's version and its files' names, sizes and times, so a new version or a changed file is seen on the next start. A pack's `lib/` joins `@INC` and its module loads only when one of its operations is asked for. A replaced pack directory with a higher version is the whole of an update; core is untouched.
-- **The contract.** A pack uses `Odoo::Ops::Operation`, the change kinds of `Odoo::Ops::Plan`, `Odoo::Error`, the helpers of `Odoo::Ops` and `Odoo::Ops::Pack->read`, which runs a core read operation (`core.get`, `core.read`) on the operation's own context. `t/66-packs.t` reads every `packs/*/lib/**.pm` and fails on any other `Odoo::` module and on a call into a core `_private` sub.
+- **The contract.** A pack uses `Odoo::Ops::Operation`, the change kinds of `Odoo::Ops::Plan`, `Odoo::Error`, the helpers of `Odoo::Ops` and `Odoo::Ops::Pack->read`, which runs a core read operation (`core.get`, `core.read`) on the operation's own context; and, for an operation that declares `acts_for`, `person`, `service_client`, `own` and `Odoo::Ops::Pack->service_read`, which the lint allows only to a file that declares `acts_for` ("Acting for a person"). `t/66-packs.t` reads every `packs/*/lib/**.pm` and fails on any other `Odoo::` module and on a call into a core `_private` sub.
 - **Testing.** `./scripts/run-tests.sh --pack <name>` runs `packs/<name>/t/` with the fake Odoo of `t/lib`; the whole suite runs every pack's offline tests. A pack's live tests are gated like core's and run by `./scripts/live-proof.sh <series> packs/<name>/t/<file>`.
 - **crm_page.** The CRM as a web page needs it, by id and plain `str`, `int` and `bool` parameters. Reads: `crm_page.leads` (the pipeline: `kind`, `stage` by name, `q`, `mine`, `limit`), `crm_page.stages` (the stages in order with the opportunities in each), `crm_page.lead` (one lead by `id`; none is `count` 0) and `crm_page.messages` (its notes and messages, newest first). Writes: `crm_page.stage` (`id`, `stage` by name; held `lead-gone` or `no-stage`), `crm_page.note` (`id`, `body`; an internal note created as a `mail.message` on the lead, as `crm.note` does, because the lead's `message_post` refuses a sender with no email address on 16 and 18 and escapes a string body on 19; `revert` removes it; held `empty` or `lead-gone`) and `crm_page.create` (`name`, `contact`, `company`, `email`, `phone`, `website`, `notes`, `source`, `kind`; an opportunity with a stated probability of 10, held `empty` when nothing names it). Its reads give html as text and an empty text, date or selection as the empty string, a many2one as its id and its label under `<field>_name` (`text`), and a monetary field with `digits` 16 and `places` 2 where Odoo states none. Its operations take no profile, so the invariants of the `crm` pack, which judge the writes of the `crm` pack's own operations, do not judge them (the plan of `crm_page.create` names none to check). Series 16, 18 and 19 are proved live by `packs/crm_page/t/20-crm_page-live.t` (`docs/TEST-RESULTS.md`).
 
