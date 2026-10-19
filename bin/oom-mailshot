@@ -24,6 +24,7 @@ use Odoo::Tools::Mailshot;
 my %COMMAND = (
     audience     => \&cmd_audience,
     prepare      => \&cmd_prepare,
+    partition    => \&cmd_partition,
     test         => \&cmd_test,
     send         => \&cmd_send,
     watch        => \&cmd_watch,
@@ -36,6 +37,7 @@ my %COMMAND = (
 my @SUMMARY = (
     [ 'audience',   'a list and who is on it: subscriptions, reachable, opted out, blacklisted' ],
     [ 'prepare',    'put contacts on a list and make (or update) the draft mailing' ],
+    [ 'partition',  'check that the country-filtered parts of one message cover every contact of the lists once' ],
     [ 'test',       'send the mailing to a named test address and show the mail' ],
     [ 'send',       'send the mailing, once it has been tested' ],
     [ 'watch',      'wait for the mailing to reach a state, printing each change' ],
@@ -193,8 +195,19 @@ sub cmd_prepare () {
         [ 'from=s',       'the sender (absent: Odoo\'s default)' ],
         [ 'reply-to=s',   'the reply-to address' ],
         [ 'schedule=s',   'UTC datetime to send, YYYY-MM-DD HH:MM:SS' ],
+        [ 'country-in=s',     'send only to the lists\' contacts whose own country is one of these ISO codes (AU,JP)' ],
+        [ 'country-not-in=s', 'send only to the contacts whose own country is none of these codes, and to those with no country' ],
+        [ 'parts=s',      'a JSON file of the message\'s parts (name, country_in or country_not_in); read first, refused unless they cover the lists once; goes with --part' ],
+        [ 'part=s',       'the part of --parts this mailing is' ],
     );
-    return tool($opt)->prepare( map { $_ => $opt->$_ } grep { defined $opt->$_ } qw(list subject body contacts from reply_to schedule new_draft) );
+    return tool($opt)->prepare( map { $_ => $opt->$_ } grep { defined $opt->$_ } qw(list subject body contacts from reply_to schedule new_draft country_in country_not_in parts part) );
+}
+
+sub cmd_partition () {
+    my $opt = options( 'partition %o', [ 'list|l=s', 'the lists, names or ids, comma-separated', { required => 1 } ],
+        [ 'parts=s', 'a JSON file of parts: [{"name":"apac","country_in":["AU","JP"]},{"name":"rest","country_not_in":["AU","JP"]}]', { required => 1 } ],
+        [ 'check',   'exit 1 (refused/not-a-partition) when a contact is in no part or in two' ] );
+    return tool($opt)->partition( list => $opt->list, parts => $opt->parts, check => $opt->check );
 }
 
 sub cmd_test () {
@@ -260,7 +273,9 @@ oom-mailshot - a mailing from contacts to progress, over the oom-ops mailing ope
 
   oom-mailshot audience   --conf C --list NAME|ID [--limit N] [--json]
   oom-mailshot prepare    --conf C --list NAME --subject S --body FILE.html [--contacts FILE.csv]
-                          [--from A] [--reply-to A] [--schedule T] [--new-draft] [--yes] [--json]
+                          [--from A] [--reply-to A] [--schedule T] [--new-draft]
+                          [--country-in CODES | --country-not-in CODES | --parts FILE --part NAME] [--yes] [--json]
+  oom-mailshot partition  --conf C --list NAME|ID[,NAME|ID...] --parts FILE.json [--check] [--json]
   oom-mailshot test       --conf C --mailing ID --to A,B|me [--yes] [--json]
   oom-mailshot send       --conf C --mailing ID [--now] [--max N] [--force-untested] [--yes] [--json]
   oom-mailshot watch      --conf C --mailing ID [--until done|sent] [--timeout S] [--interval S] [--json]
@@ -308,6 +323,26 @@ C<refused/sent-before>, exit 1, printing the plan with its C<sent before:>
 note and the fix; C<--new-draft> is the deliberate second mailing. Without
 approval the plan is shown with the note.
 
+C<--country-in AU,JP> or C<--country-not-in AU,JP,SG> makes the mailing one
+region of its lists: the contacts whose own country is one of the codes, or
+none of them and the contacts with no country. C<--list> may then name
+several lists (comma-separated; C<--contacts> goes with one list). The
+output gives the audience as Odoo counts it for the mailing's domain, and
+the domain. Parts of one message share subject and lists and differ in the
+filter: each is its own draft, and a part already sent does not make another
+part C<sent-before>. C<--parts FILE --part NAME> takes the filter from the
+named part of a parts file (the same file C<partition> reads) and first
+checks that the parts cover the lists once, refusing C<not-a-partition>
+(exit 1) otherwise.
+
+=head2 partition
+
+C<mailing.partition> over C<--list> (one or several) and the parts file:
+each part's contacts (Odoo's own count for its domain), the lists' contacts,
+and the addresses of contacts in no part, in two parts, or whose address is
+on contacts in different parts (up to 20 each). With C<--check> a problem is
+C<refused/not-a-partition>, exit 1.
+
 =head2 test
 
 C<mailing.test> to C<--to>, then the mail: from the catcher when the config
@@ -333,14 +368,21 @@ Polls C<mailing.status> every C<--interval> seconds until the state is C<done>
 (or, with C<--until sent>, some mail has gone and none still waits), printing
 each change of counters. It reads once before it waits: a mailing that already
 holds the state prints its counters with C<(already)> and C<reached: done>,
-with no C<[+Ns]> prefix. Exit 0 when reached, 1 on timeout.
+with no C<[+Ns]> prefix. Exit 0 when reached, 1 on timeout. Odoo calls a
+mailing C<done> once every recipient has a trace, with mail possibly still
+outgoing or failed: C<--until done> waits until no trace is outgoing, and
+when the time ends on a done mailing it says so, with the count and the first
+addresses. Failed (C<error>) traces and mail in C<exception> are told on
+reaching, and do not change the exit status.
 
 =head2 status
 
 The counters of one mailing; C<--traces> lists each recipient with the trace
 id, status and times, C<--queue> the mail still waiting in Odoo's queue.
 A cleaned-up sent mailing is archived: C<status> of it is refused
-C<refused/archived> (the fix names the flag) and C<--archived> reads it.
+C<refused/archived> (the fix names the flag) and C<--archived> reads it. A
+done mailing with traces still outgoing or in error, or mail in exception,
+says so under its counters (the count and the first addresses of each).
 
 =head2 open-check
 
@@ -387,7 +429,8 @@ operation underneath. A mailing that does not exist is C<refused/unknown-mailing
 and an archived one C<refused/archived>, both exit 1. A bad option value is one
 line (C<oom-mailshot: usage: test: mailing must be a number, got abc>, exit 2).
 The codes the tool raises are C<needs-approval>, C<untested>, C<sent-before>,
-C<unknown-mailing>, C<archived>, C<not-recipient>, C<no-mail>,
+C<unknown-mailing>, C<archived>, C<not-a-partition> (from C<mailing.partition>),
+C<not-recipient>, C<no-mail>,
 C<no-tracking-image>, C<no-tracked-link> and, as a transport error, C<click-failed>;
 the guide's error table (C<oom-ops guide>, section 5) has each.
 

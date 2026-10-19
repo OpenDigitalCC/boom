@@ -9,6 +9,7 @@ use JSON::PP ();
 
 use Odoo::Error;
 use Odoo::Ops::Match;
+use Odoo::Ops::Mailing::Common;
 use Odoo::Test::FakeOdoo;
 
 # A fake Odoo 16 with mass_mailing: lists, contacts and their subscriptions,
@@ -48,7 +49,7 @@ sub fields () {
         'mailing.mailing' => {
             subject => $c->(), email_from => $c->(), reply_to => $c->(), reply_to_mode => $c->(), body_html => { type => 'html' },
             body_arch => { type => 'html' }, state => $c->(), mailing_model_id => $m2o->('ir.model'), mailing_model_real => $c->(),
-            contact_list_ids => $m2m->('mailing.list'), schedule_type => $c->(), schedule_date => $dt->(), sent_date => $dt->(),
+            contact_list_ids => $m2m->('mailing.list'), mailing_domain => $c->(), schedule_type => $c->(), schedule_date => $dt->(), sent_date => $dt->(),
             write_date => $dt->(), create_date => $dt->(), active => $bool->(),
             # computed and not stored in Odoo 16 (total by _compute_total, the rest by _compute_statistics)
             ( map { $_ => { type => 'integer', store => 0 } } qw(total expected scheduled canceled sent delivered opened clicked replied bounced failed received_ratio opened_ratio) ),
@@ -60,8 +61,9 @@ sub fields () {
             contact_count_blacklisted => $i->(), contact_count_email => $i->(), mailing_count => $i->(),
             subscription_ids => { type => 'one2many', relation => 'mailing.contact.subscription', relation_field => 'list_id' } },
         'mailing.contact' => { name => $c->(), email => $c->(), email_normalized => $c->(), company_name => $c->(),
-            tag_ids => $m2m->('res.partner.category'), list_ids => $m2m->('mailing.list'), is_blacklisted => $bool->(),
+            tag_ids => $m2m->('res.partner.category'), list_ids => $m2m->('mailing.list'), is_blacklisted => $bool->(), country_id => $m2o->('res.country'),
             subscription_list_ids => { type => 'one2many', relation => 'mailing.contact.subscription', relation_field => 'contact_id' } },
+        'res.country' => { name => $c->(), code => $c->() },
         'mailing.contact.subscription' => { contact_id => $m2o->('mailing.contact'), list_id => $m2o->('mailing.list'),
             opt_out => $bool->(), unsubscription_date => $dt->() },
         'mailing.trace' => { mass_mailing_id => $m2o->('mailing.mailing'), email => $c->(), trace_status => $c->(), failure_type => $c->(),
@@ -124,7 +126,9 @@ sub recompute ($fake) {
         my @t = grep { ( $_->{mass_mailing_id} // 0 ) == $m->{id} } values %{ $d->{'mailing.trace'} // {} };
         my %in = map { $_ => 1 } @{ $m->{contact_list_ids} // [] };
         my %cid = map { $_->{contact_id} => 1 } grep { $in{ $_->{list_id} // 0 } } @subs;
-        $m->{total} = scalar keys %cid;
+        # a mailing's total is the contacts its domain gives (16.0 _compute_total searches the target model with mailing_domain)
+        my $dom = defined $m->{mailing_domain} && length $m->{mailing_domain} ? Odoo::Ops::Mailing::Common::parse_domain( $m->{mailing_domain} ) : undef;
+        $m->{total} = $dom ? scalar( () = $fake->_search( 'mailing.contact', $dom ) ) : scalar keys %cid;
         my $n = sub ($code) { scalar grep { $code->($_) } @t };
         $m->{expected}  = scalar @t;
         $m->{sent}      = $n->( sub { $_[0]{sent_datetime} } );
@@ -145,6 +149,17 @@ sub recompute ($fake) {
     return;
 }
 
+# Odoo recomputes mailing_domain from the lists whenever they are written, unless the write gives a domain too
+# (16.0 _compute_mailing_domain, a stored computed field that is writable); live on demo16, 2026-10-19
+sub _domain_default ($fake, $rec, $vals) {
+    my $fx = $fake->{mailing_fx};
+    # fx rewrite_domain: Odoo stores the domain other than it was written
+    if ( exists $vals->{mailing_domain} ) { $rec->{mailing_domain} = $fx->{rewrite_domain} if defined $fx->{rewrite_domain}; return }
+    return if !exists $vals->{contact_list_ids};
+    $rec->{mailing_domain} = @{ $rec->{contact_list_ids} // [] } ? "[('list_ids', 'in', [" . join( ', ', @{ $rec->{contact_list_ids} } ) . '])]' : '';
+    return;
+}
+
 sub _touch ($fake, $model, $rec) {
     my $fx = $fake->{mailing_fx};
     return if $model ne 'mailing.mailing';
@@ -159,8 +174,11 @@ sub _send ($fake, $mid) {
     my %in = map { $_ => 1 } @{ $m->{contact_list_ids} // [] };
     my @subs = grep { $in{ $_->{list_id} // 0 } } values %{ $d->{'mailing.contact.subscription'} // {} };
     my %done = map { $_->{res_id} => 1 } grep { ( $_->{mass_mailing_id} // 0 ) == $mid } values %{ $d->{'mailing.trace'} // {} };
+    # the recipients are the contacts of the mailing's domain (16.0 _get_recipients)
+    my $dom = defined $m->{mailing_domain} && length $m->{mailing_domain} ? Odoo::Ops::Mailing::Common::parse_domain( $m->{mailing_domain} ) : undef;
+    my %in_dom = $dom ? map { $_ => 1 } $fake->_search( 'mailing.contact', $dom ) : ();
     my %by_contact;
-    push @{ $by_contact{ $_->{contact_id} } }, $_ for @subs;
+    push @{ $by_contact{ $_->{contact_id} } }, $_ for grep { !$dom || $in_dom{ $_->{contact_id} } } @subs;
     my @res = grep { !$done{$_} } sort { $a <=> $b } keys %by_contact;
     Odoo::Test::FakeOdoo::_fault( 'UserError', 'There are no recipients selected.' ) if !@res;
     # an address opted out of every list it is on is opted out; one in any list it is on is not
@@ -209,6 +227,9 @@ sub fake ($class, %o) {
         fields  => fields(),
         records => {
             'ir.model' => [ { id => 1, model => 'mailing.list', name => 'Mailing List' }, { id => 2, model => 'res.partner', name => 'Contact' } ],
+            'res.country' => [ map { { name => $_->[1], code => $_->[0] } }
+                [ AU => 'Australia' ], [ JP => 'Japan' ], [ MY => 'Malaysia' ], [ SG => 'Singapore' ], [ US => 'United States' ], [ CA => 'Canada' ],
+                [ BR => 'Brazil' ], [ BM => 'Bermuda' ], [ BZ => 'Belize' ], [ GB => 'United Kingdom' ], [ DE => 'Germany' ], [ FR => 'France' ], [ ZA => 'South Africa' ] ],
             'ir.cron'  => [
                 { id => 19, cron_name => 'Mail Marketing: Process queue', interval_number => 1, interval_type => 'days', nextcall => '2026-10-16 09:00:00', active => 1 },
                 { id => 2,  cron_name => 'Mail: Email Queue Manager', interval_number => 1, interval_type => 'hours', nextcall => '2026-10-15 13:00:00', active => 1 },
@@ -261,6 +282,7 @@ sub fake ($class, %o) {
                 }
                 my $id = $fk->_create( $model, $vals );
                 _touch( $fk, $model, $fk->{data}{$model}{$id} );
+                _domain_default( $fk, $fk->{data}{$model}{$id}, $vals ) if $model eq 'mailing.mailing';
                 push @ids, $id;
             }
             recompute($fk);
@@ -278,6 +300,7 @@ sub fake ($class, %o) {
                     if $model eq 'mailing.list' && exists $vals->{active} && !$vals->{active} && grep { ( $_->{state} // '' ) ne 'done' && grep { $_ == $id } @{ $_->{contact_list_ids} // [] } } values %{ $fk->{data}{'mailing.mailing'} // {} };
                 $fk->_assign( $model, $r, $vals );
                 _touch( $fk, $model, $r );
+                _domain_default( $fk, $r, $vals ) if $model eq 'mailing.mailing';
             }
             recompute($fk);
             return 1;

@@ -38,6 +38,11 @@ by name, a send that should not go:
 "Would be mailed" is worked out as Odoo's send does it (distinct
 addresses, subscribed to some list, not blacklisted); Odoo's own
 C<expected> is 0 on a draft and its C<total> counts opted-out and blacklisted contacts.
+A mailing with its own domain (one region of its lists, see
+C<mailing.create>) is counted over the contacts that domain gives, so
+C<over-max> and the plan note are about that part and not the whole of
+its lists; a domain OOM cannot read leaves the count over the lists and
+the plan says so.
 
 The plan is one C<custom> change (kind C<send>) with the state and the
 C<total> read at planning as its before-image, so a mailing edited, or
@@ -125,7 +130,7 @@ sub plan ($self) {
     my $f = sub ($lf) { $p->field( mailing => $lf ) };
     my $id = $self->param('mailing');
     # total is a computed field: refused to this user it is left out of the before-image, not a fault
-    my ( $mrows, $info ) = Odoo::Ops::Mailing::Common::read_named( $self, 'mailing', [$id], [ map { $f->($_) } qw(subject state lists model_real total updated) ],
+    my ( $mrows, $info ) = Odoo::Ops::Mailing::Common::read_named( $self, 'mailing', [$id], [ map { $f->($_) } qw(subject state lists model_real total updated domain) ],
         required => [ map { $f->($_) } qw(subject state lists model_real updated) ] );
     my $m = $mrows->[0]
         or Odoo::Error->throw( kind => 'refused', code => 'unknown-mailing', message => "mailing.send: no mailing $id",
@@ -139,7 +144,11 @@ sub plan ($self) {
         if $m->{ $f->('model_real') } ne $p->model_name('contact');
 
     my @lists = @{ $m->{ $f->('lists') } // [] };
-    my $aud = Odoo::Ops::Mailing::Common::audience( $self, \@lists );
+    # a mailing to one region of its lists mails the contacts its own domain gives, not every contact of the lists
+    my $dom_text = Odoo::Ops::Mailing::Common::text( $m->{ $f->('domain') } );
+    my $filtered = length $dom_text && !Odoo::Ops::Mailing::Common::same_domain( $dom_text, Odoo::Ops::Mailing::Common::list_domain( $self, \@lists ) );
+    my $parsed   = $filtered ? Odoo::Ops::Mailing::Common::parse_domain($dom_text) : undef;
+    my $aud = Odoo::Ops::Mailing::Common::audience( $self, \@lists, ( $parsed ? ( domain => $parsed ) : () ) );
     Odoo::Error->throw( kind => 'refused', code => 'no-recipients',
         message => "mailing $id has no one to mail: $aud->{subscriptions} subscription(s) on its lists, $aud->{opted_out} address(es) opted out, $aud->{blacklisted} blacklisted, $aud->{no_email} contact(s) without an address" )
         if !$aud->{reachable};
@@ -149,6 +158,8 @@ sub plan ($self) {
 
     my $plan = $self->new_plan( input_count => 1 );
     $plan->note("mailing $id ('$m->{ $f->('subject') }') to $aud->{reachable} address(es): $aud->{subscriptions} subscription(s), $aud->{opted_out} opted out, $aud->{blacklisted} blacklisted, $aud->{no_email} without an address");
+    $plan->note("the mailing has its own domain, $dom_text: the counts are of the contacts it gives, not of every contact of its lists") if $parsed;
+    $plan->note("the mailing has its own domain, $dom_text, which OOM cannot read: the counts above are of every contact of its lists, so they can be more than Odoo will mail") if $filtered && !$parsed;
     # information, not a hold: the rule that a test comes first lives in oom-mailshot
     if ( my $dir = $self->ctx->config->get('runs_dir') ) {
         my $written = $m->{ $f->('updated') };

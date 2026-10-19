@@ -31,7 +31,8 @@ returns what Odoo would send, so a person or an agent can read the mail
 without sending it and without a mail catcher. The recipient is C<email>
 (a contact's address) or C<contact> (a C<mailing.contact> id), else the
 first reachable subscription of the mailing's lists (a valid address, not
-opted out, not blacklisted). It never sends anything and writes nothing
+opted out, not blacklisted; for a mailing to one region of its lists, of the
+contacts its own domain gives). It never sends anything and writes nothing
 that lasts.
 
 B<How it renders (Odoo 16, proved on demo16).> The rendering methods of
@@ -129,7 +130,7 @@ sub report ($self) {
     Odoo::Error->throw( kind => 'usage', message => 'mailing.preview: give email or contact, not both' )
         if defined $self->param('email') && defined $self->param('contact');
 
-    my @read = map { $f->( mailing => $_ ) } qw(subject body_html state lists model_real email_from reply_to reply_to_mode active);
+    my @read = map { $f->( mailing => $_ ) } qw(subject body_html state lists model_real email_from reply_to reply_to_mode active domain);
     my $m = $mm->read( [$id], \@read )->[0]
         or Odoo::Error->throw( kind => 'refused', code => 'unknown-mailing', message => "mailing.preview: no mailing $id",
             fix => q(oom-ops run mailing.status --conf <conf> lists the mailings) );
@@ -140,7 +141,12 @@ sub report ($self) {
         if $m->{ $f->( mailing => 'model_real' ) } ne $p->model_name('contact');
     my @lists = @{ $m->{ $f->( mailing => 'lists' ) } // [] };
 
-    my $who = $self->_recipient( $p, \@lists );
+    # a mailing to one region of its lists previews for a contact of that region
+    my $dom_text = Odoo::Ops::Mailing::Common::text( $m->{ $f->( mailing => 'domain' ) } );
+    my $parsed   = length $dom_text && !Odoo::Ops::Mailing::Common::same_domain( $dom_text, Odoo::Ops::Mailing::Common::list_domain( $self, \@lists ) )
+        ? Odoo::Ops::Mailing::Common::parse_domain($dom_text) : undef;
+    my $in_domain = $parsed ? { map { $_->{id} => 1 } @{ $self->model('contact')->all( $parsed, ['id'] ) } } : undef;
+    my $who = $self->_recipient( $p, \@lists, $in_domain );
 
     # the composer as action_send_mail makes it (mass_mailing/models/mailing.py), for one recipient
     my $mode = $m->{ $f->( mailing => 'reply_to_mode' ) } // '';
@@ -305,7 +311,7 @@ sub _sent_from ($self, $from) {
 }
 
 # the contact asked for, or the first reachable subscription of the lists
-sub _recipient ($self, $p, $lists) {
+sub _recipient ($self, $p, $lists, $in_domain = undef) {
     my $f = sub ( $lm, $lf ) { $p->field( $lm => $lf ) };
     my @cf = map { $f->( contact => $_ ) } qw(name email_normalized blacklisted);
     my $cm = $self->model('contact');
@@ -336,7 +342,8 @@ sub _recipient ($self, $p, $lists) {
                 [ $f->( subscription => 'contact' ) ], order => 'id asc', limit => $page, offset => $off );
             last if !@$subs;
             my %seen;
-            my @cid = grep { !$seen{$_}++ } map { Odoo::Ops::Mailing::Common::id_of( $_->{ $f->( subscription => 'contact' ) } ) } @$subs;
+            my @cid = grep { !$seen{$_}++ && ( !$in_domain || $in_domain->{$_} ) } map { Odoo::Ops::Mailing::Common::id_of( $_->{ $f->( subscription => 'contact' ) } ) } @$subs;
+            if ( !@cid ) { last if @$subs < $page; next }
             my %c = map { $_->{id} => $_ } @{ $cm->all( [ [ 'id', 'in', \@cid ] ], \@cf ) };
             ($row) = grep { $_ && length( Odoo::Ops::Mailing::Common::text( $_->{ $f->( contact => 'email_normalized' ) } ) ) && !$_->{ $f->( contact => 'blacklisted' ) } }
                 map { $c{$_} } @cid;

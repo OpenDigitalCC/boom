@@ -760,6 +760,8 @@ When the key has expired, or the login is archived, or the key was deleted, the 
 | `mailing.contacts` | read | the mailing contacts with their lists, opt-outs and blacklisting |
 | `mailing.status` | read | how a mailing is getting on, from Odoo's counters, per recipient with `traces=1` |
 | `mailing.subscribe` | write | put contacts on a list, opt them out or take them off, from a file |
+| `mailing.contact_country` | write | set the country of mailing contacts in bulk, from a file of email and country code |
+| `mailing.partition` | read | do the country-filtered parts of one message cover every contact of the lists once |
 | `mailing.blacklist` | write | add addresses to Odoo's mail blacklist or take them off |
 | `mailing.blacklisted` | read | the rows of Odoo's mail blacklist with their reason and the contacts that have the address |
 | `mailing.delete` | write | delete a draft mailing, mailing contacts or mailing lists |
@@ -1189,7 +1191,7 @@ shows it.
   `side effects: N standing`) and `failed_lines` / `fix_lines` (what an apply
   that failed prints). `oom-ops` and `oom-mailshot` call the same code.
 - `oom-mailshot` (`Odoo::Tools::Mailshot`): a mailing from contacts to
-  progress (`audience`, `prepare`, `test`, `send`, `watch`, `status`,
+  progress (`audience`, `prepare`, `partition`, `test`, `send`, `watch`, `status`,
   `open-check`, `cleanup`), in the order and with the rules of
   `docs/use-cases/mailshot.md` ("With the tool"). `perldoc oom-mailshot` has
   the options and exit codes. After a send, `prepare` of the same subject and
@@ -2942,8 +2944,8 @@ profile of its pack: the loader falls back to the nearest lower profile, so
 
 Odoo's own mass mailing (the `mass_mailing` module) driven from outside:
 manage the contacts of a list, make a mailshot, test it, send it, and read
-how it is getting on from Odoo's own counters. Thirteen operations, pack
-`mailing`, all `oom-ops run mailing.<name> --conf C --set k=v`; the nine
+how it is getting on from Odoo's own counters. Fifteen operations, pack
+`mailing`, all `oom-ops run mailing.<name> --conf C --set k=v`; the ten
 that write plan first and go through approve and apply like every other
 (`docs/use-cases/mailshot.md` is the walk-through, with the catcher).
 `comms.send` stays the one-to-one follow-up; this is the bulk mail, with
@@ -2995,7 +2997,35 @@ profile and a probe.
   and blacklisted included, and `recipients_now` counts the contacts of the
   lists today, so after a cleanup a done mailing reads `recipients: 0,
   recipients_now: 0` beside `sent: 5`, which stays the record; and a delivered mass mail deletes its own
-  `mail.mail` row, so `queue` shows only what waits or failed.
+  `mail.mail` row, so `queue` shows only what waits or failed. `domain` is
+  the mailing's `mailing_domain` as Odoo stores it. For a mailing to one
+  region of its lists (a country filter on `mailing.create`) `recipients` is
+  Odoo's total for that domain and `recipients_now` counts the contacts the
+  domain gives today; with the default domain both are the lists' contacts.
+  A mailing Odoo calls `done` carries `still_to_go`, because `done` is every
+  recipient having a trace and not every mail having gone (see "A done
+  mailing with mail to go" below): `outgoing` and `error`, each
+  `{ count, emails }` with the first five addresses (`error` also
+  `failure_types`), `exception` (the `mail.mail` rows in state exception; null
+  with `exception_note` for a user Odoo does not let read `mail.mail`) and a
+  `note` in words when any is not zero. The counts come from the traces and
+  agree with Odoo's own `scheduled` and `failed`.
+- `mailing.partition` (`lists`, `parts` JSON or `parts_file`, `check`): the
+  parts of one message, each a name and `country_in` or `country_not_in`
+  (ISO codes, unknown ones refused `usage`, naming them), and whether they
+  cover every contact of the lists once. Each part reports `contacts` (the
+  number of `mailing.contact` records Odoo's own domain for the lists and
+  that filter gives, which is the part's mailing `total`), `blacklisted` and
+  `recipients`; `whole` reports the lists' `contacts`, `blacklisted`,
+  `recipients` (after the blacklist), `without_address`, `in_no_part`,
+  `in_several_parts` and `addresses_in_several_parts` (addresses held by
+  contacts that fall in different parts, who would get a mail from each),
+  each `{ count, emails }` with up to 20 addresses, and `ok`. A blacklisted
+  contact or one without an address is never mailed, so it is not a problem
+  when no part has it. `check=1` refuses `not-a-partition` (exit 1) when a
+  contact is in no part or in two, or an address is in two parts; the message
+  carries the counts and the first addresses. A read; the ownership of the
+  filters stays with the caller.
 
 **Contacts**
 
@@ -3030,6 +3060,21 @@ profile and a probe.
   the update as a support change of the same row. A second run of the same
   file is `already-subscribed` throughout. A revert undoes creates and
   writes; a `remove` is an unlink and is held as irreversible.
+- `mailing.contact_country` (`rows` a `.csv` with `email,country`, or a
+  `.json`/`.jsonl` file, `records` or `mapping`): writes the country, an ISO
+  3166 alpha-2 code, on the `mailing.contact` records that have the address
+  (found by `email_normalized`, whatever their lists, case-insensitively),
+  so a country filter can see them. Buckets `set`, `same` (already that
+  country), `no-contact`, and the holds `unknown-country` (the code is
+  named), `ambiguous` (the address is on contacts whose countries differ
+  now; each is named with its country), `invalid-email`, `invalid-row` (no
+  country, or unmappable), `duplicate-in-input` and `held-*`. An address on
+  several contacts that agree is one row: the first contact is the row's
+  change and the others are changes of the same row, outside the bucket
+  count. Writes carry the quiet context and the before-image of
+  `country_id`; a revert puts each contact's country back, or none. A
+  contact's linked partner is not consulted or written. A second run of the
+  same file plans `same` throughout.
 - `mailing.blacklist` (`email`, or `rows`/`records`/`mapping`; `mode`
   `add`/`remove`; `reason`): buckets `add`, `already-listed`, `remove`,
   `not-listed`, `invalid-email`, `duplicate-in-input`. A removal archives the
@@ -3047,7 +3092,7 @@ profile and a probe.
 
 - `mailing.create` (`subject`, `lists`, `body_file` or `body`, `from`,
   `reply_to`, `schedule`; `mailing` to change a draft;
-  `allow_no_unsubscribe`): one draft to the lists, the body kept as
+  `allow_no_unsubscribe`; `country_in` or `country_not_in`): one draft to the lists, the body kept as
   `body_html` and `body_arch`. `from` left out leaves Odoo's default (the
   creating user's formatted email). Buckets `mailing-create`,
   `mailing-update` (before-images), `unchanged`, and the holds
@@ -3065,6 +3110,27 @@ profile and a probe.
   notes it: `sent before: mailing N (done, 2026-10-15 13:12) has this subject
   and these lists; this plan makes a new draft` (archived mailings included;
   `oom-mailshot prepare` prints the note under `ids:`).
+  `country_in` or `country_not_in` (one of the two; a list of ISO codes)
+  sends the mailing to one region of its lists: the contacts whose own
+  country (`mailing.contact.country_id`; a linked partner is not consulted)
+  is one of the codes, or, for `country_not_in`, none of them and every
+  contact with no country. It is written as the mailing's `mailing_domain`:
+  Odoo's default for the lists (`[('list_ids', 'in', [ids])]`) and the clause
+  on `country_id` (`('country_id', 'in', [...])`, or `'|', ('country_id', '=',
+  False), ('country_id', 'not in', [...])`). An unknown code is `usage`,
+  naming it. The plan states the filter in words, the domain, the number of
+  contacts Odoo's own domain gives at plan time (what the mailing's `total`
+  will read) and the audience of that part alone. Odoo recomputes the domain
+  whenever the lists are written (even to the same lists), so on `mailing=ID`
+  the filter is part of the same write as the lists, or asked for again; a plan
+  that changes the lists of a filtered draft without a filter says it is lost.
+  The domain is read back after apply: one Odoo stored other than written is
+  listed under the result's `custom` as `read-back differs`, with what was
+  stored, and the change counts as not verified. The parts of one message share
+  subject and lists and differ in the filter, so a draft counts as the same one
+  (`exists`) and a mailing as sent before only when its domain is the same too.
+  `mailing=ID` with a filter on a mailing to another model is refused
+  `not-a-list-mailing`.
 - `mailing.test` (`mailing`, `to`: addresses, default the connected user's;
   without `to` the plan notes that the address is the connected user's own
   mailbox, a real one on a real instance, and that `to=` names a test address):
@@ -3086,7 +3152,12 @@ profile and a probe.
   this registry (oom-mailshot send refuses to send untested; this primitive
   does not)`. A note and not a hold: the rule stays in the tool. Who would be mailed is worked out as Odoo's send does it: distinct addresses,
   subscribed to some list, not blacklisted (Odoo's `total` and `expected`
-  cannot say). One `custom` change with the state and `total` as its
+  cannot say). A mailing with its own domain (one region of its lists) is
+  counted over the contacts that domain gives, so `over-max` and the plan
+  note are about that part and not about every contact of its lists; a domain
+  OOM cannot read leaves the count over the lists and the plan says so.
+  `mailing.preview` with no recipient named takes the first reachable contact
+  of the domain too. One `custom` change with the state and `total` as its
   before-image, so a mailing edited, or whose lists grew, between plan and
   apply is stale. With `now`, apply sends the draft at once (Odoo makes a
   trace and a mail per recipient and hands the mails to the mail server) and
@@ -3284,6 +3355,36 @@ administrator's rights. Three rules make it so.
   `in-use`, naming the mailings; `force=1` deletes it, and Odoo's
   many2many row `mail_mass_mailing_list_rel` cascades (source 16.0), so the
   mailing keeps its subject, body and traces and loses the list.
+- **A done mailing with mail to go.** Odoo sets a mailing `done` once every
+  recipient has a trace. A trace is `outgoing` until its mail is sent, so a
+  `done` mailing can have mail still to go. Odoo 16 ends a mass-mailing queue
+  run when the mail server drops the SMTP session: `mail.mail._send` re-raises
+  `smtplib.SMTPServerDisconnected` (and `psycopg2.Error`), the mails the run
+  had not reached stay `outgoing`, and they go only at the next run of the
+  mail queue cron (`mailing.process` runs it now). Evidence: read from the
+  16.0 source (`mail/models/mail_mail.py`); reported on 2026-10-19
+  from a production instance (Odoo 16.0, a mail server that allowed
+  about 500 mails an hour: three runs ended that way, and a `done` mailing of
+  3,428 contacts had 228 traces `outgoing`, 36 in `error` and 12 mails in
+  `exception`); not reproduced on the cluster, where the disconnect was not
+  provoked. `mailing.status` reports it (`still_to_go`, above) and
+  `oom-mailshot watch --until done` waits for no trace to be `outgoing`, then
+  says why it stopped if the time ends first. The read itself was proved live
+  on demo16 on 2026-10-19 (`t/139-mail37-live.t`), with traces set
+  `outgoing` and `error` and a mail made `exception` on a done mailing.
+- A mailing to one region of its lists (16.0). `mailing_domain` is stored and
+  writable; Odoo's default after a create is `[('list_ids', 'in', [ids])]`
+  with no blacklist term (that term is added only when the model named by
+  `mailing_model_name` has `is_blacklisted`, and for a list mailing that is
+  `mailing.list`); writing `contact_list_ids` recomputes it, even to the same
+  lists, and a domain given in the same create or write is kept; `total` and
+  the send follow the stored domain. An unsubscribe link of a part opts the
+  address out of every list the mailing names, whatever the domain. Proved
+  live on demo16, 2026-10-19 (`t/139-mail37-live.t`). On 18 the same code
+  reads the same from the 18.0 source; demo18 has no `mass_mailing`, so
+  nothing was run there, and the mailing operations are refused `not-applicable`
+  (no module) and, on a server that has it, `series` (the pack has a profile
+  for 16 only).
 - `mailing.preview`'s derived text decodes HTML entities (named, decimal and
   hex, through `HTML::Entities`, `libhtml-parser-perl`): `&middot;` is `·`, a
   `&nbsp;` is a space. It is still `text_derived_by: oom`.
@@ -3304,7 +3405,10 @@ through `core.user` under the stamp, a password credential config copy at
 the reads and the tool as that user (`t/lib/Odoo/Test/MailOperator.pm`).
 
 Offline: `t/42-mailing.t` on `t/lib/Odoo/Test/MailingFixture.pm` (a fake
-mass_mailing that keeps the facts above). Live: `t/85-mailing-live.t`,
+mass_mailing that keeps the facts above); the regional parts, the contacts'
+country, the partition and a done mailing's mail to go in `t/137-mail37.t`
+and, through the tool, `t/138-mail37-tool.t` (live: `t/139-mail37-live.t`,
+same gates). Live: `t/85-mailing-live.t`,
 gated by `ODOO_OOM_OPS_CONF` and `ODOO_OOM_LIVE_MAILING=1`, with the mail
 catcher at `ODOO_OOM_MAILCATCHER` (default `http://127.0.0.1:8025`). The
 workflow on top of these operations is `oom-mailshot` (see "Tools"): offline

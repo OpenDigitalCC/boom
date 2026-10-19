@@ -346,6 +346,20 @@ rows:
     18: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/18.yaml)" }
     19: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/19.yaml)" }
     20: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/20.yaml)" }
+  - name: mailing.contact_country
+    kind: operation
+    16: { grade: live, evidence: "t/139-mail37-live.t 2026-10-19: 96/96 on 16 (demo16, mail catcher): the country of ten contacts in bulk, read back" }
+    17: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/17.yaml)" }
+    18: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/18.yaml)" }
+    19: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/19.yaml)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/20.yaml)" }
+  - name: mailing.partition
+    kind: operation
+    16: { grade: live, evidence: "t/139-mail37-live.t 2026-10-19: 96/96 on 16 (demo16, mail catcher): the parts' counts equal Odoo's own for the same filters" }
+    17: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/17.yaml)" }
+    18: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/18.yaml)" }
+    19: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/19.yaml)" }
+    20: { grade: refused, evidence: "Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/20.yaml)" }
   - name: mailing.blacklist
     kind: operation
     16: { grade: live, evidence: "t/85-mailing-live.t 2026-10-15: 142/142 on 16 (demo16, mail catcher), second pass" }
@@ -594,6 +608,13 @@ rows:
   - name: mailshot.cleanup
     kind: tool
     16: { grade: live, evidence: "t/83-mailshot-tool-live.t 2026-10-15: 74/74 on 16 (demo16, mail catcher), the whole run-book through oom-mailshot" }
+    17: { grade: refused, evidence: "oom-mailshot composes the mailing pack's operations, which Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/17.yaml)" }
+    18: { grade: refused, evidence: "oom-mailshot composes the mailing pack's operations, which Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/18.yaml)" }
+    19: { grade: refused, evidence: "oom-mailshot composes the mailing pack's operations, which Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/19.yaml)" }
+    20: { grade: refused, evidence: "oom-mailshot composes the mailing pack's operations, which Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/20.yaml)" }
+  - name: mailshot.partition
+    kind: tool
+    16: { grade: live, evidence: "t/139-mail37-live.t 2026-10-19: 96/96 on 16 (demo16, mail catcher): oom-mailshot partition --check and prepare --parts --part" }
     17: { grade: refused, evidence: "oom-mailshot composes the mailing pack's operations, which Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/17.yaml)" }
     18: { grade: refused, evidence: "oom-mailshot composes the mailing pack's operations, which Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/18.yaml)" }
     19: { grade: refused, evidence: "oom-mailshot composes the mailing pack's operations, which Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/19.yaml)" }
