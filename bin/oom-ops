@@ -627,7 +627,12 @@ sub cmd_run () {
     my $show = ref $out eq 'HASH' ? { %$out } : $out;
     my $hidden = ref $show eq 'HASH' && exists $show->{fields} && !$schema && !$opt->json ? delete $show->{fields} : undef;
     print ref $show eq 'HASH' ? ordered_json( $show, 'rows' ) : $PRETTY->encode($show);
-    say STDERR 'fields (what each row key means): oom-ops run ' . $name . ' --schema --conf ' . $opt->conf if $hidden && !$opt->quiet && !$opt->json;
+    # a hint is not part of the answer: it follows the answer when the two streams are read together, and with
+    # --json the answer holds the fields block itself, so stderr carries nothing for it
+    if ( $hidden && !$opt->quiet && !$opt->json ) {
+        STDOUT->flush;
+        say STDERR 'fields (what each row key means): oom-ops run ' . $name . ' --schema --conf ' . $opt->conf;
+    }
     return 0;
 }
 
@@ -820,7 +825,9 @@ sub cmd_apply () {
 # an applied result, from apply or from a repeat of the request that made the run
 sub print_applied ($res, $opt) {
     my ( $result, $path, $dir ) = ( $res->{result}, $res->{path}, $res->{dir} );
-    if ( $opt->json ) { print $PRETTY->encode( { %{ $result->to_hash }, result => $path, idem_facts($res) } ) }
+    my $note = 'applied. Verify against Odoo itself; journal: ' . ( $result->to_hash->{journal} // '' );
+    # with --json the note is in the answer (hints); stderr keeps what is a warning
+    if ( $opt->json ) { print $PRETTY->encode( { %{ $result->to_hash }, result => $path, hints => [$note], idem_facts($res) } ) }
     else              { print_apply_result( $result, $path, $dir, $opt->conf ); print_idem($res) }
     for my $i ( @{ $result->invariants } ) {
         next if $i->{ok} && !$i->{skipped};
@@ -830,7 +837,7 @@ sub print_applied ($res, $opt) {
             ? "INVARIANT NOT CHECKED $i->{name} ($i->{model}): $i->{skipped}"
             : "INVARIANT " . ( $i->{preexisting} ? 'ALREADY BROKEN' : 'VIOLATED' ) . " $i->{name} ($i->{model}): before $b, after $a - $i->{text}";
     }
-    say STDERR "applied. Verify against Odoo itself; journal: ", $result->to_hash->{journal};
+    say STDERR $note if !$opt->json;
     return $result->ok ? 0 : 3;
 }
 

@@ -20,6 +20,7 @@ use Odoo::Ops::Plan;
 use Odoo::Ops::PlanPrint;
 use Odoo::Ops::Registry;
 use Odoo::Ops::Result;
+use Odoo::Ops::Route;
 use Odoo::Ops::Runs;
 use Odoo::Portable;
 
@@ -220,7 +221,7 @@ sub apply ($class, $ctx, $plan, %opts) {
             }
             $entry->{outcome} = $outcome;
             # the audit trail names every button pressed, and what Odoo answered
-            $class->_audit_action( $ctx, $c, $entry ) if $c->{action} eq 'custom' && ( $c->{handler} // '' ) =~ /\A(?:core\.(?:action|wizard)|discuss\.\w+)\z/;
+            $class->_audit_action( $ctx, $c, $entry ) if $c->{action} eq 'route' || $c->{action} eq 'custom' && ( $c->{handler} // '' ) =~ /\A(?:core\.(?:action|wizard)|discuss\.\w+)\z/;
             $journal->change(%$entry);
             $counts{$outcome}++;
             $by_bucket{ $c->{bucket} }{$outcome}++;
@@ -233,7 +234,7 @@ sub apply ($class, $ctx, $plan, %opts) {
         my $fail = sub ( $c, $entry, $err ) {
             my $is_err = blessed($err) && $err->isa('Odoo::Error');
             $entry->{error} = $is_err
-                ? { kind => $err->kind, category => $err->fault_category, message => $err->message }
+                ? { kind => $err->kind, category => $err->fault_category, message => $err->message, ( defined $err->code && $err->code ne $err->kind ? ( code => $err->code ) : () ) }
                 : { kind => 'perl', message => "$err" };
             # the screen says why too, not only the journal
             push @failed, { seq => $c->{seq}, key => $c->{key}, action => $c->{action}, model => $c->{model},
@@ -357,9 +358,10 @@ sub _audit_action ($class, $ctx, $c, $entry) {
     my $r = ref $entry->{returned} eq 'HASH' ? $entry->{returned} : {};
     my $v = ref $c->{vals} eq 'HASH' ? $c->{vals} : {};
     my @ids = ref $v->{ids} eq 'ARRAY' && @{ $v->{ids} } ? @{ $v->{ids} } : ( defined $c->{id} ? ( $c->{id} ) : () );
+    @ids = @{ ( $c->{precondition} // $c->{verify} )->{ids} } if $c->{action} eq 'route' && ( $c->{precondition} || $c->{verify} );
     eval {
         $ctx->trail->event( action =>
-            op => $c->{handler}, outcome => 'applied', model => $c->{model}, ids => \@ids,
+            op => $c->{handler} // $ctx->guard->op, outcome => 'applied', model => $c->{model}, ids => \@ids,
             method => $r->{method} // $v->{method},
             ( ( $v->{on} // "" ) eq "model" ? ( args_count => scalar @{ $v->{args} // [] } ) : () ),
             ( exists $r->{state_before} ? ( state_before => $r->{state_before} ) : () ),
@@ -405,7 +407,7 @@ sub _scope_reads ($plan, $model) {
 sub _entry ($c) {
 
     return map { $_ => $c->{$_} } grep { exists $c->{$_} }
-        qw(seq bucket action kind model id method handler before vals key ref support context reason);
+        qw(seq bucket action kind model id method handler before vals key ref support context reason path params precondition fault_note);
 }
 
 # a plain create: no reference to an earlier change's id, nothing narrowing the read-back
@@ -550,8 +552,56 @@ sub _resolve_refs ($v, $refs) {
     return $v;
 }
 
+# A web route as a change: the guard holds the path to the operation's declared routes; the precondition,
+# a read, must hold at apply or the change is refused stale and nothing is sent; the verify is read back.
+sub _do_route ($class, $client, $c, $entry, $ctx) {
+    my $read = sub ($r) {
+        my $rows = $client->model( $r->{model} )->read( $r->{ids}, [ sort keys %{ $r->{fields} } ] );
+        return { map { $_->{id} => $_ } @$rows };
+    };
+    my $holds = sub ( $got, $want ) { return !defined $want ? !defined $got : _same( $got, $want ) };
+    if ( my $p = $c->{precondition} ) {
+        my $now = $read->($p);
+        my @off;
+        for my $id ( @{ $p->{ids} } ) {
+            my $row = $now->{$id};
+            if ( !$row ) { push @off, "$p->{model} $id is gone"; next }
+            for my $f ( sort keys %{ $p->{fields} } ) {
+                my ( $want, $got ) = ( $p->{fields}{$f}, $row->{$f} );
+                next if $holds->( $got, $want );
+                push @off, "$p->{model} $id: $f was planned as " . ( $want // 'empty' ) . ' and reads ' . ( ref $got eq 'ARRAY' ? $got->[0] : ( $got // 'empty' ) );
+            }
+        }
+        Odoo::Error->throw( kind => 'refused', code => 'stale',
+            message => "the web route $c->{path} was planned for records that have changed since: " . join( '; ', @off ) . '; nothing was sent',
+            fix => 'plan again' ) if @off;
+    }
+    my $send = sub {
+        my $r = eval { Odoo::Ops::Route->send( $client, $c->{path}, $c->{params} // {} ) };
+        my $err = $@;
+        return $r if !$err;
+        # the change's own words about a fault of the route follow Odoo's (a route that answers 404 for a reason it knows)
+        if ( length( $c->{fault_note} // '' ) && blessed($err) && $err->isa('Odoo::Error') && $err->kind eq 'fault' ) {
+            die Odoo::Error->new( kind => 'fault', message => $err->message . "\n$c->{fault_note}", fault_class => $err->fault_class, code => $err->code );
+        }
+        die $err;
+    };
+    my $ret  = $ctx ? $ctx->guard->route( $c->{path}, $send ) : $send->();
+    $entry->{returned} = { method => 'route', path => $c->{path}, ( !ref $ret && defined $ret ? ( value => $ret ) : () ), says => "web route $c->{path} answered" };
+    my $v = $c->{verify} or return undef;
+    my $now = $read->($v);
+    my $ok  = 1;
+    for my $id ( @{ $v->{ids} } ) {
+        my $row = $now->{$id} or do { $ok = 0; next };
+        $holds->( $row->{$_}, $v->{fields}{$_} ) or $ok = 0 for keys %{ $v->{fields} };
+    }
+    $entry->{returned}{says} .= $ok ? '; read back as planned' : '; the read-back differs from the plan';
+    return $entry->{after} = $ok ? { ids => [ @{ $v->{ids} } ], %{ $v->{fields} } } : undef;
+}
+
 # Returns the after-image when the change was read back.
 sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
+    return $class->_do_route( $client, $c, $entry, $ctx ) if $c->{action} eq 'route';
     my $model = $client->model( $c->{model} );
     my $action = $c->{action};
     my @ctx    = $c->{context} ? ( context => $c->{context} ) : ();
@@ -945,6 +995,7 @@ sub revert_plan ($class, $ctx, $journal_path) {
                 bucket => 'irreversible', action => 'hold', model => $c->{model},
                 of_seq => $c->{seq}, undoes => $c->{seq},
                 reason => $c->{action} eq 'unlink' ? 'a deleted record cannot be recreated faithfully'
+                    : $c->{action} eq 'route'  ? "the web route $c->{path} has no inverse" . ( length( $c->{reason} // '' ) ? ": $c->{reason}" : '' )
                     :                                "method $c->{method} has no inverse",
             );
         }

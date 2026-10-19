@@ -40,7 +40,7 @@ sub apply ( $fake, $login, $plan ) {
     Odoo::Ops::Runner->apply( ctx_for( $fake, $login, allow_writes => 1, approval => 'none' ), $plan, dir => tempdir( DIR => $tmp ) );
 }
 sub rows ($report) { @{ $report->{rows} } }
-sub change ($plan) { ( grep { $_->{action} eq 'custom' } @{ $plan->changes } )[0] }
+sub change ($plan) { ( grep { $_->{action} =~ /\A(?:custom|route)\z/ } @{ $plan->changes } )[0] }
 sub msgs ($fake, $ch) { [ map { $_->{id} } $fake->_messages($ch) ] }
 
 mkdir "$tmp/runs";
@@ -229,8 +229,10 @@ my $posted;
     is_deeply( $pl->buckets, { seen => 1 }, 'ann has unread messages' );
     my $c = change($pl);
     my $newest_id = ( $fake->_messages(1) )[-1]{id};
-    is( $c->{vals}{message}, $newest_id, 'the default is the newest message' );
-    is( $c->{vals}{previous}, 2, 'and the plan says where she was' );
+    is( $c->{action}, 'route', 'the change is a web route' );
+    is( $c->{params}{last_message_id}, $newest_id, 'the default is the newest message' );
+    is( ( values %{ $c->{precondition}{fields} } )[0], 2, 'and the plan says where she was (the precondition)' );
+    is( ( values %{ $c->{verify}{fields} } )[0], $newest_id, '... and where she will be (the verify)' );
     is( $c->{model}, 'mail.channel.member', 'the member row is the record' );
     like( $c->{line}, qr/mark channel 1 \(general\) read up to message $newest_id \(read up to 2 now\); \d+ unread/, 'the line' );
     my $r = apply( $fake, 'ann', $pl );
@@ -240,20 +242,22 @@ my $posted;
     is( $fake->member( 1, 101 )->{message_unread_counter}, 0, 'nothing unread' );
     is_deeply( $fake->{routes}[-1], [ '/mail/channel/set_last_seen_message', 11 ], 'the route was called as ann' );
     my ($act) = grep { $_->{event} eq 'action' && ( $_->{op} // '' ) eq 'discuss.seen' } lines($audit);
-    like( $act->{answer}, qr/channel 1 read up to message $newest_id/, 'the audit names the channel and the message' );
+    like( $act->{answer}, qr{web route /mail/channel/set_last_seen_message answered; read back as planned}, 'the audit names the route and the read-back' );
     is( $act->{model}, 'mail.channel.member', '... and the member row' );
 
     # the revert is held: Odoo moves a seen message forward only
     my $undo = Odoo::Ops::Runner->revert_plan( ctx_for( $fake, 'ann' ), $r->to_hash->{journal} );
     is_deeply( $undo->buckets, { irreversible => 1 }, 'a revert of seen is held' );
-    like( $undo->changes->[0]{reason}, qr/forward only.*read up to message 2 before/, 'saying why' );
+    like( $undo->changes->[0]{reason}, qr/no inverse: Odoo moves the seen message forward only/, 'saying why' );
 
     # a plan that went stale: the member moved on before apply
     $fake->member( 1, 101 )->{seen_message_id} = 2;
     my $stale = run_op( $fake, 'ann', 'discuss.seen', channel => 1 );
     $fake->member( 1, 101 )->{seen_message_id} = 3;
-    my $e = caught { apply( $fake, 'ann', $stale ) };
-    like( msg($e), qr/stale|changed since/i, 'a stale plan is refused' );
+    my $sr = apply( $fake, 'ann', $stale );
+    ok( !$sr->ok, 'a stale plan is refused' );
+    like( $sr->to_hash->{failed_changes}[0]{message}, qr/planned for records that have changed since.*nothing was sent/, 'by its precondition, nothing sent' );
+    is( scalar( grep { $_->[1] == 11 } @{ $fake->{routes} } ), 1, '... no second route call' );
 
     # a login that is no member: planned with a note, Odoo's answer comes back
     my $np = run_op( $fake, 'cy', 'discuss.seen', channel => 1 );
@@ -261,7 +265,7 @@ my $posted;
     like( join( ' ', @{ $np->notes } ), qr/no membership row in channel 1/, 'with a note' );
     my $nr = apply( $fake, 'cy', $np );
     ok( !$nr->ok, 'Odoo refuses' );
-    like( $nr->to_hash->{failed_changes}[0]{message}, qr/404: Not Found.*no member of the channel/s, 'its 404, then what it means' );
+    like( $nr->to_hash->{failed_changes}[0]{message}, qr/404: Not Found.*no member of the channel/s, 'its 404, then what the change says it means (fault_note)' );
 
     # a config that cannot open a web session says so and names the fix
     my $ctx = ctx_for( $fake, 'ann', allow_writes => 1, approval => 'none' );
@@ -271,7 +275,7 @@ my $posted;
     delete $fake->{keys}{ann};
     my $res = Odoo::Ops::Runner->apply( $ctx, $pw, dir => tempdir( DIR => $tmp ) );
     ok( !$res->ok, 'no web session, no mark' );
-    like( $res->to_hash->{failed_changes}[0]{message}, qr/which needs a web session as the login, and none could be opened: authentication failed/, 'the failure names the cause' );
+    like( $res->to_hash->{failed_changes}[0]{message}, qr/needs a web session as the login, and none could be opened: authentication failed/, 'the failure names the cause' );
     my $we = caught { Odoo::Ops::Discuss::Common::web_call( ctx_for( $fake, 'ann' )->client, '/mail/channel/set_last_seen_message', {} ) };
     like( $we->fix, qr/credential = password/, '... and the fix' );
     $fake->add_key( 'ann', 'key-ann' );

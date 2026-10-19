@@ -108,6 +108,7 @@ sub apply_as ( $who, $plan ) {
     Odoo::Ops::Runs->approve_plan( $dir, $plan, by => 'live-test' );
     return Odoo::Ops::Runner->apply( ctx_of($who), $plan, dir => $dir );
 }
+sub change_of ($plan) { ( grep { $_->{action} eq 'route' } @{ $plan->changes } )[0] }
 sub change ($plan) { ( grep { $_->{action} eq 'custom' } @{ $plan->changes } )[0] }
 sub posted_id ($r) { $r->to_hash->{custom}[0]{returned}{message_id} }
 sub failure ($r) { my $f = $r->to_hash->{failed_changes}[0]; $f ? $f->{message} =~ s/\s+/ /gr : '' }
@@ -218,7 +219,7 @@ my $ok = eval {
         # 18 and 19 return without a word for a login with no member row
         ok( $cs->ok, 'cy marks a channel read: Odoo answers nothing' ) or diag failure($cs);
         is( scalar @{ $odoo->model($MEM)->search( [ [ 'channel_id', '=', $cid ], [ 'partner_id', '=', $u{cy}{partner} ] ] ) }, 0, '... and makes no member row' );
-        like( ( ( grep { ( $_->{handler} // '' ) eq 'discuss.seen' } ( Odoo::Ops::Journal->read( $cs->to_hash->{journal} ) )[1] ->@* )[0]{returned}{says} // '' ), qr/no membership row there; Odoo answered and moved nothing/, 'apply says so' );
+        like( ( ( grep { ( $_->{action} // '' ) eq 'route' } ( Odoo::Ops::Journal->read( $cs->to_hash->{journal} ) )[1] ->@* )[0]{returned}{says} // '' ), qr/web route \Q$seen_route\E answered$/, 'apply says the route answered, with no read-back to claim' );
     }
     my $cd = apply_as( cy => run_as( cy => 'discuss.delete', message => $m2 ) );
     ok( !$cd->ok, 'cy cannot delete bob\'s message' );
@@ -275,6 +276,27 @@ my $ok = eval {
     ok( $rapp->ok, 'the revert applies' ) or diag explain $rapp->to_hash->{failed_changes};
     my $gone = msgrow($m3);
     ok( Odoo::Ops::Discuss::Common::emptied( $gone->{body} ) && $gone->{res_id} == $cid, 'the unsent message is empty and the record stays' );
+
+    # --- lab-36 O-28: a seen plan made, then another client of ann's marks the channel read first: the route change's
+    # precondition (the member's seen message, read again at apply) refuses it stale, and the route is not called
+    {
+        my $nm   = posted_id( apply_as( bob => run_as( bob => 'discuss.post', channel => $cid, body => 'for the stale check' ) ) );
+        my $sp2  = run_as( ann => 'discuss.seen', channel => $cid );
+        my $rc   = change_of($sp2);
+        is( $rc->{action}, 'route', 'the seen plan holds a route change' );
+        is( $rc->{path}, $seen_route, "... of $seen_route" );
+        my $web = Odoo::Transport::Session->new( url => $cfg->get('url'), ssl_ca_file => $cfg->get('ssl_ca_file') );
+        my $pw  = slurp("$work/ann.pw");
+        chomp $pw;
+        $web->authenticate( $cfg->get('db'), $u{ann}{login}, $pw );
+        $web->route( $seen_route, { channel_id => $cid, last_message_id => $nm } );
+        $web->destroy;
+        my $st = apply_as( ann => $sp2 );
+        ok( !$st->ok, 'the plan is stale: the change fails' );
+        like( failure($st), qr/planned for records that have changed since: \Q$MEM\E \d+: seen_message_id was planned as \d+ and reads $nm; nothing was sent/, 'refused stale, with what changed' ) or diag failure($st);
+        my ( undef, $jl ) = Odoo::Ops::Journal->read( $st->to_hash->{journal} );
+        is( $jl->[0]{error}{code}, 'stale', 'the journal holds code stale' );
+    }
 
     # --- the facts the survey states --------------------------------------------------------------------------------
     my $e = caught { $odoo->execute_kw( $series == 16 ? $CH : $MEM, $private_seen, [ [ $series == 16 ? $cid : $odoo->model($MEM)->search( [ [ 'channel_id', '=', $cid ] ], limit => 1 )->[0] ] ], { last_message_id => $m1 } ) };

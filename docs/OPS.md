@@ -384,7 +384,14 @@ not the reader's to open). A read prints one stderr line, once per
 invocation: `fields (what each row key means): oom-ops run <op> --schema
 --conf <conf>`. `oom-ops run <op> --quiet` drops that line (it was chosen over
 printing it once per run directory, which needs state kept between calls and
-still surprises the second reader); `--json` never prints it.
+still surprises the second reader); `--json` never prints it, since its
+document holds the `fields` block itself. The hint is not part of the answer:
+it is written after the answer has been flushed, so the two streams read
+together give the answer and then the hint. With `--json`, `oom-ops run` and
+`oom-ops apply` write nothing to standard error that belongs in the answer: a
+note the screen prints there (`applied. Verify against Odoo itself; journal:
+...`) is `hints` in the JSON document, and standard error keeps what is a
+warning (a violated or unchecked invariant, an error).
 
 `oom-ops run` of a write prints the plan as text, and `--json` gives it as JSON for a script to parse; a read prints its rows as JSON either way.
 
@@ -437,7 +444,15 @@ change, then `fix: remove the cause, then plan the rest: oom-ops resume
 rule on a delete (a purchase order must be cancelled before it can be deleted)
 a second line says the record must be cancelled first. The journal still
 carries the message, and `--json` carries `failed_changes: [ { seq, key,
-action, model, id, message } ]` beside the counts.
+action, model, id, message } ]` beside the counts. An apply that stops on a
+failed change carries them in every form of its answer: the result object of
+the library (`failed_changes`, and `to_hash`), the `--json` document, and the
+result an `oomd` request answers (`result.result.failed_changes`, and the
+client's result object). `message` is Odoo's own text, whole, as the
+journal's `error` holds it (the journal's `error` also has `kind`,
+`category` and, for a refusal, `code`: a change whose precondition did not
+hold at apply is `refused` with code `stale`). The run's own kind is the caller's to
+name: OOM says `failed` in the counts and `stopped_by`.
 
 A read prints `rows` first. Its `fields` block (what each key means) is
 printed with `--schema` or `--set fields=1`, and always with `--json`;
@@ -2098,10 +2113,16 @@ stands (the same object, under `params`), and a caller reads `type`, `max` and
   character (a newline is one). A `null` leaves an optional key out. A breach
   is `usage`, naming the parameter, the row number from 1 and the key:
   `test.quote: parameter 'lines' row 2: key 'qty' is required`.
-- **The same rule for a caller.** `Odoo::Ops::Operation->check_rows($decl,
-  $value, $label)` runs the check, returns the typed rows and throws the same
-  error, so a caller can run it before it sends. A declaration without a
-  `max`, a row field of another type or an empty `row` is a `config` error.
+- **The same rule for a caller.** `Odoo::Ops::Rows->check($decl, $value,
+  $label)` runs the check, returns the typed rows and throws the same error, so
+  a caller can run it before it sends. `Odoo::Ops::Rows` loads `Odoo::Error`,
+  `Odoo::JSON` and `Odoo::Ops` and nothing else (a fresh `perl` that loads it
+  has no registry, no operation and no client in `%INC`), as `Odoo::Ops::File`
+  (`Odoo::Ops::File->check`, the file parameters below) and the daemon client
+  `Odoo::Ops::Client::Daemon` do. `Odoo::Ops::Operation->check_rows` calls it
+  and answers the same. A declaration without a `max`, a row field of another
+  type or an empty `row` is a `config` error. `t/76-rows-light.t` loads each
+  of the three in a fresh `perl` and lists what it brought in.
 
 `core.make` uses it for `lines.<field>` (see "One record"); an operation of a
 pack declares its own.
@@ -3274,8 +3295,10 @@ message (default: the newest). Odoo keeps this on the member's row
 (`seen_message_id`; `fetched_message_id` and the unread counter follow). Its
 client uses a web route because the method behind it is private
 (`/mail/channel/set_last_seen_message` on 16, `/discuss/channel/mark_as_read` on 18
-and 19), so apply runs that route over a web session as the login and reads the
-member's seen message back. The route moves the seen message forward only; a
+and 19), so the plan holds a `route` change (see Packs) and apply runs that route over a
+web session as the login: the member's seen message is its precondition, read again at apply (another
+client of the login that marked the channel read since is refused `stale`, and the route is not called), and
+its verify, read back. The route moves the seen message forward only; a
 message at or before the current one is planned `already-seen` and skipped, and a
 revert is held `irreversible` with that reason. 16 answers 404 Not Found to a
 login with no member row; 18 and 19 return without a word and change nothing, so
@@ -3357,7 +3380,11 @@ A pack is a directory of operations for a kind of app or a customer, loaded at r
 - **What is refused.** A pack is refused, by name, when its `pack.yaml` is wrong (the name is not the directory's, the version is not dotted numbers, the namespace is not `Odoo::Pack::<Name>`, `series` is not a list), when its `oom_min` is newer than the OOM running (`pack crm_page needs OOM 0.31, this is 0.30`), when one of its operations is not named `<pack>.<op>`, when two pack directories hold the same name (both are refused, naming both), and when its `behaviours/` or `profiles/` hold what core already has (`core lists hr.leave; a pack may not replace it`). The other packs and core load as usual. `oom-ops list` prints `pack refused: <reason>`, `oom-ops doctor` has a line `pack.<name>` for each pack (`ok` with its version, `oom_min`, series and operations; `warn` with the reason for a refused one, `fail` when the config's `pack` names it), and asking for an operation of a refused pack answers with its reason.
 - **Behaviours and profiles.** A pack's `behaviours/` and `profiles/` are search roots after core's: a pack adds models and actions for models core does not list.
 - **Loading.** The registry keeps its scan of a pack in `pack-index.json` in the cache directory (0600), checked on every start against the pack's version and its files' names, sizes and times, so a new version or a changed file is seen on the next start. A pack's `lib/` joins `@INC` and its module loads only when one of its operations is asked for. A replaced pack directory with a higher version is the whole of an update; core is untouched.
-- **The contract.** A pack uses `Odoo::Ops::Operation`, the change kinds of `Odoo::Ops::Plan`, `Odoo::Error`, the helpers of `Odoo::Ops` and `Odoo::Ops::Pack->read`, which runs a core read operation (`core.get`, `core.read`) on the operation's own context. `t/66-packs.t` reads every `packs/*/lib/**.pm` and fails on any other `Odoo::` module and on a call into a core `_private` sub.
+- **The contract.** A pack uses `Odoo::Ops::Operation`, the change kinds of `Odoo::Ops::Plan`, `Odoo::Error`, the helpers of `Odoo::Ops` and `Odoo::Ops::Pack`: `read`, which runs a core read operation (`core.get`, `core.read`) on the operation's own context, `wizard` and `action`, `has_groups` and `may` (below). `t/66-packs.t` reads every `packs/*/lib/**.pm` and fails on any other `Odoo::` module and on a call into a core `_private` sub.
+- **A wizard or an action in a pack's plan.** `Odoo::Ops::Pack->wizard($op, $plan, model => ..., for => ..., records => ..., values => {...}, method => ...)` and `Odoo::Ops::Pack->action($op, $plan, model => ..., record => ..., method => ...)` add to the pack's plan the changes `core.wizard` and `core.action` plan for those parameters (their own: `oom-ops describe core.wizard` and `core.action` list them) and answer how many rows they planned. A wizard is created and a method called on it; an action is a public method on records or on the model. The change is the core one, so the behaviour file's listing, the module check, the plan line (the state as read now), the apply's journal line, the read-back (state before and after, what Odoo made) and `revert` (by the behaviour file's `undo`, or held `irreversible`) are core's, unchanged. The pack's operation declares what the changes call: in `read_scope` the model acted on (`search_read`, `read`) and `ir.module.module` (`search_read`); in `write_scope` the wizard model (`create` and the method) or the model and the method, and any model the behaviour entry's `creates:` lists (`search_read`); the `buckets` the changes land in (`wizard`, `call`, `unknown-record`, or the one `bucket => NAME` names). A call outside what it declared is refused `scope` at plan time, naming each call. `t/124-pack-compose.t` cancels a leave through `hr.holidays.cancel.leave` and `action_cancel_leave` on a fake; `t/129-pack-compose-live.t` does it on hr18.
+- **A web route as a change.** Some of Odoo's own client works over a web route because the method behind it is private (Odoo refuses a private method over RPC) or its record rule refuses a plain write. `$plan->add( action => 'route', bucket => ..., key => ..., path => '/discuss/channel/mark_as_read', params => { ... }, precondition => { model, ids, fields => { field => value } }, verify => { model, ids, fields => { field => value } } )` is that call as a change of a plan: it is journalled (`path`, `params`), counted as a write, and has no inverse (a revert holds it `irreversible`, naming the path). The operation declares the paths it may call, `sub routes { [ '/discuss/channel/mark_as_read' ] }`; declaring one makes it a write operation with no `write_scope`, the plan is refused `scope` at plan time for a path it did not declare, and the guard refuses any other path at apply, before a byte leaves (the audit line is `route PATH`, never the parameters or the answer). The `precondition` is a read made at apply: each record's fields must hold those values (a `null` is an empty field; a many2one is its id), or the change fails refused `stale` with what changed, and the route is not called. The `verify` is read back after the route; the change counts as verified when it holds, and says `the read-back differs from the plan` when it does not. A change with no `verify` claims nothing was read back. The route needs a web session as the login (`credential = password`, or a login whose key is its password; the error names the fix). An optional `fault_note` is text that follows Odoo's own message when the route faults. `discuss.seen` is one: its precondition is the member's seen message and its verify the message it marks. `t/125-route-change.t` offline; `t/64-discuss-live.t` on 16, 18 and 19.
+- **What the login may do.** `Odoo::Ops::Pack->may($op, $model, $operation)` answers 1 or 0 for `read`, `write`, `create` or `unlink` of the physical model `$model`, as Odoo's own access check answers for the login the operation runs as; nothing is guessed. The check is Odoo's public one, and differs by series: on 16 (and 17, from its source) `check_access_rights(operation, raise_exception=False)`, from 18 `has_access(operation)` on an empty recordset (it replaces it; 18 and 19 keep the old name as a deprecated alias, and it is not used there). It answers for the model's access list (the groups of the login); a record rule restricts which records and `may` does not say which. A model the server does not have is Odoo's own fault. The operation declares both names in `read_scope`, `{ 'hr.leave' => [ 'check_access_rights', 'has_access' ] }`. `Odoo::Ops::Pack->has_groups($op, @xmlids)` is `core.has_groups` as a library call, answering `{ groups => { XMLID => 1|0 }, unknown => [...] }` (declare `res.users` `has_group` and `ir.model.data` `check_object_reference`). Proved on 16, 18 and 19 by `t/128-lab36-live.t`: the answers for an ordinary login (`base.group_user` only) are compared with what Odoo does when that login tries.
+- **An operation not found in its pack.** An operation named for a loaded pack that the pack's folder does not hold is `usage`: `pack lab31 has no operation 'lab31.time_off_request': it looked in <pack>/lib/Odoo/Pack/Lab31/, which holds Hello.pm, and expected a module there (such as TimeOffRequest.pm) whose op_name is 'lab31.time_off_request'`, with a fix naming the folder. No other namespace is scanned for it. A name no loaded pack owns is looked for in every namespace once, and that is still said once on standard error.
 - **Testing.** `./scripts/run-tests.sh --pack <name>` runs `packs/<name>/t/` with the fake Odoo of `t/lib`; the whole suite runs every pack's offline tests. A pack's live tests are gated like core's and run by `./scripts/live-proof.sh <series> packs/<name>/t/<file>`.
 - **crm_page.** The CRM as a web page needs it, by id and plain `str`, `int` and `bool` parameters. Reads: `crm_page.leads` (the pipeline: `kind`, `stage` by name, `q`, `mine`, `limit`), `crm_page.stages` (the stages in order with the opportunities in each), `crm_page.lead` (one lead by `id`; none is `count` 0) and `crm_page.messages` (its notes and messages, newest first). Writes: `crm_page.stage` (`id`, `stage` by name; held `lead-gone` or `no-stage`), `crm_page.note` (`id`, `body`; an internal note created as a `mail.message` on the lead, as `crm.note` does, because the lead's `message_post` refuses a sender with no email address on 16 and 18 and escapes a string body on 19; `revert` removes it; held `empty` or `lead-gone`) and `crm_page.create` (`name`, `contact`, `company`, `email`, `phone`, `website`, `notes`, `source`, `kind`; an opportunity with a stated probability of 10, held `empty` when nothing names it). Its reads give html as text and an empty text, date or selection as the empty string, a many2one as its id and its label under `<field>_name` (`text`), and a monetary field with `digits` 16 and `places` 2 where Odoo states none. Its operations take no profile, so the invariants of the `crm` pack, which judge the writes of the `crm` pack's own operations, do not judge them (the plan of `crm_page.create` names none to check). Series 16, 18 and 19 are proved live by `packs/crm_page/t/20-crm_page-live.t` (`docs/TEST-RESULTS.md`).
 
