@@ -2,6 +2,14 @@ libodoo-oom-perl (0.35) UNRELEASED; urgency=medium
 
   * Pack names a lazysite binding accepts, and live tests that do not
     depend on the instance: docs/specs/packs-2.md, fixes-35.md.
+  * Live tests that depend on the instance (docs/specs/fixes-35.md): `t/91`
+    reads the instance's active outgoing mail servers and expects the mail
+    `sent` or `exception` (16) or `outgoing` or `sent` (17+) accordingly;
+    `core.report` reads Odoo's message from an error page whose tags carry
+    the website module's `data-oe-*` attributes (hr18 answered `HTTP 400 Bad
+    Request` with no message); `t/36` skips its `/web/content` refusal check
+    on an instance whose route serves the bytes (hr18); `live-proof.sh` sets
+    `ODOO_OOM_LIVE_ATTACH=1` and `live-series.sh` runs the checkout it is in.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 12:00:00 +0100
 

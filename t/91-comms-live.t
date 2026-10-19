@@ -85,10 +85,18 @@ my $mails = $odoo->model('mail.mail')->search_read( [ [ 'model', '=', 'crm.lead'
     [ 'id', 'state', 'email_to', 'subject', 'res_id', 'message_type' ] );
 push @made_mail, map { $_->{id} } @$mails;
 is( scalar @$mails, 2, 'a mail.mail queued for each lead' );
-# 16 sends at once, so with no outgoing server the mail is parked in exception;
-# 17+ leaves it queued (force_send off) for the cron
-is_deeply( [ sort map { $_->{state} } @$mails ], $series >= 17 ? [qw(outgoing outgoing)] : [qw(exception exception)],
-    "series $series: the mail is in the state the composer leaves it (no outgoing server, nothing leaves)" );
+# The state depends on whether the instance has an active outgoing mail server, so the test reads that.
+# 16 sends at once: parked in exception with no server, sent through one (the server may also refuse: exception).
+# 17+ leaves it queued (force_send off) for the cron, with or without a server (the cron may have sent it).
+my $servers = scalar @{ $odoo->model('ir.mail_server')->search( [ [ 'active', '=', 1 ] ] ) };
+my %allowed =
+      $series >= 17 ? ( $servers ? ( outgoing => 1, sent => 1 ) : ( outgoing => 1 ) )
+    : $servers      ? ( sent => 1, exception => 1 )
+    :                 ( exception => 1 );
+diag "series $series: $servers active outgoing mail server(s); the mail may be in state " . join( ' or ', sort keys %allowed );
+my @bad = grep { !$allowed{ $_->{state} } } @$mails;
+is( scalar @bad, 0, "series $series: each mail is in a state the composer and this instance's outgoing servers allow" )
+    or diag explain [ map { $_->{state} } @$mails ];
 like( $mails->[0]{email_to}, qr/\@oom-probe\.invalid/, 'addressed to the lead\'s own address' );
 my $msgs = $odoo->model('mail.message')->search_read( [ [ 'model', '=', 'crm.lead' ], [ 'res_id', 'in', \@leads ], [ 'message_type', 'in', [qw(email email_outgoing)] ] ],
     [ 'id', 'message_type', 'subject' ] );

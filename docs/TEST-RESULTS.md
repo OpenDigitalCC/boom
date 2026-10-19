@@ -2237,3 +2237,25 @@ Findings:
 - A real API key opens no web session (Odoo's own login takes passwords). The hr18 test login's password is set to the same text as its key, which the files that open a session as the key login need.
 
 The hr18 test login `td34-hr18-test@oom.example` stays (the key config needs it). Its key is in a 0600 file under the main checkout's `tmp/` and `tmp/ops-hr18-key.conf` (0600) names it. It holds `base.group_system` (so it creates users and fields), the contact-creation and invoicing groups, the manager group of sales, purchase, stock, products, projects, accounting, HR (employees, attendance, contracts, expenses, time off, timesheets, recruitment, shifts), payroll, resource booking, surveys, documents and exceptions, 64 groups with what they imply against the administrator's 72. It lacks nine of the administrator's (export, bank-account validation, the OCA appraisal, knowledge attachment, sale-line exclusion, MIS annotation and payment-order groups) and is not uid 2.
+
+## 2026-10-19 - Live tests that depend on the instance (fixes-35), live on 16, 18 and hr18
+
+Three failures left from the 0.33 and 0.34 live proofs. The cause of each was found from the error before anything changed.
+
+- **F-1, `t/91` on demo16.** The instance now has one active outgoing mail server (the cluster's mail catcher), so Odoo 16 sends the composed mail at once and leaves it `sent`; the test expected `exception` ("no outgoing server"). The test reads the active `ir.mail_server` records and says how many it saw in a diag: with none, 16 expects `exception` and 17 and later `outgoing`; with a server, 16 expects `sent` or `exception` and 17 and later `outgoing` or `sent`. No mail server was added or removed. Live on 16: `t/91` 16 of 16.
+- **F-2, a create on demo18 fails on `county_id`.** The failing create is a `crm.lead` (any lead, with any values), not a `res.partner`: `res.partner` creates pass (checked with and without address fields) and `ir.model.fields` holds no `county_id` on any model. The OCA module `l10n_us_crm_county` (in the cluster's `custom/odoo18/l10n-usa`) runs `PARTNER_ADDRESS_FIELDS_TO_SYNC.extend(["county_id"])` when its Python is imported, a change to a list `crm` owns in the server process; the module is `uninstalled` (as is `l10n_us_base_county`), so `crm.lead` has no such field and the lead's address sync raises `county_id`. The server process that imported the module holds the extended list until it restarts. This is an instance fault, not a module legitimately installed. Not fixed: the only way the instance script restarts the slot (`module-install`) was denied by the permission system in this run, and `module-upgrade` and `module-uninstall` run in another process or on a module that is not installed and cannot clear a list held in the serving process. Still failing on demo18: `t/36`, `t/90`, `t/91`, `t/95` (a `crm.lead` create). Nothing was written to demo18.
+- **F-3, `t/36` and `t/48` on hr18 under `td34-hr18-test`.** Two causes, neither a right the login lacks. `t/48` check 16: hr18 has the website module, whose error page puts `data-oe-*` attributes on the `<strong>` and `<pre>` around `Error message:`; `core.report` matched the bare tags, found no message and said `HTTP 400 Bad Request` as a transport fault. That is OOM's, fixed (`Odoo::Ops::Core::Report::_odoo_message` matches the tags with attributes; offline `t/48-core-report.t` has a website-themed page). `t/36` check 37: the reader (internal-user group and what hr18's modules imply) is refused by the RPC read of a lead attachment, and `/web/content/<id>?download=true` answers HTTP 200 with the bytes; Odoo's own route, not something OOM reads, so on a 200 the test skips that one check and says so. `t/36` was also skipped under `live-proof.sh` because that wrapper did not set `ODOO_OOM_LIVE_ATTACH`; it does now. The login's rights are unchanged.
+
+`live-series.sh` changed `cd` to the main checkout and so ran the main tree's tests from a worktree; it now runs the checkout it is in.
+
+```datatable
+columns: Run | Result
+widths: 5cm | X
+bold: 1
+---
+offline `./scripts/run-tests.sh --summary` | 131 files, 9613 tests, pass
+`live-series.sh 16` | all pass, `t/91` 16 of 16, `t/36` 37 of 37
+`live-proof.sh hr18 t/36 t/48` | `t/36` 37 of 37, `t/48` 164 of 164
+`live-proof.sh 18 t/*live*.t` | all pass or skip but `t/36` (`county_id`)
+`live-series.sh 18` | `t/90`, `t/91`, `t/95` and `t/36` stop at `county_id` creating a lead; the rest pass
+```

@@ -68,6 +68,7 @@ export ODOO_OOM_LIVE_RUNS6=1
 export ODOO_OOM_LIVE_FILE=1
 export ODOO_OOM_LIVE_STOCK6=1
 export ODOO_OOM_LIVE_DATACACHE=1
+export ODOO_OOM_LIVE_ATTACH=1
 # (the user and accounts tests make a user and send Odoo's reset mail: the catcher takes it)
 # the documents test needs a password-credential config beside the key one
 session=$repo/tmp/ops-session$series.conf
