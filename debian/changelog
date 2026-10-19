@@ -1,44 +1,45 @@
-libodoo-oom-perl (0.34) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.34) trixie; urgency=medium
 
   * The opt-in data cache, a file parameter type, fast JSON and the queued
     follow-ups: docs/specs/cache-2.md, file-1.md, tidy-34.md.
-  * A file parameter type (docs/specs/file-1.md): a parameter declared
-    `{ type => 'file', max_bytes => N }` (or `files`, a list of at most 10)
-    takes `{ name, bytes, mimetype }` in the library and the daemon client, base64
-    on the daemon's socket, and `--file name=PATH` on the command line (`--set`
-    is refused). The type is read from the first bytes for JPEG, PNG, GIF, WebP
-    and PDF; a file over `max_bytes` is `refused/too-large`; a name with a
-    slash or a NUL is refused. The plan shows `{name, bytes, sha256, mimetype}`;
-    the bytes go once to the run's `blobs/` and are checked by digest at apply,
-    and are in no plan, journal, audit line or output. `core.attach` and
-    `crm.attach` take `file`, `discuss.post` takes `files`, and `core.make` and
-    `core.set` take a file for a binary field (`core.set` holds the change
-    irreversible: OOM keeps no copy of the content it replaces). Live on 16,
-    18, 19 and hr18 `t/121-file-param-live.t`; offline `t/120-file-param.t`.
+  * A file parameter type (docs/specs/file-1.md): a parameter declared `{ type
+    => 'file', max_bytes => N }` (or `files`, a list of at most 10) takes `{
+    name, bytes, mimetype }` in the library and the daemon client, base64 on
+    the daemon's socket, and `--file name=PATH` on the command line (`--set`
+    is refused). The type is read from the first bytes for JPEG, PNG, GIF,
+    WebP and PDF; a file over `max_bytes` is `refused/too-large`; a name with
+    a slash or a NUL is refused. The plan shows `{name, bytes, sha256,
+    mimetype}`; the bytes go once to the run's `blobs/` and are checked by
+    digest at apply, and are in no plan, journal, audit line or output.
+    `core.attach` and `crm.attach` take `file`, `discuss.post` takes `files`,
+    and `core.make` and `core.set` take a file for a binary field (`core.set`
+    holds the change irreversible: OOM keeps no copy of the content it
+    replaces). Live on 16, 18, 19 and hr18 `t/121-file-param-live.t`; offline
+    `t/120-file-param.t`.
   * The opt-in data cache (docs/specs/cache-2.md): `data_cache = 1` lets a
     read that names `max_age` (seconds; `core.read`, `core.get`, and a pack
-    read that passes it on through `Odoo::Ops::Pack->read`) be answered from
-    a file while the model's signal (its newest `write_date` and record
-    count, archived records counted, read once and shared between processes
-    for the read's `max_age`) is the one the rows were filled under. A read
-    without `max_age`, or with `0`, is live. The report says `cached`, and
-    `age` and `checked: signal` when cached; the audit line carries
-    `cached` and `age`, never a row. Held per login in
-    `<cache_dir>/data/` (0700, files 0600), keyed by url, db, login, model,
-    domain, fields, order, limit, language and pricelist (`core.read` and
-    `core.get` take `pricelist`); `data_cache_max_mb` (200) caps a login's
-    directory, oldest out first. Stock, reservations, pickings and order
-    state are never cached (`Odoo::Cache::Data->never_list`): the answer
-    says `cached: 0`, `live: required`. `doctor` reports `config.data_cache`.
+    read that passes it on through `Odoo::Ops::Pack->read`) be answered from a
+    file while the model's signal (its newest `write_date` and record count,
+    archived records counted, read once and shared between processes for the
+    read's `max_age`) is the one the rows were filled under. A read without
+    `max_age`, or with `0`, is live. The report says `cached`, and `age` and
+    `checked: signal` when cached; the audit line carries `cached` and `age`,
+    never a row. Held per login in `<cache_dir>/data/` (0700, files 0600),
+    keyed by url, db, login, model, domain, fields, order, limit, language and
+    pricelist (`core.read` and `core.get` take `pricelist`);
+    `data_cache_max_mb` (200) caps a login's directory, oldest out first.
+    Stock, reservations, pickings and order state are never cached
+    (`Odoo::Cache::Data->never_list`): the answer says `cached: 0`, `live:
+    required`. `doctor` reports `config.data_cache`.
   * The state of `ir.model.fields` that `fields_get` is checked against is
-    shared between processes for `cache_ttl_fields_stamp` seconds (default
-    5; `0` reads it in every process), so a burst of short-lived processes
-    pays its three reads once.
+    shared between processes for `cache_ttl_fields_stamp` seconds (default 5;
+    `0` reads it in every process), so a burst of short-lived processes pays
+    its three reads once.
   * Fast JSON when it is installed (docs/specs/tidy-34.md, T-1). `Odoo::JSON`
-    is the one place that picks the encoder: `Cpanel::JSON::XS` when it
-    loads, else `JSON::PP` (`JSON::XS` 4.04 writes a number that has been
-    printed once as a string, so it is not chosen; `ODOO_OOM_JSON=pp` names
-    the encoder). `Odoo::Ops::json()` and the transports use it, every direct
+    is the one place that picks the encoder: `Cpanel::JSON::XS` when it loads,
+    else `JSON::PP` (`JSON::XS` 4.04 writes a number that has been printed
+    once as a string, so it is not chosen; `ODOO_OOM_JSON=pp` names the
+    encoder). `Odoo::Ops::json()` and the transports use it, every direct
     `JSON::PP->new` of `lib/` and `bin/` is gone, and a JSON boolean is tested
     with `Odoo::JSON::is_bool` whichever encoder made it. The `fields_get` of
     five stock models (185 KB) decodes in 3 ms where `JSON::PP` takes 140 ms.
@@ -51,8 +52,8 @@ libodoo-oom-perl (0.34) UNRELEASED; urgency=medium
   * Every custom change declares its calls (T-2). The custom changes of the
     core, documents, mailing, CRM, HR, Discuss, comms and stock operations,
     and their undo changes, list `calls => [[model, method], ...]`, so every
-    plan of a shipped operation is scope-checked when it is made and none
-    says `scope checked at apply`. `core.configure` chart loading on 16 now
+    plan of a shipped operation is scope-checked when it is made and none says
+    `scope checked at apply`. `core.configure` chart loading on 16 now
     declares the `search` of `ir.module.module` it makes. Under
     `OOM_STRICT_CALLS=1` (the suite and `scripts/live-proof.sh` set it) an
     apply that makes a call its change did not declare is refused. Offline
@@ -61,7 +62,7 @@ libodoo-oom-perl (0.34) UNRELEASED; urgency=medium
     need an API key get `tmp/ops-hr18-key.conf` (the key of a stamped test
     login) and the files that need a session get the password config.
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Sun, 18 Oct 2026 21:00:00 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 11:10:00 +0100
 
 libodoo-oom-perl (0.33) trixie; urgency=medium
 
