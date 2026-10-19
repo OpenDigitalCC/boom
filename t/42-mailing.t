@@ -89,7 +89,7 @@ CSV
 # --- the pack is registered, and 17 to 19 are refused by name ---------------------------------------
 {
     my @mine = grep { /^mailing\./ } $reg->names;
-    is_deeply( \@mine, [qw(mailing.archive mailing.blacklist mailing.blacklisted mailing.cancel mailing.contacts mailing.create mailing.delete mailing.lists mailing.preview mailing.process mailing.send mailing.status mailing.subscribe mailing.test)],
+    is_deeply( \@mine, [qw(mailing.archive mailing.blacklist mailing.blacklisted mailing.cancel mailing.contact_country mailing.contacts mailing.create mailing.delete mailing.lists mailing.partition mailing.preview mailing.process mailing.send mailing.status mailing.subscribe mailing.test)],
         'the mailing operations are registered' );
     is( $reg->class_for($_)->pack, 'mailing', "$_ speaks the mailing pack" ) for @mine;
     for my $series ( 17, 18, 19 ) {

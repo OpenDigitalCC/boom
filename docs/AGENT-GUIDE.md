@@ -459,6 +459,7 @@ refused/not-draft   the mailing is not a draft (send, create)       oom-mailshot
 refused/not-queued  mailing.cancel: the mailing is not in_queue     oom-mailshot status
 refused/not-testable  test: only a draft or queued mailing is tested  oom-mailshot status
 refused/not-a-list-mailing  the mailing is not to mailing lists     none: the pack handles list mailings only
+refused/not-a-partition  mailing.partition check=1: a contact is in no part or in two  the message names them; correct the parts' countries or the contacts'
 refused/unlisted-action  core.action: the method is private or not in the model's behaviour file  the fix names the file to add it to; oom-ops describe core.action --set model=M lists the methods
 refused/unlisted-wizard  core.wizard: the wizard model and method are not in the target model's behaviour file  the fix names the file; oom-ops describe core.wizard --set for=M lists the wizards
 refused/not-applicable  an operation, a model, a core.action method or a core.wizard entry whose module is not installed on this server (the message names the module)  install the module on this server, or leave the call to a server that has it
@@ -830,7 +831,7 @@ mailing.preview     read   the mail one recipient would get, sending nothing
 mailing.subscribe   write  subscribe / unsubscribe / remove, from rows=file.csv or email=a@x,b@x
 mailing.blacklist   write  add or remove addresses on Odoo's blacklist (mode=add|remove, reason=)
 mailing.blacklisted read   the blacklist rows (email=, contains=, archived=1) with each row's reason and contacts
-mailing.create      write  a draft, or changes a draft (mailing=ID)
+mailing.create      write  a draft, or changes a draft (mailing=ID); country_in= / country_not_in= send it to one region of its lists (mailing.partition checks that the parts cover the lists once, mailing.contact_country sets contacts' countries)
 mailing.test        write  a test send of a draft to to=addresses
 mailing.send        write  send a draft now (now=1) or queue it; max=500
 mailing.cancel      write  a queued mailing back to draft

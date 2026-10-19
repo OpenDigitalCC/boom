@@ -425,7 +425,7 @@ sub _table ($self, $head, $rows) {
 
 # --- prepare ----------------------------------------------------------------------------------
 
-=head2 prepare(list, contacts, subject, body, from, reply_to, schedule, new_draft)
+=head2 prepare(list, contacts, subject, body, from, reply_to, schedule, new_draft, country_in, country_not_in, parts, part)
 
 C<mailing.subscribe> then C<mailing.create>, each planned and (when the
 tool may) approved and applied. Prints the ids made (list, contacts,
@@ -441,6 +441,14 @@ refuses C<refused/sent-before>, naming the mailing and the fix, so a script
 run twice does not make a draft each time. C<new_draft> (C<--new-draft>)
 is the deliberate second mailing. Without approval the plan is shown with
 the note. The contacts and list steps are not affected.
+
+C<country_in> or C<country_not_in> (comma-separated ISO codes), or C<parts> (a
+JSON parts file) with C<part> (a name in it), make the mailing one region of
+its lists (see L<Odoo::Ops::Mailing::Create>); C<list> may then name several
+lists, comma-separated, but not with C<contacts>. With C<parts> the parts are
+read first through C<mailing.partition> and the call is C<refused/not-a-partition>
+unless they cover the lists' contacts once. The audience printed is Odoo's count
+for the mailing's domain, and the domain, not the lists' own counts.
 
 A row whose tags column names a tag that does not exist is held
 C<tag-not-allowed> at plan time when Odoo says this user may not create
@@ -460,6 +468,25 @@ sub prepare ($self, %a) {
     my %ids = ( list => undef, contacts => [], contacts_already => [], mailing => undef );
     my %res = ( ids => \%ids, then => [] );
     my $status = 0;
+
+    # a part of a message: a country filter on the lists. --parts FILE --part NAME takes the filter from the file's
+    # part of that name and first reads that the file's parts cover the lists' contacts once
+    my %filter = map { defined $a{$_} ? ( $_ => $a{$_} ) : () } qw(country_in country_not_in);
+    Odoo::Error->throw( kind => 'usage', message => 'prepare: give --country-in or --country-not-in, not both', fix => 'oom-mailshot prepare --help' ) if keys %filter > 1;
+    Odoo::Error->throw( kind => 'usage', message => 'prepare: --parts and --part go together', fix => 'oom-mailshot prepare ... --parts parts.json --part NAME' )
+        if ( defined $a{parts} ? 1 : 0 ) != ( defined $a{part} ? 1 : 0 );
+    Odoo::Error->throw( kind => 'usage', message => 'prepare: --parts takes the filter from the part; do not give --country-in or --country-not-in as well', fix => 'oom-mailshot prepare --help' )
+        if defined $a{parts} && %filter;
+    my $multi = $a{list} =~ /,/ ? 1 : 0;
+    Odoo::Error->throw( kind => 'usage', message => 'prepare: --contacts goes with one list; this names several', fix => 'subscribe the contacts to each list first, then prepare with --list A,B' )
+        if $multi && defined $a{contacts};
+    if ( defined $a{parts} ) {
+        my $rep = $self->_partition( $a{list}, $a{parts}, refuse => 1 );
+        my ($part) = grep { $_->{name} eq $a{part} } @{ $rep->{parts} };
+        Odoo::Error->throw( kind => 'usage', message => "prepare: the parts file has no part '$a{part}' (it has " . join( ', ', map { "'$_->{name}'" } @{ $rep->{parts} } ) . ')', fix => 'give --part one of those names' ) if !$part;
+        %filter = $part->{country_in} ? ( country_in => join( ',', @{ $part->{country_in} } ) ) : ( country_not_in => join( ',', @{ $part->{country_not_in} } ) );
+        $res{partition} = $rep;
+    }
 
     if ( defined $a{contacts} ) {
         # a contact subscribed by an earlier call is a skipped row: its id is in the row's reason
@@ -483,7 +510,7 @@ sub prepare ($self, %a) {
         return $self->_finish( 'prepare', \%res, $status ) if $status;
     }
 
-    my %create = ( subject => $a{subject}, lists => $a{list}, body_file => $a{body},
+    my %create = ( subject => $a{subject}, lists => $a{list}, body_file => $a{body}, %filter,
         map { defined $a{$_} ? ( $_ => $a{$_} ) : () } qw(from reply_to schedule) );
     my $sent_before = sub ($sum) {
         return if $a{new_draft};
@@ -520,6 +547,22 @@ sub prepare ($self, %a) {
     }
     return $self->_finish( 'prepare', \%res, $status ) if $status;
 
+    if ( $multi || %filter ) {
+        # several lists, or one region of them: the lists' own counts are not what this mailing reaches; Odoo's total for its domain is
+        my $m = $self->_mailing_row( $ids{mailing} );
+        $res{audience} = { recipients => $m->{recipients}, lists => $m->{lists}, domain => $m->{domain} };
+        $self->_p( $_->{text} ) for @{ $res{held} // [] };
+        $self->_p(
+            "ids: mailing $ids{mailing}",
+            "audience: Odoo counts $m->{recipients} contact(s) for the mailing's domain (lists " . join( ', ', @{ $m->{lists} } ) . ')'
+                . ( %filter ? '; ' . ( exists $filter{country_in} ? "country in $filter{country_in}" : "country not in $filter{country_not_in}, or none" ) : '' ),
+            "domain: $m->{domain}",
+        );
+        my @sent = grep { /^sent before:/ } @{ $s->{notes} // [] };
+        if (@sent) { $res{sent_before} = \@sent; $self->_p(@sent) }
+        $res{then} = [ "oom-mailshot test --conf $self->{conf} --mailing $ids{mailing} --to <your address>" ];
+        return $self->_finish( 'prepare', \%res, 0 );
+    }
     my $row = $self->_list_row( $ids{list} // $a{list} );
     $ids{list} //= $row->{id};
     $res{audience} = { map { $_ => $row->{$_} } qw(contacts subscribed opted_out blacklisted reachable) };
@@ -539,6 +582,52 @@ sub prepare ($self, %a) {
     }
     $res{then} = [ "oom-mailshot test --conf $self->{conf} --mailing $ids{mailing} --to <your address>" ] if $ids{mailing};
     return $self->_finish( 'prepare', \%res, 0 );
+}
+
+# --- partition ----------------------------------------------------------------------------------
+
+=head2 partition(list, parts, check)
+
+C<mailing.partition>: whether the country-filtered parts in the file C<parts>
+(a JSON list of C<< { name, country_in | country_not_in } >>) cover every
+contact of the lists once. Prints each part's contacts (Odoo's own count for
+its domain) and the lists' totals, and the addresses of the contacts in no
+part or in two. With C<check> a problem is C<refused/not-a-partition> (exit
+1). C<prepare> with C<parts> and C<part> runs it first and refuses the same
+way; the C<--parts> file is the one place the parts are written.
+
+=cut
+
+sub _partition ($self, $lists, $parts_file, %o) {
+    my $rep = $self->_read( 'mailing.partition', lists => $lists, parts_file => $parts_file );
+    $self->_p("== partition (mailing.partition)");
+    $self->_p( '  lists: ' . join( ', ', map { $_->{name} } @{ $rep->{lists} } ) );
+    for my $pt ( @{ $rep->{parts} } ) {
+        $self->_p( "  part $pt->{name}: $pt->{contacts} contact(s) ($pt->{filter}), $pt->{blacklisted} blacklisted, $pt->{recipients} recipient(s)" );
+    }
+    my $w = $rep->{whole};
+    $self->_p( "  whole: $w->{contacts} contact(s) of the lists, $w->{blacklisted} blacklisted, $w->{recipients} recipient(s)"
+        . ( $w->{without_address} ? ", $w->{without_address} without an address" : '' )
+        . "; in no part $w->{in_no_part}{count}; in more than one part $w->{in_several_parts}{count}; addresses in different parts $w->{addresses_in_several_parts}{count}" );
+    for my $k ( [ in_no_part => 'in no part' ], [ in_several_parts => 'in more than one part' ], [ addresses_in_several_parts => 'in different parts' ] ) {
+        my $h = $w->{ $k->[0] };
+        $self->_p( "    $k->[1]: " . join( ', ', @{ $h->{emails} } ) . ( $h->{count} > @{ $h->{emails} } ? ', ...' : '' ) ) if $h->{count};
+    }
+    if ( $rep->{ok} ) { $self->_p("  the parts cover every contact of the lists once") }
+    elsif ( $o{refuse} ) {
+        my $e = eval { $self->_read( 'mailing.partition', lists => $lists, parts_file => $parts_file, check => 1 ); 1 } ? undef : $@;
+        die $self->_fix_for( $e, mailing => undef ) if $e;
+    }
+    return $rep;
+}
+
+sub partition ($self, %a) {
+    $self->{cmd} = 'partition';
+    for my $need (qw(list parts)) {
+        Odoo::Error->throw( kind => 'usage', message => "partition needs --$need", fix => 'oom-mailshot partition --help' ) if !defined $a{$need};
+    }
+    my $rep = $self->_partition( $a{list}, $a{parts}, refuse => $a{check} );
+    return $self->_finish( 'partition', { partition => $rep, then => [ $rep->{ok} ? "oom-mailshot prepare --conf $self->{conf} --list <lists> --subject <subject> --body <file.html> --parts " . _q( $a{parts} ) . ' --part <name>' : () ] }, 0 );
 }
 
 # --- test ---------------------------------------------------------------------------------------
@@ -737,7 +826,27 @@ sub _test_run ($self, $id) {
 }
 
 sub _counters_line ($r) {
-    return "mailing $r->{id}: $r->{state}; recipients $r->{recipients}, expected $r->{expected}, sent $r->{sent}, delivered $r->{delivered}, opened $r->{opened}, clicked $r->{clicked}, bounced $r->{bounced}, cancelled $r->{canceled}, failed $r->{failed}";
+    my $line = "mailing $r->{id}: $r->{state}; recipients $r->{recipients}, expected $r->{expected}, sent $r->{sent}, delivered $r->{delivered}, opened $r->{opened}, clicked $r->{clicked}, bounced $r->{bounced}, cancelled $r->{canceled}, failed $r->{failed}";
+    # Odoo's done is every recipient having a trace: a mail still to go is part of the line
+    my $s = $r->{still_to_go};
+    $line .= '; still to go: ' . join( ', ', map { "$s->{$_}{count} $_" } grep { $s->{$_} && $s->{$_}{count} } qw(outgoing error exception) )
+        if $s && grep { $s->{$_} && $s->{$_}{count} } qw(outgoing error exception);
+    return $line;
+}
+
+# The words under a done mailing's counters when mail is still to go: the first addresses of each kind and what moves it.
+sub _still_lines ($r) {
+    my $s = $r->{still_to_go} or return ();
+    return () if !grep { $s->{$_} && $s->{$_}{count} } qw(outgoing error exception);
+    my @l;
+    for my $k (qw(outgoing error exception)) {
+        next if !$s->{$k} || !$s->{$k}{count};
+        push @l, "  $k $s->{$k}{count}: " . join( ', ', @{ $s->{$k}{emails} } ) . ( $s->{$k}{count} > @{ $s->{$k}{emails} } ? ', ...' : '' )
+            . ( $k eq 'error' && $s->{$k}{failure_types} ? ' (' . join( ', ', map { "$_ $s->{$k}{failure_types}{$_}" } sort keys %{ $s->{$k}{failure_types} } ) . ')' : '' );
+    }
+    push @l, "  exception: $s->{exception_note}" if defined $s->{exception_note};
+    push @l, "  $s->{note}" if defined $s->{note};
+    return @l;
 }
 
 # --- watch ----------------------------------------------------------------------------------------
@@ -745,8 +854,12 @@ sub _counters_line ($r) {
 =head2 watch(mailing, until, timeout, interval)
 
 Polls C<mailing.status> until the state is reached, printing each change of
-counters. C<until> is C<done> (the state is done) or C<sent> (some mail has
-gone and none is still waiting). Exit 0 when reached, 1 on timeout with the
+counters. C<until> is C<done> (the state is done and no trace is outgoing:
+Odoo calls a mailing done once every recipient has a trace, with mail possibly
+still to go) or C<sent> (some mail has gone and none is still waiting). When
+the time ends on a done mailing with traces outgoing, it says so, names the
+first addresses and C<mailing.process>, and exits 1; traces in error and mail
+in exception are told on reaching and do not change the exit status. Exit 0 when reached, 1 on timeout with the
 last status. It reads once before it waits: a mailing that already holds the
 condition prints C<mailing N: done; ... (already)> and C<reached: done>, with
 no C<[+Ns]> prefix that would suggest a wait.
@@ -763,7 +876,8 @@ sub watch ($self, %a) {
     while (1) {
         $row = $self->_mailing_row($id);
         my $key = join '|', map { $row->{$_} // '' } qw(state expected scheduled sent delivered opened clicked bounced canceled failed);
-        $reached = $until eq 'done' ? $row->{state} eq 'done' : ( $row->{sent} > 0 && !$row->{scheduled} );
+        # Odoo's done is every recipient having a trace, not every mail having gone: done waits for no trace to be outgoing
+        $reached = $until eq 'done' ? $row->{state} eq 'done' && !( $row->{still_to_go} && $row->{still_to_go}{outgoing}{count} ) : ( $row->{sent} > 0 && !$row->{scheduled} );
         # the first read already holds the condition: nothing was waited for, so no [+Ns] that implies a wait (item 13)
         if ( $reached && $last_key eq '' ) { $already = 1; $self->_p( _counters_line($row) . ' (already)' ) }
         elsif ( $key ne $last_key ) { $self->_p( sprintf '[+%ds] %s', $self->{clock}->() - $t0, _counters_line($row) ) }
@@ -774,8 +888,16 @@ sub watch ($self, %a) {
     my %res = ( mailing => $id, until => $until, reached => $reached ? 1 : 0, already => $already ? 1 : 0, status => $row, then => [] );
     if ($reached) {
         $self->_p("reached: $until");
+        # mail that failed is a fact for the caller, not a wait: told, and the exit stays 0
+        $self->_p( _still_lines($row) );
         $res{then} = ["oom-mailshot status --conf $self->{conf} --mailing $id --traces"];
         return $self->_finish( 'watch', \%res, 0 );
+    }
+    # Odoo calls it done and its mail is still outgoing: the wait ended on the clock, and the reason is the mail
+    if ( $until eq 'done' && $row->{state} eq 'done' ) {
+        $self->_p( "timed out after ${timeout}s: Odoo calls mailing $id done, but $row->{still_to_go}{outgoing}{count} trace(s) are still outgoing", _still_lines($row) );
+        $res{then} = ["oom-ops run mailing.process --conf $self->{conf} --set mailing=$id"];
+        return $self->_finish( 'watch', \%res, 1 );
     }
     # a schedule that lies ahead is not a stuck queue: say so instead of pointing at mailing.process
     my $now_odoo = Odoo::Ops::iso_time( $self->{clock}->() );
@@ -806,6 +928,8 @@ sub status ($self, %a) {
     my $r = $self->_mailing_row( $id, ( $a{traces} ? ( traces => 1 ) : () ), ( $a{queue} ? ( queue => 1 ) : () ), ( $a{archived} ? ( archived => 1 ) : () ) );
     my %res = ( mailing => $r, then => [] );
     $self->_p( _counters_line($r), "  subject: $r->{subject}", '  lists: ' . join( ', ', @{ $r->{lists} } ) );
+    $self->_p( "  domain: $r->{domain}" ) if length( $r->{domain} // '' ) && $r->{domain} !~ /\A\[\('list_ids', 'in', \[[\d, ]+\]\)\]\z/;
+    $self->_p( _still_lines($r) );
     $self->_p( "  scheduled for $r->{schedule_date}" ) if $r->{schedule_date};
     $self->_p( "  sent on $r->{sent_date}" ) if $r->{sent_date};
     if ( $a{traces} ) {

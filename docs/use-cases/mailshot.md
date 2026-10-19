@@ -107,6 +107,26 @@ Each run folder holds the plan, the approval, the journal and the result; the te
 
 A sent mailing is the record of what went out and is kept. `mailing.delete --set mailing=ID` deletes a draft (a revert recreates it with a new id) and holds anything else as `sent-kept`, naming the traces and the contacts they point at, because Odoo deletes a mailing's traces with it. `mailing.archive --set mailing=ID` takes a sent mailing out of the default lists and keeps its traces and counters; `--set active=1` restores it; the reads take `archived=1` to include archived mailings.
 
+# 9. One message in parts, by country
+
+A message that goes out in several parts, each part to one region of the same lists and each at its own time, is one mailing per part: the same subject, body and lists, and a country filter each. The filter is on the contact's own country (`mailing.contact.country_id`; a list contact need not have a partner, and a partner is not consulted).
+
+```bash
+oom-ops run   mailing.contact_country --conf C --set rows=countries.csv          # email,country (ISO code)
+oom-ops run   mailing.partition --conf C --set lists=Distributors,Customers \
+    --set parts_file=parts.json --set check=1
+oom-ops run   mailing.create --conf C --set subject="Autumn news" \
+    --set lists=Distributors,Customers --set body_file=body.html \
+    --set country_in=AU,JP,SG --set schedule="2026-11-02 02:00:00"
+oom-ops run   mailing.create --conf C --set subject="Autumn news" \
+    --set lists=Distributors,Customers --set body_file=body.html \
+    --set country_not_in=AU,JP,SG,US,CA --set schedule="2026-11-02 10:00:00"
+```
+
+`mailing.contact_country` writes the country on the contacts that have each address, through the usual plan, approve and apply (`set`, `same`, `no-contact`, and the holds `unknown-country`, `ambiguous`); a contact without a country is in no `country_in` part, and is in every `country_not_in` part. `parts.json` is a list of `{ "name": ..., "country_in": [...] }` or `{ "name": ..., "country_not_in": [...] }`. `mailing.partition` reads whether the parts cover every contact of the lists once: each part's contacts (Odoo's own count for its domain), the lists' contacts, and the addresses of any contact in no part or in two, and of any address held by contacts of different parts, who would get a mail from each. With `check=1` a problem is refused `not-a-partition`. Run it before the parts are scheduled, and again when contacts or their countries change.
+
+`mailing.create` with `country_in` or `country_not_in` writes the mailing's `mailing_domain`: Odoo's default for the lists and the clause on `country_id`. The plan states the filter in words, the domain, and the number of contacts Odoo's own domain gives (the mailing's `total`); an unknown code is refused, naming it. Parts of one message are drafts of the same subject and lists that differ in the filter, so none is held `exists` or noted `sent before` because of another. The mailing is read back for its domain, and `mailing.status` shows `domain`, `recipients` (Odoo's total for the part) and `recipients_now`. `mailing.send` counts the part, not the lists, for `over-max` and its note. An unsubscribe through a part's link opts the address out of every list the mailing names, whatever the part.
+
 # With the tool
 
 The seven steps above are `oom-ops` commands, one primitive at a time; what
@@ -142,10 +162,29 @@ oom-mailshot watch      --conf C --mailing ID --until done               #    (w
 oom-mailshot status     --conf C --mailing ID --traces                   # 7. the record
 oom-mailshot open-check --conf C --mailing ID --email a@example.com      # 6. see opened move
 oom-mailshot click-check --conf C --mailing ID --email a@example.com     # 6. see clicked move
+oom-mailshot partition  --conf C --list A,B --parts parts.json --check   # 9. do the parts cover the lists once
+oom-mailshot prepare    --conf C --list A,B --subject "Autumn news" \
+    --body body.html --parts parts.json --part apac                      # 9. one part: partition first, then the draft
 oom-mailshot cleanup    --conf C --stamp TOKEN --check                   #    what a cleanup would remove
 oom-mailshot cleanup    --conf C --stamp TOKEN                           #    remove what a test made
 ```
 
+`prepare` with `--country-in` or `--country-not-in`, or with `--parts FILE
+--part NAME` (the filter taken from that part of the parts file), makes one
+part of a message; `--list` may then name several lists (comma-separated, and
+not with `--contacts`). `--parts` first runs `mailing.partition` and refuses
+`not-a-partition` unless the parts cover the lists once, printing the counts
+before anything is planned. The audience line is Odoo's count for the
+mailing's domain, with the domain, and not the lists' own counts.
+`partition` prints the same read without a draft; `--check` refuses
+`not-a-partition` (exit 1).
+`watch --until done` waits for the mailing to be `done` and for no trace to be
+`outgoing`: Odoo calls a mailing `done` once every recipient has a trace, with
+mail possibly still to go, so when the time ends on a done mailing it says
+`Odoo calls mailing N done, but M trace(s) are still outgoing`, names the first
+addresses and what moves it (`mailing.process`), exit 1. Traces in `error` and
+mail in `exception` are told on reaching and on `status`, and do not change
+the exit status.
 `audience` prints the list's counts (subscriptions, subscribed, opted out,
 blacklisted, reachable: the addresses a send would mail) and a table of name,
 email and state. `prepare` is `mailing.subscribe` then `mailing.create`, each

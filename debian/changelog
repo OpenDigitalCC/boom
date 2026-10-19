@@ -39,6 +39,27 @@ libodoo-oom-perl (0.37) UNRELEASED; urgency=medium
     `core.user` (`packs/shop/t/20-shop-live.t`, 161 tests).
   * `Odoo::Test::HttpCount` names what each JSON-RPC request asks (the model
     and method, never an argument) and the milliseconds it took.
+  * A list mailing to one region of its lists (mail-37): `mailing.create`
+    takes `country_in` or `country_not_in` (ISO codes; the second also takes
+    the contacts with no country) and writes the mailing's `mailing_domain` as
+    Odoo's default for the lists and a clause on `mailing.contact.country_id`;
+    the plan gives the filter in words, the domain and the number of contacts
+    Odoo's own domain gives, the domain is read back and one Odoo stored
+    other than written is listed as `read-back differs` (the runner's change
+    key `compare`). The parts of one message are different drafts: `exists` and
+    `sent before` compare the domain. `mailing.send` (`over-max`, its note),
+    `mailing.preview` and `mailing.status` (`recipients_now`, `domain`) follow
+    a mailing's own domain. `mailing.contact_country` sets contacts' countries
+    in bulk (set, same, no-contact, unknown-country, ambiguous); `mailing.partition`
+    reads whether the parts cover every contact once (`check=1` refuses
+    `not-a-partition`); `oom-mailshot partition` and `prepare --country-in |
+    --country-not-in | --parts FILE --part NAME`, with several lists.
+  * A done mailing's mail still to go (mail-37): `mailing.status` gives a
+    done mailing `still_to_go` (traces outgoing and in error, mail in
+    exception, counts and first addresses) and `oom-mailshot watch --until
+    done` waits until no trace is outgoing and says why it stopped; the fact
+    of Odoo 16 is in `docs/OPS.md`. Offline `t/137-mail37.t`, `t/138-mail37-tool.t`;
+    live `t/139-mail37-live.t` on 16.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 18:30:00 +0100
 

@@ -65,7 +65,11 @@ change numbers.
 Changes then run in order under the plan's declared scope. Every
 change's outcome goes to the journal as it happens; each create and
 write is read back from the server and the after-image journalled
-(C<verified>). The first failure stops the run - the rest are
+(C<verified>). A create or write that names fields in C<compare> is held
+to them: when the read-back of one differs from what was planned (a
+stored value Odoo rewrote), the entry carries C<rewritten>, the change is
+not verified, and the result lists it under C<custom> as C<read-back
+differs>. The first failure stops the run - the rest are
 C<not_attempted> - unless C<< continue_on_error => 1 >>, with which a
 row's failure (a fault Odoo raised for that row) is counted C<failed>
 and the run goes on. A fault of kind C<transport> stops the run
@@ -224,6 +228,11 @@ sub apply ($class, $ctx, $plan, %opts) {
                 if ( $c->{action} eq 'custom' && ( $entry->{reported} // '' ) =~ /^(create|write)\z/ && defined( my $rid = $entry->{id} // $c->{id} ) ) {
                     push @{ ( $1 eq 'create' ? \%created : \%written )->{ $c->{model} } }, $rid;
                 }
+            }
+            # a field Odoo stored other than written is told with the result, not only in the journal
+            if ( $outcome eq 'done' && ref $entry->{rewritten} eq 'HASH' ) {
+                push @custom, { key => $c->{key}, kind => 'read-back differs',
+                    returned => { rewritten => $entry->{rewritten}, note => 'Odoo stored ' . join( ', ', map { "$_ as " . ( Odoo::Ops::json()->encode( $entry->{rewritten}{$_}{now} ) ) } sort keys %{ $entry->{rewritten} } ) . ', not as planned' } };
             }
             $entry->{outcome} = $outcome;
             # the audit trail names every button pressed, and what Odoo answered
@@ -413,7 +422,7 @@ sub _scope_reads ($plan, $model) {
 sub _entry ($c) {
 
     return map { $_ => $c->{$_} } grep { exists $c->{$_} }
-        qw(seq bucket action kind model id method handler before vals key ref support context reason path params precondition fault_note);
+        qw(seq bucket action kind model id method handler before vals key ref support context reason path params precondition fault_note compare);
 }
 
 # a plain create: no reference to an earlier change's id, nothing narrowing the read-back
@@ -616,13 +625,16 @@ sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
         $entry->{id} = $id;
         # readback narrows what is read back (e.g. not a file's content)
         my $rb = $c->{readback} ? { map { $_ => 1 } @{ $c->{readback} } } : $c->{vals};
-        return $entry->{after} = $class->_read_back( $model, $id, $rb );
+        my $after = $class->_read_back( $model, $id, $rb );
+        $entry->{after} = $after;
+        return $class->_compared( $c, $entry, $after );
     }
     if ( $action eq 'write' ) {
         $model->write( $c->{id}, $c->{vals}, @ctx );
         my $after = $class->_read_back( $model, $c->{id}, $c->{vals} );
         $entry->{after} = $after;
-        # an undo says what it meant to put back (restores): the read-back
+        $after = $class->_compared( $c, $entry, $after );
+        # an undo says what it meant what it meant to put back (restores): the read-back
         # is compared with it, and a field that did not take is named
         if ( my $want = $c->{restores} ) {
             my @bad = map { $_->[0] } _diffs( $want, $after );
@@ -711,6 +723,18 @@ sub _call_state ($class, $ctx, $client, $model, $ids) {
     return ( undef, undef, "not verified: the operation's scope does not read $model" ) if $ctx->guard->can('allows') && !$ctx->guard->allows( $model, 'read' );
     my $rows = $client->model($model)->read( $ids, [$field] );
     return ( $field, { map { $_->{id} => $_->{$field} } @$rows } );
+}
+
+# A change that names fields in compare => [...] says Odoo may store them other than written (a domain
+# string, say). The read-back is held to what was planned for those fields: a difference is named on the
+# entry (rewritten) and the change is not verified, never passed as read back as planned.
+sub _compared ($class, $c, $entry, $after) {
+    return $after if !$after || ref $c->{compare} ne 'ARRAY' || ref $c->{vals} ne 'HASH';
+    my %want = map { $_ => $c->{vals}{$_} } grep { exists $c->{vals}{$_} } @{ $c->{compare} };
+    my @d = _diffs( \%want, $after );
+    return $after if !@d;
+    $entry->{rewritten} = { map { $_->[0] => { planned => $_->[1], now => $_->[2] } } @d };
+    return undef;
 }
 
 sub _read_back ($class, $model, $id, $vals) {

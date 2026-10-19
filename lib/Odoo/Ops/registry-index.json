@@ -75,16 +75,18 @@
          }
       },
       "Odoo::Ops::Mailing" : {
-         "files" : "Archive.pm,Blacklist.pm,Blacklisted.pm,Cancel.pm,Common.pm,Contacts.pm,Create.pm,Delete.pm,Lists.pm,Preview.pm,Process.pm,Send.pm,Status.pm,Subscribe.pm,Test.pm",
+         "files" : "Archive.pm,Blacklist.pm,Blacklisted.pm,Cancel.pm,Common.pm,ContactCountry.pm,Contacts.pm,Create.pm,Delete.pm,Lists.pm,Partition.pm,Preview.pm,Process.pm,Send.pm,Status.pm,Subscribe.pm,Test.pm",
          "ops" : {
             "mailing.archive" : "Odoo::Ops::Mailing::Archive",
             "mailing.blacklist" : "Odoo::Ops::Mailing::Blacklist",
             "mailing.blacklisted" : "Odoo::Ops::Mailing::Blacklisted",
             "mailing.cancel" : "Odoo::Ops::Mailing::Cancel",
+            "mailing.contact_country" : "Odoo::Ops::Mailing::ContactCountry",
             "mailing.contacts" : "Odoo::Ops::Mailing::Contacts",
             "mailing.create" : "Odoo::Ops::Mailing::Create",
             "mailing.delete" : "Odoo::Ops::Mailing::Delete",
             "mailing.lists" : "Odoo::Ops::Mailing::Lists",
+            "mailing.partition" : "Odoo::Ops::Mailing::Partition",
             "mailing.preview" : "Odoo::Ops::Mailing::Preview",
             "mailing.process" : "Odoo::Ops::Mailing::Process",
             "mailing.send" : "Odoo::Ops::Mailing::Send",
