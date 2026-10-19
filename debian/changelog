@@ -1,3 +1,11 @@
+libodoo-oom-perl (0.37) UNRELEASED; urgency=medium
+
+  * Regional parts of a list mailing, a basket change in fewer round trips,
+    the owner's rulings on three defaults, and OCA helpdesk on 16 and 18:
+    docs/specs/mail-37.md, shop-3.md, fixes-37.md, helpdesk-1.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 18:30:00 +0100
+
 libodoo-oom-perl (0.36) trixie; urgency=medium
 
   * Acting for a person, the shop pack on Odoo 16, a light rows check and the
