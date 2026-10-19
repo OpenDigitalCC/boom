@@ -215,6 +215,19 @@ sub for_config ($class, $config, %opt) {
 
 sub current ($class) { $CURRENT }
 
+# Odoo::Ops::Trail->as_acting(\%who, \&code): the lines code writes are those of the person a plan acts for
+# (a plan indexed after its run's acting window has closed, Odoo::Ops::Runs->index_plan)
+sub as_acting ($class, $who, $code) {
+    return $code->() if !$CURRENT || !$who;
+    my $was = $CURRENT->{acting};
+    $CURRENT->{acting} = $who;
+    my @r   = eval { $code->() };
+    my $err = $@;
+    $CURRENT->{acting} = $was;
+    die $err if $err;
+    return @r;
+}
+
 =head2 Odoo::Ops::Trail->aside(\&code)
 
 Runs C<code> and leaves the current trail and its source of the uid as they were

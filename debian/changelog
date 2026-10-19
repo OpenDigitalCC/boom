@@ -87,6 +87,8 @@ libodoo-oom-perl (0.36) UNRELEASED; urgency=medium
   * `scripts/shop16-seed.pl` turns out-of-stock orders off on the shop's
     goods, adds a reorder rule for each (the good level), a ribbon and a
     visitor login.
+  * The audit's `plan` line of an operation that acts for a person carries
+    `via` and `acts_for`, as the run's other lines do (`t/110-acting.t`).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 09:00:00 +0100
 
