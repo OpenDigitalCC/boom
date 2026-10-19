@@ -8,6 +8,7 @@ no warnings 'experimental::signatures';
 use Digest::SHA ();
 use File::Spec;
 use Time::HiRes ();
+use JSON::PP ();
 use YAML::PP ();
 
 use Odoo::Error;
@@ -63,6 +64,10 @@ C<refused> errors.
 =item * This module's C<read>, the composition helper below: a pack calls a
 core read operation through it, never by loading the core module.
 
+=item * This module's C<wizard> and C<action> (the changes of C<core.wizard> and
+C<core.action> in a pack's plan), C<has_groups> and C<may> (what the login may
+do), below.
+
 =item * Its own namespace, C<Odoo::Pack::E<lt>NameE<gt>>.
 
 =back
@@ -108,6 +113,102 @@ sub read ($class, $op, $name, %params) {
     }
     $inner->_audit_read( $inner->scope_for('read'), $report ) if $inner->can('audit_detail');
     return $report;
+}
+
+=head2 wizard($op, $plan, %params) / action($op, $plan, %params)
+
+Adds to the plan C<$plan> of the pack operation C<$op> the changes
+C<core.wizard> or C<core.action> would plan for C<%params> (their own
+parameters: C<model>, C<for>, C<records>, C<values>, C<method>, C<context> for a
+wizard; C<model>, C<record> or C<records>, C<method>, C<context>, C<args> for an
+action), and answers how many changes it added (the rows to count in the
+plan's C<input_count>). The change is the one the core operation plans: a wizard
+is created and a method called on it, an action is a public method called on
+the records or on the model, and the same checks apply (the method and the
+wizard must be listed in the model's behaviour file, the module installed). So
+the apply journals it, reads it back and names what Odoo made, and
+C<oom-ops revert> takes it back by the behaviour file's C<undo>, exactly as for
+C<core.wizard> and C<core.action>. The plan's notes are carried over.
+
+    my $n = Odoo::Ops::Pack->wizard( $self, $plan,
+        model => 'hr.holidays.cancel.leave', for => 'hr.leave', records => $id,
+        values => { reason => 'booked in error' }, method => 'action_cancel_leave' );
+
+The pack operation declares what the change calls, as for any plan: in
+C<read_scope> the model acted on (C<search_read>, C<read>) and
+C<ir.module.module> (C<search_read>); in C<write_scope> the wizard model
+(C<create> and the method) and, for an action, the model and the method; and
+the C<buckets> the change lands in (C<wizard>, C<call>, C<unknown-record>; the
+option C<bucket =E<gt> NAME> puts every change of this call in the named
+bucket instead). A call outside the scope is refused C<scope> at plan time,
+naming it.
+
+=cut
+
+sub wizard ($class, $op, $plan, %params) { return $class->_compose( $op, $plan, 'core.wizard', %params ) }
+sub action ($class, $op, $plan, %params) { return $class->_compose( $op, $plan, 'core.action', %params ) }
+
+sub _compose ($class, $op, $plan, $name, %params) {
+    require Odoo::Ops::Registry;
+    my $bucket = delete $params{bucket};
+    my $cls    = Odoo::Ops::Registry->new->class_for($name);
+    my $inner  = $cls->new( ctx => $op->ctx, params => \%params )->plan;
+    my $n = 0;
+    for my $c ( @{ $inner->changes } ) {
+        my %c = %$c;
+        delete $c{seq};
+        $c{bucket} = $bucket if defined $bucket;
+        $plan->add(%c);
+        $n++;
+    }
+    $plan->note($_) for @{ $inner->notes };
+    return $inner->input_count;
+}
+
+=head2 has_groups($op, @xmlids)
+
+Whether the person the operation runs as holds each group: C<core.has_groups>
+as a library call, answering C<< { groups => { XMLID => 1|0 }, unknown => [ XMLID ... ] } >>
+(see L<Odoo::Ops::Core::HasGroups>). The operation declares C<res.users>
+C<has_group> and C<ir.model.data> C<check_object_reference> in its C<read_scope>.
+
+=cut
+
+sub has_groups ($class, $op, @groups) {
+    return $class->read( $op, 'core.has_groups', groups => [@groups] );
+}
+
+=head2 may($op, $model, $operation)
+
+Whether the person the operation runs as may C<read>, C<write>, C<create> or
+C<unlink> the physical model C<$model>: 1 or 0, as Odoo's own access check
+answers for that login, never a guess. The question is Odoo's public one
+and differs by series: on 16 and 17 C<check_access_rights(operation,
+raise_exception=False)> on the model, from 18 C<has_access(operation)> on the
+empty recordset (which replaces it; 18 and 19 keep the old name as a deprecated
+alias, and it is not used there). It answers for the model's access list, the
+groups of the login; a record rule restricts which records of the model, and
+C<may> does not say which. A model the server does not have is Odoo's own fault,
+raised as C<fault>.
+
+The operation declares the call in its C<read_scope>, both names, since the
+series is the server's: C<< 'hr.leave' =E<gt> [ 'check_access_rights', 'has_access' ] >>.
+
+=cut
+
+my %ACCESS_OP = map { $_ => 1 } qw(read write create unlink);
+
+sub may ($class, $op, $model, $operation) {
+    Odoo::Error->throw( kind => 'usage', message => 'may: the model must be a physical model name (with a dot), got ' . ( defined $model ? "'$model'" : 'undef' ) )
+        if !defined $model || ref $model || $model !~ /\A[a-z0-9_]+(?:\.[a-z0-9_]+)+\z/;
+    Odoo::Error->throw( kind => 'usage', message => 'may: the operation must be one of read, write, create, unlink, got ' . ( defined $operation ? "'$operation'" : 'undef' ),
+        fix => "ask may( \$op, '$model', 'read' )" )
+        if !defined $operation || !$ACCESS_OP{$operation};
+    my $client = $op->client;
+    my $answer = $client->server_series >= 18
+        ? $client->execute_kw( $model, 'has_access', [ [], $operation ], {} )
+        : $client->execute_kw( $model, 'check_access_rights', [$operation], { raise_exception => JSON::PP::false } );
+    return $answer ? 1 : 0;
 }
 
 =head2 file_stamp($path)

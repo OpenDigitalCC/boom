@@ -219,6 +219,40 @@ sub audit_web ($self, $label, $outcome, $ms, %extra) {
     return;
 }
 
+=head2 route($path, $code)
+
+Runs C<$code>, the call of the web route C<$path>, when the operation in
+force declared that path (C<routes> of L<Odoo::Ops::Operation>; the scope holds
+them under C<web.route>). Any other path is refused C<scope> before a byte
+leaves, and the refusal is audited as every other. The call is audited as
+C<route PATH> with its outcome, never its parameters or its answer.
+
+=cut
+
+sub route ($self, $path, $code) {
+    if ( !$self->allows( 'web.route', $path ) ) {
+        $self->_audit( 'web', undef, "route $path", 'refused', undef, 0 );
+        Odoo::Error->throw(
+            kind    => 'refused',
+            code    => 'scope',
+            message => "route $path is outside the scope of " . ( $self->{op} // 'any operation' ),
+            fix     => "declare the path in the operation's routes => [ '$path' ]",
+        );
+    }
+    $self->{audit}->ready if $self->{audit} && !$self->{no_check};
+    my $t0 = Time::HiRes::time();
+    my @r  = eval { $code->() };
+    my $err = $@;
+    my $ms  = int( ( Time::HiRes::time() - $t0 ) * 1000 );
+    if ($err) {
+        my $cat = blessed($err) && $err->isa('Odoo::Error') && $err->kind eq 'fault' ? $err->fault_category : undef;
+        $self->_audit( 'web', undef, "route $path", ( blessed($err) && $err->isa('Odoo::Error') && $err->kind eq 'fault' ? 'fault' : 'transport' ), $cat, $ms );
+        die $err;
+    }
+    $self->_audit( 'web', undef, "route $path", 'answered', undef, $ms );
+    return $r[0];
+}
+
 sub _audit ($self, $service, $model, $method, $outcome, $cat, $ms, $asked = undef, $second_factor = undef) {
     return if !$self->{audit};
     my $is_read = defined $model && defined $method && $method =~ /^(?:read|search_read)\z/ && $service eq 'object';

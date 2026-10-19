@@ -317,6 +317,21 @@ sub class_for ($self, $name) {
         my ($r) = grep { $_->{name} eq $n } $self->refused;
         Odoo::Error->throw( kind => 'config', message => $r->{reason}, fix => 'oom-ops doctor --conf <conf> lists the packs and why one was refused' ) if $r;
     }
+    # an operation of a loaded pack that its folder does not hold: the pack, the folder and the file are named,
+    # and no scan of the other namespaces is made (they cannot hold it)
+    if ( !$pkg && $name =~ /\A([a-z][a-z0-9_]*)\.(?:[a-z][a-z0-9_.]*)\z/ && ( my $m = $self->{packs}{$1} ) ) {
+        my $pack = $1;
+        my $dir  = File::Spec->catdir( $m->{lib}, split /::/, $m->{namespace} );
+        my @have = map { File::Basename::basename($_) } $self->_pack_modules($dir);
+        ( my $seg = ( split /\./, $name )[-1] ) =~ s/(?:\A|_)([a-z0-9])/\U$1/g;
+        Odoo::Error->throw(
+            kind    => 'usage',
+            message => "pack $pack has no operation '$name': it looked in $dir/, which "
+                . ( @have ? 'holds ' . join( ', ', @have ) : 'holds no module' )
+                . ", and expected a module there (such as $seg.pm) whose op_name is '$name'",
+            fix     => "put the operation's module in $dir/ (the namespace $m->{namespace} names the folder) and check its op_name; oom-ops list names the operations",
+        );
+    }
     if ( !$pkg ) {
         $self->_scan_all;
         $pkg = $self->_load($name);

@@ -215,7 +215,7 @@ my $rels  = $partner->relations;             # field => {type, relation}
 
 # sets and rows
 my $ids  = $partner->search([['is_company', '=', 1]], limit => 10);
-my $n    = $partner->count([['customer_rank', '>', 0]]);
+my $n    = $partner->count([['customer_rank', '>', 0]]);   # search_count is the same call
 my $rows = $partner->search_read([['is_company', '=', 1]],
                                  ['name', 'city'], limit => 10);
 my $all  = $partner->all([['active', '=', 1]], ['name']);  # id-paged walk
@@ -228,6 +228,18 @@ say $_->name for $rec->child_ids->records;            # x2many, one read
 my $order = $odoo->model('sale.order')->find([['name', '=', 'S01603']]);
 say $order->dt('date_order')->ymd if $order;          # Time::Piece, UTC
 ```
+
+An id that was a Perl hash key is a string, and Odoo answers a string id for a
+many2one with no rows and no error (`parent_id = "12"`: observed on 16, 18 and
+19; for `id in ["12"]` Odoo reads the strings as numbers), so a domain is sent
+with its ids as numbers: in a leaf on `id` (or a path ending
+`.id`) or on a many2one, one2many or many2many field, a value that is a string
+of digits, alone or in a list, goes as an integer, and a string that is not
+digits in a list for such a field, or for `id`, is refused `usage`, naming the
+field and the value. The field's type is read from `fields_get`. A many2one
+compared with `=` or `!=` to text that is not digits is left for Odoo to match
+by name. The same holds for the `ids` of a plan's `write`, `unlink` and `call`
+changes.
 
 What loads when: a record's first touch reads the model's
 `default_fields` — stored scalar and many2one fields. Binary,

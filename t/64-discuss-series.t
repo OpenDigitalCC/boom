@@ -40,8 +40,8 @@ sub apply ( $fake, $login, $plan ) {
     Odoo::Ops::Runner->apply( ctx_for( $fake, $login, allow_writes => 1, approval => 'none' ), $plan, dir => tempdir( DIR => $tmp ) );
 }
 sub rows ($report) { @{ $report->{rows} } }
-sub change ($plan) { ( grep { $_->{action} eq 'custom' } @{ $plan->changes } )[0] }
-sub said ( $res, $handler ) { my ( undef, $jl ) = Odoo::Ops::Journal->read( $res->to_hash->{journal} ); ( grep { ( $_->{handler} // '' ) eq $handler } @$jl )[0]{returned}{says} }
+sub change ($plan) { ( grep { $_->{action} =~ /\A(?:custom|route)\z/ } @{ $plan->changes } )[0] }
+sub said ( $res, $handler ) { my ( undef, $jl ) = Odoo::Ops::Journal->read( $res->to_hash->{journal} ); ( grep { ( $_->{handler} // '' ) eq $handler || $handler eq 'discuss.seen' && $_->{action} eq 'route' } @$jl )[0]{returned}{says} }
 
 for my $series ( 18, 19 ) {
     subtest "Odoo $series" => sub {
@@ -92,7 +92,7 @@ for my $series ( 18, 19 ) {
         my $np = run_op( $fake, 'cy', 'discuss.seen', channel => 1 );
         my $nr = apply( $fake, 'cy', $np );
         ok( $nr->ok, 'a login with no member row: Odoo answers nothing, so apply does not fail' );
-        like( said( $nr, 'discuss.seen' ), qr/channel 1: this login has no membership row there; Odoo answered and moved nothing/, '... and says nothing moved' );
+        like( said( $nr, 'discuss.seen' ), qr{web route /discuss/channel/mark_as_read answered$}, '... and says the route answered, with no read-back to claim' );
         isnt( $nr->verified, 1, '... and does not call it verified' );
 
         # delete: the shape the series takes, the marker, the parent
