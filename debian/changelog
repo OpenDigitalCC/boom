@@ -1,3 +1,11 @@
+libodoo-oom-perl (0.36) UNRELEASED; urgency=medium
+
+  * Acting for a person, the shop pack on Odoo 16, a light rows check and
+    the OOM Lab's HR-apps findings: docs/specs/core-36.md, shop-2.md,
+    lab-36.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 09:00:00 +0100
+
 libodoo-oom-perl (0.35) trixie; urgency=medium
 
   * Pack names a lazysite binding accepts, and live tests that do not
