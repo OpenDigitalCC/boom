@@ -9,6 +9,23 @@ libodoo-oom-perl (0.35) UNRELEASED; urgency=medium
     `crm_page.leads`, `crm_page.stages`, `crm_page.lead`, `crm_page.messages`,
     `crm_page.stage`, `crm_page.note`, `crm_page.create`, with no alias for
     the old names. `t/66-packs.t`, `packs/crm_page/t/20-crm_page-live.t`.
+  * A person's call makes only the round trips its queries need
+    (docs/specs/perf-2.md): through `oomd`, a read as an ordinary login is
+    4 requests for 4 queries where it was 8, and the median is within about
+    6 ms of raw JSON-RPC where it was about 220 ms above.
+  * The state of `ir.model.fields` is read through a login that may read it,
+    so a person's field definitions are kept: `oomd` uses its own
+    connection credential, the library the new `cache_stamp_conf` (an ops
+    config). Definitions stay per login. `oom-ops doctor` reports
+    `config.fields_cache`.
+  * `oomd` remembers who a session is for `cache_ttl_session` seconds
+    (default 60, `0` asks every time), by a digest of the session id, in
+    memory only, and forgets it on a session fault; and keeps one
+    kept-alive connection to Odoo per worker, with no cookies of its own
+    (each request carries its own), reopened once for a read and never for
+    a write. `t/70-perf-2.t`, and `t/70-latency-live.t` (gate
+    `ODOO_OOM_LIVE_LATENCY=1`, in `live-proof.sh`) compares oomd with raw
+    JSON-RPC.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 12:00:00 +0100
 

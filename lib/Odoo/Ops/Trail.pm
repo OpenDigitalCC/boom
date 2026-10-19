@@ -213,6 +213,26 @@ sub for_config ($class, $config, %opt) {
 
 sub current ($class) { $CURRENT }
 
+=head2 Odoo::Ops::Trail->aside(\&code)
+
+Runs C<code> and leaves the current trail and its source of the uid as they were
+before it. A second context built in the middle of a request (the daemon's own
+connection, which reads what a person may not) would otherwise speak for the
+request in the audit.
+
+=cut
+
+sub aside ($class, $code) {
+    my $was = $CURRENT;
+    my $us  = $was ? $was->{uid_source} : undef;
+    my @r   = eval { wantarray ? $code->() : scalar $code->() };
+    my $err = $@;
+    $CURRENT = $was;
+    $was->{uid_source} = $us if $was;
+    die $err if $err;
+    return wantarray ? @r : $r[0];
+}
+
 =head2 Odoo::Ops::Trail->begin(\@argv)
 
 Starts the trail of the config the command line names (C<--conf F> or C<-c F>),

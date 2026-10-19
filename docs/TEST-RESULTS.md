@@ -2245,3 +2245,25 @@ From docs/specs/packs-2.md. Offline: `./scripts/run-tests.sh --summary` passes (
 Live, `./scripts/live-proof.sh <S> packs/crm_page/t/20-crm_page-live.t` (the pack renamed `crm_page`, version 2.0.0): 16, 18 and 19 pass (6 tests each, as before the rename). 17 and hr18 are not probed.
 
 Found: the core operation `stock.link-stranded` has a hyphen, so a lazysite binding cannot take it; `t/66-packs.t` lists it as the one known exception.
+
+## 2026-10-19 - A person's call makes only the round trips its queries need (perf-2), live on 16, 18 and 19
+
+From docs/specs/perf-2.md. Offline: `./scripts/run-tests.sh --summary` passes (133 files, 9731 tests). `t/70-perf-2.t` (91 tests) holds: a person's field definitions kept against a state read through another login, and none without one; the definitions of two logins never mixed in a file or an answer; the state read once for many clients in `cache_ttl_version`; a session's identity remembered by the SHA-256 of its id, in memory only, absent from every file the worker wrote, forgotten on a session fault and not asked again silently; one shared handle with no cookie jar, three requests (two people and one with no session) each sending only its own cookies; a closed connection reopened once for a read and never for a write; `cache_stamp_conf`; the doctor line `config.fields_cache`.
+
+Live, `t/70-latency-live.t` (gate `ODOO_OOM_LIVE_LATENCY=1`): a login made under the stamp `lat-1019` with `base.group_user` only (not an administrator), a fixed read of four queries (`Odoo::Test::Perf2Ops::Page`: three `search_read` of three models and a `read_group`) asked of a daemon the test starts (one worker, a private socket) with that login's session id, alternating with the same four calls as raw JSON-RPC on one kept-alive connection; 3 warm-ups, then 20 runs of each. Requests are counted at `HTTP::Tiny` (`Odoo::Test::HttpCount`, loaded into the daemon by `PERL5OPT`). The host was busy (load 30 to 40, the cluster is shared), so the absolute values are high and only the pairs within one run compare. Medians in ms, requests per run in brackets:
+
+```datatable
+columns: Series | oomd before | raw before | gap before | oomd after | raw after | gap after
+widths: 1.5cm | X | X | X | X | X | X
+bold: 1
+---
+16 | 416.2 (8) | 198.2 (4) | 218.0 | 203.8 (4) | 199.4 (4) | 4.4
+18 | 447.6 (8) | 213.4 (4) | 234.2 | 213.0 (4) | 207.6 (4) | 5.4
+19 | 442.0 (8) | 212.7 (4) | 229.3 | 215.3 (4) | 209.4 (4) | 5.9
+```
+
+"Before" is the same test on the code of 0.34 (the library files stashed; the test files unchanged): the test fails there, on both its round-trip check (8 requests for 4 queries: who the session is, the three `fields_get`) and its margin. "After" passes on all three. The load beside each pair is in the FACT lines of the run (1-minute load before and after the 40 runs: 16: 37.6 and 38.1 after, 38.9 and 40.2 before; 18: 39.8 and 39.2 after, 37.9 and 36.6 before; 19: 35.0 and 33.5 after, 31.4 and 29.7 before). The first request of a daemon, which pays the definitions, the state and the identity, is 12 requests (16: 1174 ms, 18: 3288 ms, 19: 1813 ms under that load). The margin of the test is 40 ms; the gaps seen are 4.4, 5.4 and 5.9 ms, so it can be tightened to about 15 ms (the spec's target is 20) once the host is quiet.
+
+The full live set on 16 (`live-series.sh 16` run from the worktree, then `live-proof.sh 16 t/*live*.t`): every file passes except two that fail the same way on the code of 0.34 (the stash check, 2026-10-19): `t/91-comms-live.t` test 12 (the composer leaves a mail `sent`, not as expected; the instance's mail setup) and `t/37-doctor-operator-live.t` test 4 (`pack.crm-page` is a warning: an installed 0.34 package left `/usr/share/odoo-oom/packs/crm-page`, which the pack-name rule of packs-2 refuses; the instance is not the cause). The other 38 files of `live-proof.sh 16 t/*live*.t` pass (1649 tests in all), `t/70-latency-live.t` among them, and the files of `live-series.sh 16` pass; its doctor line reports the same pack warning and 10 info lines, `config.fields_cache` among them.
+
+Found: the cold request of a person is 12 requests where the definitions of three models, the state (three reads) and the session are paid together; that is paid once per worker, not per call. 17 and hr18 are not probed.
