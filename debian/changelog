@@ -1,3 +1,10 @@
+libodoo-oom-perl (0.35) UNRELEASED; urgency=medium
+
+  * Pack names a lazysite binding accepts, and live tests that do not
+    depend on the instance: docs/specs/packs-2.md, fixes-35.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 12:00:00 +0100
+
 libodoo-oom-perl (0.34) trixie; urgency=medium
 
   * The opt-in data cache, a file parameter type, fast JSON and the queued
