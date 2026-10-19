@@ -1,5 +1,5 @@
 name: shop
-version: 1.0.0
+version: 1.1.0
 oom_min: "0.36"
 namespace: Odoo::Pack::Shop
 series: [16]

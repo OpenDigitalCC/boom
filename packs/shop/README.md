@@ -6,7 +6,7 @@ It is for the sites agent. Each operation lists its parameters, what its report 
 
 ```text
 packs/shop/
-  pack.yaml        name shop, version 1.0.0, series [16]
+  pack.yaml        name shop, version 1.1.0, series [16]
   lib/Odoo/Pack/Shop/*.pm
   t/               10-shop.t (offline), 20-shop-live.t and 30-shop-latency-live.t (shop16)
 ```
