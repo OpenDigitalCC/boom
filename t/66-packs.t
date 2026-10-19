@@ -408,9 +408,7 @@ PM
     my @names = Odoo::Ops::Registry->new( pack_dirs => [], cache_dir => $cache )->names;
     cmp_ok( scalar @names, '>', 50, 'core operations are listed' );
     my @misfits = grep { $_ !~ /\A[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\z/ } @names;
-    # stock.link-stranded predates the rule and is journalled by that name; renaming it is the owner's call
-    # (in the packs-2 report). This list shrinks to empty when it is renamed.
-    is_deeply( \@misfits, ['stock.link-stranded'], 'every core operation name is [a-z][a-z0-9_]* per dotted segment, but the one known name' );
+    is_deeply( \@misfits, [], 'every core operation name is [a-z][a-z0-9_]* per dotted segment' );
 }
 
 # ---- run-tests.sh --pack ----------------------------------------------------------------------------------

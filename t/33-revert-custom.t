@@ -111,7 +111,7 @@ my $jpath = File::Spec->catfile( $tmp, 'handmade.jsonl' );
     my $j = Odoo::Ops::Journal->create($jpath);
     $j->header( op => 'mixed', plan_fingerprint => 'f', instance => $inst, actor => 't', started => 'now' );
     $j->change( seq => 1, bucket => 'dispatch', action => 'custom', kind => 'dispatch', handler => 'stock.dispatch', model => 'stock.picking', id => 9, key => 'dispatch:1', outcome => 'done' );
-    $j->change( seq => 2, bucket => 'link', action => 'custom', kind => 'link', handler => 'stock.link-stranded', model => 'sale.order.line', id => 3, key => 'link:1', outcome => 'done' );
+    $j->change( seq => 2, bucket => 'link', action => 'custom', kind => 'link', handler => 'stock.link_stranded', model => 'sale.order.line', id => 3, key => 'link:1', outcome => 'done' );
     $j->change( seq => 3, bucket => 'settings', action => 'custom', kind => 'settings', handler => 'core.configure', model => 'res.config.settings', id => 1, key => 'settings', outcome => 'done' );
     $j->change( seq => 4, bucket => 'x', action => 'custom', kind => 'x', handler => 'no.such.op', model => 'res.partner', id => 1, key => 'x', outcome => 'done' );
     $j->change( seq => 5, bucket => 'net', action => 'custom', kind => 'transfer', handler => 'stock.net', model => 'stock.picking', key => 'quant:1', outcome => 'failed' );
@@ -125,5 +125,19 @@ is( $why{2}, 'undone by a return picking - plan one with stock.return', 'a link:
 like( $why{3}, qr/core\.configure settings has no inverse/, 'a configure setting: no inverse' );
 like( $why{4}, qr/no\.such\.op is not a known operation/, 'an unknown handler: said so' );
 ok( !( grep { $_->{action} ne 'hold' } @{ $mixed->changes } ), 'nothing but holds' );
+
+# --- a journal written before the rename names the old handler ------------------------------
+{
+    my $opath = File::Spec->catfile( $tmp, 'old-handler.jsonl' );
+    my $j = Odoo::Ops::Journal->create($opath);
+    $j->header( op => 'stock.link-stranded', plan_fingerprint => 'f', instance => $inst, actor => 't', started => 'now' );
+    $j->change( seq => 1, bucket => 'link', action => 'custom', kind => 'link', handler => 'stock.link-stranded', model => 'sale.order.line', id => 3, key => 'link:1', outcome => 'done' );
+    $j->footer( finished => 'now', counts => {} );
+    my $old = revert( $fake, $opath );
+    is_deeply( $old->buckets, { irreversible => 1 }, 'a journal naming stock.link-stranded reverts: the handler is found under its new name' );
+    is( $old->changes->[0]{reason}, 'undone by a return picking - plan one with stock.return', 'and says what the new name says' );
+    eval { Odoo::Ops::Registry->new->class_for('stock.link-stranded') };
+    like( "$@", qr/no operation 'stock\.link-stranded'/, 'the old name is not an operation to run, list or describe' );
+}
 
 done_testing;

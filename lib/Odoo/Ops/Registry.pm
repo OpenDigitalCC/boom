@@ -55,7 +55,9 @@ says why. C<< Odoo::Ops::Registry->use_config($config) >> makes the registries
 a process makes without arguments read that config's packs (a context does so
 when it is made).
 
-C<names> needs no module loaded. C<list>, C<describe> and C<matrix> load every
+C<class_for_handler> is C<class_for> for a name read from a journal or a plan (a
+revert, a resume): it also takes the names an earlier release recorded for an
+operation since renamed. C<names> needs no module loaded. C<list>, C<describe> and C<matrix> load every
 operation by asking C<class_for> for each name. A name the index does not hold
 is looked for by scanning every namespace, and that is said once on standard
 error.
@@ -324,6 +326,15 @@ sub class_for ($self, $name) {
         message => "no operation '$name' (known: " . join( ', ', $self->names ) . ')',
         fix     => 'oom-ops list names the operations',
     );
+}
+
+# A handler named by a journal or a plan is looked up here, never by class_for: journals and plans written before the
+# rename of stock.link-stranded name it so, and a revert or resume of one must still find its class. Only the
+# lookup of a recorded name maps it; run, list and describe know the current name alone.
+my %RECORDED_AS = ( 'stock.link-stranded' => 'stock.link_stranded' );
+
+sub class_for_handler ($self, $name) {
+    return $self->class_for( defined $name && exists $RECORDED_AS{$name} ? $RECORDED_AS{$name} : $name );
 }
 
 1;

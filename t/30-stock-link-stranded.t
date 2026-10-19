@@ -44,7 +44,7 @@ sub strand ($fake, $ch, $lot, $qty) {
         location_id => 1, location_dest_id => 3, qty_done => $qty } ], {} );
 }
 
-ok( $reg->class_for('stock.link-stranded'), 'stock.link-stranded is registered' );
+ok( $reg->class_for('stock.link_stranded'), 'stock.link_stranded is registered' );
 
 # --- the whole shape: dispatch, a line added to the done pick, link ---------------------------------
 my $fake = Odoo::Test::StockFixture->new( sales => 1 );
@@ -60,7 +60,7 @@ is( $fake->record( 'sale.order.line', $o->{lines}{1} )->{qty_delivered}, 120, 'a
 my $out_la = sub { my ($q) = grep { $_->{location_id} == 3 && $_->{lot_id} == 4 && !$_->{package_id} } values %{ $fake->{data}{'stock.quant'} }; $q->{quantity} };
 is( $out_la->(), 35, 'ten more units sit in output' );
 
-my $plan = run_op( $fake, 'stock.link-stranded', orders => 'S00123' );
+my $plan = run_op( $fake, 'stock.link_stranded', orders => 'S00123' );
 is_deeply( $plan->buckets, { link => 1 }, 'one stranded move, one link' ) or diag explain $plan->to_hash->{changes};
 my $c = $plan->changes->[0];
 is( $c->{kind}, 'link', 'kind link' );
@@ -81,7 +81,7 @@ is_deeply( $new->{move_orig_ids}, [$stranded], 'and the stranded move as its ori
 is( $new->{date}, '2026-09-07 12:00:00', 'dated to the delivery' );
 is( scalar( grep { $_->[0] == $o->{delivery} } @{ $fake->{posted} } ), 2, 'a note on the delivery (beside the dispatch note)' );
 like( $fake->{posted}[-1][1], qr/Stranded pick stock linked to this delivery \(S00123\)/, 'saying what happened' );
-is_deeply( run_op( $fake, 'stock.link-stranded', orders => 'S00123' )->buckets, { 'no-stranded' => 1 }, 're-plan: the stranded move has an onward move now' );
+is_deeply( run_op( $fake, 'stock.link_stranded', orders => 'S00123' )->buckets, { 'no-stranded' => 1 }, 're-plan: the stranded move has an onward move now' );
 
 # --- every hold ---------------------------------------------------------------------------------------
 my $h = Odoo::Test::StockFixture->new( sales => 1 );
@@ -98,7 +98,7 @@ my $g = done_chain( $h, 'S10006', ordered => 85 );       strand( $h, $g, 4, 10 )
 my $i = done_chain( $h, 'S10007' );                      strand( $h, $i, 4, 10 );
 $h->insert( 'stock.move', { name => 'by hand', product_id => 1, product_uom_qty => 3, quantity_done => 3, picking_id => $i->{delivery}, state => 'done', location_id => 3, location_dest_id => 4, product_uom => 1, move_orig_ids => [], move_dest_ids => [], move_line_ids => [] } );
 done_chain( $h, 'S10008' );
-my $hold = run_op( $h, 'stock.link-stranded', orders => 'S10001,S10002,S10003,S10004,S10005,S10006,S10007,S10008,S99999' );
+my $hold = run_op( $h, 'stock.link_stranded', orders => 'S10001,S10002,S10003,S10004,S10005,S10006,S10007,S10008,S99999' );
 is_deeply( $hold->buckets, { link => 1, invoiced => 1, 'delivery-not-done' => 1, 'no-sale-line' => 1, 'not-free' => 1, 'over-delivery' => 1, 'already-linked' => 1, 'no-stranded' => 1, 'no-order' => 1 },
     'every bucket; the nine rows sum' ) or diag explain $hold->buckets;
 my %by = map { $_->{key} => $_ } @{ $hold->changes };
@@ -115,15 +115,15 @@ like( $by{$ov}{reason}, qr/delivered 80 \+ 10 = 90 exceeds ordered 85 \(allow_ov
 my ($al) = grep { /^link:S10007/ } keys %by;
 like( $by{$al}{reason}, qr/already carries unlinked done move/, 'already-linked' );
 is( $by{'link:S10008'}{bucket}, 'no-stranded', 'no-stranded' );
-is( run_op( $h, 'stock.link-stranded', orders => 'S10006', allow_over => 1 )->buckets->{link}, 1, 'allow_over=1 permits the over-delivery' );
-is( run_op( $h, 'stock.link-stranded', orders => 'S10001', date => '2026-09-10' )->changes->[0]{vals}{date}, '2026-09-10 12:00:00', 'date= backdates to another day' );
+is( run_op( $h, 'stock.link_stranded', orders => 'S10006', allow_over => 1 )->buckets->{link}, 1, 'allow_over=1 permits the over-delivery' );
+is( run_op( $h, 'stock.link_stranded', orders => 'S10001', date => '2026-09-10' )->changes->[0]{vals}{date}, '2026-09-10 12:00:00', 'date= backdates to another day' );
 
 # two stranded moves on one line add up
 my $two = Odoo::Test::StockFixture->new( sales => 1 );
 my $t = done_chain( $two, 'S10100', ordered => 100, delivered => 80 );
 strand( $two, $t, 4, 10 );
 strand( $two, $t, 4, 8 );
-my $tp = run_op( $two, 'stock.link-stranded', orders => 'S10100' );
+my $tp = run_op( $two, 'stock.link_stranded', orders => 'S10100' );
 is_deeply( $tp->buckets, { link => 2 }, 'two stranded moves, two changes' );
 is_deeply( [ map { [ @{ $_->{vals} }{qw(delivered_before delivered_after)} ] } @{ $tp->changes } ], [ [ 80, 90 ], [ 90, 98 ] ], 'each expects the quantity after the one before' );
 my $tr = apply( $two, $tp );
@@ -137,8 +137,8 @@ open my $fh, '>', $file or die;
 print $fh JSON::PP::encode_json( { key => 'a', values => { order => 'S10001' } } ), "\n";
 print $fh JSON::PP::encode_json( { key => 'b', values => { order => 'S10001' }, held => 'rule:not yet' } ), "\n";
 close $fh;
-is_deeply( run_op( $h, 'stock.link-stranded', rows => $file )->buckets, { link => 1, 'held-rule' => 1 }, 'rows= reads a file; a held row is carried' );
-like( caught { run_op( $h, 'stock.link-stranded' ) }, qr/exactly one of orders, rows/, 'a source is required' );
-like( caught { run_op( $h, 'stock.link-stranded', orders => 'S10001', date => 'yesterday' ) }, qr/date 'yesterday' is not YYYY-MM-DD/, 'date checked' );
+is_deeply( run_op( $h, 'stock.link_stranded', rows => $file )->buckets, { link => 1, 'held-rule' => 1 }, 'rows= reads a file; a held row is carried' );
+like( caught { run_op( $h, 'stock.link_stranded' ) }, qr/exactly one of orders, rows/, 'a source is required' );
+like( caught { run_op( $h, 'stock.link_stranded', orders => 'S10001', date => 'yesterday' ) }, qr/date 'yesterday' is not YYYY-MM-DD/, 'date checked' );
 
 done_testing;

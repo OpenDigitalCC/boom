@@ -208,7 +208,7 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   the same handler, or a plain write or unlink) or `(undef, $reason)`,
   and `revert` adds the change or holds the row with the reason.
   Today: a stock transfer (`stock.net`, `stock.relocate`) is undone by
-  the opposite transfer; `stock.dispatch` and `stock.link-stranded` are
+  the opposite transfer; `stock.dispatch` and `stock.link_stranded` are
   held "undone by a return picking - plan one with stock.return";
   `core.configure` settings, chart and language installs are held (no
   inverse); any other handler without `undo_custom` is held, naming the
@@ -2539,7 +2539,7 @@ wizard is always refused. On 16 a picking made immediate (`immediate_transfer`)
 is validated with no backorder question even when done is below demand; the
 choice arises on a picking that is not immediate.
 
-## Stock dispatch (`stock.dispatch`, `stock.link-stranded`)
+## Stock dispatch (`stock.dispatch`, `stock.link_stranded`)
 
 `stock.dispatch` records dispatches that left without being recorded.
 It takes rows already in its own shape - `rows=<file.jsonl>` or
@@ -2584,7 +2584,7 @@ exist until the pick is validated (a push rule makes it); an order with
 one open pick and no delivery plans through the pick and apply finds the
 delivery it made.
 
-`stock.link-stranded` repairs what staff leave behind when they add a
+`stock.link_stranded` repairs what staff leave behind when they add a
 line to a pick that is already done (SA3): a done move into output with
 no sale line and no onward move, the goods stuck there and the order
 "nothing to invoice". `orders=S02591,S02577` (or `rows=`) plans one
