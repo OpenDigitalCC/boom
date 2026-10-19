@@ -93,6 +93,9 @@ package FakeWeb {
             if $s->{mode}{error};
         return { success => 0, status => 400, reason => 'Bad Request', headers => { 'content-type' => 'text/html' }, content => "<html><strong>Error message:</strong>\n<pre>No attachment found for this bill</pre></html>" }
             if $s->{mode}{error400};
+        # a site with the website module puts editing attributes on the tags around the message
+        return { success => 0, status => 400, reason => 'Bad Request', headers => { 'content-type' => 'text/html' }, content => qq{<html><p><strong data-oe-model="ir.ui.view" data-oe-id="1" data-oe-field="arch" data-oe-xpath="/t[1]/p[1]/strong[1]">Error message:</strong>\n<pre data-oe-x="1">Site report &#39;Y&#39; has an issue.</pre></p></html>} }
+            if $s->{mode}{error400site};
         return { success => 0, status => 502, reason => "Bad Gateway", headers => { "content-type" => "text/html" }, content => "<html>nginx</html>" }
             if $s->{mode}{bare502};
         my ( $fmt, $name, $id ) = $path =~ m{^/report/(pdf|html|text)/([^/]+)/(\d+)\z} or return { success => 0, status => 404, reason => 'Not Found', headers => {}, content => '' };
@@ -331,6 +334,11 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     ok( $e->is_fault, 'a 400 with Odoo\'s message is Odoo\'s fault too' );
     like( $e->message, qr/HTTP 400 Bad Request: No attachment found for this bill\z/, '... with the message as Odoo worded it' );
     delete $web->{mode}{error400};
+    $web->{mode}{error400site} = 1;
+    $e = caught { run_op( $ctx, 'core.report', %o ) };
+    ok( $e->is_fault, 'a 400 from a website-themed error page is Odoo\'s fault too' );
+    like( $e->message, qr/HTTP 400 Bad Request: Site report 'Y' has an issue\.\z/, '... with the message read through the editing attributes' );
+    delete $web->{mode}{error400site};
     $web->{mode}{bare502} = 1;
     $e = caught { run_op( $ctx, 'core.report', %o ) };
     ok( $e->is_transport, 'a 502 with no Odoo message stays transport' );
@@ -342,7 +350,7 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     like( $e->message, qr/inside one worker under the server's time limit/, 'and the worker limit' );
     delete $web->{mode}{timeout};
     my @audit = grep { ( $_->{service} // '' ) eq 'web' } @{ $ctx->audit->records };
-    is_deeply( [ map { $_->{outcome} } @audit ], [qw(fault fault transport transport)], 'every failure audited' );
+    is_deeply( [ map { $_->{outcome} } @audit ], [qw(fault fault fault transport transport)], 'every failure audited' );
 }
 {
     # 200 with the wrong bytes under a pdf type
