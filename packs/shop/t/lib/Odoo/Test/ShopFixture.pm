@@ -68,7 +68,10 @@ sub world ($class = __PACKAGE__, %o) {
                 website_sequence => $int->(),
             },
             'product.product' => { product_tmpl_id => $m2o->('product.template'), active => $bool->(), free_qty => $num->(), detailed_type => $c->(), display_name => $c->(), default_code => $c->(),
-                product_template_attribute_value_ids => $m2m->('product.template.attribute.value') },
+                product_template_attribute_value_ids => $m2m->('product.template.attribute.value'),
+                # the template's fields, which Odoo's product.product reaches by _inherits (read through the template below)
+                sale_ok => $bool->(), is_published => $bool->(), available_threshold => $num->(), show_availability => $bool->(), allow_out_of_stock_order => $bool->(),
+                out_of_stock_message => $c->(), uom_id => $m2o->('uom.uom') },
             'stock.warehouse.orderpoint' => { product_id => $m2o->('product.product'), warehouse_id => $m2o->('stock.warehouse'), product_max_qty => $num->(), active => $bool->() },
             'delivery.carrier' => { name => $c->(), delivery_type => $c->(), is_published => $bool->(), website_published => $bool->() },
             'choose.delivery.carrier' => { order_id => $m2o->('sale.order'), carrier_id => $m2o->('delivery.carrier'), delivery_price => $num->(), delivery_type => $c->(), delivery_message => $c->() },
@@ -288,10 +291,20 @@ sub install ($f) {
     # ---- free_qty is a computed field of the context's warehouse
     $f->{methods}{'product.product.read'} = sub ( $fk, $margs, $kw ) {
         local $fk->{methods}{'product.product.read'};
-        my $rows = $fk->call( 'object', 'execute_kw', 'd', $fk->{caller_uid}, 'k', 'product.product', 'read', $margs, { %$kw, fields => [ grep { $_ ne 'free_qty' } @{ $kw->{fields} // [] } ] } );
+        my %inherited = map { $_ => 1 } qw(sale_ok is_published available_threshold show_availability allow_out_of_stock_order out_of_stock_message uom_id);
+        my $rows = $fk->call( 'object', 'execute_kw', 'd', $fk->{caller_uid}, 'k', 'product.product', 'read', $margs, { %$kw, fields => [ grep { $_ ne 'free_qty' && !$inherited{$_} } @{ $kw->{fields} // [] } ] } );
         my %want = map { $_ => 1 } @{ $kw->{fields} // [] };
+        my @take = grep { $inherited{$_} } sort keys %want;
+        my %tmpl;
+        if (@take) {
+            my @tids = do { my %s; grep { !$s{$_}++ } map { _id( $fk->{data}{'product.product'}{ $_->{id} }{product_tmpl_id} ) } @$rows };
+            local $fk->{methods}{'product.template.read'};
+            %tmpl = map { $_->{id} => $_ } @{ $fk->call( 'object', 'execute_kw', 'd', $fk->{caller_uid}, 'k', 'product.template', 'read', [ \@tids, \@take ], { context => { active_test => JSON::PP::false } } ) };
+        }
         for my $r (@$rows) {
             $r->{free_qty} = free_qty( $fk, $r->{id}, $kw->{context}{warehouse} ) if $want{free_qty};
+            my $t = $tmpl{ _id( $fk->{data}{'product.product'}{ $r->{id} }{product_tmpl_id} ) } // {};
+            $r->{$_} = $t->{$_} for @take;
         }
         return $rows;
     };
@@ -411,6 +424,8 @@ sub install ($f) {
         }
         return JSON::PP::true;
     };
+    # the shop login holds Sales User: Odoo lets it unlink an order line but not a quotation (checked live on shop16, docs/TEST-RESULTS.md)
+    $f->{methods}{'sale.order.unlink'} = sub ( $fk, $margs, $kw ) { $fk->_access_fault( 'Sales Order', 'sale.order', ['Sales/Administrator'] ) };
     $f->{methods}{'sale.order.message_subscribe'} = sub ( $fk, $margs, $kw ) { return JSON::PP::true };
     return;
 }

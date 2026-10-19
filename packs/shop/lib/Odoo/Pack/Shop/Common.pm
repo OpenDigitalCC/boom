@@ -150,6 +150,9 @@ reorder rules in the shop's warehouse (undef where it has none: such a product i
 =item * C<band>: C<none> at or below 0, C<low> up to C<low>, C<good> at or above C<good>, else C<available>. A product
 Odoo does not keep stock of (not C<detailed_type> C<product>) is C<available> and C<tracked> 0;
 
+=item * with C<< bands =E<gt> 0 >> the reorder rules are not read: C<good> and C<band> are undef (the shop.line, shop.basket_from
+and shop.confirm answers use neither);
+
 =item * C<orderable> and C<reason>: C<no-longer-available> for an archived variant or template, or one not for sale
 or not published; C<out-of-stock> for a stocked product with no free stock that does not allow out-of-stock orders.
 
@@ -171,37 +174,39 @@ sub band ($free, $low, $good, $tracked) {
     return 'available';
 }
 
-sub stock ($class, $op, $ids) {
+sub stock ($class, $op, $ids, %o) {
     my @ids = do { my %s; grep { !$s{$_}++ } @$ids };
     return {} if !@ids;
+    my $bands = exists $o{bands} ? $o{bands} : 1;
     my $web = $class->website($op);
     my $svc = $op->service_client;
-    my $vars = $svc->model('product.product')->read( \@ids, [qw(product_tmpl_id active free_qty detailed_type display_name default_code)],
+    # one read: the variant and, through the template it inherits from, the template's own fields (Odoo's product.product reaches
+    # them by _inherits, as a variant's form shows them). A template is archived with its variants, so the variant's active is both.
+    my $vars = $svc->model('product.product')->read( \@ids, [qw(product_tmpl_id active free_qty detailed_type display_name default_code
+            sale_ok is_published available_threshold show_availability allow_out_of_stock_order out_of_stock_message uom_id)],
         context => { warehouse => $web->{warehouse_id}, active_test => JSON::PP::false } );
-    my %tids = map { id_of( $_->{product_tmpl_id} ) => 1 } @$vars;
-    my $tmpls = @$vars ? $svc->model('product.template')->read( [ sort { $a <=> $b } keys %tids ],
-        [qw(name sale_ok is_published active available_threshold show_availability allow_out_of_stock_order out_of_stock_message uom_id)],
-        context => { active_test => JSON::PP::false } ) : [];
-    my %t = map { $_->{id} => $_ } @$tmpls;
-    my $rules = @$vars ? $svc->model('stock.warehouse.orderpoint')->search_read( [ [ 'product_id', 'in', [ map { $_->{id} } @$vars ] ], [ 'warehouse_id', '=', $web->{warehouse_id} ] ], [qw(product_id product_max_qty)] ) : [];
     my %good;
-    for my $r (@$rules) {
-        my $p = id_of( $r->{product_id} );
-        my $m = num( $r->{product_max_qty} );
-        $good{$p} = $m if !defined $good{$p} || $m > $good{$p};
+    if ( $bands && @$vars ) {
+        my $rules = $svc->model('stock.warehouse.orderpoint')->search_read( [ [ 'product_id', 'in', [ map { $_->{id} } @$vars ] ], [ 'warehouse_id', '=', $web->{warehouse_id} ] ], [qw(product_id product_max_qty)] );
+        for my $r (@$rules) {
+            my $p = id_of( $r->{product_id} );
+            my $m = num( $r->{product_max_qty} );
+            $good{$p} = $m if !defined $good{$p} || $m > $good{$p};
+        }
     }
-    my $uoms = $svc->model('uom.uom')->read( [ grep { defined } map { id_of( $_->{uom_id} ) } values %t ], [qw(name rounding)] );
+    my %uomids = map { $_ => 1 } grep { defined } map { id_of( $_->{uom_id} ) } @$vars;
+    my $uoms = %uomids ? $svc->model('uom.uom')->read( [ sort { $a <=> $b } keys %uomids ], [qw(name rounding)] ) : [];
     my %uom = map { $_->{id} => $_ } @$uoms;
     my %out;
     for my $v (@$vars) {
-        my $t = $t{ id_of( $v->{product_tmpl_id} ) } // {};
+        my $t = $v;
         my $tracked = ( $v->{detailed_type} // '' ) eq 'product' ? 1 : 0;
         my $free = num( $v->{free_qty} );
         my $low  = num( $t->{available_threshold} );
         my $good = $good{ $v->{id} };
-        my $active = flag( $v->{active} ) && flag( $t->{active} );
+        my $active = flag( $v->{active} );
         my $allow  = flag( $t->{allow_out_of_stock_order} );
-        my $band   = band( $free, $low, $good, $tracked );
+        my $band   = $bands ? band( $free, $low, $good, $tracked ) : undef;
         my ( $orderable, $reason ) = ( 1, undef );
         if ( !$active || !flag( $t->{sale_ok} ) || !flag( $t->{is_published} ) ) { ( $orderable, $reason ) = ( 0, 'no-longer-available' ) }
         elsif ( $tracked && !$allow && $free <= $EPS ) { ( $orderable, $reason ) = ( 0, 'out-of-stock' ) }
@@ -385,8 +390,9 @@ C<refused/not-a-basket> otherwise) or the person's current basket. Undef when no
 
 sub target ($class, $op, $id) {
     return $class->basket($op) if !defined $id;
-    my ($oid) = $op->own( model => 'sale.order', ids => [$id], field => 'partner_id' );
-    my ($o) = @{ $op->service_client->model('sale.order')->read( [$oid], \@ORDER_FIELDS ) };
+    # the rows are read once, in the call that proves the order the person's
+    my ($oid) = $op->own( model => 'sale.order', ids => [$id], field => 'partner_id', fields => \@ORDER_FIELDS );
+    my $o = $op->{own_rows}{ $op->physical_model('sale.order') }{$oid} // $op->service_client->model('sale.order')->read( [$oid], \@ORDER_FIELDS )->[0];
     Odoo::Error->throw( kind => 'refused', code => 'not-a-basket', message => "sale.order $oid is " . ( $o->{state} eq 'draft' ? 'not a draft quotation' : "$o->{state}, not a draft quotation" ),
         fix => 'a basket is a draft quotation; shop.basket names the current one' ) if !$o || $o->{state} ne 'draft';
     return $o;
@@ -445,18 +451,89 @@ website for their own partner, in the shop's warehouse and the website's sales t
 Odoo's portal too). Odoo fills the pricelist, the fiscal position and the addresses from the partner. Later changes name it as
 C<< { '$ref' => 'basket' } >>.
 
+It is a C<custom> change of the operation (C<kind> C<basket>, carried out by C<apply_basket>), not a plain create, because the
+shop login holds Sales User and Odoo does not let that group delete a quotation: the revert of the change is a cancel
+(C<undo_basket>), never a delete.
+
 =cut
 
 sub add_basket ($class, $op, $plan) {
     my $web = $class->website($op);
     my $p   = $op->person;
-    $plan->add( bucket => 'basket', action => 'create', model => 'sale.order', key => 'basket', ref => 'basket', support => 1,
+    $plan->add( bucket => 'basket', action => 'custom', kind => 'basket', handler => $op->op_name, model => 'sale.order', key => 'basket', ref => 'basket', support => 1,
         vals => { partner_id => $p->{partner_id}, website_id => $web->{id}, warehouse_id => $web->{warehouse_id}, ( $web->{team_id} ? ( team_id => $web->{team_id} ) : () ),
             message_partner_ids => [ [ 4, $p->{partner_id} ] ] },
-        readback => [qw(partner_id state website_id)],
+        calls => [ [ 'sale.order', 'create' ], [ 'sale.order', 'read' ] ],
         line => "make the basket of $p->{login} on $web->{name}, in $web->{warehouse}; the customer follows it" );
     return;
 }
+
+=head2 apply_basket($client, $change)
+
+What C<add_basket>'s change does when applied: the quotation is created and read back (C<partner_id>, C<state>, C<website_id>). Answers
+C<< { id, after, reported =E<gt> 'create' } >>, so the result lists the order among the records made.
+
+=cut
+
+sub apply_basket ($class, $client, $c) {
+    my $m  = $client->model('sale.order');
+    my $id = $m->create( $c->{vals} );
+    my $row = $m->read_one( $id, [qw(partner_id state website_id)] )
+        // Odoo::Error->throw( kind => 'fault', message => "read-back found no record $id on sale.order" );
+    return { id => $id, after => $row, reported => 'create' };
+}
+
+=head2 undo_basket($journal_entry)
+
+The revert of a basket the operation made: the change that cancels it (Odoo's C<action_cancel>, with the context that stops Odoo
+asking for confirmation), as C<undo_custom> returns it. The quotation is not deleted: the shop login cannot, and the line says so.
+It is applied only while the order is still a draft.
+
+=cut
+
+sub undo_basket ($class, $entry) {
+    return ( undef, "cannot undo kind '" . ( $entry->{kind} // '' ) . "'" ) if ( $entry->{kind} // '' ) ne 'basket' || !$entry->{id};
+    return {
+        action => 'custom', handler => $entry->{handler}, kind => 'cancel-basket', bucket => 'undo-basket',
+        model => 'sale.order', id => $entry->{id}, key => "undo:sale.order $entry->{id}",
+        before => { state => 'draft' }, vals => { order => $entry->{id} },
+        calls => [ [ 'sale.order', 'action_cancel' ], [ 'sale.order', 'read' ] ],
+        line => "cancel the basket sale.order $entry->{id} (draft -> cancel); a quotation is cancelled, never deleted",
+        reason => "sale.order $entry->{id} is cancelled, not deleted: the shop login holds Sales User, which Odoo does not allow to delete a quotation. The order stays in Odoo as cancelled",
+    };
+}
+
+=head2 apply_cancel_basket($client, $change)
+
+Cancels the basket with Odoo's C<action_cancel> (context C<disable_cancel_warning>) and reads the state back; an order that is not
+cancelled afterwards is a failed change (C<fault>).
+
+=cut
+
+sub apply_cancel_basket ($class, $client, $c) {
+    my $id = $c->{id};
+    my $m  = $client->model('sale.order');
+    $m->call( 'action_cancel', [ [$id] ], context => { disable_cancel_warning => JSON::PP::true } );
+    my ($o) = @{ $m->read( [$id], [qw(state)] ) };
+    Odoo::Error->throw( kind => 'fault', message => "sale.order $id is " . ( $o ? $o->{state} : 'gone' ) . ' after Odoo\'s cancel, not cancelled',
+        fix => 'cancel the order in Odoo' ) if !$o || $o->{state} ne 'cancel';
+    return { id => $id, after => { state => $o->{state} }, returned => { order => $id, state => $o->{state}, cancelled => 1 } };
+}
+
+=head2 apply_custom($class, $client, $change) and undo_custom($class, $entry)
+
+The two a basket-making operation (C<shop.line>, C<shop.basket_from>) hands to the runner for its C<basket> change and the cancel that
+undoes it, by C<kind>.
+
+=cut
+
+sub apply_custom ($class, $client, $c) {
+    return $class->apply_basket( $client, $c ) if ( $c->{kind} // '' ) eq 'basket';
+    return $class->apply_cancel_basket( $client, $c ) if ( $c->{kind} // '' ) eq 'cancel-basket';
+    Odoo::Error->throw( kind => 'usage', message => "shop: cannot apply a change of kind '" . ( $c->{kind} // '' ) . "'" );
+}
+
+sub undo_custom ($class, $entry) { return $class->undo_basket($entry) }
 
 =head2 quantity($op, $text, $what)
 

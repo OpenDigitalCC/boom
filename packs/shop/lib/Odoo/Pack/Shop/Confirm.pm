@@ -52,7 +52,7 @@ sub plan ($self) {
         $plan->add( bucket => 'empty', action => 'hold', key => "order:$o->{id}", reason => 'the basket has no lines to confirm' );
         return $plan;
     }
-    my $st = $C->stock( $self, [ map { $_->{variant} } @lines ] );
+    my $st = $C->stock( $self, [ map { $_->{variant} } @lines ], bands => 0 );
     my %want;
     $want{ $_->{variant} } += $_->{quantity} for @lines;
     for my $v ( sort { $a <=> $b } keys %want ) {

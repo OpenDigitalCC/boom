@@ -8,3 +8,8 @@ shop 1.0.0
     as no longer available, and a confirm that leaves a stocked line not fully reserved cancels the order and answers
     short.
   - Series 16 only: every other series is refused not-applicable.
+  - A basket change is 8 requests to Odoo (5 for the plan, 3 for the apply; docs/specs/shop-3.md): the customer's commercial
+    partner is remembered with their session, the variant is read with its template's fields in one call, and shop.line,
+    shop.basket_from and shop.confirm leave the reorder rules unread.
+  - The service login holds Sales User and never deletes: the basket shop.line and shop.basket_from make is reverted by
+    cancelling it, and a line removed (quantity 0) is unlinked from the draft order.

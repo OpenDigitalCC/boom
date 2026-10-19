@@ -117,8 +117,12 @@ my $change = sub {
     my $a = Odoo::Ops::Daemon->ask( $sock, { v => 1, op => 'shop.line', phase => 'apply', plan => $p->{result}{run_id}, credential => { session => $sid } }, timeout => 60 );
     my $t2 = Time::HiRes::time();
     die 'oomd apply: ' . JSON::PP->new->encode( $a->{error} ) . "\n" if !$a->{ok};
-    my $n2 = () = lines($count);
-    return { plan => ( $t1 - $t0 ) * 1000, apply => ( $t2 - $t1 ) * 1000, total => ( $t2 - $t0 ) * 1000, rt_plan => $n1 - $n0, rt_apply => $n2 - $n1, plan_buckets => $p->{result}{plan}{buckets}, result => $a->{result} };
+    my @seen = lines($count);
+    my $n2 = @seen;
+    # the milliseconds each request took on the wire (the last field of its line): what the same requests cost raw, as OOM sent them
+    my $wire = 0;
+    $wire += ( split /\t/ )[1] // 0 for @seen[ $n0 .. $n2 - 1 ];
+    return { plan => ( $t1 - $t0 ) * 1000, apply => ( $t2 - $t1 ) * 1000, total => ( $t2 - $t0 ) * 1000, wire => $wire, rt_plan => $n1 - $n0, rt_apply => $n2 - $n1, plan_buckets => $p->{result}{plan}{buckets}, result => $a->{result} };
 };
 
 # raw JSON-RPC on one kept-alive connection with the same session
@@ -143,7 +147,7 @@ ok( $first->{result}{kind} eq 'result', 'the apply answers a result' ) or diag e
 is_deeply( $first->{plan_buckets}, { 'basket' => 1, add => 1 }, 'the first change made the basket and a line' ) if 0;
 $raw->() for 1 .. 3;
 $change->() for 2 .. $WARM;
-my ( @tot, @pl, @ap, @rt, @raw );
+my ( @tot, @pl, @ap, @rt, @raw, @wire, @gap, @rtp, @rta );
 my $load0 = load1();
 for ( 1 .. $RUNS ) {
     my $c = $change->();
@@ -151,6 +155,10 @@ for ( 1 .. $RUNS ) {
     push @pl, $c->{plan};
     push @ap, $c->{apply};
     push @rt, $c->{rt_plan} + $c->{rt_apply};
+    push @rtp, $c->{rt_plan};
+    push @rta, $c->{rt_apply};
+    push @wire, $c->{wire};
+    push @gap, $c->{total} - $c->{wire};
     push @raw, $raw->();
 }
 my $load1 = load1();
@@ -164,15 +172,24 @@ fact( "series $series apply", sprintf( 'median %.0f ms (%s)', $ma, spread(@ap) )
 fact( "series $series raw JSON-RPC call, kept-alive, same session", sprintf( 'median %.1f ms (%s)', $mr, spread(@raw) ) );
 fact( "series $series HTTP requests per change", "median $nrt (max $maxrt); $nrt raw calls would take " . sprintf( '%.0f ms', $nrt * $mr ) );
 fact( "series $series gap to that many raw calls", sprintf( '%.0f ms', $mt - $nrt * $mr ) );
+my ( $mw, $mg ) = ( median(@wire), median(@gap) );
+fact( "series $series the same requests on the wire, summed", sprintf( 'median %.0f ms (%s); OOM adds median %.0f ms (%s) to them', $mw, spread(@wire), $mg, spread(@gap) ) );
 fact( "series $series load", "$load0 before, $load1 after" );
 my %paths;
 {
-    my @one = lines($count);
+    my @one = map { ( split /\t/ )[0] } lines($count);
     $paths{$_}++ for @one[ -$nrt .. -1 ];
     fact( "series $series the requests of the last change", join ', ', map { "$_ x$paths{$_}" } sort keys %paths );
+    my @last = @one[ -$nrt .. -1 ];
+    fact( "series $series request " . ( $_ + 1 ) . ' of the last change (in order)', $last[$_] ) for 0 .. $#last;
 }
 
-cmp_ok( $maxrt, '<=', 40, 'a change makes a bounded number of requests (' . $maxrt . ')' );
+# the number this work sets (docs/TEST-RESULTS.md names each request): 5 for the plan, 3 for the apply
+my $WANT_RT = 8;
+is( median(@rtp), 5, 'the plan of a change is five requests' );
+is( median(@rta), 3, 'the apply of a change is three requests' );
+cmp_ok( $maxrt, '<=', $WANT_RT, "a change makes at most $WANT_RT requests ($maxrt)" );
+cmp_ok( $mg, '<=', 40, 'OOM adds at most 40 ms to the requests of a change (' . sprintf( '%.0f', $mg ) . ' ms)' );
 cmp_ok( $mt, '<', 5000, 'a change through oomd takes under five seconds (the median is ' . sprintf( '%.0f', $mt ) . ' ms)' );
 
 # leave the basket empty; the order is cancelled at the end

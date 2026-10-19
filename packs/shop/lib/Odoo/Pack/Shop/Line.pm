@@ -35,7 +35,7 @@ sub params ($class) {
     };
 }
 sub read_scope ($class) { Odoo::Pack::Shop::Common->scope( 'stock', 'basket' ) }
-sub write_scope ($class) { { 'sale.order' => ['create'], 'sale.order.line' => [ 'create', 'write', 'unlink' ] } }
+sub write_scope ($class) { { 'sale.order' => [ 'create', 'action_cancel' ], 'sale.order.line' => [ 'create', 'write', 'unlink' ] } }
 sub buckets ($class) {
     return [
         { name => 'basket', meaning => 'the customer has no basket: a draft quotation is made for them' },
@@ -64,7 +64,7 @@ sub plan ($self) {
             line => "remove $_->{name} ($_->{quantity})" ) for @mine;
         return $plan;
     }
-    my $s = $C->stock( $self, [$v] )->{$v};
+    my $s = $C->stock( $self, [$v], bands => 0 )->{$v};
     Odoo::Error->throw( kind => 'refused', code => 'no-longer-available', message => "variant $v is no longer available", fix => 'offer the product\'s alternatives (shop.product)' ) if !$s;
     $C->refuse_unorderable( $self, $s, $q, $q );
     if ( $line && abs( $line->{quantity} - $q ) < 1e-9 && @mine == 1 ) {
@@ -84,5 +84,8 @@ sub plan ($self) {
         readback => [qw(order_id product_id product_uom_qty price_unit)], line => "add $q x $s->{name} at the price Odoo gives the customer" );
     return $plan;
 }
+
+sub apply_custom ($class, $client, $c) { Odoo::Pack::Shop::Common->apply_custom( $client, $c ) }
+sub undo_custom ($class, $entry) { Odoo::Pack::Shop::Common->undo_custom($entry) }
 
 1;

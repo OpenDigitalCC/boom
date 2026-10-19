@@ -18,6 +18,27 @@ libodoo-oom-perl (0.37) UNRELEASED; urgency=medium
     refusal names the key's own limit; the default stays 4096.
     `Odoo::Ops::Rows->check` holds the rule for the library, the command line
     and the daemon; `t/76-rows-light.t` still holds.
+  * A shop basket change in 8 requests to Odoo, not 12 (shop-3): who the
+    session is is remembered by `oomd` with the commercial partner Odoo gave
+    for their partner (`cache_ttl_session`), so a second request of the
+    session does not ask; `own` takes `fields` and keeps the rows it read, so
+    an order named is read once; `shop.line`, `shop.basket_from` and
+    `shop.confirm` read the variant with its template's fields in one call and
+    leave the reorder rules unread (their answers use no band). Median of a
+    change through `oomd` on shop16: 669 ms to 467 ms at a load of 2.5 to 2.9.
+    `packs/shop/t/30-shop-latency-live.t` holds the count (5 + 3) and OOM's
+    own share (at most 40 ms of the requests' time), `t/111-acting-remembered.t`
+    and `packs/shop/t/12-shop-3.t` hold the rest.
+  * The shop service login never deletes (shop-3): it holds Sales User, not
+    Sales Administrator, and Odoo does not let that group delete a quotation.
+    The basket `shop.line` and `shop.basket_from` make is a `custom` change
+    (`kind` `basket`) whose revert cancels the order (`action_cancel`) and
+    says so, never an unlink; removing a line (quantity 0) stays an unlink of
+    the line, which Sales User may do on a draft order. Proved live on shop16
+    with `sales_team.group_sale_manager` taken off the login through
+    `core.user` (`packs/shop/t/20-shop-live.t`, 161 tests).
+  * `Odoo::Test::HttpCount` names what each JSON-RPC request asks (the model
+    and method, never an argument) and the milliseconds it took.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 18:30:00 +0100
 

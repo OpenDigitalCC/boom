@@ -33,7 +33,7 @@ sub params ($class) {
     };
 }
 sub read_scope ($class) { Odoo::Pack::Shop::Common->scope( 'stock', 'basket' ) }
-sub write_scope ($class) { { 'sale.order' => ['create'], 'sale.order.line' => [ 'create', 'write' ] } }
+sub write_scope ($class) { { 'sale.order' => [ 'create', 'action_cancel' ], 'sale.order.line' => [ 'create', 'write' ] } }
 sub buckets ($class) {
     return [
         { name => 'basket', meaning => 'the customer has no basket: a draft quotation is made for them' },
@@ -71,7 +71,7 @@ sub plan ($self) {
     if ($o) {
         for my $l ( @{ $C->lines( $self, $o->{id} ) } ) { push @{ $have{ $l->{variant} } }, $l if !$l->{is_delivery} }
     }
-    my $st   = $C->stock( $self, [ map { $_->{variant} } @$rows ] );
+    my $st   = $C->stock( $self, [ map { $_->{variant} } @$rows ], bands => 0 );
     my $plan = $self->new_plan;
     my @todo;
     for my $r (@$rows) {
@@ -103,5 +103,8 @@ sub plan ($self) {
     }
     return $plan;
 }
+
+sub apply_custom ($class, $client, $c) { Odoo::Pack::Shop::Common->apply_custom( $client, $c ) }
+sub undo_custom ($class, $entry) { Odoo::Pack::Shop::Common->undo_custom($entry) }
 
 1;
