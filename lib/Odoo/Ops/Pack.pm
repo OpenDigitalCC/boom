@@ -46,7 +46,9 @@ break a pack. The pack's C<oom_min> names the contract's version.
 methods C<op_name>, C<summary>, C<pack>, C<invariant_packs>, C<params>,
 C<read_scope>, C<write_scope>, C<buckets>, C<holds>, C<fields>,
 C<models_touched>, and on an instance C<ctx>, C<client>, C<param>,
-C<all_params>, C<model>, C<new_plan>, C<fields_for>, C<report> and C<plan>.
+C<all_params>, C<model>, C<new_plan>, C<fields_for>, C<report> and C<plan>; and for an
+operation that declares C<acts_for> (see L<Odoo::Ops::Acting>) the class method C<acts_for> and, on an instance,
+C<person>, C<service_client> and C<own>.
 
 =item * The change kinds of L<Odoo::Ops::Plan>: C<create>, C<write>,
 C<unlink>, C<call>, C<custom>, C<skip> and C<hold>, with the keys the
@@ -93,12 +95,14 @@ calling operation declares in its C<read_scope> the models the report reads
 
 =cut
 
-sub read ($class, $op, $name, %params) {
+sub read ($class, $op, $name, %params) { return $class->_read( $op, $op->ctx, $name, %params ) }
+
+sub _read ($class, $op, $ctx, $name, %params) {
     require Odoo::Ops::Registry;
     my $cls = Odoo::Ops::Registry->new->class_for($name);
     Odoo::Error->throw( kind => 'usage', message => "pack operation " . $op->op_name . " composes $name, which is not a read" )
         if $cls->writes || $cls->immediate;
-    my $inner  = $cls->new( ctx => $op->ctx, params => \%params );
+    my $inner  = $cls->new( ctx => $ctx, params => \%params );
     my $report = $inner->report;
     # the composing operation's audit line says whether any of its reads came from the data cache
     if ( ref $report eq 'HASH' && defined $report->{cached} ) {
@@ -108,6 +112,21 @@ sub read ($class, $op, $name, %params) {
     }
     $inner->_audit_read( $inner->scope_for('read'), $report ) if $inner->can('audit_detail');
     return $report;
+}
+
+=head2 service_read($op, $name, %params)
+
+As C<read>, for an operation that declares C<acts_for>: the core read runs as the service credential, on its
+client and inside the operation's scope (the guard of the service credential is held to the same scope). For
+the reads the person may not make (prices, taxes, stock). The data cache keeps the files of the service login.
+The caller scopes what it reads to the person.
+
+=cut
+
+sub service_read ($class, $op, $name, %params) {
+    Odoo::Error->throw( kind => 'usage', message => 'pack operation ' . $op->op_name . ' reads as the service credential and does not declare acts_for' )
+        if !$op->acts_for;
+    return $class->_read( $op, $op->ctx->service_context, $name, %params );
 }
 
 =head2 file_stamp($path)
@@ -375,7 +394,7 @@ The violations (see L</lint_pack>) of one file.
 
 sub lint_file ($class, $path, $own) {
     open my $fh, '<', $path or return ("$path:0: cannot read");
-    my ( @bad, $pod );
+    my ( @bad, $pod, $acting, $declares );
     while ( my $line = <$fh> ) {
         if ( $line =~ /\A=(\w+)/ ) { $pod = $1 ne 'cut'; next }
         next if $pod;
@@ -394,8 +413,13 @@ sub lint_file ($class, $path, $own) {
             push @bad, "$path:$.: calls $mod\::$sub, a private sub of core";
         }
         push @bad, "$path:$.: calls SUPER::$1, a private sub of core" if $code =~ /\bSUPER::(_\w+)/;
+        $acting //= $.  if $code =~ /->\s*(?:service_client|person|own|service_read)\b|\bservice_read\b/;
+        $declares = 1  if $code =~ /\bsub\s+acts_for\b[^{]*\{\s*(?:return\s+)?[1-9]/;
     }
     close $fh;
+    # a service credential's client and the person's identity are for an operation that declares acts_for
+    push @bad, "$path:$acting: uses person, service_client, own or service_read, and the file declares no acts_for (sub acts_for { 1 })"
+        if defined $acting && !$declares;
     my %seen;
     return grep { !$seen{$_}++ } @bad;
 }

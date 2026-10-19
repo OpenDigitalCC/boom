@@ -88,7 +88,8 @@ ok( !$reg->class_for('core.get')->writes && $reg->class_for('core.set')->writes 
 is_deeply( [ map { $reg->class_for($_)->params->{$_ eq 'core.get' ? 'fields' : 'model'}{type} } qw(core.get core.set) ], [qw(str str)], 'every parameter is a str, int or bool' );
 for my $op (qw(core.get core.set core.make)) {
     my $ps = $reg->class_for($op)->params;
-    is_deeply( [ grep { !/\A(?:str|int|bool)\z/ } map { $ps->{$_}{type} } grep { $_ ne 'lines.<field>' } keys %$ps ], [], "$op takes only str, int and bool, bar the declared rows of lines.<field>" );
+    # context is a JSON object (the keys of Odoo::Ops::Core::ReadContext): a request may send it as JSON text
+    is_deeply( [ grep { !/\A(?:str|int|bool)\z/ } map { $ps->{$_}{type} } grep { $_ ne 'lines.<field>' && !( $op eq 'core.get' && $_ eq 'context' ) } keys %$ps ], [], "$op takes only str, int and bool, bar the declared rows of lines.<field> (and core.get's context)" );
 }
 
 # ---- core.get -------------------------------------------------------------------------
@@ -118,7 +119,8 @@ for my $op (qw(core.get core.set core.make)) {
     like( msg_of($e), qr/crm\.lead has no record with id 99/, 'naming the model and the id' );
     is( $e->kind, 'refused', 'a refusal' );
     like( msg_of( caught { run_op( $f, 'core.get', model => 'crm.lead', id => 1, fields => 'name,colour' ) } ), qr/no field 'colour'/, 'an unknown field' );
-    like( msg_of( caught { run_op( $f, 'core.get', model => 'crm', id => 1 ) } ), qr/physical model name/, 'a model without a dot' );
+    like( msg_of( caught { run_op( $f, 'core.get', model => 'Crm Lead', id => 1 ) } ), qr/model must be a model name/, 'a model name of the wrong shape is refused' );
+    like( msg_of( caught { run_op( $f, 'core.get', model => 'crm', id => 1 ) } ), qr/unknown model crm/, 'a model without a dot is a model: Odoo says whether the server has it' );
     like( msg_of( caught { run_op( $f, 'core.get', model => 'crm.lead', id => 'x' ) } ), qr/'id' must be int/, 'an id that is not a number' );
 }
 

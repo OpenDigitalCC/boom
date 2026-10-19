@@ -12,6 +12,7 @@ use Scalar::Util qw(blessed);
 
 use Odoo::Error;
 use Odoo::Ops;
+use Odoo::Ops::Acting;
 use Odoo::Ops::Invariant;
 use Odoo::Ops::Guard ();
 use Odoo::Ops::Journal;
@@ -134,6 +135,10 @@ sub apply ($class, $ctx, $plan, %opts) {
         fix     => 'apply with the config of the instance the plan was made for, or plan again with this one: oom-ops run ' . $plan->op . ' ...',
     ) if Odoo::Ops::json()->encode( $plan->instance ) ne Odoo::Ops::json()->encode( $ctx->instance );
 
+    # a plan made for a person is applied with the service credential, by that person only (Odoo::Ops::Acting)
+    return Odoo::Ops::Acting->as_service( $ctx, $plan->acts_for, sub ($svc) { $class->apply( $svc, $plan, %opts, acting => 1 ) }, op => $plan->op )
+        if $plan->acts_for && !$opts{acting};
+
     my $dir = $opts{dir}
         or Odoo::Error->throw( kind => 'usage', message => 'apply needs a dir for its journal' );
     # a run the caller closed is not applied, whatever else is true of it
@@ -197,6 +202,7 @@ sub apply ($class, $ctx, $plan, %opts) {
             instance         => $plan->instance,
             actor            => $ctx->actor,
             started          => Odoo::Ops::iso_time($started),
+            ( $plan->acts_for ? ( acts_for => $plan->acts_for ) : () ),
         );
 
         # what must hold around the apply: read now, and again after the last change
@@ -812,9 +818,12 @@ first.
 
 =cut
 
-sub revert_plan ($class, $ctx, $journal_path) {
+sub revert_plan ($class, $ctx, $journal_path, %o) {
     Odoo::Ops::Runs->refuse_closed( _dir_of($journal_path) );
     my ( $header, $changes ) = Odoo::Ops::Journal->read($journal_path);
+    # a run made for a person is undone by that person, planned through the service credential
+    return Odoo::Ops::Acting->as_service( $ctx, $header->{acts_for}, sub ($svc) { $class->revert_plan( $svc, $journal_path, acting => 1 ) }, op => 'revert' )
+        if $header->{acts_for} && !$o{acting};
     my $other = $class->_journal_owner( $ctx, $header, 'revert' );
 
     my @done = reverse grep { $_->{outcome} eq 'done' } @$changes;
@@ -838,6 +847,7 @@ sub revert_plan ($class, $ctx, $journal_path) {
         input_count => scalar @done,
         created     => Odoo::Ops::iso_time( $ctx->now ),
         actor       => $ctx->actor,
+        ( $header->{acts_for} ? ( acts_for => $header->{acts_for} ) : () ),
     );
     my %scope;
 
@@ -1220,9 +1230,11 @@ resumes.
 
 =cut
 
-sub resume_plan ($class, $ctx, $journal_path) {
+sub resume_plan ($class, $ctx, $journal_path, %o) {
     Odoo::Ops::Runs->refuse_closed( _dir_of($journal_path) );
     my ( $header, $entries ) = Odoo::Ops::Journal->read($journal_path);
+    return Odoo::Ops::Acting->as_service( $ctx, $header->{acts_for}, sub ($svc) { $class->resume_plan( $svc, $journal_path, acting => 1 ) }, op => $header->{op} )
+        if $header->{acts_for} && !$o{acting};
     # an administrator may finish another login's revert (undoing is theirs to do); another login's apply stays that login's
     my $other = $class->_journal_owner( $ctx, $header, 'resume', never => ( ( $header->{op} // '' ) ne 'revert' ) );
     my ( $vol, $dirs ) = File::Spec->splitpath($journal_path);
@@ -1260,6 +1272,7 @@ sub resume_plan ($class, $ctx, $journal_path) {
         input_count => $n,
         created     => Odoo::Ops::iso_time( $ctx->now ),
         actor       => $ctx->actor,
+        ( $header->{acts_for} ? ( acts_for => $header->{acts_for} ) : () ),
     );
 
     # the before-images, read again now; the reads are declared in the scope

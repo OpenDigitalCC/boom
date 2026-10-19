@@ -428,11 +428,11 @@ refused/closed      ended with runs close                           plan again i
 refused/audit-unavailable  the config's audit cannot be written     tell the config's owner; do not work round it
 refused/fingerprint the plan file was edited after planning         plan again; never edit a plan
 refused/read-only   the config lacks allow_writes = 1               ask for a config that permits writes
+refused/no-service-credential  an operation that acts for a person has no service credential to write with  name act_as_conf in the config (act_as in the oomd config); the config's owner decides
+refused/no-person   the request's credential is no person Odoo knows (a session Odoo refuses, no user, the service login itself)  run it as the person; a person is never a parameter
+refused/not-yours   a record or a plan that belongs to another person (the message names the model and ids, never the other person)  name only the signed-in person's own records; plan again as that person
 refused/series      the profile is for another series              none: not probed there (mailing is 16 only)
-usage               the call or the data is wrong: an unknown operation  oom-ops list; oom-ops describe <op>; the fix line
-                    or parameter (the message names the known set), no    names the one change (overwrite=1, another key,
-                    such record, a one2many field in a row, a text key,   the model's own import)
-                    an output file that exists, a count that differs, an empty --reason, a set.<field> naming no field or holding a value of another type, a required field core.make left out
+usage               the call or the data is wrong: an unknown operation or parameter (the message names the known set), no such record, a one2many field in a row, a text key, an output file that exists, a count that differs, an empty --reason, a set.<field> naming no field or holding a value of another type, a required field core.make left out  oom-ops list; oom-ops describe <op>; the fix line names the one change (overwrite=1, another key, the model's own import)
 config              the config file, the credential files or the transport setup is wrong: an unknown key, an unreadable file, a key file of the wrong mode  correct the config file; oom-ops doctor
 refused/missing     core.get: no record of the model has that id         core.read finds records by a domain
 transport           the server did not answer                       oom-ops doctor; try again when it answers

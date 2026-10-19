@@ -96,7 +96,8 @@ unlike( $m, qr/internal_only/, 'a field the pack does not map is not offered' );
 unlike( $m, qr/lookup: /, 'no core.import lookup hint under a pack' );
 is( skeleton( model => 'crm.lead', pack => 'crm' ), $m, 'the pack accepts the physical model name too' );
 
-like( caught { skeleton( model => 'lead' ) }, qr/must be a physical model name/, 'a logical name without a pack is refused' );
+like( caught { skeleton( model => 'Lead Page' ) }, qr/must be a model name/, 'a name of the wrong shape is refused' );
+like( caught { skeleton( model => 'lead' ) }, qr/unknown model lead/, 'a name without a dot and without a pack is a model: Odoo says whether the server has it' );
 like( caught { skeleton( model => 'nope', pack => 'crm' ) }, qr/pack 'crm' has no model 'nope' \(its models: /, 'an unknown logical model names the pack' );
 $fake->no_such_model('no.such');
 like( caught { skeleton( model => 'no.such' ) }, qr/no model 'no\.such' on this server/, 'a model the server does not have is named' );
