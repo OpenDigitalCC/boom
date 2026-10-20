@@ -1,16 +1,16 @@
-libodoo-oom-perl (0.39) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.39) trixie; urgency=medium
 
   * A mailing's plain-text part shown as a recipient gets it, and a running
-    oomd takes a changed pack list without a restart:
-    docs/specs/mail-39.md, oomd-39.md.
-  * A running oomd takes a changed pack list without a restart (oomd-39).
-    The ops config's `namespaces` key lists extra operation namespaces
-    (the registry reads it, then ODOO_OPS_NAMESPACES). SIGHUP and the new
-    `reload` verb build the new workers first, swap them in with no gap
-    once every one answers, and refuse a reload that fails (the old workers
-    keep serving; the log and the answer say why). The `reload` answer, the
-    health answer and `Odoo::Ops::Client::Daemon->reload` carry `generation`,
-    `namespaces` and `packs`; `oom-ops --daemon NAME reload` prints them.
+    oomd takes a changed pack list without a restart: docs/specs/mail-39.md,
+    oomd-39.md.
+  * A running oomd takes a changed pack list without a restart (oomd-39). The
+    ops config's `namespaces` key lists extra operation namespaces (the
+    registry reads it, then ODOO_OPS_NAMESPACES). SIGHUP and the new `reload`
+    verb build the new workers first, swap them in with no gap once every one
+    answers, and refuse a reload that fails (the old workers keep serving; the
+    log and the answer say why). The `reload` answer, the health answer and
+    `Odoo::Ops::Client::Daemon->reload` carry `generation`, `namespaces` and
+    `packs`; `oom-ops --daemon NAME reload` prints them.
   * mailing.preview and mailing.test show the plain-text part as a recipient
     gets it (mail-39). `Odoo::Ops::Mailing::Plaintext` is a port of Odoo's
     `html2plaintext` (libxml2 parse, `etree.tostring` serialisation, the same
@@ -29,7 +29,7 @@ libodoo-oom-perl (0.39) UNRELEASED; urgency=medium
     `t/144-html2plaintext.t`, `t/145-mail39.t`; live on demo16 and demo18:
     `t/146-mail39-live.t`.
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 14:00:00 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 14:55:00 +0100
 
 libodoo-oom-perl (0.38) trixie; urgency=medium
 
