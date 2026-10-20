@@ -2500,3 +2500,32 @@ not in a portal login's `fields_get`. The operator user each run makes is archiv
 - Finding: HTTP::Tiny's timeout did not fire on the first request of a fresh TLS connection. On demo18 a one-second timeout let a 2.9 s answer through
   (the same client over a connection already in use timed out at 1.0 s); on demo16 a half-second timeout did too, once. The test therefore puts
   the slow call after a quick request on the same connection. In these runs `timeout` held on a connection in use and not on a new one.
+## 2026-10-20 — The helpdesk service login never deletes; a raised ticket gets the portal's acknowledgement (helpdesk-2)
+
+Targets: demo16 and demo18 of the local odoo-cluster, one series at a time. The helpdesk service login (`HD1a`) was changed from
+"User" to "User: Team tickets" through `core.user` as the administrator (a `groups` row removing `helpdesk_mgmt.group_helpdesk_user`;
+it keeps `group_helpdesk_user_team` and `group_helpdesk_user_own`), on 16 (uid 891) and 18 (uid 552); each live run makes the teams
+it uses and adds the login to them (the membership, then the same group written to the user again, for Odoo's rule cache). The mail
+catcher (Mailpit v1.31.6) answered. demo18's company had no email and the instance set no `mail.catchall.domain`, so Odoo left a
+stage template's mail in state `exception` (`You must either provide a sender address explicitly ...`); the company's email was set
+to `hello@example.com` through `core.set` (demo16 had it), after which the mail is sent at once.
+
+- `t/130-helpdesk-live.t`: 147/147 on 16, 149/149 on 18. New: the close mail (the stage's template) reaches the catcher; the reply
+  mail reaches it (it ran: helpdesk-1 could not); the service login holds "User: Team tickets" and not "User"; it sees a team's
+  tickets as a member; Odoo refuses it a delete of a ticket; a ticket it makes through `helpdesk.create` is closed by its revert, not
+  deleted; the record-rule cache reproduced (a member added to a team saw nothing until the same group was written to the user again,
+  16 and 18); the revert of the run that made three tickets closes them.
+- `t/131-helpdesk-customer-live.t`: 70/70 on 16, 70/70 on 18. New: a team's first stage carries a template (a stage of the test, as
+  the stock first stage has none), `helpdesk.raise` makes the ticket in it, and the acknowledgement reaches the catcher at the
+  customer's address ("The ticket HT00158 stage has changed." on 16, "The ticket HT00126 stage has changed." on 18); the revert of the
+  raise by the person closes the ticket, leaves it in Odoo and removes its file.
+- Offline: `t/143-helpdesk-2.t` (58 checks, 16 and 18): the revert of `helpdesk.create` and `helpdesk.raise` plans no unlink of a
+  ticket and closes it (in the team's own closed stage where it has one, in Done otherwise, left alone where it is closed),
+  removes the file; the first stage at raise (a stage of another company is skipped; the plan line names the template, or says the
+  stage has none); no team sends no stage; a category's default team on 16 only. `t/132-helpdesk.t` is unchanged apart from the
+  plan's change kind.
+
+Findings: Odoo's stock first stage has no mail template (only Done, Cancelled and Rejected carry one), so a portal ticket on a stock
+instance mails nothing until a stage first in the team's order has a template; a stage template's mail needs a sender, which is the
+company's email, and demo18 had none; on 18 the module sets the first stage itself when a team is given, so only 16 needed the stage
+sent; `helpdesk.create` sends no stage (an operator-made ticket on 16 gets no acknowledgement; the spec asked for it on raise only).

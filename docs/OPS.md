@@ -3592,7 +3592,8 @@ Odoo login.
   files named) and followers.
 - `helpdesk.create` makes tickets (partner or sender, team, category, tags, priority, channel, user, description, files),
   `helpdesk.update` sets priority, category, tags, team, subject or description with the before-image, `helpdesk.assign` gives a user
-  and/or team, `helpdesk.stage` moves tickets to a stage; each takes `rows` for many tickets in one plan.
+  and/or team, `helpdesk.stage` moves tickets to a stage; each takes `rows` for many tickets in one plan. The revert of a ticket
+  that `helpdesk.create` made closes it; it never deletes it ("Never deleting" below).
 - `helpdesk.close` and `helpdesk.reopen` move to the first closed (open) stage the ticket's team may use, or the one named.
 - `helpdesk.reply` is a message to the customer (mailed) and `helpdesk.note` an internal note (no mail), both with `files`.
 
@@ -3605,7 +3606,8 @@ record rules decide what they see; the writes a portal login cannot make run thr
 - `helpdesk.my_ticket` (acts for) reads one ticket and its public conversation as the customer; the service login reads only the
   names of the files whose ids the customer's own read of the messages returned.
 - `helpdesk.raise` (acts for) makes a ticket for the person (never a parameter): team, category, subject, description, files; the
-  customer follows it.
+  customer follows it. The ticket is made in the team's first stage, so Odoo mails that stage's template to the customer, as the
+  portal's form does. Its revert closes the ticket.
 - `helpdesk.my_reply` (acts for) posts a public message on a ticket the customer can read, with files, authored by the
   customer's partner.
 - `helpdesk.my_close` (acts for) closes a ticket of the customer's company to a stage with `close_from_portal` on.
@@ -3641,6 +3643,23 @@ both, and hold what cannot be done row by row.
 - **Raising.** `helpdesk.raise` makes the ticket the way the module's portal form does: the customer's partner, name and address,
   the channel Web, the customer's company, the customer a follower, and on 18 `user_id` false (18 gives a new ticket to its creator
   otherwise). A portal login reads only the teams with `show_in_portal`; the category list has no rule on 16 or 18.
+- **The acknowledgement.** The module's portal form sends `stage_id` in the create (the first stage the team may use), so that Odoo
+  tracks the stage on creation and mails the stage's `mail_template_id` to the ticket's partner. `helpdesk.raise` sends the same
+  stage on 16 and 18, read as Odoo's `_get_applicable_stages` gives it (the stages with no team or the team, whose company is none
+  or the team's company, in sequence order), and the plan line names the template or says the stage has none. The stock first
+  stage (New) has no template, so a raised ticket mails nothing until a stage first in the team's order carries one; a team's own
+  stage with a template and the lowest sequence is the way. When a team has no stage open to it, or no team is given (16 takes the
+  category's default team; 18 has none), no stage is sent and Odoo's own default applies. `helpdesk.create` sends no stage: on 18
+  the module sets the first stage when a team is given, on 16 the stage is computed after the create and nothing is mailed.
+  Odoo refuses a template mail that has no sender: the template's sender is the company's email, so an instance whose company has
+  no email and which sets neither `mail.catchall.domain` nor `mail.default.from` leaves the mail in state `exception`.
+- **Never deleting.** The service login holds "User: Team tickets", and Odoo does not let that group delete a ticket. A ticket
+  that `helpdesk.create` or `helpdesk.raise` makes is a `custom` change of the operation (kind `ticket`), not a plain create, so the
+  revert is the operation's own: it moves the ticket to the team's closed stage (the stage that names the team, else the first
+  closed stage the team may use, in sequence order) and removes the files the run attached. The plan line says the ticket is closed,
+  not deleted, and Odoo mails the closed stage's template to the ticket's partner when it has one. A ticket already in a closed
+  stage is left as it is. The stage rule of `helpdesk_mgmt_stage_validation` applies to that move, and a stage that requires
+  fields the ticket lacks is Odoo's refusal at apply, in its words. No helpdesk operation plans an `unlink` of a ticket.
 
 ### What Odoo gives a portal login
 
@@ -3668,15 +3687,16 @@ Read as the customer on both series (the helpdesk rows of `docs/MAPPER-SPEC.md` 
 
 ### The service login
 
-A login in the Helpdesk "User" group (all tickets) does everything the customer operations ask: create and write tickets, post for a
-customer, attach files. The least that works on both series is "User: Team tickets" with the login a member of each team it serves;
-"Personal tickets" is not enough where a ticket's user is not the login. Odoo caches a record rule's domain, which reads the user's
-teams, so a member added to a team is not seen by that user's rules until a group of the user is written again (or the server restarts).
+A login in the Helpdesk "User: Team tickets" group, a member of each team it serves, does everything the customer operations ask:
+create and write tickets, post for a customer, attach files. That is the group the service login holds (not "User", which sees
+all tickets): it cannot delete a ticket, and nothing in the pack asks it to. "Personal tickets" is not enough where a ticket's user
+is not the login. Odoo caches a record rule's domain, which reads the user's
+teams, so a member added to a team is not seen by that user's rules until a group of the user is written again (or the server restarts). Proved on 16 and 18 (2026-10-20, `t/130-helpdesk-live.t`): a member added to a team did not see its ticket, and saw it once the same group was added to the user again.
 
-Live on 16 and 18 (2026-10-19): `t/130-helpdesk-live.t` (the operator operations) and `t/131-helpdesk-customer-live.t` (the customer
+Live on 16 and 18 (2026-10-20): `t/130-helpdesk-live.t` (the operator operations) and `t/131-helpdesk-customer-live.t` (the customer
 operations, two companies), gated by `ODOO_OOM_LIVE_HELPDESK=1`, `ODOO_OOM_OPS_CONF` and `ODOO_OOM_HD_DIR` (the directory of the
 portal and service configs); `live-proof.sh SERIES t/130-helpdesk-live.t t/131-helpdesk-customer-live.t` sets the gates. Offline:
-`t/132-helpdesk.t` on `t/lib/Odoo/Test/HelpdeskFixture.pm` (16 and 18, and the refusal of 17 and 19).
+`t/132-helpdesk.t` on `t/lib/Odoo/Test/HelpdeskFixture.pm` (16 and 18, and the refusal of 17 and 19) and `t/143-helpdesk-2.t` (the first stage at raise; the revert closes a ticket and never deletes it).
 
 
 ## Acting for a person (`acts_for`)

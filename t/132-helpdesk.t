@@ -88,7 +88,7 @@ for my $series ( 16, 18 ) {
     my $p = run_op( $fake, 'helpdesk.create', title => 'New printer', description => "two\nlines <b>", partner => 'cora@acme.example', team => 'Support', category => 'Hardware',
         tags => 'urgent,printer', priority => 'High', channel => 'Phone', files => [ { name => 'a.txt', bytes => "hi\n" } ] );
     is_deeply( $p->buckets, { create => 1, attach => 1 }, "$series: helpdesk.create: a ticket and its file" );
-    my ($c) = grep { $_->{action} eq 'create' && $_->{model} eq 'helpdesk.ticket' } @{ $p->changes };
+    my ($c) = grep { $_->{action} eq 'custom' && $_->{kind} eq 'ticket' } @{ $p->changes };
     is( $c->{vals}{partner_id}, 11, '... the partner found by its email' );
     is( $c->{vals}{partner_email}, 'cora@acme.example', '... and its address on the ticket' );
     is( $c->{vals}{priority}, '2', '... the priority label as the value' );
@@ -107,11 +107,11 @@ for my $series ( 16, 18 ) {
     is( hb($nm), 'not-a-member', '... a user outside the team' );
     like( held($nm)->[0]{reason}, qr/bob\@support\.example.*Support.*Ann Agent/, '... naming the user, the team and its members' );
     my $sender = run_op( $fake, 'helpdesk.create', title => 'x', description => 'y', sender_email => 'una@new.example', sender_name => 'Una' );
-    my ($sc) = grep { $_->{action} eq 'create' } @{ $sender->changes };
+    my ($sc) = grep { $_->{action} eq 'custom' } @{ $sender->changes };
     ok( !exists $sc->{vals}{partner_id} && $sc->{vals}{partner_email} eq 'una@new.example' && $sc->{vals}{partner_name} eq 'Una', '... an unknown sender keeps its name and address, with no partner' );
     like( $sc->{reason}, qr/mail gateway/, '... and the plan says why' );
     my $known = run_op( $fake, 'helpdesk.create', title => 'x', description => 'y', sender_email => 'cora@acme.example' );
-    is( ( grep { $_->{action} eq 'create' } @{ $known->changes } )[0]{vals}{partner_id}, 11, '... a sender whose address a partner holds is that partner' );
+    is( ( grep { $_->{action} eq 'custom' } @{ $known->changes } )[0]{vals}{partner_id}, 11, '... a sender whose address a partner holds is that partner' );
     my $rows = run_op( $fake, 'helpdesk.create', rows => [ { title => 'r1', description => 'd1', team => 'Support' }, { title => 'r2', description => 'd2' }, { title => 'r3' } ] );
     is_deeply( $rows->buckets, { create => 2, invalid => 1 }, '... rows: two made, one held' );
     like( held($rows)->[0]{reason}, qr/\Arow 3: /, '... the hold names its row' );

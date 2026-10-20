@@ -85,6 +85,8 @@ sub bucket_of ($plan) { join ',', map { "$_->{bucket}" } grep { $_->{action} ne 
 my $catcher = $admin->get('mailcatcher') // 'http://127.0.0.1:8025';
 my $http = HTTP::Tiny->new( timeout => 10 );
 my ( $catcher_up, $server ) = Odoo::Test::HelpdeskMail::prepare( $odoo, $catcher, $stamp );
+my $tpl_ok = Odoo::Test::HelpdeskMail::template_mail_can_go($odoo);
+diag 'the company has no email and the instance sets no mail.catchall.domain and mail.default.from: Odoo leaves a stage template\'s mail in state exception, so its catcher checks are skipped' if $catcher_up && !$tpl_ok;
 diag 'the mail catcher does not answer: mail goes to a refusing server and the catcher checks are skipped' if !$catcher_up;
 sub caught_mail ( $to, %o ) {
     return () if !$catcher_up;
@@ -118,6 +120,16 @@ my $sla = $odoo->model('helpdesk.sla')->create( { name => "$stamp 4h", team_ids 
 my $cust_email = lc("cust.$stamp") . '@hd.example';
 my $cust = $odoo->model('res.partner')->create( { name => "$stamp Customer", email => $cust_email } );
 ok( $team && $vstage && $sla && $cust, "a stamped team, a member, a category, two tags, a stage that requires Category and Tags, an SLA rule of 4 hours and a customer made on $series" );
+# the helpdesk service login (User: Team tickets) is a member of the teams the test makes, as the live setup has it
+my $hd_dir = $ENV{ODOO_OOM_HD_DIR} // '';
+my ( $svc_cfg, $svc_uid );
+if ( -r "$hd_dir/ops-hd$series-svc.conf" ) {
+    my $c = Odoo::Ops::Config->load("$hd_dir/ops-hd$series-svc.conf");
+    if ( ( $c->get('url') // '' ) eq ( $admin->get('url') // '' ) && ( $c->get('db') // '' ) eq ( $admin->get('db') // '' ) ) {
+        $svc_cfg = $c;
+        $svc_uid = Odoo::Test::HelpdeskMail::add_member( $odoo, $c->get('login'), $team, $team2 );
+    }
+}
 my @made_tickets;
 
 # ---- the reads of the reference lists ---------------------------------------------------------------------------------
@@ -126,7 +138,7 @@ my @made_tickets;
     my $t = run_op( $ctx, 'helpdesk.teams', text => $stamp );
     is( $t->{count}, 2, 'helpdesk.teams finds the two stamped teams' );
     my ($row) = grep { $_->{id} == $team } @{ $t->{rows} };
-    is_deeply( [ map { $_->{name} } @{ $row->{members} } ], ["$stamp Operator"], '... the members of the team are named' );
+    is_deeply( [ sort map { $_->{name} } @{ $row->{members} } ], [ sort "$stamp Operator", ( $svc_uid ? $odoo->model('res.users')->read_one( $svc_uid, ['name'] )->{name} : () ) ], '... the members of the team are named (the service login is one)' );
     is( $row->{use_sla}, 1, '... use_sla reads' );
     ok( defined $row->{calendar}, '... so does the working-hours calendar' );
     my $s = run_op( $ctx, 'helpdesk.stages', team => "$stamp Support" );
@@ -173,7 +185,7 @@ my ( $tid, $tnum );
     my ($made) = grep { ( $_->{model} // '' ) eq 'helpdesk.ticket' } @{ $res->to_hash->{custom} // $res->to_hash->{changes} // [] };
     my ( undef, $entries ) = Odoo::Ops::Journal->read( $res->to_hash->{journal} );
     my ($e1) = grep { ( $_->{model} // '' ) eq 'helpdesk.ticket' } @$entries;
-    like( join( ' ', map { ref $_ ? '' : $_ } grep { defined } values %{ $e1->{after} // {} } ), qr/\Q$tnum\E/, '... the journal reads the ticket back with its number' );
+    like( join( ' ', map { ref $_ ? '' : $_ } grep { defined } values %{ $e1->{returned} // $e1->{after} // {} } ), qr/\Q$tnum\E/, '... the journal reads the ticket back with its number' );
     # an unknown team is held, naming it
     my $hold = run_op( $ctx, 'helpdesk.create', title => 'x', description => 'y', team => "$stamp no team" );
     is( held($hold)->[0]{bucket}, 'unknown-team', 'a ticket for a team that does not exist is held unknown-team' );
@@ -315,6 +327,7 @@ my ( $tid, $tnum );
 
     # close: the first closed stage; Odoo mails the template to the customer
     my $mails0 = scalar @{ $odoo->model('mail.mail')->search( [ [ 'model', '=', 'helpdesk.ticket' ], [ 'res_id', '=', $tid ] ] ) };
+    my $cm0 = $catcher_up ? scalar Odoo::Test::HelpdeskMail::mail_to( $catcher, $cust_email ) : 0;
     my $cp = run_op( $ctx, 'helpdesk.close', ticket => $tnum );
     is_deeply( $cp->buckets, { close => 1 }, 'helpdesk.close plans the move to a closed stage' );
     like( ( grep { $_->{action} eq 'write' } @{ $cp->changes } )[0]{reason} // '', qr/mails the template/, '... and says Odoo mails the stage\'s template' );
@@ -325,6 +338,11 @@ my ( $tid, $tnum );
     ok( $c->{closed_date}, '... and closed_date' );
     my $mails1 = scalar @{ $odoo->model('mail.mail')->search( [ [ 'model', '=', 'helpdesk.ticket' ], [ 'res_id', '=', $tid ] ] ) };
     cmp_ok( $mails1, '>', $mails0, '... the stage\'s email went to the customer (a mail.mail made)' );
+    if ($catcher_up && $tpl_ok) {
+        my @cm = Odoo::Test::HelpdeskMail::mail_to( $catcher, $cust_email, after => $cm0, wait => 40 );
+        cmp_ok( scalar @cm, '>', $cm0, '... and the close email reached the mail catcher (the customer\'s address)' );
+        push @mail_ids, map { $_->{ID} } @cm;
+    }
     is_deeply( run_op( $ctx, 'helpdesk.close', ticket => $tnum )->buckets, { unchanged => 1 }, '... closing again is unchanged' );
     my $re = run_op( $ctx, 'helpdesk.reopen', ticket => $tnum );
     is_deeply( $re->buckets, { reopen => 1 }, 'helpdesk.reopen plans the move back' );
@@ -442,13 +460,13 @@ my @rows_ids;
     my $undo = Odoo::Ops::Runner->revert_plan( actx(), "$dir/journal.jsonl" );
     my ($ures) = eval { apply( $ctx, $undo ) };
     ok( $ures && $ures->ok, 'the revert of the run that made the three tickets applies' ) or diag explain( $ures ? $ures->to_hash : $@ );
-    is( scalar @{ $odoo->model('helpdesk.ticket')->search( [ [ 'id', 'in', \@rows_ids ] ] ) }, 0, '... and the tickets are gone' );
+    is_deeply( [ map { $_->{closed} ? 1 : 0 } @{ $odoo->model('helpdesk.ticket')->read( \@rows_ids, ['closed'] ) } ], [ (1) x 3 ], '... and the tickets are closed, not deleted: the revert of a create never deletes a ticket' );
 }
 
 # ---- a helpdesk user's own login (not the administrator) ----------------------------------------------------------------------------
 SKIP: {
     my $dir = $ENV{ODOO_OOM_HD_DIR} // '';
-    skip 'set ODOO_OOM_HD_DIR (the directory holding ops-hd<series>-svc.conf) to run the operator-login block', 3 if !-r "$dir/ops-hd$series-svc.conf";
+    skip 'set ODOO_OOM_HD_DIR (the directory holding ops-hd<series>-svc.conf of this instance) to run the operator-login block', 15 if !-r "$dir/ops-hd$series-svc.conf" || !$svc_uid;
     my $svc = Odoo::Ops::Config->load("$dir/ops-hd$series-svc.conf");
     my $cfg = Odoo::Ops::Config->new( ( map { $_ => $svc->get($_) } grep { defined $svc->get($_) } qw(url db login credential password_file ssl_ca_file ssl_verify) ),
         runs_dir => "$tmp/runs-svc", allow_writes => 1, approval => 'none', actor => 'live-helpdesk:svc', cache => 0 );
@@ -461,6 +479,41 @@ SKIP: {
     ok( $nres->ok, '... and posts a note as that login' ) or diag explain $nres->to_hash;
     my $m = $odoo->model('mail.message')->search_read( [ [ 'model', '=', 'helpdesk.ticket' ], [ 'res_id', '=', $tid ], [ 'body', 'like', "own login $stamp" ] ], ['author_id'] );
     like( $m->[0]{author_id}[1], qr/Helpdesk Service/, '... the note\'s author is that login\'s partner' );
+    # the rights: "User: Team tickets" (a member of the teams), not "User"; Odoo refuses it a delete
+    my $so = odoo_for($svc);
+    my %gx = map { $_ => $odoo->execute_kw( 'ir.model.data', 'check_object_reference', [ 'helpdesk_mgmt', $_ ] )->[1] } qw(group_helpdesk_user_team group_helpdesk_user);
+    my $sg = $odoo->model('res.users')->read_one( $svc_uid, ['groups_id'] )->{groups_id};
+    ok( ( grep { $_ == $gx{group_helpdesk_user_team} } @$sg ) && !( grep { $_ == $gx{group_helpdesk_user} } @$sg ), 'the service login holds "User: Team tickets" and not "User"' );
+    my $mine = $so->model('helpdesk.ticket')->search( [ [ 'id', '=', $tid ] ] );
+    is_deeply( $mine, [$tid], '... and, a member of the team, sees its tickets (the record rule sees the membership once a group of the user was written)' );
+    my $nope = caught { $so->model('helpdesk.ticket')->unlink( [$tid] ) };
+    like( msg($nope), qr/not allowed|Access|access/i, '... Odoo refuses it a delete' );
+    ok( scalar @{ $odoo->model('helpdesk.ticket')->search( [ [ 'id', '=', $tid ] ] ) }, '... and the ticket is still there' );
+    # the record-rule cache: membership added to a team is not seen by the user until a group of the user is written
+    my $team3 = $odoo->model('helpdesk.ticket.team')->create( { name => "$stamp Cache" } );
+    my $t3 = $odoo->model('helpdesk.ticket')->create( { name => "$stamp Cache ticket", description => '<p>x</p>', team_id => $team3 } );
+    $odoo->model('helpdesk.ticket.team')->write( [$team3], { user_ids => [ [ 4, $svc_uid ] ] } );
+    my $seen_before = scalar @{ $so->model('helpdesk.ticket')->search( [ [ 'id', '=', $t3 ] ] ) };
+    $odoo->model('res.users')->write( [$svc_uid], { groups_id => [ [ 4, $gx{group_helpdesk_user_team} ] ] } );
+    my $seen_after = scalar @{ $so->model('helpdesk.ticket')->search( [ [ 'id', '=', $t3 ] ] ) };
+    is( $seen_after, 1, 'a member of a team sees its tickets once a group of the user was written' );
+    diag "record-rule cache on $series: the member saw the team's ticket before the group write: $seen_before; after: $seen_after";
+    is( $seen_before, 0, '... and did not before (the membership is not seen until a group of the user is written)' );
+    $odoo->model('helpdesk.ticket')->unlink( [$t3] );
+    $odoo->model('helpdesk.ticket.team')->unlink( [$team3] );
+    # a ticket the service login makes: its revert closes it
+    my $cp = run_op( $ctx, 'helpdesk.create', title => "$stamp By the service login", description => 'made by the user of the team', team => "$stamp Support" );
+    my ( $cres, $cdir ) = apply( $ctx, $cp );
+    ok( $cres->ok, 'helpdesk.create as the service login applies' ) or diag explain $cres->to_hash;
+    my ($sid) = @{ $cres->to_hash->{created}{'helpdesk.ticket'} // [] };
+    push @made_tickets, $sid;
+    my $undo = Odoo::Ops::Runner->revert_plan( $ctx, "$cdir/journal.jsonl" );
+    is_deeply( $undo->buckets, { 'undo-ticket' => 1 }, '... its revert plans a close of the ticket' );
+    like( ( grep { $_->{bucket} eq 'undo-ticket' } @{ $undo->changes } )[0]{reason}, qr/closed stage, not deleted/, '... and says the ticket is closed, not deleted' );
+    my ( $ures ) = apply( $ctx, $undo );
+    ok( $ures->ok, '... the revert applies as the service login' ) or diag explain $ures->to_hash;
+    my $after = $odoo->model('helpdesk.ticket')->read_one( $sid, [qw(stage_id closed)] );
+    ok( $after && $after->{closed}, "... the ticket is still there, closed (stage $after->{stage_id}[1])" );
 }
 
 # ---- remove what the test made -------------------------------------------------------------------------------------------------------------
