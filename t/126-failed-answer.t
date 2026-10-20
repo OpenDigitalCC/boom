@@ -43,6 +43,17 @@ my @WANT = ( { seq => 1, key => 'refuse:7', action => 'custom', model => 'purcha
     is_deeply( $r->to_hash->{failed_changes}, \@WANT, '... and to_hash too' );
     my ( undef, $jl ) = Odoo::Ops::Journal->read( $r->to_hash->{journal} );
     is( $jl->[0]{error}{message}, $WHY, '... the same words the journal holds' );
+
+    # a change refused with a code: failed_changes carries the code, as the journal does
+    my $p2 = Odoo::Ops::Registry->new->class_for('test.fail')->new( ctx => $ctx->(), params => { why => 'not yours', code => 'not-yours' } )->run;
+    my $d2 = "$tmp/runs/two";
+    mkdir $d2;
+    $p2->save("$d2/plan.json");
+    Odoo::Ops::Runs->index_plan( $d2, $p2, now => time, by => 't' );
+    my $r2 = Odoo::Ops::Runner->apply( $ctx->( allow_writes => 1, approval => 'none' ), $p2, dir => $d2 );
+    is( $r2->failed_changes->[0]{code}, 'not-yours', 'library: a refused change\'s failed_changes entry carries its code' );
+    is( $r2->to_hash->{failed_changes}[0]{code}, 'not-yours', '... and to_hash too' );
+    ok( !exists $r->failed_changes->[0]{code}, '... and a fault with no code carries none' );
     is( $jl->[0]{outcome}, 'failed', '... outcome failed' );
 }
 

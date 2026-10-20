@@ -253,7 +253,8 @@ sub apply ($class, $ctx, $plan, %opts) {
                 : { kind => 'perl', message => "$err" };
             # the screen says why too, not only the journal
             push @failed, { seq => $c->{seq}, key => $c->{key}, action => $c->{action}, model => $c->{model},
-                id => $entry->{id} // $c->{id}, message => $entry->{error}{message} };
+                id => $entry->{id} // $c->{id}, message => $entry->{error}{message},
+                ( defined $entry->{error}{code} ? ( code => $entry->{error}{code} ) : () ) };
             my $transport = $is_err && $err->kind eq 'transport';
             $stopped = $c->{seq} if $transport || !$keep_going;
             $stopped = $c->{seq} if $opts{stop_after} && ( $counts{failed} // 0 ) + 1 >= $opts{stop_after};
