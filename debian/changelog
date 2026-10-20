@@ -1,24 +1,25 @@
-libodoo-oom-perl (0.38) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.38) trixie; urgency=medium
 
-  * Mailing on Odoo 18 and a chunked send, helpdesk that never deletes,
-    and a change whose answer never came is unknown, not failed:
+  * Mailing on Odoo 18 and a chunked send, helpdesk that never deletes, and a
+    change whose answer never came is unknown, not failed:
     docs/specs/mail-38.md, helpdesk-2.md, runs-38.md.
-  * A change whose answer never came is `unknown`, not `failed` (runs-38).
-    The transports mark a transport error `sent` (the request may have reached
-    Odoo) or not, and `write`; a write whose request was sent and got no answer
-    is journalled `outcome: unknown` (`error.kind` `transport`, with a `reason`),
-    the run stops, and the result carries `unknown_changes` beside
+  * A change whose answer never came is `unknown`, not `failed` (runs-38). The
+    transports mark a transport error `sent` (the request may have reached
+    Odoo) or not, and `write`; a write whose request was sent and got no
+    answer is journalled `outcome: unknown` (`error.kind` `transport`, with a
+    `reason`), the run stops, and the result carries `unknown_changes` beside
     `failed_changes` and `counts.unknown` beside `counts.failed` (the key is
     present only when a change is unknown), also in `--json` and over `oomd`.
     The client's retry ladder resent a write after any transport error before;
-    it now resends one only when the request never left, and a batch of creates
-    whose answer is lost is not made again one at a time. `resume` reads before
-    it repeats: a create by its `unique_by`, a write by its fields, an unlink by
-    absence, a call, route or custom change by its `verify` (or a handler's
-    `unknown_outcome`); a change found made is journalled `done` (`found made on
-    resume`), one with no read-back refuses `refused/unknown-outcome`, and
-    `--assume-done KEY` / `--assume-not-done KEY` journal the operator's
-    decision with the actor. Offline: `t/142-runs-38.t`.
+    it now resends one only when the request never left, and a batch of
+    creates whose answer is lost is not made again one at a time. `resume`
+    reads before it repeats: a create by its `unique_by`, a write by its
+    fields, an unlink by absence, a call, route or custom change by its
+    `verify` (or a handler's `unknown_outcome`); a change found made is
+    journalled `done` (`found made on resume`), one with no read-back refuses
+    `refused/unknown-outcome`, and `--assume-done KEY` / `--assume-not-done
+    KEY` journal the operator's decision with the actor. Offline:
+    `t/142-runs-38.t`.
   * The helpdesk service login never deletes (helpdesk-2): it holds "User:
     Team tickets", a member of each team it serves, and Odoo refuses that
     group a delete. A ticket `helpdesk.create` or `helpdesk.raise` makes is a
@@ -30,27 +31,28 @@ libodoo-oom-perl (0.38) UNRELEASED; urgency=medium
     customer: the portal's acknowledgement. Live on 16 and 18: the
     acknowledgement and the close mail reach the mail catcher
     (`t/130-helpdesk-live.t`, `t/131-helpdesk-customer-live.t`), the service
-    login's rights and the record-rule cache are proved, and `t/143-helpdesk-2.t`
-    holds the revert and the first stage offline.
+    login's rights and the record-rule cache are proved, and
+    `t/143-helpdesk-2.t` holds the revert and the first stage offline.
   * `helpdesk.create` sends the team's first stage in the create too, by the
     code `helpdesk.raise` uses, unless the new `stage` parameter names one;
     the plan line names the template Odoo mails or says there is none, and a
     stage that does not exist is held `unknown-stage`. An operator's ticket
-    gets the acknowledgement on 16 and 18 alike. Live on 16 and 18: it
-    reaches the mail catcher (`t/130-helpdesk-live.t`); offline in
+    gets the acknowledgement on 16 and 18 alike. Live on 16 and 18: it reaches
+    the mail catcher (`t/130-helpdesk-live.t`); offline in
     `t/143-helpdesk-2.t`.
   * The mailing pack on Odoo 18 (mail-38): `profiles/mailing/18.yaml` and the
     mailing behaviours for 18 map `mailing.subscription`, the contact's
     `subscription_ids`, `opt_out_datetime` and the rest under the names the
-    operations already speak, so every `mailing.*` operation and `oom-mailshot`
-    run on 16 and 18 (17, 19 and 20 are still refused `series`). What 18 does
-    differently is in `docs/MAPPER-SPEC.md` section 9 and `docs/OPS.md`: the
-    unsubscribe link and route, the `[TEST]` test mail with its generic link,
-    and no public renderer, so `mailing.preview` answers `rendered_by: none`
-    there (the recipient, the state, the tracking and the tracked links) and
-    `mailing.test` is the way to read the mail. Live on demo18: `t/85`, `t/83`,
-    `t/139`, `t/37-doctor-operator-live.t`; offline `t/140-mail38.t` runs the
-    pack's tests against the 18 fake. `Odoo::Ops::Profile` gets `has_action`.
+    operations already speak, so every `mailing.*` operation and
+    `oom-mailshot` run on 16 and 18 (17, 19 and 20 are still refused
+    `series`). What 18 does differently is in `docs/MAPPER-SPEC.md` section 9
+    and `docs/OPS.md`: the unsubscribe link and route, the `[TEST]` test mail
+    with its generic link, and no public renderer, so `mailing.preview`
+    answers `rendered_by: none` there (the recipient, the state, the tracking
+    and the tracked links) and `mailing.test` is the way to read the mail.
+    Live on demo18: `t/85`, `t/83`, `t/139`, `t/37-doctor-operator-live.t`;
+    offline `t/140-mail38.t` runs the pack's tests against the 18 fake.
+    `Odoo::Ops::Profile` gets `has_action`.
   * A chunked send (mail-38): `mailing.send chunk=N` sends the next N of a
     mailing's remaining recipients (its domain's contacts less those with a
     trace) through `action_send_mail(res_ids)`, reads the new traces back and
@@ -63,10 +65,10 @@ libodoo-oom-perl (0.38) UNRELEASED; urgency=medium
     outgoing, and is meant for a cron line or a systemd timer
     (`docs/use-cases/mailshot.md`).
   * `core.doctor` words an uncovered pack series as "no profile for this
-    series (the nearest below is N's)"; `mailing.process` no longer warns on
-    a `mail.mail` that has no mailing.
+    series (the nearest below is N's)"; `mailing.process` no longer warns on a
+    `mail.mail` that has no mailing.
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 10:00:00 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 12:30:00 +0100
 
 libodoo-oom-perl (0.37) trixie; urgency=medium
 
