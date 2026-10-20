@@ -26,3 +26,7 @@ Read first: `docs/PURPOSE.md`, `docs/specs/README.md`, `docs/specs/helpdesk-1.md
 - Live: on demo16 and demo18, one series at a time. Remove what the tests make.
 - `docs/OPS.md`, `docs/TEST-RESULTS.md`, `debian/changelog` under the open 0.38 entry.
 - No `docs/AGENT-GUIDE.md` line; it is at its cap.
+
+# Addendum (owner, 2026-10-20): `helpdesk.create` sends the first stage too
+
+An operator's `helpdesk.create` sets the team's first stage in the create, exactly as `helpdesk.raise` does (the same order as `_get_applicable_stages`, the plan line naming the template or saying there is none), unless the caller names a `stage`. On 16 this is what makes the acknowledgement go; on 18 Odoo already does it, and the behaviour is now the same on both. The module fix that would make this unnecessary is written up in `/srv/projects/odoo/oca/module-fixes/helpdesk/003-16-api-ticket-gets-no-stage-mail.md`. Live on demo16 and demo18: an operator-made ticket's acknowledgement reaches the catcher.
