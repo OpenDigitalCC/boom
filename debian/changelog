@@ -3,6 +3,23 @@ libodoo-oom-perl (0.39) UNRELEASED; urgency=medium
   * A mailing's plain-text part shown as a recipient gets it, and a running
     oomd takes a changed pack list without a restart:
     docs/specs/mail-39.md, oomd-39.md.
+  * mailing.preview and mailing.test show the plain-text part as a recipient
+    gets it (mail-39). `Odoo::Ops::Mailing::Plaintext` is a port of Odoo's
+    `html2plaintext` (libxml2 parse, `etree.tostring` serialisation, the same
+    replacements), equal to the text Odoo 16 and 18 make for 23 of 24 fixtures
+    (`t/144-html2plaintext.t`); `mailing.preview` gains `text`, `text_basis`
+    and `text_links` (a verdict per link: `unsubscribe-placeholder`,
+    `view-placeholder`, `ok`; on 18, where `rendered_by` is `none`, from the
+    stored body, unpersonalised). The plans of `mailing.create`,
+    `mailing.send` (also with `chunk`) and so `oom-mailshot prepare` carry one
+    line when a placeholder stays in the text part: it answers 404 on 16 and
+    leads to a login page on 18, the HTML part and the `List-Unsubscribe`
+    header work. `mailing.test` reads the test mail back from the catcher
+    (`mailcatcher`): both parts, `List-Unsubscribe` and
+    `List-Unsubscribe-Post`, `text_links`; without one it says the read-back
+    was not made, and that a test mail is not a recipient's. Offline:
+    `t/144-html2plaintext.t`, `t/145-mail39.t`; live on demo16 and demo18:
+    `t/146-mail39-live.t`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 14:00:00 +0100
 

@@ -1,0 +1,14 @@
+**Autumn news**
+Hello,
+This is an example mailshot. Replace this text with your own, and keep the
+link at the foot: Odoo swaps it for each recipient's own unsubscribe page when
+the mail is sent.
+Read more on our site [1]
+
+You are receiving this because you subscribed to our newsletter.
+Unsubscribe [2]
+
+
+
+[1] https://example.com/autumn
+[2] http://demo.example/unsubscribe_from_list

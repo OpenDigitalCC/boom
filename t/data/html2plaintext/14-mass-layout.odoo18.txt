@@ -1,0 +1,12 @@
+Hello Ann,
+Our autumn news is out. Read it online [1] .
+
+Unsubscribe [2]  |
+View in browser [3]
+blank [4]
+
+
+[1] http://demo16.localhost/r/AbC123
+[2] http://demo16.localhost/unsubscribe_from_list
+[3] http://demo16.localhost/view
+[4] http://demo16.localhost/mail/track/12/tok/blank.gif

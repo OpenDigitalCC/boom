@@ -596,7 +596,8 @@ my ( $L1, $L2 );
 {
     $fake->insert( 'mailing.list', { name => 'News' } );
     my $plan = run_op( $fake, 'mailing.create', subject => 'Note', lists => 'News', body => $html );
-    ok( ( grep { /HTML part only.*plain-text part.*\/unsubscribe_from_list link stays/ } @{ $plan->to_hash->{notes} } ), 'the create plan notes that the rewrite is in the HTML part only' );
+    my @tp = grep { /text part's unsubscribe link (?:will 404|will not work).*HTML part and the List-Unsubscribe header work.*fault 001/ } @{ $plan->to_hash->{notes} };
+    is( scalar @tp, 1, 'the create plan carries the one line: the text part\'s unsubscribe link will 404, the HTML part and the header work' );
     is_deeply( buckets($plan), { 'mailing-create' => 1 }, 'and holds nothing for it' );
 }
 
@@ -688,7 +689,14 @@ my ( $PM, $PN, @PC );
         my $r = run_op( $fake, 'mailing.preview', mailing => $PM );
         is( $r->{rendered_by}, 'none', 'preview on 18: nothing is rendered' );
         is( $r->{recipient}{email}, 'bob@example.com', 'default recipient: the first reachable subscription (Ann is opted out)' );
-        ok( !exists $r->{subject} && !exists $r->{html} && !exists $r->{text} && !exists $r->{from} && !exists $r->{unsubscribe_url}, '... and there is no subject, from, html, text or unsubscribe url' );
+        ok( !exists $r->{subject} && !exists $r->{html} && !exists $r->{from} && !exists $r->{unsubscribe_url}, '... and there is no subject, from, html or unsubscribe url' );
+        like( $r->{text}, qr{^Hello\s+Offers \[1\]\s+Elsewhere \[2\]\s+Unsubscribe \[3\]}m, 'but the text part is derived from the stored body (18)' ) or diag $r->{text};
+        like( $r->{text_basis}, qr/stored body_html, unpersonalised/, 'and says what it was derived from' );
+        is_deeply( [ map { $_->{verdict} } @{ $r->{text_links} } ], [qw(ok ok unsubscribe-placeholder)], 'text_links: the unsubscribe link is the placeholder, the others ok' );
+        is( $r->{text_links}[0]{url}, 'https://odoo.example/offers', 'a local link is made absolute with the base URL, as Odoo does' );
+        like( $r->{text_links}[2]{answers}, qr/^301 to \/mailing\/my, a page that needs a login/, 'on 18 the placeholder redirects to a login page' );
+        like( $r->{text_links}[2]{fault}, qr/001-mass-mailing-text-part-unsubscribe-404/, 'and cites the fault' );
+        ok( ( grep { /text part's unsubscribe link (?:will 404|will not work)/ } @{ $r->{placeholders} } ), 'and the placeholders carry the one line' );
         like( join( ' ', @{ $r->{placeholders} } ), qr/no public method that renders a mass mail.*mailing\.test/s, 'the placeholders say why and name mailing.test' );
         is( $r->{state}, 'draft', 'the state is read' );
         ok( !$r->{tracking} && !@{ $r->{tracked_links} }, 'before a send: no trace, no tracked links' );
@@ -1132,7 +1140,7 @@ if ($S16) {
         is( $pv->{tracking}{mail_id}, $mm1, 'preview: the trace\'s mail is named though mail.mail cannot be read' );
         like( $pv->{tracking}{note}, qr/^whether the mail still exists not readable by this user \(mail\.mail needs Administration\/Settings\); mail_id is the trace's own record/, '... with a note that it is unchecked' );
         # 3: the third - the derived text decodes entities
-        like( $pv->{text}, qr/^a \x{b7} b c & d \x{a9} \x{e9} <b> \x{e9}t\x{e9}$/m, 'preview: &middot; &nbsp; &amp; &#169; &#xe9; &lt; &eacute; read as their characters, a no-break space as a space' ) or diag $pv->{text};
+        like( $pv->{text}, qr/^a \x{b7} b\x{a0}c & d \x{a9} \x{e9} <b> \x{e9}t\x{e9}$/m, 'preview: &middot; &nbsp; &amp; &#169; &#xe9; &lt; &eacute; read as their characters, a no-break space kept as Odoo keeps it' ) or diag $pv->{text};
         unlike( $pv->{text}, qr/&(?:middot|nbsp|amp|eacute|#)/, 'no entity is left in the text' );
         is( $pv->{text_derived_by}, 'oom', 'and the text is still said to be derived by oom' );
     }

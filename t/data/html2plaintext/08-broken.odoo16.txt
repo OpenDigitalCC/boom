@@ -1,0 +1,3 @@
+unclosed *bold both *
+after nest para
+cell end

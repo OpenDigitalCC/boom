@@ -1,0 +1,8 @@
+Hello *World*,
+Read our news [1] or visit unsubscribe [2] .
+Next line
+and /more/.
+
+
+[1] https://example.com/a?x=1&y=2
+[2] http://demo.example/unsubscribe_from_list

@@ -12,6 +12,7 @@ use Time::Local qw(timegm);
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Match;
+use Odoo::Ops::Mailing::Plaintext;
 use Odoo::Ops::Rows;
 use Odoo::Ops::Source;
 
@@ -201,6 +202,31 @@ sub lists_by ($op, $ref, %o) {
     my $rows = $op->model('list')->search_read( \@dom, [ 'id', $name, $p->field( list => 'active' ) ] );
     # =ilike reads _ and % as wildcards; a list named by a person is matched as written
     return $ref =~ /^\d+\z/ ? $rows : [ grep { lc( $_->{$name} // '' ) eq lc $ref } @$rows ];
+}
+
+=head2 text_part_links($op, $profile, $mailing_id)
+
+The C<text_links> verdicts of the plain-text part Odoo will make from the
+stored body of the mailing: the body is read, local links are made absolute
+with the mailing's base URL (as C<mail.render.mixin._replace_local_links>
+does), and C<html2plaintext> is applied. Undef when the body or the base URL
+cannot be read by this user or the body cannot be parsed, so the caller says
+nothing instead of guessing.
+
+=cut
+
+sub text_part_links ($op, $p, $id) {
+    my $fb = $p->field( mailing => 'body_html' );
+    my ($row) = denied( sub { $op->model('mailing')->read( [$id], [$fb] )->[0] }, 'the mailing body' );
+    return undef if !$row;
+    my $body = text( $row->{$fb} );
+    my ($base) = denied( sub { $op->model('mailing')->call( $p->action('base_url'), [ [$id] ] ) }, 'the base URL' );
+    return undef if !defined $base || ref $base;
+    $base =~ s{/+\z}{};
+    $body =~ s{\b(href|src)=(["'])/(?!/)}{$1=$2$base/}gi if length $base;
+    my ( undef, $urls ) = eval { Odoo::Ops::Mailing::Plaintext::html2plaintext($body) };
+    return undef if !$urls;
+    return Odoo::Ops::Mailing::Plaintext::text_links( $urls, base_url => $base, series => $op->client->server_series );
 }
 
 =head2 has_unsubscribe($html, $href)

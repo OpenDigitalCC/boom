@@ -1,0 +1,7 @@
+Images:
+pic [1]  Image [2]  Image [3]  c.d [4]
+
+[1] https://cdn.example/path/pic.jpg?v=3
+[2] data:image/png;base64,iVBORw0KGgo=
+[3] http://demo.example/rel/no-extension
+[4] https://cdn.example/a.b/c.d.png

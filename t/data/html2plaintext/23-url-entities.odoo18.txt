@@ -1,0 +1,6 @@
+amp url [1]  lt url [2]  space url [3]  noquote [4]
+
+[1] http://x.example/?a=1&b=2&c=3
+[2] http://x.example/<t>
+[3]   http://sp.example/ 
+[4] http://nq.example/

@@ -11,6 +11,7 @@ use JSON::PP ();
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Mailing::Common;
+use Odoo::Ops::Mailing::Plaintext;
 
 use parent 'Odoo::Ops::Operation';
 
@@ -71,11 +72,11 @@ One row, one bucket:
                       the path Odoo rewrites to the recipient's own link at send time;
                       allow_no_unsubscribe=1 lets it through and the plan says so
 
-The plan notes that the unsubscribe anchor is rewritten in the HTML part
-only: Odoo derives the plain-text part from the HTML at send time and the
-raw C</unsubscribe_from_list> URL stays in it (16.0, proved by the
-try-out of 2026-10-15). It is a note and not a hold, because nothing the
-author can do in the body changes it.
+When the body's unsubscribe anchor will stay a placeholder in the plain-text part, the plan carries one note saying so: Odoo makes the text
+part before it swaps the recipient's own link into the HTML part, so the text
+part's C</unsubscribe_from_list> link will answer 404, while the HTML part and the
+C<List-Unsubscribe> header work (L<Odoo::Ops::Mailing::Plaintext>). It is a note
+and not a hold, because nothing the author can do in the body changes it.
 
 A mailing that is not a draft refuses by name (C<not-draft>). The read
 back after apply includes C<total>, Odoo's count of the lists' contacts
@@ -232,9 +233,12 @@ sub plan ($self) {
         return @n;
     };
 
-    # proved on 16 by the try-out of 2026-10-15: nothing the author can do in the body, so a note and not a hold
+    # Odoo makes the plain-text part before it swaps the recipient's links into the HTML: nothing the author can do in the body, so a note and not a hold.
+    # The body is read as Odoo's html2plaintext reads it; its relative links are judged by their path, as Odoo makes them absolute with the base URL.
     my $text_part = sub () {
-        return "the unsubscribe anchor is rewritten to the recipient's own link in the HTML part only; Odoo derives the plain-text part from the HTML at send time and its $href link stays as written (a text-only reader gets a link that does not unsubscribe)";
+        my (undef, $urls) = eval { Odoo::Ops::Mailing::Plaintext::html2plaintext($body) };
+        return () if !$urls;
+        return grep { defined } Odoo::Ops::Mailing::Plaintext::warning( Odoo::Ops::Mailing::Plaintext::text_links( $urls, series => $self->client->server_series ) );
     };
 
     if ( defined $upd ) {
@@ -277,7 +281,7 @@ sub plan ($self) {
             return $plan;
         }
         $plan->note($_) for $note->();
-        $plan->note( $text_part->() ) if defined $body;
+        $plan->note($_) for $text_part->();
         $plan->add( bucket => 'mailing-update', action => 'write', model => $p->model_name('mailing'), id => $upd, key => $key,
             vals => \%set, before => \%before, ( $set{ $f->('domain') } ? ( compare => [ $f->('domain') ] ) : () ),
             reason => 'changes ' . join( ', ', sort keys %set ) );
@@ -302,7 +306,7 @@ sub plan ($self) {
         $vals{ $f->('schedule_date') } = Odoo::Ops::Mailing::Common::datetime( 'mailing.create', 'schedule', $self->param('schedule') );
     }
     $plan->note($_) for $note->();
-    $plan->note( $text_part->() );
+    $plan->note($_) for $text_part->();
     $plan->note($_) for @sent_before;
     $plan->note('a draft: nothing is sent until mailing.send; test it first with mailing.test');
     $plan->add( bucket => 'mailing-create', action => 'create', model => $p->model_name('mailing'), key => $key, vals => \%vals,
