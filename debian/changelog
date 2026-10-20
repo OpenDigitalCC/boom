@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.37) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.37) trixie; urgency=medium
 
   * Regional parts of a list mailing, a basket change in fewer round trips,
     the owner's rulings on three defaults, and OCA helpdesk on 16 and 18:
@@ -6,20 +6,19 @@ libodoo-oom-perl (0.37) UNRELEASED; urgency=medium
   * `core.has_groups` answers `{ groups => { XMLID => 1|0 } }` only (fixes-37
     R-1): a group Odoo does not know answers `0`, like a group the person does
     not hold, and the `unknown` list is gone from the operation,
-    `Odoo::Ops::Pack->has_groups` and the daemon's answer. The
-    `ir.model.data` `check_object_reference` call and its declared scope are
-    gone, so the operation makes one call for each group and no more. Live on
-    16 and 18: `t/79-core-has-groups-live.t` counts the calls in the
-    transaction audit.
+    `Odoo::Ops::Pack->has_groups` and the daemon's answer. The `ir.model.data`
+    `check_object_reference` call and its declared scope are gone, so the
+    operation makes one call for each group and no more. Live on 16 and 18:
+    `t/79-core-has-groups-live.t` counts the calls in the transaction audit.
   * A rows `str` holds lines and tabs (fixes-37 R-2): newline, carriage return
-    and tab are allowed, every other control character is still refused
-    naming the row and key. A row key can be declared longer,
-    `note => { type => 'str?', max => N }` with N up to 1,048,576, and the
-    refusal names the key's own limit; the default stays 4096.
-    `Odoo::Ops::Rows->check` holds the rule for the library, the command line
-    and the daemon; `t/76-rows-light.t` still holds.
-  * A shop basket change in 8 requests to Odoo, not 12 (shop-3): who the
-    session is is remembered by `oomd` with the commercial partner Odoo gave
+    and tab are allowed, every other control character is still refused naming
+    the row and key. A row key can be declared longer, `note => { type =>
+    'str?', max => N }` with N up to 1,048,576, and the refusal names the
+    key's own limit; the default stays 4096. `Odoo::Ops::Rows->check` holds
+    the rule for the library, the command line and the daemon;
+    `t/76-rows-light.t` still holds.
+  * A shop basket change in 8 requests to Odoo, not 12 (shop-3): the session's
+    identity is remembered by `oomd` with the commercial partner Odoo gave
     for their partner (`cache_ttl_session`), so a second request of the
     session does not ask; `own` takes `fields` and keeps the rows it read, so
     an order named is read once; `shop.line`, `shop.basket_from` and
@@ -27,8 +26,8 @@ libodoo-oom-perl (0.37) UNRELEASED; urgency=medium
     leave the reorder rules unread (their answers use no band). Median of a
     change through `oomd` on shop16: 669 ms to 467 ms at a load of 2.5 to 2.9.
     `packs/shop/t/30-shop-latency-live.t` holds the count (5 + 3) and OOM's
-    own share (at most 40 ms of the requests' time), `t/111-acting-remembered.t`
-    and `packs/shop/t/12-shop-3.t` hold the rest.
+    own share (at most 40 ms of the requests' time),
+    `t/111-acting-remembered.t` and `packs/shop/t/12-shop-3.t` hold the rest.
   * The shop service login never deletes (shop-3): it holds Sales User, not
     Sales Administrator, and Odoo does not let that group delete a quotation.
     The basket `shop.line` and `shop.basket_from` make is a `custom` change
@@ -44,44 +43,46 @@ libodoo-oom-perl (0.37) UNRELEASED; urgency=medium
     the contacts with no country) and writes the mailing's `mailing_domain` as
     Odoo's default for the lists and a clause on `mailing.contact.country_id`;
     the plan gives the filter in words, the domain and the number of contacts
-    Odoo's own domain gives, the domain is read back and one Odoo stored
-    other than written is listed as `read-back differs` (the runner's change
-    key `compare`). The parts of one message are different drafts: `exists` and
+    Odoo's own domain gives, the domain is read back and one Odoo stored other
+    than written is listed as `read-back differs` (the runner's change key
+    `compare`). The parts of one message are different drafts: `exists` and
     `sent before` compare the domain. `mailing.send` (`over-max`, its note),
     `mailing.preview` and `mailing.status` (`recipients_now`, `domain`) follow
     a mailing's own domain. `mailing.contact_country` sets contacts' countries
-    in bulk (set, same, no-contact, unknown-country, ambiguous); `mailing.partition`
-    reads whether the parts cover every contact once (`check=1` refuses
-    `not-a-partition`); `oom-mailshot partition` and `prepare --country-in |
-    --country-not-in | --parts FILE --part NAME`, with several lists.
-  * A done mailing's mail still to go (mail-37): `mailing.status` gives a
-    done mailing `still_to_go` (traces outgoing and in error, mail in
-    exception, counts and first addresses) and `oom-mailshot watch --until
-    done` waits until no trace is outgoing and says why it stopped; the fact
-    of Odoo 16 is in `docs/OPS.md`. Offline `t/137-mail37.t`, `t/138-mail37-tool.t`;
-    live `t/139-mail37-live.t` on 16.
+    in bulk (set, same, no-contact, unknown-country, ambiguous);
+    `mailing.partition` reads whether the parts cover every contact once
+    (`check=1` refuses `not-a-partition`); `oom-mailshot partition` and
+    `prepare --country-in | --country-not-in | --parts FILE --part NAME`, with
+    several lists.
+  * A done mailing's mail still to go (mail-37): `mailing.status` gives a done
+    mailing `still_to_go` (traces outgoing and in error, mail in exception,
+    counts and first addresses) and `oom-mailshot watch --until done` waits
+    until no trace is outgoing and says why it stopped; the fact of Odoo 16 is
+    in `docs/OPS.md`. Offline `t/137-mail37.t`, `t/138-mail37-tool.t`; live
+    `t/139-mail37-live.t` on 16.
   * OCA helpdesk on 16 and 18 (docs/specs/helpdesk-1.md): the `helpdesk` pack
     (`profiles/helpdesk`, `behaviours/helpdesk.*`) and nineteen operations.
     Operators (as their own login): `helpdesk.teams`, `stages`, `categories`,
-    `tags`, `tickets`, `ticket`, `create`, `update`, `assign`, `stage`, `close`,
-    `reopen`, `reply`, `note`, with `rows` on the four that change many tickets.
-    Customers (portal logins): `helpdesk.my_tickets` as the customer, and
-    `my_ticket`, `raise`, `my_reply`, `my_close` acting for the verified person
-    through a service login. A stage that `helpdesk_mgmt_stage_validation`
-    would refuse is held at plan in the module's words; a user outside the
-    team is held; the portal's visibility is Odoo's own (its follower clause
-    reads by company, reported in docs/MAPPER-SPEC.md). Live on 16 and 18
-    (`t/130-helpdesk-live.t`, `t/131-helpdesk-customer-live.t`), offline
-    `t/132-helpdesk.t`. Any other series is refused `not-applicable`.
+    `tags`, `tickets`, `ticket`, `create`, `update`, `assign`, `stage`,
+    `close`, `reopen`, `reply`, `note`, with `rows` on the four that change
+    many tickets. Customers (portal logins): `helpdesk.my_tickets` as the
+    customer, and `my_ticket`, `raise`, `my_reply`, `my_close` acting for the
+    verified person through a service login. A stage that
+    `helpdesk_mgmt_stage_validation` would refuse is held at plan in the
+    module's words; a user outside the team is held; the portal's visibility
+    is Odoo's own (its follower clause reads by company, reported in
+    docs/MAPPER-SPEC.md). Live on 16 and 18 (`t/130-helpdesk-live.t`,
+    `t/131-helpdesk-customer-live.t`), offline `t/132-helpdesk.t`. Any other
+    series is refused `not-applicable`.
   * `failed_changes` carries a refused change's `code` (such as `not-yours`)
     beside its message, in the library, `--json` and the oomd answer
     (`t/126-failed-answer.t`).
-  * `ODOO_OOM_SHARE` names the installed share root that behaviours,
-    profiles and `matrix.yaml` fall back to (default `/usr/share/odoo-oom`);
-    empty names none, so a caller's tests read nothing installed on the host
+  * `ODOO_OOM_SHARE` names the installed share root that behaviours, profiles
+    and `matrix.yaml` fall back to (default `/usr/share/odoo-oom`); empty
+    names none, so a caller's tests read nothing installed on the host
     (`t/141-share-root.t`).
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 19 Oct 2026 18:30:00 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 09:15:00 +0100
 
 libodoo-oom-perl (0.36) trixie; urgency=medium
 

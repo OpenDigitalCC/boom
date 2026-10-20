@@ -35,3 +35,18 @@ Read first: `docs/PURPOSE.md`; `docs/specs/README.md`; the mailing pack as it st
 - `debian/changelog`, under the open 0.38 entry.
 - No `docs/AGENT-GUIDE.md` line; it is at its 988-line cap.
 - State behaviour as it stands.
+
+# Chunked send (owner, 2026-10-20)
+
+Odoo 16 sends a whole mailing at once, in slices of `mail.batch_size` (default 500) within one run. Odoo 18 queues a mailing to more than `mail.mail.force.send.limit` (default 100) recipients, but its scheduler runs the mail queue up to 10 times in a row and then reschedules it as soon as possible, so the queue still drains without a pause. Neither keeps under a mail server's hourly limit. `mailing.mailing.action_send_mail(res_ids)` is public on both and sends only the recipients given; Odoo then works out who remains from the traces (`_get_remaining_recipients`). Check that from the source on both series and record it.
+
+- **`mailing.send chunk=N`.** Sends the next N of the mailing's remaining recipients (the same remaining set Odoo computes), and reports how many it sent and how many remain. The mailing stays `sending` until none remain, then is `done` as Odoo sets it. Without `chunk`, it behaves as today.
+  - The plan names the N recipients' count and the remaining count.
+  - The apply reads the new traces back.
+  - It is planned, approved and applied like `mailing.send`.
+  - Odoo must not send the rest on its own in the meantime. If a mailing put `in_queue` would be picked up by Odoo's queue job, the chunked path leaves the mailing in a state the job does not take, and says which, with the source.
+- **`oom-mailshot drip --chunk N --every MINUTES [--until done]`.** Repeats `chunk` until no recipient remains, waiting between chunks.
+  - It is meant to run under the caller's own timer: a cron line or a systemd timer, given in the docs, with `--once` sending one chunk and exiting.
+  - It never sends two chunks closer together than `--every`, even if run twice at once: a lock in the tool's state directory.
+  - On 16, an SMTP disconnect mid-chunk leaves the rest of that chunk `outgoing`. `drip` reports it (mail-37's `still_to_go`) and does not send the next chunk until it has gone, or a person says so.
+- **Tests.** Offline: chunk counts, remaining, the lock, the stop on `still_to_go`. Live on demo16 and demo18: a stamped mailing to 25 contacts in chunks of 10. Show that 10, then 10, then 5 reach the catcher, that nothing else leaves in between (read the traces after each chunk and again after the mail queue job has run), and that the mailing ends `done`.
