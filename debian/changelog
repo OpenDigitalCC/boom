@@ -1,3 +1,11 @@
+libodoo-oom-perl (0.38) UNRELEASED; urgency=medium
+
+  * Mailing on Odoo 18 and a chunked send, helpdesk that never deletes,
+    and a change whose answer never came is unknown, not failed:
+    docs/specs/mail-38.md, helpdesk-2.md, runs-38.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 10:00:00 +0100
+
 libodoo-oom-perl (0.37) trixie; urgency=medium
 
   * Regional parts of a list mailing, a basket change in fewer round trips,

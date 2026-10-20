@@ -8,7 +8,7 @@ Read first: `docs/PURPOSE.md`; `docs/specs/README.md`; the mailing pack as it st
 
 # What to do
 
-1. **Install `mass_mailing` on demo18.** The OOM agent does this before you start. Its slot also serves hr18, and the install restarts it, so don't install anything yourself.
+1. **`mass_mailing` is installed on demo18** (done by the OOM agent, 2026-10-20). Its slot also serves hr18; install nothing yourself.
 2. **Survey 18 against 16.** Cover:
    - `mailing.mailing`, `mailing.list`, `mailing.contact` (with `country_id` and its subscription model), `mailing.trace` and `mail.mail` on 18;
    - the send path, the unsubscribe and opt-out routes and their tokens, `mailing_domain` and its default;
