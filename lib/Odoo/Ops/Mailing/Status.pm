@@ -55,6 +55,13 @@ C<mailing.create>) C<recipients> is Odoo's total for that domain and
 C<recipients_now> counts the contacts that domain gives today; with the
 default domain both are the contacts of the lists.
 
+With C<remaining=1> a mailing to lists also carries C<remaining>: the
+recipients Odoo would send to now, the way its private
+C<_get_remaining_recipients> works it out (the contacts of the mailing's
+domain that have no trace of it). A mailing sent in chunks (see
+C<mailing.send>) is C<done> with C<remaining> above 0 until its last chunk;
+C<remaining> is null, with C<remaining_note>, for a domain OOM cannot read.
+
 C<still_to_go> is on every mailing Odoo calls C<done>: C<done> means every
 recipient has a trace, not that every mail has gone. It holds C<outgoing>
 (traces still waiting for the mail queue), C<error> (traces whose mail
@@ -136,6 +143,8 @@ sub fields ($class) {
         { name => 'recipients', meaning => 'Odoo\'s total: every contact of the lists, opted-out included; 0 once the lists or their contacts are gone, while sent keeps the count' },
         { name => 'recipients_now', meaning => 'Contacts of the lists today (of the domain, for a filtered part), after any deletes (opted-out included)' },
         { name => 'domain', meaning => 'The mailing\'s domain as Odoo stores it' },
+        { name => 'remaining', meaning => 'With remaining=1: recipients with no trace yet (the domain\'s contacts less the traces)' },
+        { name => 'remaining_note', meaning => 'Present when remaining is null: why' },
         { name => 'still_to_go', meaning => 'On a done mailing: traces still outgoing or in error and mail in exception, counts and the first addresses' },
         { name => 'expected', meaning => 'Traces made' },
         { name => 'scheduled', meaning => 'Waiting to go' },
@@ -162,13 +171,14 @@ sub params ($class) {
         traces  => { type => 'bool', default => 0, help => 'one row per recipient' },
         queue   => { type => 'bool', default => 0, help => 'the mail.mail rows of the mailing, by state' },
         archived => { type => 'bool', default => 0, help => 'include archived mailings' },
+        remaining => { type => 'bool', default => 0, help => 'per mailing to lists: how many recipients Odoo would still send to (its domain less the traces)' },
     };
 }
 sub read_scope ($class) {
     {   mailing => [qw(search_read search_count read)],
         list    => ['read'],
         trace   => [qw(search_read search_count)],
-        contact => ['search_count'],
+        contact => [qw(search_count search_read)],
         mail    => ['search_read'],
         cron    => ['read'],
         cron_trigger => ['search_read'],
@@ -247,6 +257,14 @@ sub report ($self) {
             $unreadable{ $rowkey{$_} } = 1 for keys %$unread;
         }
         $row{still_to_go} = $self->_still_to_go( $r, \%exc, $exc_rows, $exc_note ) if $state eq 'done';
+        if ( $self->param('remaining') ) {
+            # only a mailing to lists has contacts to count; a mailing on another model has no remaining here
+            if ( @{ $r->{ $f->( mailing => 'lists' ) } // [] } ) {
+                my $rem = Odoo::Ops::Mailing::Common::remaining( $self, $r->{id}, $row{domain} );
+                if ($rem) { $row{remaining} = scalar @{ $rem->{ids} } }
+                else { @row{qw(remaining remaining_note)} = ( undef, 'the mailing\'s domain is one OOM cannot read, so who remains is not worked out' ) }
+            }
+        }
         if ( $state eq 'in_queue' || $state eq 'sending' ) {
             $row{queue_due} = $due;
             $row{queue_due_note} = $due_note if defined $due_note;
@@ -410,6 +428,8 @@ sub _fields ($self) {
         recipients    => $int->('Odoo\'s total: every contact of the lists, opted-out included; it falls to 0 when the lists or their contacts are gone, while sent keeps the count'),
         recipients_now => $int->('Contacts of the lists today (of the domain, for a filtered part), after any deletes (opted-out included)'),
         domain         => { portable_type => 'text', string => 'The mailing\'s domain as Odoo stores it: the default for its lists, or the lists with a country filter' },
+        remaining      => $int->('With remaining=1: the recipients Odoo would send to now, the way its _get_remaining_recipients works it out: the contacts of the mailing\'s domain that have no trace of it. Null with remaining_note when the domain is one OOM cannot read'),
+        remaining_note => { portable_type => 'text', string => 'Present when remaining is null: why' },
         still_to_go    => { portable_type => 'object', string => 'On a done mailing: outgoing and error (each { count, emails, error also failure_types }), exception (the mail.mail rows in state exception; null with exception_note for a user who may not read mail.mail) and note when any is not zero' },
         expected      => $int->('Traces made'),
         scheduled     => $int->('Waiting to go'),

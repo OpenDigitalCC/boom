@@ -6,6 +6,7 @@ use feature qw(signatures say);
 no warnings 'experimental::signatures';
 
 use File::Basename qw(basename);
+use Fcntl qw(:flock);
 use File::Spec;
 use HTTP::Tiny;
 use JSON::PP ();
@@ -635,7 +636,7 @@ sub partition ($self, %a) {
 =head2 test(mailing, to)
 
 C<mailing.test>, then the mail itself: from the catcher when the config
-names one (C<mailcatcher>), else C<mailing.preview>'s rendering. Says which.
+names one (C<mailcatcher>), else C<mailing.preview>'s rendering (Odoo 18 renders no preview: the tool says so). Says which.
 
 The address is always named: without C<to> the call is a C<usage> error whose
 fix names C<--to E<lt>addressE<gt>> and C<--to me>. C<me> sends to the
@@ -683,7 +684,11 @@ sub test ($self, %a) {
     }
     if ( !$mail ) {
         my $pv = eval { $self->_read( 'mailing.preview', mailing => $id ) };
-        if ($pv) {
+        if ( $pv && ( $pv->{rendered_by} // '' ) eq 'none' ) {
+            $self->_p('   no preview either: this Odoo has no public renderer for a mass mail, so only the delivered test mail shows what recipients get (set mailcatcher in the config to read it)');
+            $res{mail} = { source => 'none' };
+        }
+        elsif ($pv) {
             $res{mail} = { source => 'preview', subject => $pv->{subject}, from => $pv->{from}, text_head => _head( $pv->{text} ),
                 unsubscribe_link => _no_token( $pv->{unsubscribe_url} ) };
             $mail = $res{mail};
@@ -693,7 +698,8 @@ sub test ($self, %a) {
     if ( $mail && $mail->{subject} ) {
         $self->_p( "   subject: $mail->{subject}", '   from:    ' . ( $mail->{from} // '' ), '   text:' );
         $self->_p("     $_") for @{ $mail->{text_head} };
-        $self->_p( '   unsubscribe link: ' . ( $mail->{unsubscribe_link} // 'NOT FOUND: the mail carries no way to opt out' ) );
+        $self->_p( '   unsubscribe link: ' . ( $mail->{unsubscribe_link}
+            // ( $mail->{unsubscribe_placeholder} ? "$mail->{unsubscribe_placeholder} (Odoo's generic link: a test mail carries no recipient's own, which a sent mail does)" : 'NOT FOUND: the mail carries no way to opt out' ) ) );
     }
     $res{then} = [ "oom-mailshot send --conf $self->{conf} --mailing $id" ];
     $self->_p('send --now pushes the mails left in Odoo\'s queue, which reads mail.mail; without --now Odoo\'s cron worker sends the mailing');
@@ -749,10 +755,13 @@ sub _caught ($self, $subject, $to) {
     my $html = $m->{HTML} // '';
     my ($unsub) = $html =~ m{href="([^"]*confirm_unsubscribe[^"]*)"};
     my ($track) = $html =~ m{src="(https?://[^"]*/mail/track/[^"]+/blank\.gif)"};
+    # Odoo 18 leaves the anchor as the generic placeholder in a test mail (it signs a link per recipient at send only)
+    my ($generic) = $unsub ? () : $html =~ m{href="([^"]*/unsubscribe_from_list[^"]*)"};
     $unsub =~ s/&amp;/&/g if $unsub;
     return {
         id => $hit->{ID}, subject => $m->{Subject}, from => ( ref $m->{From} ? $m->{From}{Address} : $m->{From} ),
         text_head => _head( $m->{Text} ), unsubscribe_link => _no_token($unsub),
+        ( $generic ? ( unsubscribe_placeholder => $generic ) : () ),
         ( $track ? ( tracking_image => 1 ) : () ), _track_url => $track,
     };
 }
@@ -912,6 +921,176 @@ sub watch ($self, %a) {
     return $self->_finish( 'watch', \%res, 1 );
 }
 
+# --- drip -----------------------------------------------------------------------------------------
+
+=head2 drip(mailing, chunk, every, once, until, max, force_untested, despite_outgoing)
+
+Sends a mailing in chunks of C<chunk> recipients, never two closer together
+than C<every> minutes, until no recipient remains: a mail server that allows
+so many mails an hour is kept under its limit. Each chunk is
+C<mailing.send> with C<chunk> (planned, approved and applied as C<send> is),
+so it sends the next recipients of the mailing's remaining set and reads the
+new traces back. Odoo ends every send in state C<done>, so the mailing is
+C<done> between chunks and its queue job (which takes C<in_queue> and
+C<sending> only) never sends the rest; C<remaining> in the status says how many
+are left. The rule of C<send> holds for the first chunk: a draft is sent only
+once a C<mailing.test> of it has been applied (C<untested>; C<force_untested>
+overrides).
+
+C<once> sends one chunk and exits, for a caller's own timer (a cron line or a
+systemd timer, see C<docs/use-cases/mailshot.md>); without it the call waits
+C<every> minutes between chunks and ends when none remain. C<until> is C<done>,
+the one value. The tool keeps a lock and the time of the last chunk of each
+mailing in C<drip/> under the config's C<runs_dir>: a second C<drip> of the
+same mailing while one runs is refused C<drip-busy>, and a call earlier than
+C<every> after the last chunk sends nothing (C<once> says when the next is due and exits 0; without C<once> it
+waits). The spacing is kept by that record, so it holds across calls and
+processes.
+
+Before each chunk it reads the status: a mailing in C<in_queue> or
+C<sending> is refused C<queued> (Odoo's queue job would race the chunk); a done mailing with no
+recipient left is finished; a done mailing with traces still C<outgoing> (a mail
+server dropped the connection and Odoo left the rest of the last chunk in its
+queue, Odoo 16) stops the drip with the C<still_to_go> lines, exit 1, and
+sends nothing until they have gone (C<mailing.process> pushes them) or a person
+passes C<despite_outgoing>. Traces in error do not stop it. The tool needs an
+approval that needs no person (C<--yes>, or C<approval = self>), else it plans
+the first chunk and prints the approval lines.
+
+=cut
+
+sub drip ($self, %a) {
+    my $id = $self->_mailing_id( \%a, 'drip' );
+    my ( $n, $every ) = @a{qw(chunk every)};
+    Odoo::Error->throw( kind => 'usage', message => 'drip needs --chunk: how many recipients to send in each', fix => 'oom-mailshot drip --help' )
+        if !defined $n || $n !~ /\A\d+\z/ || $n < 1;
+    Odoo::Error->throw( kind => 'usage', message => 'drip needs --every: the minutes to keep between two chunks', fix => 'oom-mailshot drip --help' )
+        if !defined $every || $every !~ /\A\d+(?:\.\d+)?\z/ || $every <= 0;
+    my $until = $a{until} // 'done';
+    Odoo::Error->throw( kind => 'usage', message => "--until must be done, not '$until'", fix => 'oom-mailshot drip --help' ) if $until ne 'done';
+    my $lock = $self->_drip_lock($id);
+    my %res = ( mailing => $id, chunk => 0 + $n, every => 0 + $every, once => $a{once} ? 1 : 0, chunks => [], finished => 0, then => [] );
+    my $k = 0;
+    while (1) {
+        my $row = $self->_mailing_row( $id, remaining => 1 );
+        Odoo::Error->throw( kind => 'refused', code => 'queued',
+            message => "mailing $id is $row->{state}: Odoo's queue job sends every recipient that remains of a mailing in that state, so a chunk would race it",
+            fix => "oom-ops run mailing.cancel --conf $self->{conf} --set mailing=$id returns it to draft; then drip again" )
+            if $row->{state} =~ /^(?:in_queue|sending)\z/;
+        if ( $row->{state} eq 'done' && defined $row->{remaining} && !$row->{remaining} ) {
+            $res{finished} = 1;
+            $self->_p( _counters_line($row), "mailing $id: no recipient remains" );
+            $res{status} = $row;
+            $res{then} = ["oom-mailshot status --conf $self->{conf} --mailing $id --traces"];
+            return $self->_finish( 'drip', \%res, 0 );
+        }
+        my $out = $row->{still_to_go} && $row->{still_to_go}{outgoing} ? $row->{still_to_go}{outgoing}{count} : 0;
+        if ( $out && !$a{despite_outgoing} ) {
+            $res{stopped} = 'outgoing';
+            $res{status}  = $row;
+            $self->_p( "stopped: $out trace(s) of mailing $id are still outgoing, so the last chunk has not all gone; no chunk is sent until it has", _still_lines($row) );
+            $res{then} = [ "oom-ops run mailing.process --conf $self->{conf} --set mailing=$id", "oom-mailshot drip --conf $self->{conf} --mailing $id --chunk $n --every $every" . ( $a{once} ? ' --once' : '' ) . ' (--despite-outgoing goes on regardless)' ];
+            return $self->_finish( 'drip', \%res, 1 );
+        }
+        # never closer than every minutes to the last chunk, whoever sent it
+        my $last = $self->_drip_last($id);
+        my $now  = $self->{clock}->();
+        if ( $last && defined $last->{at} && $now < $last->{at} + $every * 60 ) {
+            my $due = $last->{at} + $every * 60;
+            if ( $a{once} ) {
+                $res{not_due} = { last => Odoo::Ops::iso_time( $last->{at} ), next => Odoo::Ops::iso_time($due) };
+                $self->_p( 'not due: the last chunk of mailing ' . $id . ' went at ' . Odoo::Ops::iso_time( $last->{at} ) . ', the next is due at ' . Odoo::Ops::iso_time($due) . ' (every ' . $every . ' minutes); nothing sent' );
+                $res{then} = ["oom-mailshot drip --conf $self->{conf} --mailing $id --chunk $n --every $every --once"];
+                return $self->_finish( 'drip', \%res, 0 );
+            }
+            $self->_p( sprintf 'waiting %d s: the last chunk went at %s', $due - $now, Odoo::Ops::iso_time( $last->{at} ) );
+            $self->{sleep}->( $due - $now );
+            next;
+        }
+        my $note = "oom-mailshot drip: chunk of $n";
+        if ( $row->{state} eq 'draft' ) {
+            my $test = $self->_test_run($id);
+            if ($test) { $res{tested_by} = $test->{id}; $note .= ", tested by run $test->{id}" }
+            elsif ( $a{force_untested} ) {
+                $res{forced_untested} = 1;
+                $self->_p('NOT TESTED: sending anyway because of --force-untested');
+                $note = 'oom-mailshot drip --force-untested: sent with no applied mailing.test since the mailing was last written';
+            }
+            else {
+                Odoo::Error->throw( kind => 'refused', code => 'untested',
+                    message => "mailing $id has no applied mailing.test run in this registry since it was last written ($self->{_written})",
+                    fix => "oom-mailshot test --conf $self->{conf} --mailing $id --to <your address>, then drip again; --force-untested overrides" );
+            }
+        }
+        my $s = $self->_step( 'drip', 'mailing.send', { mailing => $id, chunk => 0 + $n, ( defined $a{max} ? ( max => $a{max} ) : () ) }, note => $note );
+        if ( $s->{pending} ) {
+            $res{pending} = 1;
+            $res{then} = [ $s->{approve}, $s->{apply} ];
+            return $self->_finish( 'drip', \%res, 0 );
+        }
+        my $status = _step_status($s);
+        return $self->_finish( 'drip', \%res, $status ) if !$s->{applied} || $status;
+        $self->_drip_record( $id, { at => $self->{clock}->(), chunk => 0 + $n } );
+        my $ret = ( $s->{custom} && $s->{custom}[0] ? $s->{custom}[0]{returned} : undef ) // {};
+        my $after = $self->_mailing_row( $id, remaining => 1 );
+        $k++;
+        push @{ $res{chunks} }, { traces_made => $ret->{traces_made}, traces_by_status => $ret->{traces_by_status}, remaining => $after->{remaining}, at => Odoo::Ops::iso_time( $self->{clock}->() ) };
+        $self->_p( "chunk $k: " . ( $ret->{traces_made} // '?' ) . ' traces made' . ( $ret->{traces_by_status} ? ' (' . join( ', ', map { "$ret->{traces_by_status}{$_} $_" } sort keys %{ $ret->{traces_by_status} } ) . ')' : '' )
+            . '; ' . ( defined $after->{remaining} ? "$after->{remaining} recipient(s) remain" : 'what remains is not worked out' ), _counters_line($after) );
+        $res{status} = $after;
+        if ( defined $after->{remaining} && !$after->{remaining} ) {
+            $res{finished} = 1;
+            $self->_p("mailing $id: no recipient remains");
+            $res{then} = ["oom-mailshot status --conf $self->{conf} --mailing $id --traces"];
+            return $self->_finish( 'drip', \%res, 0 );
+        }
+        if ( $a{once} ) {
+            $res{then} = ["oom-mailshot drip --conf $self->{conf} --mailing $id --chunk $n --every $every --once (again after $every minutes)"];
+            return $self->_finish( 'drip', \%res, 0 );
+        }
+    }
+}
+
+# The drip state of a mailing sits in drip/ under the runs_dir (a folder without a plan.json is not a run, so the
+# registry skips it): mailing-<id>.lock, held for as long as one drip of the mailing runs, and mailing-<id>.json,
+# the time of the last chunk.
+sub _drip_dir ($self) {
+    my $dir = File::Spec->catdir( $self->{config}->get('runs_dir'), 'drip' );
+    mkdir $dir if !-d $dir;
+    Odoo::Error->throw( kind => 'config', message => "cannot make $dir: $!", fix => 'the config\'s runs_dir must be writable' ) if !-d $dir;
+    return $dir;
+}
+
+sub _drip_lock ($self, $id) {
+    my $path = File::Spec->catfile( $self->_drip_dir, "mailing-$id.lock" );
+    open my $fh, '>>', $path or Odoo::Error->throw( kind => 'config', message => "cannot open $path: $!" );
+    flock( $fh, LOCK_EX | LOCK_NB )
+        or Odoo::Error->throw( kind => 'refused', code => 'drip-busy',
+            message => "another drip of mailing $id is running (it holds $path); two never run at once, so the chunks stay apart",
+            fix => 'wait for it, or stop it; a cron or timer call that finds it running can simply try again at its next time' );
+    return $fh;
+}
+
+sub _drip_record_path ($self, $id) { File::Spec->catfile( $self->_drip_dir, "mailing-$id.json" ) }
+
+sub _drip_last ($self, $id) {
+    my $path = $self->_drip_record_path($id);
+    return undef if !-e $path;
+    open my $fh, '<', $path or return undef;
+    my $raw = do { local $/; <$fh> };
+    close $fh;
+    return eval { Odoo::JSON::decode($raw) };
+}
+
+sub _drip_record ($self, $id, $rec) {
+    my $path = $self->_drip_record_path($id);
+    open my $fh, '>', "$path.new" or Odoo::Error->throw( kind => 'config', message => "cannot write $path.new: $!" );
+    print {$fh} Odoo::JSON->new( pretty => 1 )->encode($rec);
+    close $fh or Odoo::Error->throw( kind => 'config', message => "cannot write $path.new: $!" );
+    rename "$path.new", $path or Odoo::Error->throw( kind => 'config', message => "cannot replace $path: $!" );
+    return;
+}
+
 # --- status ---------------------------------------------------------------------------------------
 
 =head2 status(mailing, traces, queue, archived)
@@ -925,11 +1104,13 @@ without it the read is refused C<refused/archived> and the fix names the flag.
 
 sub status ($self, %a) {
     my $id = $self->_mailing_id( \%a, 'status' );
-    my $r = $self->_mailing_row( $id, ( $a{traces} ? ( traces => 1 ) : () ), ( $a{queue} ? ( queue => 1 ) : () ), ( $a{archived} ? ( archived => 1 ) : () ) );
+    my $r = $self->_mailing_row( $id, remaining => 1, ( $a{traces} ? ( traces => 1 ) : () ), ( $a{queue} ? ( queue => 1 ) : () ), ( $a{archived} ? ( archived => 1 ) : () ) );
     my %res = ( mailing => $r, then => [] );
     $self->_p( _counters_line($r), "  subject: $r->{subject}", '  lists: ' . join( ', ', @{ $r->{lists} } ) );
     $self->_p( "  domain: $r->{domain}" ) if length( $r->{domain} // '' ) && $r->{domain} !~ /\A\[\('list_ids', 'in', \[[\d, ]+\]\)\]\z/;
     $self->_p( _still_lines($r) );
+    $self->_p( "  remaining: $r->{remaining} recipient(s) have no trace yet (a mailing sent in chunks is done between them; oom-mailshot drip sends the rest)" )
+        if $r->{state} eq 'done' && $r->{remaining};
     $self->_p( "  scheduled for $r->{schedule_date}" ) if $r->{schedule_date};
     $self->_p( "  sent on $r->{sent_date}" ) if $r->{sent_date};
     if ( $a{traces} ) {

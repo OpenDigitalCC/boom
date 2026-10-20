@@ -60,6 +60,9 @@ sub failed_lines ($res) { return grep { ( $_->{outcome} // '' ) eq 'failed' } jo
 # unguarded, for the checks: an operation's client refuses reads outside its scope
 my $odoo = Odoo::Client->new( map { $_ => $cfg->get($_) } grep { defined $cfg->get($_) } qw(url db login api_key_file transport ssl_ca_file) );
 my $series = $odoo->server_series;
+my $S16 = $series == 16;
+# the subscription model: 16 mailing.contact.subscription, 18 mailing.subscription
+my $submodel = $S16 ? 'mailing.contact.subscription' : 'mailing.subscription';
 my $mods = $odoo->model('ir.module.module')->search_read( [ [ 'name', '=', 'mass_mailing' ], [ 'state', '=', 'installed' ] ], ['name'] );
 plan skip_all => 'mass_mailing is not installed' if !@$mods;
 ok( $odoo->uid, "signed in on Odoo $series" );
@@ -157,20 +160,32 @@ my $runs_reg = Odoo::Ops::Runs->new( dir => $runs );
 ok( !$runs_reg->find( op => 'mailing.test', param => { mailing => $mid }, state => 'applied', ok => 1 ), 'Runs->find: no test run of this mailing yet' );
 
 # --- the preview of a draft, rendered by Odoo for one recipient, sends nothing -------------------------------------
+# Odoo 18 has no public renderer: the preview says so (rendered_by none) and gives what a read knows
 my $pre = run_op( 'mailing.preview', mailing => $mid, email => $addr{eve} );
-is( $pre->{rendered_by}, 'odoo', 'preview: rendered by Odoo (the composer\'s public get_mail_values)' );
-is( $pre->{recipient}{email}, $addr{eve}, 'for the contact asked for' );
-is( $pre->{subject}, $subject, 'the subject' );
-like( $pre->{from}, qr/\@/, 'a sender' );
-like( $pre->{html}, qr{<h1>Autumn news</h1>}, 'the body in HTML' );
-unlike( $pre->{html}, qr{/unsubscribe_from_list"}, 'the unsubscribe anchor is rewritten' );
-like( $pre->{unsubscribe_url}, qr{/mailing/$mid/confirm_unsubscribe\?res_id=\d+&email=eve\.}i, 'the unsubscribe URL names the mailing, the contact and the address' );
-like( $pre->{text}, qr/Autumn news/, 'a text part' );
-like( $pre->{text}, qr{/unsubscribe_from_list}, 'which keeps the raw unsubscribe URL, as the sent mail does' );
-is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid ] ] ), 0, 'a preview makes no trace' );
-is( $odoo->model('link.tracker')->count( [ [ 'mass_mailing_id', '=', $mid ] ] ), 0, 'and no tracked link' );
-my $def = run_op( 'mailing.preview', mailing => $mid );
-ok( $def->{recipient}{email}, 'the default recipient is a reachable subscription' );
+if ($S16) {
+    is( $pre->{rendered_by}, 'odoo', 'preview: rendered by Odoo (the composer\'s public get_mail_values)' );
+    is( $pre->{recipient}{email}, $addr{eve}, 'for the contact asked for' );
+    is( $pre->{subject}, $subject, 'the subject' );
+    like( $pre->{from}, qr/\@/, 'a sender' );
+    like( $pre->{html}, qr{<h1>Autumn news</h1>}, 'the body in HTML' );
+    unlike( $pre->{html}, qr{/unsubscribe_from_list"}, 'the unsubscribe anchor is rewritten' );
+    like( $pre->{unsubscribe_url}, qr{/mailing/$mid/confirm_unsubscribe\?res_id=\d+&email=eve\.}i, 'the unsubscribe URL names the mailing, the contact and the address' );
+    like( $pre->{text}, qr/Autumn news/, 'a text part' );
+    like( $pre->{text}, qr{/unsubscribe_from_list}, 'which keeps the raw unsubscribe URL, as the sent mail does' );
+    is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid ] ] ), 0, 'a preview makes no trace' );
+    is( $odoo->model('link.tracker')->count( [ [ 'mass_mailing_id', '=', $mid ] ] ), 0, 'and no tracked link' );
+    my $def = run_op( 'mailing.preview', mailing => $mid );
+    ok( $def->{recipient}{email}, 'the default recipient is a reachable subscription' );
+}
+else {
+    is( $pre->{rendered_by}, 'none', 'preview on 18: nothing is rendered' );
+    is( $pre->{recipient}{email}, $addr{eve}, 'for the contact asked for' );
+    ok( !exists $pre->{subject} && !exists $pre->{html} && !exists $pre->{text} && !exists $pre->{from}, '... and there is no subject, from, html or text' );
+    like( join( ' ', @{ $pre->{placeholders} } ), qr/no public method that renders a mass mail.*mailing\.test/s, 'the placeholders say why and name mailing.test' );
+    is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid ] ] ), 0, 'a preview makes no trace' );
+    my $def = run_op( 'mailing.preview', mailing => $mid );
+    ok( $def->{recipient}{email}, 'the default recipient is a reachable subscription' );
+}
 
 # --- the test, found in the catcher ----------------------------------------------------------------------
 {
@@ -185,8 +200,15 @@ my $got = catch( $subject, to => $test_to );
 is( scalar @$got, 1, 'the test mail is in the catcher, under the mailing\'s own subject' );
 is( $got->[0]{To}[0]{Address}, $test_to, 'to the address asked for' );
 my $tbody = body_of( $got->[0] );
-unlike( $tbody, qr{href="/unsubscribe_from_list"}, 'the anchor is no longer the bare path' );
-like( $tbody, qr{/mailing/$mid/confirm_unsubscribe\?}, 'Odoo rewrote it to the unsubscribe page of this mailing' );
+if ($S16) {
+    unlike( $tbody, qr{href="/unsubscribe_from_list"}, 'the anchor is no longer the bare path' );
+    like( $tbody, qr{/mailing/$mid/confirm_unsubscribe\?}, 'Odoo rewrote it to the unsubscribe page of this mailing' );
+}
+else {
+    # Odoo 18 sends a test mail with mailing_test_mail in the context: the generic link stays (mail.mail._prepare_outgoing_list)
+    like( $tbody, qr{href="https?://[^"]*/unsubscribe_from_list"}, 'on 18 the test mail keeps the generic unsubscribe link (no recipient to sign it for)' );
+    unlike( $tbody, qr{confirm_unsubscribe}, '... and carries no per-recipient link' );
+}
 is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid ] ] ), 0, 'a test makes no trace' );
 
 # --- send now ------------------------------------------------------------------------------------------------
@@ -219,12 +241,13 @@ for my $who (@who) {
 is( scalar( grep { $_ } values %caught ), 5, 'five messages in the catcher, one per recipient' );
 my $all = catch( $subject, count => 6 );
 is( scalar @$all, 6, 'six in all: five recipients and the test' );
-like( body_of( $caught{ann} ), qr{/mailing/$mid/confirm_unsubscribe\?res_id=\d+&amp;email=ann\.}i, 'each carries its own unsubscribe link' );
+like( body_of( $caught{ann} ), $S16 ? qr{/mailing/$mid/confirm_unsubscribe\?res_id=\d+&amp;email=ann\.}i : qr{/mailing/$mid/confirm_unsubscribe\?document_id=\d+&(?:amp;)?email=ann\.[^"]*hash_token=}i, 'each carries its own unsubscribe link' );
 $e = refused { run_op( 'mailing.send', mailing => $mid ) };
 ok( $e && $e->code eq 'not-draft', 'a sent mailing cannot be sent again' );
 
 # --- the preview after the send, against the mail the catcher holds -----------------------------------------------
-{
+# (Odoo 18 renders no preview: its report gives the tracking and the tracked links, asserted after the block)
+if ($S16) {
     my $after = run_op( 'mailing.preview', mailing => $mid, email => $addr{bob} );
     my $msg = $caught{bob};
     is( $after->{subject}, $msg->{Subject}, 'preview: the subject is the caught mail\'s' );
@@ -259,6 +282,13 @@ ok( $e && $e->code eq 'not-draft', 'a sent mailing cannot be sent again' );
     ok( index( $sent_unsub =~ s/&amp;/&/gr, $pre_unsub ) == 0, 'and the unsubscribe URL is the sent one up to the token' ) or diag "$sent_unsub vs $pre_unsub";
     ok( $after->{tracking}{trace_id}, 'after a send, tracking names the recipient\'s trace' );
     ok( !$after->{tracking}{mail_id}, 'the delivered mass mail is deleted, so there is no mail id' );
+    is( scalar @{ $after->{tracked_links} }, 1, 'the one tracked link Odoo made' );
+    like( $after->{tracked_links}[0]{short_url}, qr{/r/[^/]+\z}, 'with its short URL' );
+}
+else {
+    my $after = run_op( 'mailing.preview', mailing => $mid, email => $addr{bob} );
+    is( $after->{rendered_by}, 'none', 'preview on 18 after the send: still nothing rendered' );
+    ok( $after->{tracking}{trace_id}, 'after a send, tracking names the recipient\'s trace' );
     is( scalar @{ $after->{tracked_links} }, 1, 'the one tracked link Odoo made' );
     like( $after->{tracked_links}[0]{short_url}, qr{/r/[^/]+\z}, 'with its short URL' );
 }
@@ -522,11 +552,11 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
     my $dp = run_op( 'mailing.delete', contact => $dan );
     is_deeply( $dp->buckets, { delete => 1 }, 'a contact with traces is planned for deletion' );
     ok( ( grep { $_->{effect} =~ /traces? of mailing \d+ keeps? its id and email; the contact is gone/ } @{ $dp->effects->{'mailing.contact'} } ), 'the effects say what the traces keep and lose' );
-    my $subs_before = $odoo->model('mailing.contact.subscription')->count( [ [ 'contact_id', '=', $dan ] ] );
+    my $subs_before = $odoo->model($submodel)->count( [ [ 'contact_id', '=', $dan ] ] );
     is( $subs_before, 1, 'dan has one subscription' );
     $res = apply($dp);
     ok( $res->ok && $res->verified == 1, 'deleted, absence read back' ) or diag explain [ failed_lines($res) ];
-    is( $odoo->model('mailing.contact.subscription')->count( [ [ 'contact_id', '=', $dan ] ] ), 0, 'his subscription went with him (cascade)' );
+    is( $odoo->model($submodel)->count( [ [ 'contact_id', '=', $dan ] ] ), 0, 'his subscription went with him (cascade)' );
     is( $odoo->model('mailing.list')->count( [ [ 'name', '=', $lname ] ] ), 1, 'the list stays' );
     is( $odoo->model('mailing.trace')->count($tq), $dtraces, 'the traces stay, still pointing at the id the contact had' );
     ok( !( grep { lc( $_->{email} // '' ) ne lc $addr{dan} } @{ $odoo->model('mailing.trace')->search_read( $tq, ['email'] ) } ), 'and keep his email' );
@@ -551,13 +581,13 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
     my $ddraft = ( grep { ( $_->{bucket} // '' ) eq 'mailing-create' } journal($res) )[0]{id};
     push @mailings, $ddraft;
     my $xid = $odoo->model('mailing.contact')->search_read( [ [ 'email', '=', $xa ] ], ['id'] )->[0]{id};
-    is( $odoo->model('mailing.contact.subscription')->count( [ [ 'contact_id', '=', $xid ] ] ), 2, 'xa has two subscriptions' );
+    is( $odoo->model($submodel)->count( [ [ 'contact_id', '=', $xid ] ] ), 2, 'xa has two subscriptions' );
 
     my $xp = run_op( 'mailing.delete', email => uc $xa );
     is_deeply( $xp->buckets, { delete => 1 }, 'by address, matched on the normalised address' );
     $res = apply($xp);
     ok( $res->ok, 'deleted' );
-    is( $odoo->model('mailing.contact.subscription')->count( [ [ 'contact_id', '=', $xid ] ] ), 0, 'both subscriptions cascaded' );
+    is( $odoo->model($submodel)->count( [ [ 'contact_id', '=', $xid ] ] ), 0, 'both subscriptions cascaded' );
     is( $odoo->model('mailing.list')->count( [ [ 'name', 'in', [ $la, $lb ] ] ] ), 2, 'the lists stay' );
     is( $odoo->model('mailing.contact')->count( [ [ 'email', '=', $xb ] ] ), 1, 'the other contact stays' );
     $rres = apply( Odoo::Ops::Runner->revert_plan( ctx(), $res->to_hash->{journal} ) );
@@ -565,7 +595,7 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
     my $xnew = $odoo->model('mailing.contact')->search_read( [ [ 'email', '=', $xa ] ], ['id'] )->[0]{id};
     ok( $xnew && $xnew != $xid, 'with a new id' );
     my %mem = map { ( ( $_->{list_id}[1] =~ s/ \(\d+\)\z//r ) => $_->{opt_out} ? 1 : 0 ) }
-        @{ $odoo->model('mailing.contact.subscription')->search_read( [ [ 'contact_id', '=', $xnew ] ], [qw(list_id opt_out)] ) };
+        @{ $odoo->model($submodel)->search_read( [ [ 'contact_id', '=', $xnew ] ], [qw(list_id opt_out)] ) };
     is_deeply( \%mem, { $la => 0, $lb => 1 }, 'the revert restored the memberships, opted out where it was' ) or diag explain \%mem;
 
     # lists: held while a mailing names one; forced, the mailing loses it; a revert recreates it with its subscriptions
@@ -579,13 +609,13 @@ is( scalar @{ catch( "$stamp pushed", count => 3 ) }, 3, 'and three messages in 
     ok( $res->ok && $res->verified == 1, 'deleted' ) or diag explain [ failed_lines($res) ];
     is( $odoo->model('mailing.list')->count( [ [ 'name', '=', $la ] ] ), 0, 'the list is gone' );
     is( $odoo->model('mailing.contact')->count( [ [ 'email', 'in', [ $xa, $xb ] ] ] ), 2, 'its contacts stay' );
-    is( $odoo->model('mailing.contact.subscription')->count( [ [ 'contact_id', 'in', [ $xnew ] ] ] ), 1, 'only the subscription to the other list is left on xa' );
+    is( $odoo->model($submodel)->count( [ [ 'contact_id', 'in', [ $xnew ] ] ] ), 1, 'only the subscription to the other list is left on xa' );
     my $dm = $odoo->model('mailing.mailing')->read_one( $ddraft, [qw(contact_list_ids state)] );
     is_deeply( $dm->{contact_list_ids}, [], 'the draft stays and has lost the list' );
     $rres = apply( Odoo::Ops::Runner->revert_plan( ctx(), $res->to_hash->{journal} ) );
     ok( $rres->ok, 'the revert recreates the list' ) or diag explain [ failed_lines($rres) ];
     my $lnew = $odoo->model('mailing.list')->search_read( [ [ 'name', '=', $la ] ], ['id'] )->[0]{id};
-    my %who = map { ( lc( $_->{contact_id}[1] ) => $_->{opt_out} ? 1 : 0 ) } @{ $odoo->model('mailing.contact.subscription')->search_read( [ [ 'list_id', '=', $lnew ] ], [qw(contact_id opt_out)] ) };
+    my %who = map { ( lc( $_->{contact_id}[1] ) => $_->{opt_out} ? 1 : 0 ) } @{ $odoo->model($submodel)->search_read( [ [ 'list_id', '=', $lnew ] ], [qw(contact_id opt_out)] ) };
     is( scalar keys %who, 2, 'with its two subscriptions back' );
     is_deeply( [ sort values %who ], [ 0, 0 ], 'neither opted out (xa was opted out of the other list only)' );
     is_deeply( $odoo->model('mailing.mailing')->read_one( $ddraft, ['contact_list_ids'] )->{contact_list_ids}, [], 'the draft does not get the list back (the plan said so)' );
@@ -680,16 +710,22 @@ SKIP: {
 
     # 3: the preview, and its JSON as a program reads it
     my $pv = $as_op->( 'mailing.preview', mailing => $mid );
-    ok( length $pv->{text} && $pv->{subject}, 'mailing.preview as the operator' ) or diag explain $pv;
-    unlike( $pv->{text}, qr/&(?:#?\w+);|\x{fffd}/, 'its derived text holds no entity and no replacement character' );
-    ok( defined $pv->{sent_from} && length( $pv->{from_note} // '' ), 'sent_from is there, with a note whether or not the servers could be read' );
-    like( $pv->{from_note}, qr/not readable by this user \(ir\.mail_server needs Administration\/Settings\)/, 'and the note names the model and the group' )
-        if $denied->('ir.mail_server');
-    my $json = `$^X -Ilib bin/oom-ops run mailing.preview --check --conf \Q$opconf\E --set mailing=$mid --set html=inner --json 2>/dev/null`;
-    is( $? >> 8, 0, 'oom-ops run mailing.preview --json as the operator exits 0' ) or diag substr( $json, 0, 300 );
-    my $doc = eval { JSON::PP->new->utf8->decode($json) };
-    ok( $doc && $doc->{html}, 'its output is one strict JSON document with the html string' ) or diag substr( $json, 0, 300 );
-    unlike( $json, qr/Wide character|[\x00-\x08\x0b-\x1f]/, 'no Wide character and no raw control character' );
+    if ($S16) {
+        ok( length $pv->{text} && $pv->{subject}, 'mailing.preview as the operator' ) or diag explain $pv;
+        unlike( $pv->{text}, qr/&(?:#?\w+);|\x{fffd}/, 'its derived text holds no entity and no replacement character' );
+        ok( defined $pv->{sent_from} && length( $pv->{from_note} // '' ), 'sent_from is there, with a note whether or not the servers could be read' );
+        like( $pv->{from_note}, qr/not readable by this user \(ir\.mail_server needs Administration\/Settings\)/, 'and the note names the model and the group' )
+            if $denied->('ir.mail_server');
+        my $json = `$^X -Ilib bin/oom-ops run mailing.preview --check --conf \Q$opconf\E --set mailing=$mid --set html=inner --json 2>/dev/null`;
+        is( $? >> 8, 0, 'oom-ops run mailing.preview --json as the operator exits 0' ) or diag substr( $json, 0, 300 );
+        my $doc = eval { JSON::PP->new->utf8->decode($json) };
+        ok( $doc && $doc->{html}, 'its output is one strict JSON document with the html string' ) or diag substr( $json, 0, 300 );
+        unlike( $json, qr/Wide character|[\x00-\x08\x0b-\x1f]/, 'no Wide character and no raw control character' );
+    }
+    else {
+        is( $pv->{rendered_by}, 'none', 'mailing.preview as the operator on 18: nothing rendered, no fault' ) or diag explain $pv;
+        ok( $pv->{recipient}{email}, '... with the recipient' );
+    }
 
     # docs/specs/mailing-7.md item 1: send --now as the operator. The push of the leftover mails reads mail.mail, which this
     # user may not; the send itself is theirs. 0.21 recorded the run as failed though the mail had gone.
@@ -743,6 +779,25 @@ SKIP: {
     is( $chk{'probe.rights:ir.model.data'}{status}, 'info', 'doctor as the operator: probe.rights:ir.model.data is information' ) or diag explain [ map { "$_->{name}=$_->{status}" } @{ $dr->{checks} } ];
     like( $chk{'probe.rights:ir.model.data'}{detail}, qr/Administration\/Access Rights/, '... with Odoo text naming the group' );
     is( ( grep { $_->{status} eq 'fail' } @{ $dr->{checks} } ) ? 'fail' : 'no fail', 'no fail', 'and no check fails' );
+
+    # mail-38: a chunk as the operator. The push of what a down server left outgoing reads mail.mail, which this user may
+    # not, so the chunk is applied and not verified, with the note; the traces, the state and what remains are read
+    {
+        my ( undef, $cres ) = go( 'mailing.create', subject => "$stamp operator chunk", lists => $lname, body_file => $html_file );
+        my $cmid = ( grep { ( $_->{bucket} // '' ) eq 'mailing-create' } journal($cres) )[0]{id};
+        push @mailings, $cmid;
+        my $cplan = $as_op->( 'mailing.send', mailing => $cmid, chunk => 2 );
+        my $cdir = tempdir( 'mailing-op-XXXX', DIR => $runs );
+        Odoo::Ops::Runs->approve_plan( $cdir, $cplan, by => 'live-test-operator' );
+        my $cres2 = Odoo::Ops::Runner->apply( $octx->(), $cplan, dir => $cdir );
+        ok( $cres2->ok && !@{ $cres2->to_hash->{failed_changes} // [] }, 'mailing.send chunk=2 as the operator is applied, not failed' ) or diag explain $cres2->to_hash->{failed_changes};
+        my $ch = $cres2->to_hash->{custom}[0]{returned};
+        is_deeply( [ @$ch{qw(chunk traces_made state)} ], [ 2, 2, 'done' ], 'two traces made, the mailing done' ) or diag explain $ch;
+        like( $ch->{note} // '', qr/mail\.mail needs Administration\/Settings\)/, 'with the note naming mail.mail and its group' );
+        my $ostat = $as_op->( 'mailing.status', mailing => $cmid, remaining => 1 )->{rows}[0];
+        is( $ostat->{remaining}, $ch->{remaining}, 'mailing.status remaining=1 as the operator says the same' );
+        ok( $ostat->{remaining} > 0, 'and some remain' );
+    }
 
     my $note = $op->remove;
     diag "operator cleanup: $note" if $note;

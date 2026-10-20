@@ -45,16 +45,16 @@ for my $n (qw(transport.jsonrpc transport.xmlrpc transport.session transport.jso
 }
 is_deeply( [ map { $row{$_}{kind} } qw(transport.json2 accounts.list behaviours core.user) ], [qw(transport tool feature operation)], 'kinds' );
 
-# --- oom-mailshot runs on the mailing pack: where the pack's operations are refused by name, so are the tool's (primitives-8 item 5)
+# --- oom-mailshot runs on the mailing pack: where the pack's operations are refused by name, so are the tool's (primitives-8 item 5); 16 and 18 are probed
 {
     my @tool = grep { $_->{name} =~ /^mailshot\./ } $m->rows;
     cmp_ok( scalar @tool, '>', 5, 'the mailshot rows are there' );
     for my $r (@tool) {
-        for my $s ( 17 .. 20 ) {
+        for my $s ( 17, 19, 20 ) {
             my $pack = $m->cell( 'mailing.lists', $s );
             my $c    = $m->cell( $r->{name}, $s );
             is( $c->{grade}, $pack->{grade}, "$r->{name} on $s is graded as the pack is ($pack->{grade})" );
-            like( $c->{evidence}, qr/refuses by name: profile for 16 only/, '... with the pack\'s reason' ) if $pack->{grade} eq 'refused';
+            like( $c->{evidence}, qr/refuses by name: profiles for 16 and 18 only/, '... with the pack\'s reason' ) if $pack->{grade} eq 'refused';
         }
     }
 }

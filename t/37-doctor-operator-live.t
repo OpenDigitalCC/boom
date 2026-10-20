@@ -48,7 +48,11 @@ diag "doctor as the operator, series $series: " . $r->{summary}{text} . ', exit 
 diag explain [ map { "$_=$chk{$_}{status}" } grep { $chk{$_}{status} ne 'ok' } sort keys %chk ];
 
 is_deeply( \@fail, [], 'no check fails' );
-is_deeply( [ grep { $_ ne 'tls.chain' } @warn ], [], 'no warning but tls.chain' );
+# a pack whose profile file is a lower series' (the stock profile on 18 falls back to 17) warns for every user: it is a fact
+# about the profiles and not about this user's rights
+my @fallback = grep { $chk{$_}{detail} =~ /no \S+ profile for series \d+; using \d+/ } @warn;
+diag "profile fallbacks, the same for any user: @fallback" if @fallback;
+is_deeply( [ grep { my $n = $_; $n ne 'tls.chain' && !grep { $_ eq $n } @fallback } @warn ], [], 'no warning but tls.chain (and a profile standing in for a lower series)' );
 for my $n ( grep { /^probe\.module:/ } sort keys %chk ) {
     is( $chk{$n}{status}, 'info', "$n is information" );
 }
@@ -62,7 +66,7 @@ for my $n ( grep { /^probe\.rights:/ } sort keys %chk ) {
 }
 is( scalar( grep { /^probe\.rights:/ } keys %chk ), 4, 'one probe.rights line for each of the four models' );
 cmp_ok( $r->{summary}{exit}, '<=', 1, 'exit 0, or 1 for a real warning only' );
-is( $r->{summary}{exit}, scalar( grep { $_ eq 'tls.chain' } @warn ) ? 1 : 0, 'and 1 only if tls.chain warns' );
+is( $r->{summary}{exit}, ( scalar( grep { $_ eq 'tls.chain' } @warn ) || @fallback ) ? 1 : 0, 'and 1 only if tls.chain or a profile fallback warns' );
 
 my $note = $op->remove;
 diag $note if $note;

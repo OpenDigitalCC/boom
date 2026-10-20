@@ -27,6 +27,7 @@ my %COMMAND = (
     partition    => \&cmd_partition,
     test         => \&cmd_test,
     send         => \&cmd_send,
+    drip         => \&cmd_drip,
     watch        => \&cmd_watch,
     status       => \&cmd_status,
     'open-check' => \&cmd_open_check,
@@ -40,6 +41,7 @@ my @SUMMARY = (
     [ 'partition',  'check that the country-filtered parts of one message cover every contact of the lists once' ],
     [ 'test',       'send the mailing to a named test address and show the mail' ],
     [ 'send',       'send the mailing, once it has been tested' ],
+    [ 'drip',       'send the mailing in chunks, a chunk every so many minutes, until no recipient remains' ],
     [ 'watch',      'wait for the mailing to reach a state, printing each change' ],
     [ 'status',     'the mailing\'s counters, and with --traces who was mailed' ],
     [ 'open-check', 'fetch a caught mail\'s tracking image and see opened move' ],
@@ -227,6 +229,22 @@ sub cmd_send () {
     return tool($opt)->send( mailing => $opt->mailing, now => $opt->now, max => $opt->max, force_untested => $opt->force_untested );
 }
 
+sub cmd_drip () {
+    my $opt = options(
+        'drip %o',
+        [ 'mailing|m=i',      'the mailing id', { required => 1 } ],
+        [ 'chunk=i',          'recipients to send in each chunk', { required => 1 } ],
+        [ 'every=f',          'minutes to keep between two chunks', { required => 1 } ],
+        [ 'until=s',          'done (the only value: until no recipient remains)', { default => 'done' } ],
+        [ 'once',             'send one chunk and exit, for a cron line or a systemd timer; a call earlier than --every after the last chunk sends nothing' ],
+        [ 'max=i',            'refuse a chunk over N recipients (default 500)' ],
+        [ 'force-untested',   'send the first chunk although no applied mailing.test run exists since the mailing was last written' ],
+        [ 'despite-outgoing', 'send the next chunk although traces of the last are still outgoing' ],
+    );
+    return tool($opt)->drip( mailing => $opt->mailing, chunk => $opt->chunk, every => $opt->every, until => $opt->until, once => $opt->once,
+        max => $opt->max, force_untested => $opt->force_untested, despite_outgoing => $opt->despite_outgoing );
+}
+
 sub cmd_watch () {
     my $opt = options(
         'watch %o',
@@ -278,6 +296,7 @@ oom-mailshot - a mailing from contacts to progress, over the oom-ops mailing ope
   oom-mailshot partition  --conf C --list NAME|ID[,NAME|ID...] --parts FILE.json [--check] [--json]
   oom-mailshot test       --conf C --mailing ID --to A,B|me [--yes] [--json]
   oom-mailshot send       --conf C --mailing ID [--now] [--max N] [--force-untested] [--yes] [--json]
+  oom-mailshot drip       --conf C --mailing ID --chunk N --every MINUTES [--until done] [--once] [--max N] [--force-untested] [--despite-outgoing] [--yes] [--json]
   oom-mailshot watch      --conf C --mailing ID [--until done|sent] [--timeout S] [--interval S] [--json]
   oom-mailshot status     --conf C --mailing ID [--traces] [--queue] [--archived] [--json]
   oom-mailshot open-check --conf C --mailing ID --email A [--json]
@@ -361,6 +380,35 @@ overrides it and the approval note records that. Refuses C<over-max> (default
 500). Prints the audience from the plan's notes, then sends: with C<--now> the
 mails reach the mail server in the call, else the mailing is put in Odoo's
 queue and C<watch> follows it.
+
+=head2 drip
+
+Sends the mailing in chunks of C<--chunk> recipients with C<--every> minutes
+between two (a mail server that allows so many mails an hour is kept under its
+limit), until no recipient remains. Each chunk is C<mailing.send> with C<chunk>:
+the next recipients of the mailing's remaining set, the new traces read back.
+Odoo ends every send in state C<done>, so the mailing is C<done> between
+chunks and Odoo's queue job (it takes C<in_queue> and C<sending> only) never
+sends the rest; C<status> shows C<remaining>. The first chunk of a draft needs
+the same applied C<mailing.test> as C<send> (C<--force-untested> overrides).
+
+It is meant to run under the caller's own timer: with C<--once> it sends one
+chunk and exits, and a call earlier than C<--every> after the last chunk sends
+nothing and exits 0 saying when the next is due. A cron line, one chunk of 400 an
+hour:
+
+  7 * * * *  oom-mailshot drip --conf /etc/oom/ops.conf --mailing 24 --chunk 400 --every 60 --once --yes
+
+or a systemd timer (C<OnCalendar=hourly>) running that command. Without C<--once>
+the call waits between chunks and ends when none remain. A lock in C<drip/> under
+the config's C<runs_dir> keeps two drips of one mailing from running at once
+(C<refused/drip-busy>), and the time of the last chunk is kept there, so the
+spacing holds across calls. A mailing in C<in_queue> or C<sending> is refused
+C<queued>. A done mailing with traces still C<outgoing> (Odoo 16 leaves the rest
+of a chunk outgoing when the mail server drops the SMTP connection) stops the
+drip, exit 1, with the C<still_to_go> lines, until they have gone
+(C<oom-ops run mailing.process> pushes them) or C<--despite-outgoing> says to go
+on. It needs an approval that asks no person (C<--yes> or C<approval = self>).
 
 =head2 watch
 

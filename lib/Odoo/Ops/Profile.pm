@@ -182,6 +182,17 @@ sub action ($self, $name) {
     );
 }
 
+=head2 has_action($name)
+
+True when the profile names the action. A series that lacks one (Odoo 18 has no
+public method that renders a mass mail for a recipient) leaves it out, and an
+operation that needs it refuses C<not-applicable> instead of calling a method
+that is not there.
+
+=cut
+
+sub has_action ($self, $name) { return defined $self->{actions}{$name} ? 1 : 0 }
+
 =head2 states($verb)
 
 The state rule a pack keeps beside its actions, for a state operation:

@@ -53,7 +53,7 @@ C<check=1> refuses with C<not-a-partition> (exit 1) when C<ok> is false,
 the message carrying the counts and the first addresses. A contact is
 checked by its own country; its linked partner is not consulted.
 
-Series: written for Odoo 16; another series is refused by name until its
+Series: Odoo 16 and 18; another series is refused by name until its
 profile is probed.
 
 =cut

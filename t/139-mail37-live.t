@@ -8,7 +8,7 @@ use File::Spec;
 use JSON::PP ();
 use HTTP::Tiny;
 
-# mail-37 live, on a disposable Odoo 16 with mass_mailing and a mail catcher (Mailpit) behind its outgoing
+# mail-37 live, on a disposable Odoo 16 or 18 with mass_mailing and a mail catcher (Mailpit) behind its outgoing
 # mail server: a message in three regional parts. Under a fresh stamp ten contacts on two lists, in
 # several countries and none, get their country in bulk (mailing.contact_country); mailing.partition says
 # the three parts cover them once and its counts equal the ones Odoo gives for the same filters asked by
@@ -54,7 +54,10 @@ sub refused :prototype(&) ($c) { local $@; return eval { $c->(); 1 } ? undef : $
 my $odoo = Odoo::Client->new( map { $_ => $base_cfg->get($_) } grep { defined $base_cfg->get($_) } qw(url db login api_key_file transport ssl_ca_file) );
 my $series = $odoo->server_series;
 plan skip_all => 'mass_mailing is not installed' if !@{ $odoo->model('ir.module.module')->search_read( [ [ 'name', '=', 'mass_mailing' ], [ 'state', '=', 'installed' ] ], ['name'] ) };
-plan skip_all => "the mailing pack is written for Odoo 16, this is $series" if $series != 16;
+plan skip_all => "the mailing pack is probed on Odoo 16 and 18, this is $series" if $series != 16 && $series != 18;
+my $S16 = $series == 16;
+# the subscription model: 16 mailing.contact.subscription, 18 mailing.subscription
+my $submodel = $S16 ? 'mailing.contact.subscription' : 'mailing.subscription';
 ok( $odoo->uid, "signed in on Odoo $series" );
 
 my $stamp = 'M37L' . substr( time, -5 );
@@ -193,7 +196,7 @@ my $inst = HTTP::Tiny->new( timeout => 30, max_redirect => 0, verify_SSL => ( $b
 ( my $base = $base_cfg->get('url') ) =~ s{/+\z}{};
 my $opt_out = sub ($who, $list) {
     my ($c) = @{ $odoo->model('mailing.contact')->search( [ [ 'email', '=', $addr{$who} ] ] ) };
-    my ($s) = @{ $odoo->model('mailing.contact.subscription')->search_read( [ [ 'contact_id', '=', $c ], [ 'list_id', '=', $list ] ], ['opt_out'] ) };
+    my ($s) = @{ $odoo->model($submodel)->search_read( [ [ 'contact_id', '=', $c ], [ 'list_id', '=', $list ] ], ['opt_out'] ) };
     return $s ? ( $s->{opt_out} ? 1 : 0 ) : undef;
 };
 for my $who (qw(bob fay)) {
@@ -205,7 +208,8 @@ for my $who (qw(bob fay)) {
     is( $id, $mid{ $part_of{$who} }, "$who: the link is of the $part_of{$who} part" );
     my $lists_of = $who eq 'fay' ? [ $lida, $lidb ] : [ $lida ];
     is_deeply( [ map { $opt_out->( $who, $_ ) } @$lists_of ], [ (0) x @$lists_of ], "$who: subscribed before" );
-    my $g = $inst->get("$base/mail/mailing/$id/unsubscribe?$q");
+    # 16 serves the opt-out at /mail/mailing/<id>/unsubscribe, 18 at /mailing/<id>/unsubscribe (the link in the mail is its confirm_unsubscribe page)
+    my $g = $inst->get( ( $S16 ? "$base/mail/mailing/$id/unsubscribe?$q" : "$base/mailing/$id/unsubscribe?$q" ) );
     ok( $g->{success}, "$who: the unsubscribe link answers " . ( $g->{status} // '' ) ) or diag $g->{content};
     is_deeply( [ map { $opt_out->( $who, $_ ) } @$lists_of ], [ (1) x @$lists_of ], "$who: opted out of the mailing's list" . ( @$lists_of > 1 ? 's' : '' ) );
 }

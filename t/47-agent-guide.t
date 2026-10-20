@@ -218,7 +218,7 @@ like( $text, qr/`duplicate-in-source`/, 'the same product twice is said' );
 like( $text, qr/account\.report_invoice_with_payments.*account\.report_invoice\b.*not bound/s, 'the invoice report names by series are said' );
 like( $text, qr/invoice reports carry none/, 'the 18 and 19 invoice reports have no attachment expression' );
 like( $text, qr/differ by model/, 'the line states differ by model' );
-like( $text, qr/profile\.mailing.*16 only/s, 'doctor on a series the mailing pack does not cover' );
+like( $text, qr/profile\.mailing.*not covered on 19/s, 'doctor on a series the mailing pack does not cover' );
 like( $text, qr/subscribe it first and blacklist it after/, 'the blacklisted address order is said' );
 like( $text, qr/A run in state `nothing` .* or `closed` is listed only with/, 'runs lists nothing and closed runs only on request' );
 like( $text, qr/it is not a run id/, 'the fingerprint is not a run id' );

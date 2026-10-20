@@ -3,6 +3,32 @@ libodoo-oom-perl (0.38) UNRELEASED; urgency=medium
   * Mailing on Odoo 18 and a chunked send, helpdesk that never deletes,
     and a change whose answer never came is unknown, not failed:
     docs/specs/mail-38.md, helpdesk-2.md, runs-38.md.
+  * The mailing pack on Odoo 18 (mail-38): `profiles/mailing/18.yaml` and the
+    mailing behaviours for 18 map `mailing.subscription`, the contact's
+    `subscription_ids`, `opt_out_datetime` and the rest under the names the
+    operations already speak, so every `mailing.*` operation and `oom-mailshot`
+    run on 16 and 18 (17, 19 and 20 are still refused `series`). What 18 does
+    differently is in `docs/MAPPER-SPEC.md` section 9 and `docs/OPS.md`: the
+    unsubscribe link and route, the `[TEST]` test mail with its generic link,
+    and no public renderer, so `mailing.preview` answers `rendered_by: none`
+    there (the recipient, the state, the tracking and the tracked links) and
+    `mailing.test` is the way to read the mail. Live on demo18: `t/85`, `t/83`,
+    `t/139`, `t/37-doctor-operator-live.t`; offline `t/140-mail38.t` runs the
+    pack's tests against the 18 fake. `Odoo::Ops::Profile` gets `has_action`.
+  * A chunked send (mail-38): `mailing.send chunk=N` sends the next N of a
+    mailing's remaining recipients (its domain's contacts less those with a
+    trace) through `action_send_mail(res_ids)`, reads the new traces back and
+    reports `traces_made` and `remaining`; `mailing.status remaining=1` reads
+    who remains. Odoo ends the send `done`, and its queue job takes `in_queue`
+    and `sending` only, so nothing else is sent between chunks (live on 16 and
+    18, `t/143-mail38-live.t`). A mailing already queued is refused `queued`.
+    `oom-mailshot drip --chunk N --every MINUTES [--once]` repeats it with a
+    lock and a last-chunk record under `runs_dir`, stops on traces still
+    outgoing, and is meant for a cron line or a systemd timer
+    (`docs/use-cases/mailshot.md`).
+  * `core.doctor` words an uncovered pack series as "no profile for this
+    series (the nearest below is N's)"; `mailing.process` no longer warns on
+    a `mail.mail` that has no mailing.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 10:00:00 +0100
 

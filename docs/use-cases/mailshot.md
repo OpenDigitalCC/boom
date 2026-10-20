@@ -8,7 +8,7 @@ brand: plain
 
 Odoo's mass mailing sends one message to a list of people with a way to opt out. The mailing pack puts that behind `oom-ops`, so that a person, or an agent that has nothing but `oom-ops` and this note, can look after the contacts, make a mailshot, test it, send it and then check how it is getting on from Odoo's own counters. Every step is one command whose output is read and acted on; every write is a plan behind the approval gate; the progress read says only what Odoo holds. `docs/OPS.md` has every operation and parameter; this note is the order to do them in.
 
-The pack works on Odoo 16. The examples assume a development 16 with a mail catcher behind its outgoing mail server (Mailpit, whose inbox and JSON API are at `http://127.0.0.1:8025` on that host), so nothing leaves the machine. Series 17 to 19 are refused by name. Examples are generic: `@example.com` addresses and a made-up list.
+The pack works on Odoo 16 and 18. The examples assume a development instance of either with a mail catcher behind its outgoing mail server (Mailpit, whose inbox and JSON API are at `http://127.0.0.1:8025` on that host), so nothing leaves the machine. Series 17, 19 and 20 are refused by name. Where 18 differs the text says 18; everywhere else the two behave alike. Examples are generic: `@example.com` addresses and a made-up list.
 
 Throughout, `C` is the ops config (`allow_writes = 1`, a `runs_dir`), `P` is a run's `plan.json`.
 
@@ -58,9 +58,9 @@ oom-ops apply   --conf C --plan P
 curl 'http://127.0.0.1:8025/api/v1/search?query=subject:%22Autumn%20news%22'
 ```
 
-The test goes at once, through Odoo's own test wizard, under the mailing's own subject (no prefix), and moves no counter. On the catcher, `GET /api/v1/message/<ID>` has the HTML: look for the unsubscribe link (Odoo has rewritten it to `/mailing/ID/confirm_unsubscribe?...`; in a test it carries `res_id=0`, so it is for reading, not for using) and for your own words. This is the moment to read the mail.
+The test goes at once, through Odoo's own test wizard, and moves no counter. On 16 it goes under the mailing's own subject (no prefix); on 18 the subject begins `[TEST] `. On the catcher, `GET /api/v1/message/<ID>` has the HTML: look for the unsubscribe link and for your own words. On 16 Odoo has rewritten the link to `/mailing/ID/confirm_unsubscribe?...` (in a test it carries `res_id=0`, so it is for reading, not for using); on 18 a test mail keeps Odoo's generic `.../unsubscribe_from_list` link, because there is no recipient to sign one for, and each recipient's own link (`confirm_unsubscribe?document_id=...&email=...&hash_token=...`) appears in the sent mail. This is the moment to read the mail.
 
-`mailing.preview --set mailing=ID [--set email=you@example.com]` gives the same mail without sending anything: the subject, sender, reply-to, HTML and text Odoo renders for that recipient, and the URLs (`unsubscribe_url`, whose token is a placeholder because Odoo signs it at send time; after a send, `tracked_links`). Reading it before the test costs nothing. `mailing.send` itself does not check that a test was done: that is a workflow rule, and the mailshot tool (`oom-mailshot`) enforces it from the run registry.
+`mailing.preview --set mailing=ID [--set email=you@example.com]` gives, on 16, the same mail without sending anything: the subject, sender, reply-to, HTML and text Odoo renders for that recipient, and the URLs (`unsubscribe_url`, whose token is a placeholder because Odoo signs it at send time; after a send, `tracked_links`). Reading it before the test costs nothing. Odoo 18 has no public method that renders a mass mail, so there `mailing.preview` says `rendered_by: none` and gives the recipient, the state and, after a send, the tracking and the tracked links: the test mail is how you read the mail on 18. `mailing.send` itself does not check that a test was done: that is a workflow rule, and the mailshot tool (`oom-mailshot`) enforces it from the run registry.
 
 # 5. Send it
 
@@ -127,6 +127,27 @@ oom-ops run   mailing.create --conf C --set subject="Autumn news" \
 
 `mailing.create` with `country_in` or `country_not_in` writes the mailing's `mailing_domain`: Odoo's default for the lists and the clause on `country_id`. The plan states the filter in words, the domain, and the number of contacts Odoo's own domain gives (the mailing's `total`); an unknown code is refused, naming it. Parts of one message are drafts of the same subject and lists that differ in the filter, so none is held `exists` or noted `sent before` because of another. The mailing is read back for its domain, and `mailing.status` shows `domain`, `recipients` (Odoo's total for the part) and `recipients_now`. `mailing.send` counts the part, not the lists, for `over-max` and its note. An unsubscribe through a part's link opts the address out of every list the mailing names, whatever the part.
 
+# 10. Sending in chunks
+
+A mail server may allow only so many mails an hour. Odoo 16 sends a whole mailing at once, in slices of `mail.batch_size` (default 500) within one run; Odoo 18 hands a mailing of more than `mail.mail.force.send.limit` (default 100) recipients to its mail queue, which drains it without a pause. Neither keeps under an hourly limit. `mailing.send` with `chunk` sends the next N recipients of a mailing and leaves the rest:
+
+```bash
+oom-ops run   mailing.send --conf C --set mailing=ID --set chunk=400
+oom-ops approve --conf C --plan P
+oom-ops apply   --conf C --plan P
+oom-ops run   mailing.status --conf C --set mailing=ID --set remaining=1
+```
+
+The plan says how many go now and how many will remain; the apply sends exactly those and reads their traces back (`traces_made`, `traces_by_status`, `remaining`). The mailing is `done` after each chunk, because Odoo ends every send that way, and `remaining` in `mailing.status` says how many are still to go. Odoo's mass-mailing queue job takes mailings that are `in_queue` or `sending` and never a `done` one, so it does not send the rest between chunks: nothing but the next chunk does. A mailing already `in_queue` is refused (`mailing.cancel` first). The mail of the rest does not exist until its chunk, so Odoo's mail queue has nothing of it to send either.
+
+`oom-mailshot drip` repeats the chunk (below). A caller that has its own scheduler runs it with `--once` from a cron line or a systemd timer, one chunk each time; `--every` is the least number of minutes between two chunks, kept in a record under the config's `runs_dir`, so a call that comes early sends nothing and says when the next is due. A cron line for 400 recipients an hour:
+
+```
+7 * * * *  oom-mailshot drip --conf /etc/oom/ops.conf --mailing 24 --chunk 400 --every 60 --once --yes
+```
+
+and the same as a systemd timer, `mailshot-drip.timer` with `OnCalendar=hourly` and a service that runs the command (`Type=oneshot`; the lock below makes an overlapping start harmless). The first chunk of a draft needs the test that `send` needs; `--force-untested` overrides it.
+
 # With the tool
 
 The seven steps above are `oom-ops` commands, one primitive at a time; what
@@ -159,6 +180,8 @@ oom-mailshot prepare    --conf C --list Newsletter --subject "Autumn news" \
 oom-mailshot test       --conf C --mailing ID --to you@example.com       # 4. test it, read the mail (--to is required; --to me)
 oom-mailshot send       --conf C --mailing ID --now                      # 5. send it
 oom-mailshot watch      --conf C --mailing ID --until done               #    (without --now: wait for the queue)
+oom-mailshot drip       --conf C --mailing ID --chunk 400 --every 60 --once   # 10. one chunk, for a cron line or a timer
+oom-mailshot drip       --conf C --mailing ID --chunk 400 --every 60          # 10. every chunk, waiting between them
 oom-mailshot status     --conf C --mailing ID --traces                   # 7. the record
 oom-mailshot open-check --conf C --mailing ID --email a@example.com      # 6. see opened move
 oom-mailshot click-check --conf C --mailing ID --email a@example.com     # 6. see clicked move
@@ -185,6 +208,7 @@ mail possibly still to go, so when the time ends on a done mailing it says
 addresses and what moves it (`mailing.process`), exit 1. Traces in `error` and
 mail in `exception` are told on reaching and on `status`, and do not change
 the exit status.
+`drip` is `mailing.send` with `chunk`, repeated: the next N recipients each time, never two chunks closer than `--every` minutes, until none remain (`--until done`, the only value). The time of the last chunk and a lock are kept in `drip/` under the config's `runs_dir`: a second `drip` of the same mailing while one runs is refused `drip-busy`, and a call earlier than `--every` after the last chunk sends nothing (with `--once` it says `not due` and when the next is, and exits 0; without it, it waits). A mailing in the queue is refused `queued`. A done mailing with traces still `outgoing` (Odoo 16 leaves the rest of a chunk outgoing when the mail server drops the SMTP session) stops the drip with the `still_to_go` lines and exit 1, and sends no further chunk until they have gone (`oom-ops run mailing.process` pushes them) or `--despite-outgoing` says to go on; traces in `error` do not stop it. It needs an approval that asks no person (`--yes` or `approval = self`): without one it plans the first chunk and prints the approval lines. `status` shows `remaining: N` on a done mailing that has recipients left.
 `audience` prints the list's counts (subscriptions, subscribed, opted out,
 blacklisted, reachable: the addresses a send would mail) and a table of name,
 email and state. `prepare` is `mailing.subscribe` then `mailing.create`, each
@@ -205,7 +229,7 @@ plan's `rows`). A blacklist add reports its row under
 and a removal names the row it archived under `written:`.
 `test` is `mailing.test` followed by the mail itself: the catcher's copy when
 the config names one (subject, sender, the first lines of the text part, the
-unsubscribe link with its token left out), else `mailing.preview`'s rendering,
+unsubscribe link with its token left out; on 18 the generic link a test mail keeps, which it says), else `mailing.preview`'s rendering (on 18 there is none, and it says so),
 and it says which; `--to` is always named, `--to me` being the connected
 user's own address on purpose. `send` carries the rule that a mailing is tested before it is sent: it
 refuses `untested` unless the run registry holds an applied `mailing.test`

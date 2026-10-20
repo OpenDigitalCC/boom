@@ -57,7 +57,7 @@ quiet context (no chatter, no tracking) and the before-image of
 C<country_id>, so a revert puts back the country each contact had,
 or none. A second run of the same file plans C<same> throughout.
 
-Series: written for Odoo 16; another series is refused by name until its
+Series: Odoo 16 and 18; another series is refused by name until its
 profile is probed.
 
 =cut

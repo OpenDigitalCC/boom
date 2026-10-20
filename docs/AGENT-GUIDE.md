@@ -126,11 +126,8 @@ command                       stdout                                          st
 run, revert, resume (write)   the plan summary; --json: one object            nothing
 run (read)                    the rows; the fields block with --schema        the fields hint and the report: line, once each
 apply                         the result (counts, created); --json: object    'applied. Verify ...', INVARIANT lines
-approve                       'approved. Apply with: ...', then the record;   nothing
-                              --json: the record alone
-withdraw, runs, runs close,   what they print; --json: the records            nothing
-show, doctor, list, describe,
-matrix, guide
+approve                       'approved. Apply with: ...', then the record; --json: the record alone   nothing
+withdraw, runs, runs close, show, doctor, list, describe, matrix, guide   what they print; --json: the records   nothing
 oom-mailshot, every command   what it prints; --json: one object              nothing
 any command that fails        nothing; --json: { "error": ... }               'oom-ops: kind/code: message', then 'fix:'
 ```
@@ -170,7 +167,6 @@ oom-ops apply --conf $C --plan $P
 ```text
 withdrawn 20261016203122-mailing.subscribe  (by g10-1016 at 2026-10-16T20:31:44Z); apply will refuse it
 oom-ops: refused/withdrawn: run 20261016203122-mailing.subscribe was withdrawn by g10-1016 at 2026-10-16T20:31:44Z; it is not applied
-fix: plan again with oom-ops run mailing.subscribe ... if the change is still wanted
 closed 20261016203821-revert  (was failed; by g10-1016 at 2026-10-16T20:38:42Z); apply, resume and revert will refuse it
 oom-ops: refused/closed: run 20261016203821-revert was closed by g10-1016 at 2026-10-16T20:38:42Z: move 150 goes back to draft and is reverted by a new plan
 fix: a closed run is not applied, resumed or reverted; plan again with oom-ops run revert ... if the change is still wanted
@@ -191,7 +187,6 @@ warn    tls.chain                  verifies; expires 2026-10-17T08:01:48Z (0 day
 ok      reach.version              server_version 16.0, series 16
 ok      profile.mailing            series 16, 14 model(s), 95 field(s); every mapped field exists
 ok      probe.rights:ir.cron       ir.cron is readable by this user
-ok      write.mail_server          1 outgoing mail server(s)
 ...
 summary: 57 ok, 1 warn, 0 fail, 0 skipped, series 16, uid 2, exit 1
 ```
@@ -201,7 +196,7 @@ summary: 57 ok, 1 warn, 0 fail, 0 skipped, series 16, uid 2, exit 1
 - A warning (an expiring certificate, a `runs_dir` not yet made) exits 1 on a healthy instance: read the lines, do not treat 1 as a stop. 2 is a stop.
 - A `tls.chain` warning names the expiry of the proxy certificate. On a development cluster whose proxy uses an internal CA the leaf certificates are short-lived (a day or less) and the proxy renews them itself, so a short expiry there is expected: `doctor` exits 1 on the warning and you carry on. On a real instance a short expiry is the operator's to look at: name it in your report.
 - `probe.rights:<model>` is one line for each model `doctor` reads beyond the login (`ir.model.data` and `ir.cron`, which `mailing.status` reads for `queue_due`; `ir.mail_server` and `ir.config_parameter`, which `mailing.preview` reads for `sent_from`). It is `ok` when the user can read the model and `info` with Odoo's own refusal text, naming the model and the groups Odoo lists, when not. The module lines (`modules`, one line, when the table is refused) and `write.base_url` say the same way what a user may not read. The operations that use these reads answer with a null and a note, never a fault, so an `info` here is a fact about the user, not something to fix (7.3 has what a mailing operator meets).
-- A pack covers a server when the server has the pack's module and the series is one the pack has a profile for. Without the module `doctor` says `info    profile.mailing  not applicable here: module mass_mailing is not installed` and the pack's operations are refused `not-applicable`, naming the module (the plain 18 and hr18 both say so). Mailing is the one pack that is 16 only (account, crm, purchase and sale have profiles for 16, 18 and 19, stock for 16, 17 and 19): a server that has `mass_mailing` on another series gets `info    profile.mailing  not covered on 18: the mailing pack has a profile for 16 only; its operations are refused by name` (from the code, not from a live run). Its `behaviour.mailing.*` lines are left out, so a healthy 18 exits 0 or 1. `doctor` has one `module.<name>` line for each module the behaviour files and profiles name, `ok` when installed and `info` with the models that need it when not (`module.fleet  module fleet: not installed; not applicable here: fleet.vehicle`).
+- A pack covers a server when the server has the pack's module and the series is one the pack has a profile for. Without the module `doctor` says `info    profile.mailing  not applicable here: module mass_mailing is not installed` and the pack's operations are refused `not-applicable`, naming the module (the plain 18 and hr18 both say so). Mailing has profiles for 16 and 18 (account, crm, purchase and sale have profiles for 16, 18 and 19, stock for 16, 17 and 19): a server that has `mass_mailing` on another series gets `info    profile.mailing  not covered on 19: the mailing pack has no profile for this series (the nearest below is 18's); its operations are refused by name` (from the code, not from a live run). Its `behaviour.mailing.*` lines are left out, so a healthy 19 exits 0 or 1. `doctor` has one `module.<name>` line for each module the behaviour files and profiles name, `ok` when installed and `info` with the models that need it when not (`module.fleet  module fleet: not installed; not applicable here: fleet.vehicle`).
 - `warn    profile.stock  ... no stock profile for series 18; using 17 - validate before trusting it` is a warning on 18: every field the 17 map names exists on the 18 server, but the map is 17's, so a field Odoo 18 moved shows only when a stock operation or a stock read meets it. A walk that confirms orders makes stock moves and deliveries through Odoo itself (`sale.confirm` reads the sale profile, not the stock one), so it runs; read the moves back with `core.read` before you rely on them, and name the warning in your report. `stock.move` has no `name` on 19: ask for `reference` (the picking's name) and `picking_id`, and `core.read` refuses `name` there as an unknown field. 16 and 18 have `name` (the product's name and code) beside `reference`.
 - `doctor` names the credential files (the key file, the password file) by path and mode: a path and a mode are not secrets, and the content of the file is never printed, so you can quote a `doctor` line in a report.
 
@@ -222,8 +217,8 @@ mailshot.prepare     live  tool
 ...
 mailing.preview (operation)
   16  live       t/85-mailing-live.t 2026-10-15: 142/142 on 16 (demo16, mail catcher), second pass
-  17  refused    Odoo::Ops::Mailing::Common refuses by name: profile for 16 only (no profiles/mailing/17.yaml)
-  18  refused    ...
+  17  refused    Odoo::Ops::Mailing::Common refuses by name: profiles for 16 and 18 only (no profiles/mailing/17.yaml)
+  18  live       ...
 ```
 
 `live` was proved by a named test or run; `src` was written from source and not run; `refused` is refused by name; `-` is not probed (it does not refuse, nobody has tried). An operation marked `-` on your series may work; say so in your report as unproved.
@@ -431,7 +426,7 @@ refused/read-only   the config lacks allow_writes = 1               ask for a co
 refused/no-service-credential  an operation that acts for a person has no service credential to write with  name act_as_conf in the config (act_as in the oomd config); the config's owner decides
 refused/no-person   the request's credential is no person Odoo knows (a session Odoo refuses, no user, the service login itself)  run it as the person; a person is never a parameter
 refused/not-yours   a record or a plan that belongs to another person (the message names the model and ids, never the other person)  name only the signed-in person's own records; plan again as that person
-refused/series      the profile is for another series              none: not probed there (mailing is 16 only)
+refused/series      the profile is for another series              none: not probed there (mailing is 16 and 18 only)
 usage               the call or the data is wrong: an unknown operation or parameter (the message names the known set), no such record, a one2many field in a row, a text key, an output file that exists, a count that differs, an empty --reason, a set.<field> naming no field or holding a value of another type, a required field core.make left out  oom-ops list; oom-ops describe <op>; the fix line names the one change (overwrite=1, another key, the model's own import)
 config              the config file, the credential files or the transport setup is wrong: an unknown key, an unreadable file, a key file of the wrong mode  correct the config file; oom-ops doctor
 refused/missing     core.get: no record of the model has that id         core.read finds records by a domain
@@ -459,6 +454,11 @@ refused/not-draft   the mailing is not a draft (send, create)       oom-mailshot
 refused/not-queued  mailing.cancel: the mailing is not in_queue     oom-mailshot status
 refused/not-testable  test: only a draft or queued mailing is tested  oom-mailshot status
 refused/not-a-list-mailing  the mailing is not to mailing lists     none: the pack handles list mailings only
+refused/queued      chunk or drip: the mailing is in_queue or sending, so Odoo's queue job would race the chunk  mailing.cancel, then chunk again
+refused/nothing-remaining  chunk: every recipient of the mailing has a trace  none: it is sent; status shows remaining 0
+refused/ab-testing  chunk: the mailing is an A/B test, so who remains is Odoo's random pick  send it whole with mailing.send
+refused/unreadable-domain  chunk: the mailing's domain is one OOM cannot read, so who remains is not worked out  mailing.send without chunk, or the lists' default domain
+refused/drip-busy   drip: another drip of the mailing holds its lock  wait; a timer's call may try again at its next time
 refused/not-a-partition  mailing.partition check=1: a contact is in no part or in two  the message names them; correct the parts' countries or the contacts'
 refused/unlisted-action  core.action: the method is private or not in the model's behaviour file  the fix names the file to add it to; oom-ops describe core.action --set model=M lists the methods
 refused/unlisted-wizard  core.wizard: the wizard model and method are not in the target model's behaviour file  the fix names the file; oom-ops describe core.wizard --set for=M lists the wizards
@@ -603,7 +603,7 @@ The expected end of a trial that confirmed anything is therefore: what plans cle
 
 # 7. The mailshot
 
-Odoo's own mass mailing: contacts on lists, a draft mailing, a test, a send, and the counters afterwards. Series 16 only. Two ways: the tool `oom-mailshot`, which orders the steps and carries the rules, and the primitives `mailing.*` for an agent that composes its own flow. Whichever you use, a sent mailing cannot be taken back, so the order is: audience, draft, test, read the test mail, send.
+Odoo's own mass mailing: contacts on lists, a draft mailing, a test, a send, and the counters afterwards. Series 16 and 18 (Odoo 18 has no public renderer, so `mailing.preview` renders nothing there; `mailing.test` sends the real mail). Two ways: the tool `oom-mailshot`, which orders the steps and carries the rules, and the primitives `mailing.*` for an agent that composes its own flow. Whichever you use, a sent mailing cannot be taken back, so the order is: audience, draft, test, read the test mail, send.
 
 ## 7.1 With oom-mailshot
 
@@ -827,13 +827,13 @@ For a flow of your own. All are `oom-ops run mailing.<name> --conf $C --set k=v`
 mailing.lists       read   lists with contacts (subscriptions), subscribed, opted_out, blacklisted, reachable, mailings
 mailing.contacts    read   contacts with tags, blacklisted, lists [{ name, opt_out, since }]; matching and shown
 mailing.status      read   mailings with counters; traces=1 and queue=1 put those inside each row; queue_due on top
-mailing.preview     read   the mail one recipient would get, sending nothing
+mailing.preview     read   the mail one recipient would get, sending nothing (Odoo 18: rendered_by none, tracking and links only)
 mailing.subscribe   write  subscribe / unsubscribe / remove, from rows=file.csv or email=a@x,b@x
 mailing.blacklist   write  add or remove addresses on Odoo's blacklist (mode=add|remove, reason=)
 mailing.blacklisted read   the blacklist rows (email=, contains=, archived=1) with each row's reason and contacts
 mailing.create      write  a draft, or changes a draft (mailing=ID); country_in= / country_not_in= send it to one region of its lists (mailing.partition checks that the parts cover the lists once, mailing.contact_country sets contacts' countries)
 mailing.test        write  a test send of a draft to to=addresses
-mailing.send        write  send a draft now (now=1) or queue it; max=500
+mailing.send        write  send a draft now (now=1) or queue it; max=500; chunk=N sends the next N recipients and leaves the rest (done between chunks; oom-mailshot drip)
 mailing.cancel      write  a queued mailing back to draft
 mailing.process     write  push Odoo's two queues now (for an instance with no cron worker)
 mailing.delete      write  delete a draft (mailing=), contacts (contact= or email=) or lists (list=; force=1 when a mailing names one)
