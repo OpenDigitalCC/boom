@@ -3028,14 +3028,33 @@ follows it:
   send, so `mailing.create`'s check is unchanged.
 - `mailing.test` mails the mailing with the subject prefixed `[TEST] ` and
   leaves the unsubscribe anchor as Odoo's generic link (a test mail has no
-  recipient to sign one for); 16 rewrites it. `oom-mailshot test` says so
-  under `unsubscribe link:`.
+  recipient to sign one for); 16 rewrites it to a test link (`res_id=0`).
+  `oom-mailshot test` says so under `unsubscribe link:`.
+- The placeholder the text part keeps, `<base_url>/unsubscribe_from_list`,
+  answers differently: on 16 the route is a dummy that raises `NotFound` (404);
+  on 18 it redirects (301) to `/mailing/my`, a page that needs a login, so an
+  anonymous recipient reaches the login page and unsubscribes nobody. The
+  `/view` placeholder answers 404 on 16 and redirects to the login page on 18.
+  Read on demo16 and demo18, 2026-10-20 (`t/146-mail39-live.t`).
+- The `List-Unsubscribe` header of a sent mail is the recipient's own one-click
+  address: `https://<host>/mail/mailing/<id>/unsubscribe_oneclick?res_id=&email=&token=`
+  on 16, `/mailing/<id>/unsubscribe_oneclick?document_id=&email=&hash_token=`
+  on 18, with `List-Unsubscribe-Post: List-Unsubscribe=One-Click`. The route
+  takes POST only (a GET answers 405); a POST opts the address out (200). Odoo
+  writes the header as RFC 2047 encoded words (it is long), which the catcher
+  hands over as written and which `mailing.test`'s read-back decodes. A test
+  mail carries the header too, with `res_id=0` (16) or `document_id=1` (18).
+  Proved on demo16 and demo18, 2026-10-20 (`t/146-mail39-live.t`).
 - `mailing.preview` renders nothing on 18: Odoo 18 has no public method that
   renders a mass mail for a recipient (16's `get_mail_values` is the private
   `_prepare_mail_values` there, and private methods cannot be called over RPC),
   and OOM does not imitate Odoo's rendering. The report says
   `rendered_by: none` and gives the recipient, `state`, and after a send
   `tracking` and `tracked_links`; `mailing.test` is the way to see the mail.
+  The `text` part is the one thing derived there, from the mailing's stored
+  `body_html` (local links made absolute): `text_basis` says it is
+  unpersonalised and without the layout Odoo wraps round the body, and
+  `text_links` gives the same verdicts as on 16.
   `oom-mailshot click-check` needs only the links and works.
 - A cancelled recipient (opted out, blacklisted, repeated address) has a trace in
   `cancel` and a `mail.mail` in `cancel` on both series; a delivered mail's row
@@ -3197,10 +3216,12 @@ follows it:
   recipient's own link at send time; `allow_no_unsubscribe=1` lets it through
   and the plan says recipients would have no way to opt out). A mailing that
   is not a draft is refused (`not-draft`). The plan note says how many
-  addresses would receive it now, and that the unsubscribe anchor is
-  rewritten in the HTML part only: Odoo derives the plain-text part from the
-  HTML at send time and its `/unsubscribe_from_list` URL stays in it (16.0;
-  a note and not a hold, because nothing in the body changes it). When a
+  addresses would receive it now. When the body's unsubscribe anchor will stay
+  a placeholder in the plain-text part (Odoo makes that part before it swaps
+  the recipient's own link into the HTML part), the plan carries one line:
+  the text part's unsubscribe link will 404 on 16 (a redirect to a login page
+  on 18), the HTML part and the `List-Unsubscribe` header work, see Odoo fault
+  001; a note and not a hold, because nothing in the body changes it. When a
   mailing in any state but draft carries the same subject and lists, the plan
   notes it: `sent before: mailing N (done, 2026-10-15 13:12) has this subject
   and these lists; this plan makes a new draft` (archived mailings included;
@@ -3235,7 +3256,19 @@ follows it:
   address did not get it. A mailing that is not draft or in_queue is refused
   (`not-testable`). A test cannot be recalled, so a revert holds it. On 18 the
   mail's subject is prefixed `[TEST] ` and its unsubscribe anchor is Odoo's
-  generic link.
+  generic link. With a mail catcher named in the config (`mailcatcher`, a
+  Mailpit address), apply reads each address's mail back from the catcher
+  (only the mail this test sent: the catcher is asked before the send) and
+  answers, under `read_back.mails`, for each address: `text` and `html` (both
+  parts), `list_unsubscribe` and `list_unsubscribe_post` (the headers,
+  decoded), `one_click_url` and `text_links`, the verdicts of the text part's
+  links (see `mailing.preview`). Without a catcher `read_back` says `made: 0`
+  and why. Either way the answer's `note` says that a test mail is not a
+  recipient's: Odoo has no recipient to sign a link for, so the HTML part's
+  unsubscribe link is the test link (16: `res_id=0`) or the generic
+  `/unsubscribe_from_list` (18), the text part keeps the generic link, and a
+  sent mail carries each recipient's own in the HTML part and in the
+  `List-Unsubscribe` header.
 - `mailing.send` (`mailing`, `now`, `max` 500): refuses by name
   `not-draft`, `not-a-list-mailing`, `no-recipients` (the refusal counts
   opted-out, blacklisted and address-less contacts) and `over-max`, and
@@ -3247,7 +3280,12 @@ follows it:
   mailing is newer than the mailing's `write_date` in this registry, the plan
   carries `no applied mailing.test of mailing N since it was last written is in
   this registry (oom-mailshot send refuses to send untested; this primitive
-  does not)`. A note and not a hold: the rule stays in the tool. Who would be mailed is worked out as Odoo's send does it: distinct addresses,
+  does not)`. A note and not a hold: the rule stays in the tool. When the text
+  part Odoo will make from the body keeps the generic unsubscribe or view
+  link, the plan carries one more line (the same as `mailing.create`'s: the
+  text part's link will 404 on 16, lead to a login page on 18, and the HTML
+  part and the `List-Unsubscribe` header work); a warning, never a refusal.
+  With `chunk` the plan carries it too. Who would be mailed is worked out as Odoo's send does it: distinct addresses,
   subscribed to some list, not blacklisted (Odoo's `total` and `expected`
   cannot say). A mailing with its own domain (one region of its lists) is
   counted over the contacts that domain gives, so `over-max` and the plan
@@ -3333,10 +3371,24 @@ follows it:
   goes out, and the report lists them: the unsubscribe link's token (an
   HMAC under `database.secret`, which OOM does not read) is a placeholder;
   tracked links are shortened only when a send runs, so before it they read
-  as written; the tracking image is appended to the sent body. The `text`
-  part is derived by OOM (`text_derived_by: oom`) from the HTML before the
-  unsubscribe rewrite, so it keeps the raw `/unsubscribe_from_list` URL
-  exactly as Odoo's does. `from` is the mailing's `email_from` as rendered;
+  as written; the tracking image is appended to the sent body (and the sent
+  text part lists it last as `blank [n]`). The `text` part is derived by OOM
+  (`text_derived_by: oom`) with a port of Odoo's `html2plaintext`
+  (`Odoo::Ops::Mailing::Plaintext`: libxml2's HTML parser, the same
+  serialisation and the same replacements, in the same order) from the HTML
+  before the unsubscribe rewrite, so it keeps the raw
+  `/unsubscribe_from_list` URL exactly as Odoo's does: links become `text [n]`
+  with `[n] url` listed after, `<br>` and `</p>` become newlines, a no-break
+  space stays one. `text_links` lists each link of the text part (`n`, `url`,
+  `verdict`): `unsubscribe-placeholder` and `view-placeholder` mark a link that
+  Odoo's own route does not serve (`answers` says what it does on this series,
+  `fault` cites Odoo fault 001), anything else is `ok`; when one remains,
+  `placeholders` carries the one line saying the HTML part and the
+  `List-Unsubscribe` header work. The port gives the text Odoo 16 and Odoo 18
+  make for 23 of 24 fixtures (`t/data/html2plaintext/`), read back from the
+  catcher on 2026-10-20 (`t/146-mail39-live.t`); the one other is a
+  malformed `<![CDATA[` in HTML, which the Odoo image's libxml2 reads
+  differently from this host's. `from` is the mailing's `email_from` as rendered;
   `sent_from` is what the `From` header will read once Odoo's sender rewrite
   has run, and `from_note` is one sentence naming the case. The rule (Odoo 16,
   `ir.mail_server._find_mail_server` and `_prepare_email_message`): the
@@ -3518,9 +3570,9 @@ administrator's rights. Three rules make it so.
   live on demo16, 2026-10-19 (`t/139-mail37-live.t`). On 18 the same code
   reads the same from the 18.0 source and was proved live on demo18,
   2026-10-20 (`t/139-mail37-live.t`).
-- `mailing.preview`'s derived text decodes HTML entities (named, decimal and
-  hex, through `HTML::Entities`, `libhtml-parser-perl`): `&middot;` is `·`, a
-  `&nbsp;` is a space. It is still `text_derived_by: oom`.
+- `mailing.preview`'s derived text decodes HTML entities as Odoo's does, in
+  the parser (named, decimal and hex): `&middot;` is `·`, and a `&nbsp;` stays
+  a no-break space (U+00A0), as in the text Odoo sends.
 
 **`--json` and `--set`.** Every `--json` output of `oom-ops` and the tools is
 one strict JSON document in UTF-8 (the JSON encoder in use, with `utf8`; control characters

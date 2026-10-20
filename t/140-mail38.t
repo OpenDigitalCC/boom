@@ -87,7 +87,9 @@ for my $file (qw(t/42-mailing.t t/137-mail37.t t/138-mail37-tool.t t/46-mailshot
     my $r = Odoo::Ops::Registry->new->class_for('mailing.preview')->new( ctx => $ctx, params => { mailing => $m } )->run;
     is( $r->{rendered_by}, 'none', 'rendered_by none' );
     is( $r->{recipient}{email}, 'ann@example.com', 'the recipient is read' );
-    ok( !( grep { exists $r->{$_} } qw(subject from reply_to html text unsubscribe_url) ), 'no subject, from, reply_to, html, text or unsubscribe url' );
+    ok( !( grep { exists $r->{$_} } qw(subject from reply_to html unsubscribe_url) ), 'no subject, from, reply_to, html or unsubscribe url' );
+    is( $r->{text_derived_by}, 'oom', 'the text is derived from the stored body' );
+    like( $r->{text_basis}, qr/stored body_html, unpersonalised/, 'and says what it is derived from' );
     like( $r->{placeholders}[0], qr/Odoo 18 has no public method that renders a mass mail/, 'the placeholders say why' );
     ok( !( grep { /get_mail_values|_prepare_mail_values/ } @{ $fx->{log} } ), 'no render was asked of Odoo' );
     like( $r->{fields}{rendered_by}{string}, qr/none \(Odoo 18\)/, 'the fields block explains rendered_by none' );

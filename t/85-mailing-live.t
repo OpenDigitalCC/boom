@@ -180,7 +180,9 @@ if ($S16) {
 else {
     is( $pre->{rendered_by}, 'none', 'preview on 18: nothing is rendered' );
     is( $pre->{recipient}{email}, $addr{eve}, 'for the contact asked for' );
-    ok( !exists $pre->{subject} && !exists $pre->{html} && !exists $pre->{text} && !exists $pre->{from}, '... and there is no subject, from, html or text' );
+    ok( !exists $pre->{subject} && !exists $pre->{html} && !exists $pre->{from}, '... and there is no subject, from or html' );
+    like( $pre->{text}, qr/Autumn news/, '... but a text part, derived from the stored body' );
+    ok( ( grep { $_->{verdict} eq 'unsubscribe-placeholder' } @{ $pre->{text_links} } ), '... whose unsubscribe link is the placeholder' );
     like( join( ' ', @{ $pre->{placeholders} } ), qr/no public method that renders a mass mail.*mailing\.test/s, 'the placeholders say why and name mailing.test' );
     is( $odoo->model('mailing.trace')->count( [ [ 'mass_mailing_id', '=', $mid ] ] ), 0, 'a preview makes no trace' );
     my $def = run_op( 'mailing.preview', mailing => $mid );

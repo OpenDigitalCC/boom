@@ -701,6 +701,16 @@ sub test ($self, %a) {
         $self->_p( '   unsubscribe link: ' . ( $mail->{unsubscribe_link}
             // ( $mail->{unsubscribe_placeholder} ? "$mail->{unsubscribe_placeholder} (Odoo's generic link: a test mail carries no recipient's own, which a sent mail does)" : 'NOT FOUND: the mail carries no way to opt out' ) ) );
     }
+    # mailing.test read the mail back from the catcher as well: the text part's links, and the header a mail program shows
+    my $rb = ( $s->{custom} && $s->{custom}[0] && ref $s->{custom}[0]{returned} eq 'HASH' ) ? $s->{custom}[0]{returned}{read_back} : undef;
+    if ( $rb && $rb->{made} ) {
+        my ($got) = grep { $_->{caught} && lc( $_->{to} // '' ) eq lc( $first // '' ) } @{ $rb->{mails} // [] };
+        if ($got) {
+            $res{mail} = { %{ $res{mail} // {} }, text_links => $got->{text_links}, list_unsubscribe => $got->{list_unsubscribe}, list_unsubscribe_post => $got->{list_unsubscribe_post} };
+            $self->_p( '   text part links: ' . join( '; ', map { "[$_->{n}] $_->{verdict}" } @{ $got->{text_links} } ) ) if @{ $got->{text_links} };
+            $self->_p( '   List-Unsubscribe: ' . _no_token( $got->{list_unsubscribe} ) ) if defined $got->{list_unsubscribe};
+        }
+    }
     $res{then} = [ "oom-mailshot send --conf $self->{conf} --mailing $id" ];
     $self->_p('send --now pushes the mails left in Odoo\'s queue, which reads mail.mail; without --now Odoo\'s cron worker sends the mailing');
     return $self->_finish( 'test', \%res, 0 );

@@ -1,0 +1,3 @@
+**Big****Medium***Small* Smaller a *strong* *bold* /em/ ital
+c1 c2
+r2   one two

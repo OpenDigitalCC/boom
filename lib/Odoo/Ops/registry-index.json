@@ -99,7 +99,7 @@
          }
       },
       "Odoo::Ops::Mailing" : {
-         "files" : "Archive.pm,Blacklist.pm,Blacklisted.pm,Cancel.pm,Common.pm,ContactCountry.pm,Contacts.pm,Create.pm,Delete.pm,Lists.pm,Partition.pm,Preview.pm,Process.pm,Send.pm,Status.pm,Subscribe.pm,Test.pm",
+         "files" : "Archive.pm,Blacklist.pm,Blacklisted.pm,Cancel.pm,Catcher.pm,Common.pm,ContactCountry.pm,Contacts.pm,Create.pm,Delete.pm,Lists.pm,Partition.pm,Plaintext.pm,Preview.pm,Process.pm,Send.pm,Status.pm,Subscribe.pm,Test.pm",
          "ops" : {
             "mailing.archive" : "Odoo::Ops::Mailing::Archive",
             "mailing.blacklist" : "Odoo::Ops::Mailing::Blacklist",

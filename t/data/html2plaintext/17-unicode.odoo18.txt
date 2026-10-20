@@ -1,0 +1,4 @@
+emoji 😀 and CJK 中文 and link é [1]
+
+
+[1] http://x.example/é?q=€

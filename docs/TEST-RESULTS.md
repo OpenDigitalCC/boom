@@ -2588,3 +2588,38 @@ Offline: `./scripts/run-tests.sh --summary`, 165 files, 11,626 checks, all pass.
 Live, `t/151-oomd-reload-live.t` on demo16 (`ODOO_OOM_LIVE_OOMD_RELOAD=1`, reads only): a daemon with the `crm_page` pack, the `shop` pack copied into its pack directory, one `reload` verb (0.03 s to its answer, generation 2, both packs), then `shop.catalogue` answered the moment the verb did (before: `no operation`), the pack removed and a second reload (generation 3, its operation gone again). 56 `crm_page.stages` requests from 3 clients were sent across the two reloads: 0 failed, none sent after the first reload answered reached generation 1, slowest 0.33 s. 15 of 15 checks.
 
 Findings: (1) A namespace named in `namespaces` that has no module on the daemon's `@INC` gave an empty list and no error; the registry now rejects it in the daemon (the reload is refused, a start is refused). The daemon's `PERL5LIB` is read when it starts, so a module installed into a directory not on it needs a daemon started with that directory. (2) `shop.catalogue` through a daemon with no `act_as` is `refused` (it acts for a person and names no service credential); the live test reads that as served. (3) A `reload` sent while another builds is run once afterwards, so its answer describes the config as it was then.
+## 2026-10-20 — mail-39: the plain-text part as a recipient gets it, live on 16 and 18
+
+Target: demo16 and demo18 of the local odoo-cluster, mail to the cluster's catcher (Mailpit) only, stamped contacts, everything
+removed afterwards (the instances, the catcher and the outgoing servers were counted empty after each run).
+
+- `t/146-mail39-live.t` (new): 111/111 on 16, 114/114 on 18 (one TODO each, below). Each fixture of `t/data/html2plaintext/` (24 bodies) is
+  sent as the body of a `mail.mail`; Odoo makes the text part with its own `html2plaintext`, the catcher holds it, and the port gives
+  the same text for 23 of 24 on each series. The 24th (`<![CDATA[ x <y> ]]>` in HTML) differs: the image's libxml2 reads it as a comment, this
+  host's as text; it is a TODO in the test and the one known difference. A stamped mailing to three contacts: `mailing.preview`'s `text`
+  lists `<base>/unsubscribe_from_list` and `<base>/view` and `text_links` calls them `unsubscribe-placeholder` and `view-placeholder`; the
+  plans of `mailing.create` and `mailing.send` carry the one line. `mailing.test` without the catcher in the config says the read-back was
+  not made; with it, it returns both parts, `List-Unsubscribe` and `List-Unsubscribe-Post`, and the verdicts (the test mail's text part
+  holds both placeholders). The mailing is sent: each recipient's text part holds the placeholder, the `List-Unsubscribe` header holds that
+  recipient's own one-click address (16 `/mail/mailing/<id>/unsubscribe_oneclick?res_id=&email=&token=`, 18
+  `/mailing/<id>/unsubscribe_oneclick?document_id=&email=&hash_token=`), a GET of the unsubscribe page built from the header's query answers
+  200, and a POST to the one-click address opts the stamped contact out and no other. The placeholder's own route: 404 on 16; on 18 a 301
+  to `/mailing/my`, which sends an anonymous visitor to the login page.
+- `t/85-mailing-live.t` 279/279 on 16 and `t/83-mailshot-tool-live.t` 166/166 on 16; t/85 and t/83 together 426/426 on 18 (t/85 changed: on 18 a
+  preview now has a `text`).
+- Offline, `./scripts/run-tests.sh --summary`: 166 files, 11,681 tests, green. New: `t/144-html2plaintext.t` (69; the port against the stored Odoo 16 and
+  Odoo 18 output of the 24 fixtures, the verdicts, the line), `t/145-mail39.t` (87, on the 16 and the 18 fake: preview, the three plans, the
+  test with and without a catcher and with a catcher that does not hold the mail). `t/42` and `t/140` changed (a no-break space stays one, as
+  in Odoo; the create line; 18's `text`).
+
+Findings: (1) On Odoo 18 the placeholder does not answer 404: `/unsubscribe_from_list` redirects (301) to `/mailing/my`, a page for a logged-in
+user, so an anonymous recipient lands on the login page; `/view` redirects to the login page too. The fault note's "also in 18.0" holds for
+the cause (the text part is made before the swap) and not for the answer; `answers` and the plan line say which series does what. (2) Odoo writes
+`List-Unsubscribe` as RFC 2047 encoded words (the header is long); the catcher hands it over as written, so a reader must decode it, and a mail
+program that does not decode encoded words in that header would not find the address (not probed). (3) The one-click route takes POST only: a
+GET answers 405, so "the GET of the header's URL" is the unsubscribe page (`confirm_unsubscribe` with the header's query), which answers 200.
+(4) A test mail carries a `List-Unsubscribe` header too, for `res_id=0` (16) or `document_id=1` (18). (5) The sent text part also lists the
+tracking image last, as `blank [n]` (Odoo appends it to the body before making the text), which a preview cannot carry (it needs the mail's id
+and token). (6) A `mail.mail` made through the API with no author cannot be removed afterwards, even by the administrator (Odoo allows deleting a
+message only for its author or through its document); the live test sets `auto_delete` and the author, and moves a left-over mail onto a
+document before removing it. (7) A stamped contact's address is lower case, so the clean-up looks it up with `ilike`.
