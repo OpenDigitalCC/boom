@@ -54,6 +54,26 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   notes and carries (`params.resumes`) the journal it resumes; apply it
   like any plan. `Runner->resume_plan($ctx, $journal)` is the same call
   for a program.
+  A change whose outcome was `unknown` (see "A change whose answer never
+  came") is read back before anything is repeated. A create with
+  `unique_by` looks for the record; a write compares the fields it wrote
+  with the record; an unlink looks for the record; a `call`, `route` or
+  `custom` change with a `verify` (its `ids` named) reads the verify
+  fields, and a custom handler may answer `unknown_outcome($client,
+  $change)`. What reads as made is appended to the journal as `done`
+  with the reason `found made on resume` (the journal keeps the
+  `unknown` line; a reader takes the last line of each change) and is not
+  carried; what reads as not made is journalled `not_attempted` (`read on
+  resume: not made`) and carried to be applied. A change with no read-back
+  refuses the resume `refused/unknown-outcome`, naming it and saying that a
+  person must look in Odoo; nothing is journalled by the refusal.
+  `resume --assume-done KEY` and `--assume-not-done KEY` (repeatable; the
+  change's `key`, or its number when it has none; `assume_done` and
+  `assume_not_done` in the library and in an `oomd` request's `options`)
+  are the operator's decision for such a change: it is journalled `done`
+  or `not_attempted` with `assumed by <actor>` and the actor, and the
+  decision wins over a read. A name that is no unknown change of the run is
+  `usage`.
 - Every plan puts each input row in exactly one bucket; bucket counts
   sum to the input. Held rows (`hold`) wait for a person.
 - A result counts `verified` (done changes read back and matching)
@@ -454,6 +474,33 @@ journal's `error` holds it (the journal's `error` also has `kind`,
 `category` and, for a refusal, `code`: a change whose precondition did not
 hold at apply is `refused` with code `stale`). The run's own kind is the caller's to
 name: OOM says `failed` in the counts and `stopped_by`.
+
+A change whose answer never came. A write change (`create`, `write`,
+`unlink`, `call`, `custom`, `route`) whose request was sent and whose
+answer did not come back (a read timeout, or a connection closed after the
+request was written) is `unknown`, not `failed`: Odoo may have made it. The
+transport says which: a failure to connect, to pass TLS, or to finish writing
+the request is not sent, and anything after (a timeout waiting to read, a
+closed or reset connection, an unreadable answer, an HTTP error from a proxy
+in front of Odoo) is sent. The journal entry has `outcome: unknown`, `error`
+with `kind: transport` and the transport's words, and `reason: the request
+was sent and no answer came; Odoo may have made this change`. The run stops
+there, as for a failure, whatever `--continue-on-error` says. The screen
+prints `unknown: <model> <id or key>: <words> (<reason>)` and a `fix:` line
+naming `resume`, and the result carries `unknown_changes: [ { seq, key,
+action, model, id, message, reason } ]` beside `failed_changes`, and
+`counts.unknown` beside `counts.failed` (the key is there only when a change
+is unknown, so the counts of any other run keep their shape), in the library's
+result, the `--json` document and the answer of an `oomd` request. The
+run's state counts it as lost: `failed` or `partly-applied`, as for a failed
+change. An answer Odoo gave (a fault, a refusal) is always `failed`; so is a
+read-back that failed after a write that was answered. The client never
+sends a write again once its request may have left: its retry ladder
+walks again only for a read, or for a write that the transport says was not
+sent. A batch of creates (`--batch`) that gets no answer is journalled unknown
+change by change, and none is made again one at a time. A write whose transport
+does not say whether the request left is not sent again and is reported
+`failed`.
 
 A read prints `rows` first. Its `fields` block (what each key means) is
 printed with `--schema` or `--set fields=1`, and always with `--json`;

@@ -2478,3 +2478,25 @@ tickets and those they follow; the rule was written through `ir.rule` and put ba
 Denied`), can on 18, and cannot attach a file on either; 18's `notes` field and `helpdesk.sla` read for a portal login; `/ticket/close`
 checks no ownership; a team's membership is cached in a user's record rules; Odoo lower-cases a portal login; the follower field is
 not in a portal login's `fields_get`. The operator user each run makes is archived, not deleted (Odoo keeps a user that has acted).
+
+## 2026-10-20 - A change whose answer never came is unknown (runs-38), live on demo16 and demo18
+
+`t/143-runs-38-live.t` (gated by `ODOO_OOM_OPS_CONF` and `ODOO_OOM_LIVE_RUNS=1`), 39 of 39 on demo16 (Odoo 16) and 39 of 39 on demo18
+(Odoo 18), one series at a time, JSON-RPC, a read timeout of one second. Offline: `t/142-runs-38.t`, 98 tests.
+
+- A thousand partners made by one `create` call (a batch of 1000 creates with `unique_by`): Odoo needs over a second, the answer does not come,
+  and all 1000 changes are journalled `unknown` (`error.kind` `transport`, the reason), none `failed`; the apply returns in about a second while
+  the retry ladder (0, 2 and 5 s of sleeps) would have taken seven. Odoo finishes the work after the client has gone: 1000 partners, and still
+  1000 nine seconds later, so the write was sent once.
+- `Runner->resume_plan` finds all 1000 made by their `unique_by`, appends `done` (`found made on resume`) for each and carries nothing; it makes
+  nothing.
+- A `call` change (`res.partner` `unlink` of 2500 written-to partners, no `verify`), applied with `oom-ops apply` on a half-second timeout after a quick
+  write: exit 3, `unknown 1` in the counts, `unknown: res.partner drop-all: ... Timed out ... (the request was sent and no answer came; Odoo may have
+  made this change)` and the `fix:` line, no `failed:` line. `oom-ops resume` refuses `refused/unknown-outcome` (exit 1) naming the change and
+  nothing is journalled; `resume --assume-done drop-all` journals `done` with `assumed done by <actor>`.
+- A fault Odoo answered (a field that does not exist) stays `failed`; a connection to a closed port is a transport error that was not sent.
+- Before and after, one `create` of 600 partners on a one-second timeout with the default ladder (demo16): the client before this change sent it again
+  after the timeout and the sleep, and Odoo held 1200 partners; now one send, `sent=1`, and Odoo holds 600.
+- Finding: HTTP::Tiny's timeout did not fire on the first request of a fresh TLS connection. On demo18 a one-second timeout let a 2.9 s answer through
+  (the same client over a connection already in use timed out at 1.0 s); on demo16 a half-second timeout did too, once. The test therefore puts
+  the slow call after a quick request on the same connection. In these runs `timeout` held on a connection in use and not on a new one.

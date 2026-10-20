@@ -269,7 +269,7 @@ sub _step ($self, $label, $op, $params, %o) {
         ( 1, $result->ok ? 1 : 0, @$h{qw(verified not_verified created written unlinked custom journal)}, File::Spec->catfile( $dir, 'result.json' ) );
     my $c = $h->{counts};
     $self->_p( "applied $step{run_id}: done $c->{done}, verified $h->{verified}, not verified $h->{not_verified}"
-        . ( $c->{failed} ? ", FAILED $c->{failed}" : '' ) . ( $c->{not_attempted} ? ", not attempted $c->{not_attempted}" : '' ) );
+        . ( $c->{failed} ? ", FAILED $c->{failed}" : '' ) . ( $c->{unknown} ? ", UNKNOWN $c->{unknown} (sent, no answer: look in Odoo before sending again)" : '' ) . ( $c->{not_attempted} ? ", not attempted $c->{not_attempted}" : '' ) );
     for my $sect (qw(created written unlinked)) {
         my $m = $h->{$sect} // {};
         $self->_p("   $sect $_: " . join( ' ', @{ $m->{$_} } ) ) for sort keys %$m;
@@ -1393,7 +1393,7 @@ sub cleanup ($self, %a) {
         @step{qw(verified not_verified)} = @$h{qw(verified not_verified)};
         $self->_p( "applied $step{run_id}: " . ( $result->ok ? 'ok' : 'FAILED' ) . ", undone $h->{counts}{done}, verified $h->{verified}, not verified $h->{not_verified}"
             . ( length $undone ? " ($undone)" : '' )
-            . ( $h->{counts}{failed} ? ", FAILED $h->{counts}{failed}" : '' ) . ( $h->{counts}{not_attempted} ? ", not attempted $h->{counts}{not_attempted}" : '' ) );
+            . ( $h->{counts}{failed} ? ", FAILED $h->{counts}{failed}" : '' ) . ( $h->{counts}{unknown} ? ", UNKNOWN $h->{counts}{unknown} (sent, no answer: look in Odoo before sending again)" : '' ) . ( $h->{counts}{not_attempted} ? ", not attempted $h->{counts}{not_attempted}" : '' ) );
         if ( $result->ok ) { push @removed, { what => $what, lines => _record_lines($recs), records => $recs } } else { $failed = 1; push @kept, { what => $what, why => 'the revert failed' } }
         push @kept, { what => $what, why => join( '; ', map { "$_->{bucket}: $_->{reason}" } @{ $s->{held} } ), refused => 1 } if @{ $s->{held} };
     }
