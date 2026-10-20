@@ -415,8 +415,14 @@ my ( $tid, $tnum );
 {
     my $ctx = actx();
     if ( $series == 16 ) {
-        my $before = $odoo->model('helpdesk.ticket')->read_one( $tid, ['sla_deadline'] )->{sla_deadline};
-        ok( !$before, '16: a ticket made after its rule holds no deadline until the cron runs' );
+        my $t0 = $odoo->model('helpdesk.ticket')->read_one( $tid, [ 'sla_deadline', 'create_date' ] );
+        my $before = $t0->{sla_deadline};
+        # the SLA cron (every 5 minutes on 16) may have run since the ticket was made: then the deadline is its work
+        my ($cron) = @{ $odoo->model('ir.cron')->search_read( [ [ 'code', 'like', 'check_sla' ] ], ['lastcall'] ) };
+        my $cron_ran = $cron && $cron->{lastcall} && $cron->{lastcall} ge $t0->{create_date};
+        ok( !$before || $cron_ran, '16: a ticket made after its rule holds no deadline until the cron runs' )
+            or diag "deadline $before, ticket made $t0->{create_date}, cron last ran " . ( $cron ? $cron->{lastcall} // 'never' : 'not found' );
+        diag "16: the SLA cron ran after the ticket was made ($cron->{lastcall}), so the deadline is already set" if $before && $cron_ran;
         my $plan = run_op( $ctx, 'core.action', model => 'helpdesk.sla', method => 'check_sla' );
         my ($res) = apply( $ctx, $plan );
         ok( $res->ok, '16: core.action helpdesk.sla check_sla (the cron body) applies' ) or diag explain $res->to_hash;
