@@ -773,6 +773,7 @@ sub print_apply_result ($result, $path, $dir, $conf = '<conf>') {
     $row->( 'skipped',       $c->{skipped} );
     $row->( 'held',          $c->{held} );
     $row->( 'failed',        $c->{failed} );
+    $row->( 'unknown',       $c->{unknown} ) if $c->{unknown};
     $row->( 'not attempted', $c->{not_attempted} );
     for my $sect (qw(created written unlinked)) {
         my $m = $h->{$sect} // {};
@@ -798,6 +799,7 @@ sub print_apply_result ($result, $path, $dir, $conf = '<conf>') {
         say "held: change #$x->{seq}", ( defined $x->{key} ? " [$x->{key}]" : '' ), ": $x->{reason}";
     }
     print_failed_changes( $h, $conf );
+    say $_ for Odoo::Ops::PlanPrint::unknown_lines( $h, $conf );
     say "stopped at change #$h->{stopped_by}" if $h->{stopped_by};
     say "result: $path";
     say "journal: $h->{journal}";
@@ -1037,9 +1039,15 @@ sub cmd_resume () {
         [ 'conf|c=s',    'connection config', { required => 1 } ],
         [ 'journal|j=s', 'journal.jsonl of the run to resume (its plan.json is beside it)', { required => 1 } ],
         [ 'check',       'plan and print without recording a run (no folder, no plan.json)' ],
+        [ 'assume-done=s@',     'a change that ended unknown (by its key or number) was made in Odoo: your decision, journalled with your login' ],
+        [ 'assume-not-done=s@', 'a change that ended unknown (by its key or number) was not made in Odoo: your decision, journalled with your login' ],
         [ 'json',        'the plan summary as one JSON object' ],
     );
-    return print_plan_result( call( $opt->conf, { phase => 'resume', journal => File::Spec->rel2abs( $opt->journal ), check => ( $opt->check ? 1 : 0 ) } ), $opt );
+    my %assume = (
+        ( $opt->assume_done     ? ( assume_done     => [ @{ $opt->assume_done } ] )     : () ),
+        ( $opt->assume_not_done ? ( assume_not_done => [ @{ $opt->assume_not_done } ] ) : () ),
+    );
+    return print_plan_result( call( $opt->conf, { phase => 'resume', journal => File::Spec->rel2abs( $opt->journal ), check => ( $opt->check ? 1 : 0 ), ( %assume ? ( options => \%assume ) : () ) } ), $opt );
 }
 
 __END__
@@ -1064,7 +1072,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops runs --conf F [--state S] [--op O] [--since D] [--actor A] [--planned-by A] [--approved-by A] [--applied-by A] [--record M:ID] [--json]
   oom-ops show <run-id> --conf F
   oom-ops revert --conf F --journal J [--check] [--json]
-  oom-ops resume --conf F --journal J [--check] [--json]
+  oom-ops resume --conf F --journal J [--check] [--assume-done KEY] [--assume-not-done KEY] [--json]
   oom-ops skeleton --conf F --set model=res.partner [--set pack=crm] [--set out=FILE [--set overwrite=1]] [--json]
   oom-ops guide
 
@@ -1077,7 +1085,9 @@ describe the run folders. C<apply> carries a plan
 out once, through a journal, reads its writes back and reports
 C<verified> and C<not_verified> counts; C<revert> plans the undo from
 a journal; C<resume> plans the changes of a run that failed or were not
-attempted. C<apply> takes C<--continue-on-error>, C<--stop-after N> and
+attempted, after reading back any change that ended C<unknown> (its request was
+sent and no answer came); C<--assume-done KEY> and C<--assume-not-done KEY> are
+the operator's word for a change with no read-back. C<apply> takes C<--continue-on-error>, C<--stop-after N> and
 C<--only KEY,KEY>. C<skeleton> prints a commented L<Odoo::Ops::Source>
 mapping written from a model's fields (the C<core.skeleton> operation) as
 plain text, or writes it to C<--set out=FILE> (mode 0600; an existing file is

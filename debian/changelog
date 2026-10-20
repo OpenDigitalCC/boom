@@ -3,6 +3,22 @@ libodoo-oom-perl (0.38) UNRELEASED; urgency=medium
   * Mailing on Odoo 18 and a chunked send, helpdesk that never deletes,
     and a change whose answer never came is unknown, not failed:
     docs/specs/mail-38.md, helpdesk-2.md, runs-38.md.
+  * A change whose answer never came is `unknown`, not `failed` (runs-38).
+    The transports mark a transport error `sent` (the request may have reached
+    Odoo) or not, and `write`; a write whose request was sent and got no answer
+    is journalled `outcome: unknown` (`error.kind` `transport`, with a `reason`),
+    the run stops, and the result carries `unknown_changes` beside
+    `failed_changes` and `counts.unknown` beside `counts.failed` (the key is
+    present only when a change is unknown), also in `--json` and over `oomd`.
+    The client's retry ladder resent a write after any transport error before;
+    it now resends one only when the request never left, and a batch of creates
+    whose answer is lost is not made again one at a time. `resume` reads before
+    it repeats: a create by its `unique_by`, a write by its fields, an unlink by
+    absence, a call, route or custom change by its `verify` (or a handler's
+    `unknown_outcome`); a change found made is journalled `done` (`found made on
+    resume`), one with no read-back refuses `refused/unknown-outcome`, and
+    `--assume-done KEY` / `--assume-not-done KEY` journal the operator's
+    decision with the actor. Offline: `t/142-runs-38.t`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 10:00:00 +0100
 

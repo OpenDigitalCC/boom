@@ -570,16 +570,11 @@ sub _rpc ($self, $path, $params, $label, %opt) {
     my $res = Odoo::Transport::post( $self->{http}, "$self->{url}$path", { content => $body, headers => \%headers }, idempotent => $opt{idempotent} );
     $self->_absorb_cookies($res);
     Odoo::Transport::refuse_by_policy( $res, $label );
-    if ( !$res->{success} ) {
-        my $detail = ( $res->{status} // 0 ) == 599
-            ? ( $res->{content} // 'internal HTTP::Tiny error' )
-            : "HTTP $res->{status} $res->{reason}";
-        Odoo::Error->throw( kind => 'transport', message => "$label: $detail" );
-    }
+    die Odoo::Transport::transport_error( $res, $label, idempotent => $opt{idempotent} ) if !$res->{success};
     my $data = eval { $self->{json}->decode( $res->{content} ) };
     if ( !$data || ref $data ne 'HASH' ) {
         my $peek = substr( $res->{content} // '', 0, 120 );
-        Odoo::Error->throw( kind => 'transport', message => "$label: unparseable response: $peek" );
+        Odoo::Error->throw( kind => 'transport', message => "$label: unparseable response: $peek", sent => 1, write => $opt{idempotent} ? 0 : 1 );
     }
     if ( my $err = $data->{error} ) {
         my $msg = $err->{message} // 'unknown fault';
