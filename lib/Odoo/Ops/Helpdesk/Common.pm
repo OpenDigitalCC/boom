@@ -14,7 +14,7 @@ use Odoo::Ops::Profile;
 
 use Exporter "import";
 our @EXPORT_OK = qw(ready profile_for id_of name_of flag text fields_block fields_list spec_list look ticket_row to_logical members_of_team is_empty
-    stage_wants stage_missing applicable_stages pick_stage stage_change_row rows_of user_row partner_row reason_text html_body post_change files_for apply_post move_tickets);
+    stage_wants stage_missing applicable_stages pick_stage stage_change_row rows_of user_row partner_row reason_text html_body post_change files_for apply_post move_tickets stages_for_team add_ticket apply_ticket_change undo_ticket);
 
 =head1 NAME
 
@@ -555,5 +555,125 @@ sub move_tickets ( $op, $plan, $closing ) {
     }
     return scalar @specs;
 }
+
+=head2 stages_for_team($p, $stage_model, $team_id, $company_id, %o)
+
+The stages Odoo's C<_get_applicable_stages> gives a team, in its order (sequence, id): the stages that name no
+team or name this one, whose company is none or the team's company (a team with no company takes only the stages
+of no company). C<closed> 1 keeps the closed ones, 0 the open ones. Each is C<< { id, name, closed, sequence, own,
+template } >>, C<own> 1 where the stage names the team and C<template> the name of the stage's mail template, if
+any. C<$stage_model> is the model object to read through, so a caller can read as the service login.
+
+=cut
+
+sub stages_for_team ( $p, $stage_model, $team_id, $company_id, %o ) {
+    my $f = sub ($lf) { $p->field( stage => $lf ) };
+    my @dom;
+    push @dom, [ $f->('closed'), '=', $o{closed} ? JSON::PP::true : JSON::PP::false ] if defined $o{closed};
+    my $rows = $stage_model->search_read( \@dom, [ map { $f->($_) } qw(name closed sequence teams company template) ], order => 'sequence, id' );
+    my @out;
+    for my $r (@$rows) {
+        my @t  = @{ $r->{ $f->('teams') } // [] };
+        my $co = id_of( $r->{ $f->('company') } );
+        next if $co && ( !defined $company_id || $co != $company_id );
+        my $own = $team_id && grep { $_ == $team_id } @t;
+        next if @t && !$own;
+        push @out, { id => $r->{id}, name => $r->{ $f->('name') }, closed => flag( $r->{ $f->('closed') } ), sequence => $r->{ $f->('sequence') },
+            own => $own ? 1 : 0, template => name_of( $r->{ $f->('template') } ) };
+    }
+    return \@out;
+}
+
+=head2 add_ticket($op, $plan, %change)
+
+Plans a ticket that an operation makes (C<helpdesk.create>, C<helpdesk.raise>) as a C<custom> change of the
+operation (C<kind> C<ticket>, carried out by C<apply_ticket_change>), not as a plain create. The helpdesk service
+login holds "User: Team tickets", which Odoo does not let delete a ticket, so the undo of the change is a move to a
+closed stage (C<undo_ticket>), never a delete. C<%change> carries C<bucket>, C<key>, C<ref>, C<vals>, C<readback>
+and C<reason>.
+
+=cut
+
+sub add_ticket ( $op, $plan, %c ) {
+    my $p = $op->profile;
+    my $tm = $p->model_name('ticket');
+    $plan->add( action => 'custom', kind => 'ticket', handler => $op->op_name, model => $tm, calls => [ [ $tm, 'create' ], [ $tm, 'read' ] ], %c );
+    return;
+}
+
+=head2 apply_ticket_change($handler_class, $client, \%change)
+
+What C<add_ticket>'s change does when applied: Odoo's C<create> of the ticket and a read of the fields in
+C<readback>. Answers C<< { id, after, reported =E<gt> 'create', returned } >>, so the result lists the ticket among the
+records made and the journal holds the read-back (the number Odoo gave it, its team, stage, user and partner) as C<returned>. The cancel of such a ticket by a revert is C<kind> C<close-ticket>, carried out here too.
+
+=cut
+
+sub apply_ticket_change ( $class, $client, $c ) {
+    return apply_close_ticket( $class, $client, $c ) if ( $c->{kind} // '' ) eq 'close-ticket';
+    Odoo::Error->throw( kind => 'usage', message => ( $c->{handler} // 'a helpdesk operation' ) . " cannot apply a change of kind '" . ( $c->{kind} // '' ) . "'" )
+        if ( $c->{kind} // '' ) ne 'ticket';
+    my $m  = $client->model( $c->{model} );
+    my $id = $m->create( $c->{vals} );
+    my @f  = @{ $c->{readback} // [] };
+    my $row = $m->read_one( $id, @f ? \@f : ['id'] )
+        // Odoo::Error->throw( kind => 'fault', message => "read-back found no record $id on $c->{model}" );
+    # the journal of a custom change holds what the apply returned, so the read-back (the number, the team, the stage) goes there
+    my $number = $row->{number};
+    return { id => $id, after => $row, reported => 'create',
+        returned => { method => 'create', says => 'made ticket ' . ( defined $number && length $number ? "$number (id $id)" : $id ), %$row } };
+}
+
+=head2 undo_ticket($journal_entry)
+
+The revert of a ticket an operation made, as C<undo_custom> returns it: the change that moves the ticket to a
+closed stage (the team's own closed stage, else the first closed stage the team may use). The ticket is not
+deleted: the service login cannot, and the line says so. The ticket's own stage rule applies (a closed stage that
+requires fields the ticket lacks is Odoo's refusal at apply), and Odoo mails the closed stage's template to the
+ticket's partner if it has one.
+
+=cut
+
+sub undo_ticket ( $class, $e ) {
+    return ( undef, "cannot undo kind '" . ( $e->{kind} // '' ) . "'" ) if ( $e->{kind} // '' ) ne 'ticket' || !$e->{id};
+    my $tm = $e->{model} // 'helpdesk.ticket';
+    return {
+        action => 'custom', handler => $e->{handler}, kind => 'close-ticket', bucket => 'undo-ticket',
+        model  => $tm, id => $e->{id}, key => "undo:$tm $e->{id}", vals => { ticket => $e->{id} },
+        calls  => [ [ $tm, 'read' ], [ $tm, 'write' ], [ 'helpdesk.ticket.team', 'read' ], [ 'helpdesk.ticket.stage', 'search_read' ] ],
+        line   => "close ticket $e->{id} (the team's closed stage, else the first closed stage); a ticket is closed, never deleted",
+        reason => "ticket $e->{id} is moved to a closed stage, not deleted: the helpdesk service login holds User: Team tickets, which Odoo does not allow to delete a ticket. "
+            . "The ticket stays in Odoo, closed; Odoo mails the closed stage's template to the ticket's partner if the stage has one",
+    };
+}
+
+# The move to a closed stage that undoes a ticket made: the team's own closed stage, else the first closed stage the
+# team may use. A ticket already closed is left as it is.
+sub apply_close_ticket ( $class, $client, $c ) {
+    my $p  = profile_for( $client, $c->{handler} // 'helpdesk' );
+    my $f  = sub ($lf) { $p->field( ticket => $lf ) };
+    my $tm = $client->model( $c->{model} );
+    my $id = $c->{id};
+    my $t  = $tm->read_one( $id, [ map { $f->($_) } qw(team stage closed) ] )
+        // Odoo::Error->throw( kind => 'fault', message => "ticket $id is gone or not readable by this login", fix => 'close the ticket in Odoo' );
+    if ( $t->{ $f->('closed') } ) {
+        return { id => $id, after => { stage_id => id_of( $t->{ $f->('stage') } ), closed => 1 },
+            returned => { ticket => $id, closed => 1, says => "ticket $id was already in a closed stage" } };
+    }
+    my $team = id_of( $t->{ $f->('team') } );
+    my $co;
+    $co = id_of( $client->model( $p->model_name('team') )->read_one( $team, [ $p->field( team => 'company' ) ] )->{ $p->field( team => 'company' ) } ) if $team;
+    my $closed = stages_for_team( $p, $client->model( $p->model_name('stage') ), $team, $co, closed => 1 );
+    my ($stage) = ( ( grep { $_->{own} } @$closed ), @$closed );
+    Odoo::Error->throw( kind => 'fault', message => "no closed stage is open to the team of ticket $id" . ( $team ? '' : ' (the ticket has no team)' ),
+        fix => 'close the ticket in Odoo, or add a closed stage' ) if !$stage;
+    $tm->write( $id, { $f->('stage') => $stage->{id} } );
+    my $now = $tm->read_one( $id, [ map { $f->($_) } qw(stage closed) ] );
+    Odoo::Error->throw( kind => 'fault', message => "ticket $id is in stage " . ( name_of( $now->{ $f->('stage') } ) // '?' ) . " after the move to $stage->{name}, not closed",
+        fix => 'close the ticket in Odoo' ) if !$now || !$now->{ $f->('closed') } || ( id_of( $now->{ $f->('stage') } ) // 0 ) != $stage->{id};
+    return { id => $id, after => { stage_id => $stage->{id}, closed => 1 },
+        returned => { ticket => $id, stage => $stage->{name}, closed => 1, says => "closed ticket $id in stage $stage->{name}" . ( $stage->{template} ? "; Odoo mails '$stage->{template}' to the ticket's partner" : '' ) } };
+}
+
 
 1;

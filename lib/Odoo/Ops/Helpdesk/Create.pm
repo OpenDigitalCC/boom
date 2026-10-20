@@ -8,7 +8,7 @@ no warnings 'experimental::signatures';
 use JSON::PP ();
 
 use Odoo::Error;
-use Odoo::Ops::Helpdesk::Common qw(ready id_of name_of rows_of look user_row partner_row reason_text html_body members_of_team files_for spec_list);
+use Odoo::Ops::Helpdesk::Common qw(ready id_of name_of rows_of look user_row partner_row reason_text html_body members_of_team files_for spec_list add_ticket apply_ticket_change undo_ticket);
 use Odoo::Ops::Helpdesk::TicketList;
 
 use parent 'Odoo::Ops::Operation';
@@ -48,8 +48,9 @@ are put on the ticket.
     unknown-team, unknown-category, unknown-tag, unknown-channel, unknown-user, unknown-partner,
     ambiguous-partner, not-a-member, invalid   a row waits for a person, with the cause
 
-The revert unlinks the ticket and its files; Odoo lets only a helpdesk manager delete a ticket. Series 16
-and 18.
+The revert removes the files and never deletes the ticket: the service login holds "User: Team tickets", which Odoo does not
+let delete one, so the revert moves the ticket to the team's closed stage (else the first closed stage the team may use),
+and the plan line says so. Odoo mails the closed stage's template to the ticket's partner if it has one. Series 16 and 18.
 
 =cut
 
@@ -99,10 +100,10 @@ sub params ($class) {
 }
 
 sub read_scope ($class) {
-    { team => [qw(search_read read)], category => ['search_read'], tag => ['search_read'], channel => ['search_read'], user => ['search_read'],
+    { team => [qw(search_read read)], stage => ['search_read'], category => ['search_read'], tag => ['search_read'], channel => ['search_read'], user => ['search_read'],
       partner => ['search_read'] };
 }
-sub write_scope ($class) { { ticket => ['create'], attachment => ['create'] } }
+sub write_scope ($class) { { ticket => [qw(create write)], attachment => ['create'] } }
 
 sub plan ($self) {
     my $p = ready($self);
@@ -190,7 +191,7 @@ sub plan ($self) {
             $vals{ $f->('user') } = $row->{id};
         }
         my $ref = "ticket$n";
-        $plan->add( bucket => 'create', action => 'create', model => $p->model_name('ticket'), key => $key, ref => $ref, vals => \%vals,
+        add_ticket( $self, $plan, bucket => 'create', key => $key, ref => $ref, vals => \%vals,
             readback => [ grep { defined } map { $f->($_) } qw(number team stage user partner priority sla_deadline sla_expired sla_rows) ],
             ( @note ? ( reason => join( '; ', @note ) ) : () ) );
         for my $file ( files_for( $self, $plan, $self->param('files') ) ) {
@@ -202,5 +203,8 @@ sub plan ($self) {
     }
     return $plan;
 }
+
+sub apply_custom ($class, $client, $c) { return apply_ticket_change( $class, $client, $c ) }
+sub undo_custom ($class, $entry) { return undo_ticket( $class, $entry ) }
 
 1;

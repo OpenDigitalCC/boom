@@ -63,6 +63,8 @@ sub new ( $class, %o ) {
     }
     $fields{'helpdesk.ticket'}{priority} = { type => 'selection', store => 1, selection => [ [ 0, 'Low' ], [ 1, 'Medium' ], [ 2, 'High' ], [ 3, 'Very High' ] ] };
     $fields{'helpdesk.ticket'}{category_id}{string} = 'Category';
+    $fields{'res.users'}{company_id} = { type => 'many2one', relation => 'res.company', store => 1 };
+    $fields{"helpdesk.ticket"}{message_partner_ids} = { type => "many2many", relation => "res.partner", store => 1 };
     $fields{'helpdesk.ticket'}{tag_ids}{string} = 'Tags';
     $fields{'mail.message'}{$_} //= { type => 'char', store => 1 } for qw(model res_id body message_type date);
     my $T = JSON::PP::true;
@@ -72,13 +74,13 @@ sub new ( $class, %o ) {
         records => {
             'res.company' => [ { id => 1, name => 'Example' } ],
             'res.partner' => [
-                { id => 7,  name => 'Test User', email => 'tester@ours.example' },
+                { id => 7,  name => 'Test User', email => 'tester@ours.example', commercial_partner_id => 7 },
                 { id => 10, name => 'Acme Ltd', commercial_partner_id => 10 },
                 { id => 11, name => 'Cora Customer', email => 'cora@acme.example', parent_id => 10, commercial_partner_id => 10 },
                 { id => 12, name => 'Other Co', commercial_partner_id => 12 },
             ],
             'res.users' => [
-                { id => 2, login => 'tester', name => 'Test User', partner_id => 7 },
+                { id => 2, login => 'tester', name => 'Test User', partner_id => 7, company_id => 1 },
                 { id => 3, login => 'ann@support.example', name => 'Ann Agent', partner_id => 13 },
                 { id => 4, login => 'bob@support.example', name => 'Bob Other', partner_id => 14 },
             ],
@@ -107,6 +109,18 @@ sub new ( $class, %o ) {
             ],
         },
         methods => {
+            # the xml id of a record (the portal channel the raise uses is the Phone channel here)
+            'ir.model.data.check_object_reference' => sub ($f, $a, $k) { return [ 'helpdesk.ticket.channel', 1 ] },
+            # the ticket's closed flag follows its stage (a related field in the module), so a move to a closed stage reads back closed
+            'helpdesk.ticket.write' => sub ($f, $a, $k) {
+                my ($ids, $vals) = @$a;
+                for my $id (@$ids) {
+                    my $r = $f->{data}{'helpdesk.ticket'}{$id} or die "record $id gone";
+                    $f->_assign( 'helpdesk.ticket', $r, $vals );
+                    $r->{closed} = $f->{data}{'helpdesk.ticket.stage'}{ $r->{stage_id} }{closed} ? JSON::PP::true : JSON::PP::false if exists $vals->{stage_id} && $r->{stage_id};
+                }
+                return JSON::PP::true;
+            },
             'helpdesk.ticket.message_post' => sub ( $f, $a, $k ) {
                 push @{ $f->{posts} }, { ids => $a->[0], kw => $k };
                 return $f->insert( 'mail.message', { model => 'helpdesk.ticket', res_id => $a->[0][0], body => $k->{body}, message_type => $k->{message_type},

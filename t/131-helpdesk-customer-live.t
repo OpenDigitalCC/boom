@@ -13,7 +13,7 @@ use lib 't/lib';
 #   ODOO_OOM_LIVE_HELPDESK=1 ODOO_OOM_OPS_CONF=<administrator ops config> ODOO_OOM_HD_DIR=<dir> prove -l t/131-helpdesk-customer-live.t
 #
 # <dir> holds ops-hd<series>-a1.conf and -a2.conf (two portal logins of one company), -b1.conf (a portal login of another) and
-# -svc.conf (the helpdesk service login, an internal user in the Helpdesk User group), each a password config. Under a
+# -svc.conf (the helpdesk service login, an internal user in the "User: Team tickets" group), each a password config. Under a
 # stamp the test makes a team and tickets as the administrator, then: the customers read the tickets Odoo's rules give them
 # (their company's, and the tickets they follow), read one ticket with its public conversation, raise a ticket, reply to
 # one with a file, and close one; the other company's ticket is refused every time, the audit names the person and the
@@ -63,6 +63,9 @@ plan skip_all => "the ops-hd$series-*.conf configs are of another instance than 
 my $tmp = tempdir( 'hd131-XXXX', DIR => $admin->get('runs_dir') // '/tmp', CLEANUP => 0 );
 my $stamp = 'HC' . substr( time, -6 );
 my ( $catcher_up, $mail_server ) = Odoo::Test::HelpdeskMail::prepare( $odoo, $admin->get('mailcatcher') // 'http://127.0.0.1:8025', $stamp );
+my $tpl_ok = Odoo::Test::HelpdeskMail::template_mail_can_go($odoo);
+diag 'the company has no email and the instance sets no mail.catchall.domain and mail.default.from: Odoo leaves a stage template\'s mail in state exception, so its catcher checks are skipped' if $catcher_up && !$tpl_ok;
+my $catcher = $admin->get("mailcatcher") // "http://127.0.0.1:8025";
 my $reg = Odoo::Ops::Registry->new;
 my $audit = "$tmp/audit.jsonl";
 my $svc_conf = Odoo::Ops::Config->load("$dir/ops-hd$series-svc.conf");
@@ -105,6 +108,12 @@ isnt( $company{a1}, $company{b1}, '... and one of another' );
 my $team = $odoo->model('helpdesk.ticket.team')->create( { name => "$stamp Support", show_in_portal => $T } );
 my $team_hidden = $odoo->model('helpdesk.ticket.team')->create( { name => "$stamp Internal", show_in_portal => $F } );
 my $cat  = $odoo->model('helpdesk.ticket.category')->create( { name => "$stamp Hardware" } );
+# the service login is a member of each team it serves (the group of the login is written after, for Odoo's rule cache)
+my $svc_uid = Odoo::Test::HelpdeskMail::add_member( $odoo, $svc_conf->get('login'), $team, $team_hidden );
+ok( $svc_uid, 'the helpdesk service login is a member of the stamped teams' );
+# a first stage of the team that mails a template, so a raised ticket has an acknowledgement to send (the stock first stage has none)
+my $ack_tpl = $odoo->execute_kw( 'ir.model.data', 'check_object_reference', [ 'helpdesk_mgmt', 'changed_stage_template' ] )->[1];
+my $ack_stage = $odoo->model('helpdesk.ticket.stage')->create( { name => "$stamp Received", sequence => 0, team_ids => [ [ 6, 0, [ $team, $team_hidden ] ] ], mail_template_id => $ack_tpl } );
 my %stage = map { $_->{name} => $_ } @{ $odoo->model('helpdesk.ticket.stage')->search_read( [], [ 'name', 'closed', 'close_from_portal' ] ) };
 my %t;
 my $mk = sub ( $label, $who, %o ) {
@@ -161,22 +170,34 @@ my @made_ids;
 }
 
 # ---- raise ------------------------------------------------------------------------------------------------------------------------------
-my ( $raised, $raised_num );
+my ( $raised, $raised_num, $raised_dir );
 {
+    my $a1_email = lc $login{a1};
+    my $mail0 = $catcher_up ? scalar Odoo::Test::HelpdeskMail::mail_to( $catcher, $a1_email ) : 0;
     my $a1 = ctx_as('a1');
     my $plan = run_op( $a1, 'helpdesk.raise', subject => "$stamp Raised by a1", description => "It broke\nsecond line", team => "$stamp Support", category => "$stamp Hardware",
         files => [ { name => "$stamp-photo.txt", bytes => "photo bytes\n", mimetype => 'text/plain' } ] );
     is_deeply( $plan->buckets, { raise => 1, attach => 1 }, 'helpdesk.raise plans a ticket and its file' );
+    my ($rc) = grep { $_->{action} eq 'custom' } @{ $plan->changes };
+    is( $rc->{vals}{stage_id}, $ack_stage, '... the ticket is made in the team\'s first stage, sent in the create as the module\'s portal form sends it' );
+    like( $rc->{reason}, qr/Odoo mails the template '[^']+' to the customer/i, '... and the plan says Odoo mails the stage\'s template to the customer' );
     is( $plan->acts_for->{login}, $login{a1}, '... for the verified person' );
     my ( $res, $d ) = apply( $a1, $plan );
     ok( $res->ok, '... a1 applies it' ) or diag explain $res->to_hash;
     ($raised) = @{ $res->to_hash->{created}{'helpdesk.ticket'} // [] };
     push @made_ids, $raised;
+    $raised_dir = $d;
     my $row = $odoo->model('helpdesk.ticket')->read_one( $raised, [qw(number partner_id partner_email channel_id team_id category_id create_uid message_partner_ids user_id company_id)] );
     $raised_num = $row->{number};
     is( $row->{partner_id}[0], $partner{a1}, 'the ticket\'s partner is the customer\'s own' );
     is( $row->{partner_email}, lc $login{a1}, '... and the address is theirs' );
     is( $row->{channel_id}[1], 'Web', '... the channel is Web' );
+    is( $odoo->model('helpdesk.ticket')->read_one( $raised, ['stage_id'] )->{stage_id}[0], $ack_stage, '... in the team\'s first stage' );
+    if ($catcher_up && $tpl_ok) {
+        my @ack = Odoo::Test::HelpdeskMail::mail_to( $catcher, $a1_email, after => $mail0, wait => 40 );
+        cmp_ok( scalar @ack, '>', $mail0, "... the acknowledgement reaches the mail catcher, as the portal's form would send it (subject: " . ( $ack[0]{Subject} // '' ) . ')' );
+        like( $ack[0]{Subject} // '', qr/\Q$row->{number}\E/, '... and names the ticket by its number' );
+    }
     ok( scalar( grep { $_ == $partner{a1} } @{ $row->{message_partner_ids} } ), '... the customer follows it' );
     if ( $series == 18 ) { ok( !$row->{user_id}, '18: the ticket is not assigned to the service login' ) }
     else { diag '16: user_id is ' . ( $row->{user_id} ? $row->{user_id}[1] : 'none' ) . ' (the module gives the team\'s alias user)'; pass('16: the module chooses the user') }
@@ -245,6 +266,20 @@ my ( $raised, $raised_num );
     ok( $bres->ok && !$odoo->model('helpdesk.ticket')->read_one( $t{A2}, ['closed'] )->{closed}, 'the person reverts it: the ticket is open again' );
 }
 
+# ---- the revert of a raise never deletes the ticket --------------------------------------------------------------------------------------
+{
+    my $a1 = ctx_as('a1');
+    my $rv = Odoo::Ops::Runner->revert_plan( $a1, "$raised_dir/journal.jsonl" );
+    is_deeply( $rv->buckets, { 'undo-ticket' => 1, 'undo-create' => 1 }, 'the revert of the raise plans a close of the ticket and the removal of its file' );
+    is( scalar( grep { $_->{action} eq 'unlink' && $_->{model} eq 'helpdesk.ticket' } @{ $rv->changes } ), 0, '... and no delete of a ticket' );
+    like( ( grep { $_->{bucket} eq 'undo-ticket' } @{ $rv->changes } )[0]{reason}, qr/closed stage, not deleted/, '... the line says so' );
+    my ( $ures ) = apply( $a1, $rv );
+    ok( $ures->ok, '... the person reverts it' ) or diag explain $ures->to_hash;
+    my $row = $odoo->model('helpdesk.ticket')->read_one( $raised, [qw(stage_id closed)] );
+    ok( $row && $row->{closed}, "... the ticket is still in Odoo, closed (stage $row->{stage_id}[1])" );
+    is( scalar @{ $odoo->model('ir.attachment')->search( [ [ 'res_model', '=', 'helpdesk.ticket' ], [ 'res_id', '=', $raised ] ] ) }, 0, '... and its file is removed' );
+}
+
 # ---- the audit, and no password in any file -------------------------------------------------------------------------------------------------------
 {
     my @l = grep { $_->{acts_for} } lines($audit);
@@ -270,6 +305,7 @@ my ( $raised, $raised_num );
     $odoo->execute_kw( 'ir.attachment', 'unlink', [ \@att ] ) if @att;
     my @gone;
     push @gone, eval { $odoo->model('helpdesk.ticket.category')->unlink( [$cat] ); 1 } ? () : 'category';
+    push @gone, eval { $odoo->model('helpdesk.ticket.stage')->unlink( [$ack_stage] ); 1 } ? () : 'stage';
     push @gone, eval { $odoo->model('helpdesk.ticket.team')->unlink( [ $team, $team_hidden ] ); 1 } ? () : 'teams';
     my @mails = @{ $odoo->model('mail.mail')->search( [ [ 'subject', 'like', $stamp ] ] ) };
     eval { $odoo->model('mail.mail')->unlink( \@mails ) } if @mails;
