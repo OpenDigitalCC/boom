@@ -131,6 +131,7 @@ if ( -r "$hd_dir/ops-hd$series-svc.conf" ) {
     }
 }
 my @made_tickets;
+my ( $ack_stage, $team_ack );
 
 # ---- the reads of the reference lists ---------------------------------------------------------------------------------
 {
@@ -298,6 +299,33 @@ my ( $tid, $tnum );
     is_deeply( $reply->{attachments}, ["$stamp-reply.txt"], '... and names the reply\'s file' );
     my $empty = run_op( $ctx, 'helpdesk.reply', ticket => $tnum );
     is( held($empty)->[0]{bucket}, 'invalid', 'a reply with no body and no file is held' );
+}
+
+# ---- the first stage at create: an operator-made ticket gets the stage's acknowledgement ----------------------------------------
+{
+    # a first stage of a team of its own that mails a template (the stock first stage has none), so the operator's ticket has an acknowledgement to send
+    $team_ack = $odoo->model("helpdesk.ticket.team")->create( { name => "$stamp Ackdesk" } );
+    my $ack_tpl = $odoo->execute_kw( 'ir.model.data', 'check_object_reference', [ 'helpdesk_mgmt', 'changed_stage_template' ] )->[1];
+    $ack_stage = $odoo->model('helpdesk.ticket.stage')->create( { name => "$stamp Received", sequence => 0, team_ids => [ [ 6, 0, [$team_ack] ] ], mail_template_id => $ack_tpl } );
+    my $ctx = actx();
+    my $mail0 = $catcher_up ? scalar Odoo::Test::HelpdeskMail::mail_to( $catcher, $cust_email ) : 0;
+    my $plan = run_op( $ctx, 'helpdesk.create', title => "$stamp Acknowledged", description => 'the first stage is sent in the create', partner => $cust_email, team => "$stamp Ackdesk" );
+    my ($pc) = grep { $_->{action} eq 'custom' } @{ $plan->changes };
+    is( $pc->{vals}{stage_id}, $ack_stage, 'helpdesk.create sends the team\'s first stage in the create' );
+    like( $pc->{reason}, qr/Odoo mails the template '[^']+' to the customer \(the portal's acknowledgement\)/, '... and the plan says Odoo mails the stage\'s template' );
+    my ( $res, $dir ) = apply( $ctx, $plan );
+    ok( $res->ok, '... applies' ) or diag explain $res->to_hash;
+    my ($aid) = @{ $res->to_hash->{created}{'helpdesk.ticket'} // [] };
+    push @made_tickets, $aid;
+    is( $odoo->model('helpdesk.ticket')->read_one( $aid, ['stage_id'] )->{stage_id}[0], $ack_stage, '... Odoo made the ticket in that stage' );
+    if ( $catcher_up && $tpl_ok ) {
+        my @ack = Odoo::Test::HelpdeskMail::mail_to( $catcher, $cust_email, after => $mail0, wait => 40 );
+        cmp_ok( scalar @ack, '>', $mail0, '... the acknowledgement reaches the mail catcher (subject: ' . ( $ack[0]{Subject} // '' ) . ')' );
+        push @mail_ids, map { $_->{ID} } @ack;
+    }
+    # a stage the caller names is used instead of the first
+    my $np = run_op( $ctx, 'helpdesk.create', title => "$stamp Named stage", description => 'x', team => "$stamp Ackdesk", stage => 'Done' );
+    is( ( grep { $_->{action} eq 'custom' } @{ $np->changes } )[0]{vals}{stage_id}, $stage{Done}, 'a stage named by the caller is sent instead' );
 }
 
 # ---- stage validation, close, reopen ----------------------------------------------------------------------------------------
@@ -525,9 +553,10 @@ SKIP: {
     my @gone;
     push @gone, eval { $odoo->model('helpdesk.sla')->unlink( [$sla] ); 1 } ? () : 'sla';
     push @gone, eval { $odoo->model('helpdesk.ticket.stage')->unlink( [$vstage] ); 1 } ? () : 'stage';
+    push @gone, eval { $odoo->model("helpdesk.ticket.stage")->unlink( [$ack_stage] ); 1 } ? () : "ack stage" if $ack_stage;
     push @gone, eval { $odoo->model('helpdesk.ticket.category')->unlink( [$cat] ); 1 } ? () : 'category';
     push @gone, eval { $odoo->model('helpdesk.ticket.tag')->unlink( [ $tag1, $tag2 ] ); 1 } ? () : 'tags';
-    push @gone, eval { $odoo->model('helpdesk.ticket.team')->unlink( [ $team, $team2 ] ); 1 } ? () : 'teams';
+    push @gone, eval { $odoo->model('helpdesk.ticket.team')->unlink( [ $team, $team2, ( $team_ack ? $team_ack : () ) ] ); 1 } ? () : 'teams';
     push @gone, eval { $odoo->model('res.partner')->unlink( [ $cust, @{ $odoo->model('res.partner')->search( [ [ 'name', 'like', "Una $stamp" ] ] ) } ] ); 1 } ? () : 'partners';
     eval { $odoo->model('res.users')->write( [$op_user], { active => $F } ); 1 };
     Odoo::Test::HelpdeskMail::remove( $odoo, $server );

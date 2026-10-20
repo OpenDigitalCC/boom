@@ -8,7 +8,7 @@ no warnings 'experimental::signatures';
 use JSON::PP ();
 
 use Odoo::Error;
-use Odoo::Ops::Helpdesk::Common qw(ready id_of name_of rows_of look user_row partner_row reason_text html_body members_of_team files_for spec_list add_ticket apply_ticket_change undo_ticket);
+use Odoo::Ops::Helpdesk::Common qw(ready id_of name_of rows_of look user_row partner_row reason_text html_body members_of_team files_for spec_list first_stage_for pick_stage add_ticket apply_ticket_change undo_ticket);
 use Odoo::Ops::Helpdesk::TicketList;
 
 use parent 'Odoo::Ops::Operation';
@@ -38,15 +38,20 @@ C<description> and any of the other keys, with the same words). C<partner> is an
 exact name. A sender Odoo does not know is C<sender_email> (and C<sender_name>): as the module's mail gateway does,
 a partner whose email is that address is the ticket's partner when exactly one is, and otherwise the
 ticket keeps the name and the address and has no partner (OOM makes no partner). C<team>, C<category>,
-C<channel> are an id or a name; C<tags> a list of ids or names; C<priority> is C<0> to C<3> or C<Low>, C<Medium>,
+C<channel> are an id or a name; C<stage> (an id or a name) is the stage the ticket is made in; C<tags> a list of ids or names; C<priority> is C<0> to C<3> or C<Low>, C<Medium>,
 C<High>, C<Very High>; C<user> is an id, a login or a name, and a user who is not a member of the named team is
 held C<not-a-member>. C<files> (one ticket only, at most 10; C<--file files=PATH> on the command line)
 are put on the ticket.
 
     create           the ticket is made
     attach           a file is put on it (a support row)
-    unknown-team, unknown-category, unknown-tag, unknown-channel, unknown-user, unknown-partner,
+    unknown-team, unknown-category, unknown-tag, unknown-stage, unknown-channel, unknown-user, unknown-partner,
     ambiguous-partner, not-a-member, invalid   a row waits for a person, with the cause
+
+The ticket is made in the first stage its team may use (the stage Odoo's C<_get_applicable_stages> puts first), sent in the
+create exactly as C<helpdesk.raise> does, unless C<stage> names one: on 16 this is what makes Odoo mail that stage's template
+to the ticket's partner (the acknowledgement the portal sends), and 18 does it already. The plan line says which template Odoo
+mails, or that the stage has none. A ticket with no team, or whose team has no stage, is made without a stage.
 
 The revert removes the files and never deletes the ticket: the service login holds "User: Team tickets", which Odoo does not
 let delete one, so the revert moves the ticket to the team's closed stage (else the first closed stage the team may use),
@@ -69,6 +74,7 @@ sub holds ($class) {
         { name => 'unknown-team',      meaning => 'no team of that id or name' },
         { name => 'unknown-category',  meaning => 'no category of that id or name' },
         { name => 'unknown-tag',       meaning => 'no tag of that id or name' },
+        { name => 'unknown-stage',     meaning => 'no stage of that id or name, or a name that several stages the team may use carry' },
         { name => 'unknown-channel',   meaning => 'no channel of that id or name' },
         { name => 'unknown-user',      meaning => 'no user of that id, login or name' },
         { name => 'unknown-partner',   meaning => 'no partner of that id, email address or name' },
@@ -79,7 +85,7 @@ sub holds ($class) {
 }
 
 my %ROW = ( title => 'str?', description => 'str?', html => 'bool?', partner => 'str?', sender_name => 'str?', sender_email => 'str?',
-    team => 'str?', category => 'str?', tags => 'str?', priority => 'str?', channel => 'str?', user => 'str?' );
+    team => 'str?', category => 'str?', tags => 'str?', priority => 'str?', channel => 'str?', user => 'str?', stage => 'str?' );
 
 sub params ($class) {
     {   title        => { type => 'str',  help => 'the subject' },
@@ -93,6 +99,7 @@ sub params ($class) {
         tags         => { type => 'list', help => 'tags (ids or names), comma separated' },
         priority     => { type => 'str',  help => '0 to 3 or Low, Medium, High, Very High' },
         channel      => { type => 'str',  help => 'a channel (an id or a name)' },
+        stage        => { type => 'str',  help => 'the stage the ticket is made in (an id or a name); the team\'s first stage when not given' },
         user         => { type => 'str',  help => 'the assigned user (an id, a login or a name)' },
         files        => { type => 'files', max => 10, max_bytes => 25 * 1024 * 1024, help => 'files for the one ticket: --file files=PATH (repeatable) on the command line' },
         rows         => { type => 'rows', max => 100, row => {%ROW}, help => 'many tickets: a flat object each, with the keys of the parameters above (tags comma separated)' },
@@ -100,19 +107,19 @@ sub params ($class) {
 }
 
 sub read_scope ($class) {
-    { team => [qw(search_read read)], stage => ['search_read'], category => ['search_read'], tag => ['search_read'], channel => ['search_read'], user => ['search_read'],
+    { team => [qw(search_read read)], stage => ['search_read'], category => [qw(search_read read)], tag => ['search_read'], channel => ['search_read'], user => ['search_read'],
       partner => ['search_read'] };
 }
 sub write_scope ($class) { { ticket => [qw(create write)], attachment => ['create'] } }
 
 sub plan ($self) {
     my $p = ready($self);
-    my @give = grep { defined $self->param($_) } qw(title description html partner sender_name sender_email team category tags priority channel user);
+    my @give = grep { defined $self->param($_) } qw(title description html partner sender_name sender_email team category tags priority channel user stage);
     my $rows = $self->param('rows');
     Odoo::Error->throw( kind => 'usage', message => 'helpdesk.create: give rows or the parameters of one ticket, not both' ) if $rows && grep { $_ ne 'html' || $self->param('html') } @give;
     Odoo::Error->throw( kind => 'usage', message => 'helpdesk.create: files go with one ticket, not with rows' ) if $rows && @{ $self->param('files') // [] };
     Odoo::Error->throw( kind => 'usage', message => 'helpdesk.create: give a title and a description, or rows' ) if !$rows && !defined $self->param('title');
-    $rows ||= [ { map { $_ => $self->param($_) } grep { defined $self->param($_) } qw(title description html partner sender_name sender_email team category priority channel user), ( $self->param('tags') ? ( tags => join( ',', @{ $self->param('tags') } ) ) : () ) } ];
+    $rows ||= [ { map { $_ => $self->param($_) } grep { defined $self->param($_) } qw(title description html partner sender_name sender_email team category priority channel user stage), ( $self->param('tags') ? ( tags => join( ',', @{ $self->param('tags') } ) ) : () ) } ];
     my $plan = $self->new_plan( input_count => scalar @$rows );
     my $n = 0;
     my $f = sub ($lf) { $p->field( ticket => $lf ) };
@@ -190,6 +197,19 @@ sub plan ($self) {
             }
             $vals{ $f->('user') } = $row->{id};
         }
+        # the stage: the one named, else the team's first, sent in the create so that Odoo mails the stage's template
+        my ( $first, $ack );
+        if ( defined $r->{stage} ) {
+            my ( $row, $why, @many ) = pick_stage( $self, $r->{stage}, $team_id );
+            next if !$row && $hold->( 'unknown-stage', reason_text( $why, 'stage', $r->{stage}, @many ) );
+            $first = $row->{id};
+            push @note, "the ticket is made in the stage named, $r->{stage}";
+        }
+        else {
+            ( $first, $ack ) = first_stage_for( $self, $self->client, $team_id, $vals{ $f->('category') } );
+            push @note, $ack if $ack;
+        }
+        $vals{ $f->('stage') } = $first if $first;
         my $ref = "ticket$n";
         add_ticket( $self, $plan, bucket => 'create', key => $key, ref => $ref, vals => \%vals,
             readback => [ grep { defined } map { $f->($_) } qw(number team stage user partner priority sla_deadline sla_expired sla_rows) ],
