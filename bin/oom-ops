@@ -38,6 +38,7 @@ my $DAEMON;    # --daemon NAME or SOCKET: run, check, apply, approve, revert and
 
 my %COMMAND = (
     list     => \&cmd_list,
+    reload   => \&cmd_reload,
     doctor   => \&cmd_doctor,
     matrix   => \&cmd_matrix,
     describe => \&cmd_describe,
@@ -68,6 +69,7 @@ my @SUMMARY = (
     [ 'show',     'one run: its record, notes, effects and held rows' ],
     [ 'doctor',   'whether the config can do what it claims' ],
     [ 'guide',    'where the guide for an AI agent is, and its first section' ],
+    [ 'reload',   'with --daemon NAME: have a running oomd take its config as it now is (namespaces, packs), answered when the new workers serve' ],
     [ 'matrix',   'what OOM offers on which Odoo series, and how that is known' ],
     [ 'skeleton', 'a commented Source mapping written from a model\'s fields (to a file with --set out=)' ],
 );
@@ -161,7 +163,7 @@ if ( !$impl ) {
     exit 2;
 }
 
-my %BY_DAEMON = map { $_ => 1 } qw(run apply approve revert resume);
+my %BY_DAEMON = map { $_ => 1 } qw(run apply approve revert resume reload);
 my $rc = eval { Odoo::Ops::Trail->begin(\@ARGV) if !( defined $DAEMON && $BY_DAEMON{$cmd} ); $impl->(); } // do {
     my $err = $@;
     Odoo::Ops::Trail->command_error($err);
@@ -742,7 +744,27 @@ writes nothing. Exit 0 all ok, 1 a warning, 2 a failure.
 
 =cut
 
+# reload: the daemon named by --daemon takes its config as it now is, and says which generation serves
+sub cmd_reload () {
+    my $opt = options(
+        'reload %o   (with the global --daemon NAME)',
+        [ 'json', 'the daemon\'s answer as one JSON object' ],
+    );
+    die Odoo::Error->new( kind => 'usage', message => 'reload needs --daemon NAME (a running oomd to reload)', fix => 'oom-ops --daemon NAME reload; oomd status lists the daemons' )
+        if !defined $DAEMON;
+    require Odoo::Ops::Client::Daemon;
+    my $client = Odoo::Ops::Client::Daemon->new( ( $DAEMON =~ m{/} ? ( socket => $DAEMON ) : ( name => $DAEMON ) ), fallback => 0 );
+    my $r = $client->reload;
+    if ( $opt->json ) { print $PRETTY->encode($r); return 0 }
+    say 'reloaded: generation ', $r->{generation}, ', ', $r->{workers}, ' workers';
+    say 'namespaces: ', ( @{ $r->{namespaces} } ? join( ', ', @{ $r->{namespaces} } ) : '(none beyond the shipped ones)' );
+    my $p = $r->{packs};
+    say 'packs: ', ( %$p ? join( ', ', map { "$_ $p->{$_}{version}" } sort keys %$p ) : '(none)' );
+    return 0;
+}
+
 sub cmd_doctor () {
+
     my $opt = options(
         'doctor %o',
         [ 'conf|c=s', 'connection config', { required => 1 } ],
@@ -1061,6 +1083,7 @@ oom-ops - named, previewable, journalled operations against an Odoo instance
   oom-ops --help
   oom-ops <command> --help
   oom-ops [--daemon NAME] <run|apply|approve|revert|resume> ...
+  oom-ops --daemon NAME reload [--json]
   oom-ops list
   oom-ops describe <op> [--set model=M] [--conf F]
   oom-ops run <op> --conf F [--set k=v ...] [--rows k=FILE] [--file k=PATH ...] [--check] [--json] [--schema] [--idem KEY]
@@ -1096,6 +1119,8 @@ instead. C<mapping-skeleton> is the old name, still accepted, not listed.
 The global option C<--daemon NAME> (a daemon's name, or the path of its socket) sends C<run>, C<apply>, C<approve>, C<revert> and
 C<resume> to that L<oomd(1)> instead of doing them in this process, and prints what the command prints in-process, byte for byte on both
 streams, with the same exit status; the daemon uses its own config, and refuses a command for another instance than the one C<--conf> names.
+C<oom-ops --daemon NAME reload> asks that oomd to take its config as it now is (its C<namespaces>, C<pack_dirs>, C<pack>, workers)
+and prints the generation, namespaces and packs it answers once the new workers serve, or the refusal and why (the old workers keep serving).
 The other commands run in this process. The global option C<--actor NAME> names the person the calling program serves
 (C<ODOO_OOM_ACTOR> does the same); a config with C<audit_log> or C<audit_syslog = 1>
 records every command, with that name, in an audit trail (see the Audit section of
