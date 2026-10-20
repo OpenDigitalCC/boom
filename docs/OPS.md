@@ -3649,8 +3649,9 @@ both, and hold what cannot be done row by row.
   or the team's company, in sequence order), and the plan line names the template or says the stage has none. The stock first
   stage (New) has no template, so a raised ticket mails nothing until a stage first in the team's order carries one; a team's own
   stage with a template and the lowest sequence is the way. When a team has no stage open to it, or no team is given (16 takes the
-  category's default team; 18 has none), no stage is sent and Odoo's own default applies. `helpdesk.create` sends no stage: on 18
-  the module sets the first stage when a team is given, on 16 the stage is computed after the create and nothing is mailed.
+  category's default team; 18 has none), no stage is sent and Odoo's own default applies. `helpdesk.create` sends the same first
+  stage, by the same code, unless the caller names a `stage` (an id or a name; `unknown-stage` holds one that does not exist), so an
+  operator's ticket gets the acknowledgement on 16 and 18 alike, and its plan line says which template Odoo mails.
   Odoo refuses a template mail that has no sender: the template's sender is the company's email, so an instance whose company has
   no email and which sets neither `mail.catchall.domain` nor `mail.default.from` leaves the mail in state `exception`.
 - **Never deleting.** The service login holds "User: Team tickets", and Odoo does not let that group delete a ticket. A ticket

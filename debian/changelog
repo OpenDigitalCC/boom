@@ -32,6 +32,13 @@ libodoo-oom-perl (0.38) UNRELEASED; urgency=medium
     (`t/130-helpdesk-live.t`, `t/131-helpdesk-customer-live.t`), the service
     login's rights and the record-rule cache are proved, and `t/143-helpdesk-2.t`
     holds the revert and the first stage offline.
+  * `helpdesk.create` sends the team's first stage in the create too, by the
+    code `helpdesk.raise` uses, unless the new `stage` parameter names one;
+    the plan line names the template Odoo mails or says there is none, and a
+    stage that does not exist is held `unknown-stage`. An operator's ticket
+    gets the acknowledgement on 16 and 18 alike. Live on 16 and 18: it
+    reaches the mail catcher (`t/130-helpdesk-live.t`); offline in
+    `t/143-helpdesk-2.t`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 10:00:00 +0100
 

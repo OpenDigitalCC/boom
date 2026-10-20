@@ -8,7 +8,7 @@ no warnings 'experimental::signatures';
 use JSON::PP ();
 
 use Odoo::Error;
-use Odoo::Ops::Helpdesk::Common qw(ready id_of name_of look reason_text html_body files_for stages_for_team add_ticket apply_ticket_change undo_ticket);
+use Odoo::Ops::Helpdesk::Common qw(ready id_of name_of look reason_text html_body files_for first_stage_for add_ticket apply_ticket_change undo_ticket);
 
 use parent 'Odoo::Ops::Operation';
 
@@ -99,22 +99,8 @@ sub plan ($self) {
         $vals{ $f->('category') } = $row->{id};
     }
     # the first stage the team may use, sent in the create as the module's portal form does, so that Odoo mails the stage's template
-    my $team_id = $vals{ $f->('team') };
-    if ( !$team_id && defined $p->field( category => 'default_team' ) && defined $vals{ $f->('category') } ) {
-        my $dt = $self->service_client->model( $p->model_name('category') )->read_one( $vals{ $f->('category') }, [ $p->field( category => 'default_team' ) ] );
-        $team_id = id_of( $dt->{ $p->field( category => 'default_team' ) } ) if $dt;
-    }
-    my $ack;
-    if ($team_id) {
-        my $svc = $self->service_client;
-        my $team = $svc->model( $p->model_name('team') )->read_one( $team_id, [ $p->field( team => 'company' ) ] );
-        my ($first) = @{ stages_for_team( $p, $svc->model( $p->model_name('stage') ), $team_id, id_of( $team ? $team->{ $p->field( team => 'company' ) } : undef ) ) };
-        if ($first) {
-            $vals{ $f->('stage') } = $first->{id};
-            $ack = $first->{template} ? "Odoo mails the template '$first->{template}' to the customer (the portal's acknowledgement) when the ticket is made in stage $first->{name}"
-                : "the ticket is made in stage $first->{name}, which has no mail template: Odoo mails the customer nothing";
-        }
-    }
+    my ( $first, $ack ) = first_stage_for( $self, $self->service_client, $vals{ $f->('team') }, $vals{ $f->('category') } );
+    $vals{ $f->('stage') } = $first if $first;
     my ( $mod, $web ) = split
  /\./, $p->action('channel_web'), 2;
     my $ref = $self->service_client->execute_kw( 'ir.model.data', 'check_object_reference', [ $mod, $web ] );

@@ -18,7 +18,7 @@ use Odoo::Test::HelpdeskFixture;
 # docs/specs/helpdesk-2.md offline: the helpdesk service login never deletes a ticket. The revert of a ticket that helpdesk.create or
 # helpdesk.raise made moves it to the team's closed stage (Odoo does not let "User: Team tickets" delete one, so nothing may ask),
 # and a raised ticket is made in the team's first stage, as the module's portal form makes it, so that Odoo mails that stage's
-# template. What Odoo mails is the live tests' (t/130, t/131).
+# template; helpdesk.create sends it too unless a stage is named. What Odoo mails is the live tests' (t/130, t/131).
 
 $ENV{OOM_STRICT_CALLS} = 1;
 my $tmp = tempdir( CLEANUP => 1 );
@@ -146,6 +146,26 @@ for my $series ( 16, 18 ) {
     my ($cc) = grep { $_->{action} eq 'custom' } @{ $cat->changes };
     if ( $series == 16 ) { is( $cc->{vals}{stage_id}, 1, '16: a category with a default team: the stage of that team' ) }
     else                 { ok( !exists $cc->{vals}{stage_id}, '18: a category has no default team: no stage is sent' ) }
+
+    # ---- helpdesk.create: the first stage at create too, unless the caller names one ---------------------------------------------------
+    $fake->record( 'helpdesk.ticket.stage', 1 )->{mail_template_id} = 5;
+    my $cf = run_op( $ctx, 'helpdesk.create', title => 'Ack', description => 'x', team => 'Support', partner => 'cora@acme.example' );
+    my ($cfc) = grep { $_->{action} eq 'custom' } @{ $cf->changes };
+    is( $cfc->{vals}{stage_id}, 1, "$series: helpdesk.create sends the team's first stage (a stage of another company that sorts first is not one)" );
+    like( $cfc->{reason}, qr/Odoo mails the template 'Helpdesk Closed Ticket Notification Email' to the customer \(the portal's acknowledgement\)/, '... and the line names the template' );
+    my ( $cfr ) = apply( $ctx, $cf );
+    ok( $cfr->ok, '... applies' ) or diag explain $cfr->to_hash;
+    my ($cfid) = @{ $cfr->to_hash->{created}{'helpdesk.ticket'} // [] };
+    is( $fake->record( 'helpdesk.ticket', $cfid )->{stage_id}, 1, '... the ticket is made in that stage' );
+    my $cn = run_op( $ctx, 'helpdesk.create', title => 'Named', description => 'x', team => 'Support', stage => 'Done' );
+    is( ( grep { $_->{action} eq 'custom' } @{ $cn->changes } )[0]{vals}{stage_id}, 3, '... a stage the caller names is used instead' );
+    my $cx = run_op( $ctx, 'helpdesk.create', title => 'Named', description => 'x', team => 'Support', stage => 'Nope' );
+    is( $cx->changes->[0]{bucket}, 'unknown-stage', '... a stage that does not exist is held' );
+    delete $fake->record( 'helpdesk.ticket.stage', 1 )->{mail_template_id};
+    my $cz = run_op( $ctx, 'helpdesk.create', title => 'No template', description => 'x', team => 'Support' );
+    like( ( grep { $_->{action} eq 'custom' } @{ $cz->changes } )[0]{reason}, qr/which has no mail template: Odoo mails the customer nothing/, '... a first stage with no template: the line says nothing is mailed' );
+    my $cb = run_op( $ctx, 'helpdesk.create', title => 'No team', description => 'x' );
+    ok( !exists( ( grep { $_->{action} eq 'custom' } @{ $cb->changes } )[0]{vals}{stage_id} ), '... no team: no stage is sent' );
 }
 
 done_testing;

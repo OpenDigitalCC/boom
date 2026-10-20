@@ -14,7 +14,7 @@ use Odoo::Ops::Profile;
 
 use Exporter "import";
 our @EXPORT_OK = qw(ready profile_for id_of name_of flag text fields_block fields_list spec_list look ticket_row to_logical members_of_team is_empty
-    stage_wants stage_missing applicable_stages pick_stage stage_change_row rows_of user_row partner_row reason_text html_body post_change files_for apply_post move_tickets stages_for_team add_ticket apply_ticket_change undo_ticket);
+    stage_wants stage_missing applicable_stages pick_stage stage_change_row rows_of user_row partner_row reason_text html_body post_change files_for apply_post move_tickets stages_for_team first_stage_for add_ticket apply_ticket_change undo_ticket);
 
 =head1 NAME
 
@@ -582,6 +582,31 @@ sub stages_for_team ( $p, $stage_model, $team_id, $company_id, %o ) {
             own => $own ? 1 : 0, template => name_of( $r->{ $f->('template') } ) };
     }
     return \@out;
+}
+
+=head2 first_stage_for($op, $client, $team_id, $category_id)
+
+The stage a new ticket is made in, as the module's portal form sets it at create (so Odoo mails that stage's template):
+the first stage C<stages_for_team> gives the team. The team is C<$team_id>, else the default team of C<$category_id>
+(profile field C<default_team> of the category, where the series has one). C<$client> is the login that reads. Answers
+C<< ( $stage_id, $text ) >>: the stage and the plan line saying which template Odoo mails (or that the stage has none), or
+an empty list when no team or no stage is known. Used by C<helpdesk.raise> and C<helpdesk.create>.
+
+=cut
+
+sub first_stage_for ( $op, $client, $team_id, $category_id ) {
+    my $p = $op->profile;
+    if ( !$team_id && defined $p->field( category => 'default_team' ) && $category_id ) {
+        my $dt = $client->model( $p->model_name('category') )->read_one( $category_id, [ $p->field( category => 'default_team' ) ] );
+        $team_id = id_of( $dt->{ $p->field( category => 'default_team' ) } ) if $dt;
+    }
+    return () if !$team_id;
+    my $team = $client->model( $p->model_name('team') )->read_one( $team_id, [ $p->field( team => 'company' ) ] );
+    my ($first) = @{ stages_for_team( $p, $client->model( $p->model_name('stage') ), $team_id, id_of( $team ? $team->{ $p->field( team => 'company' ) } : undef ) ) };
+    return () if !$first;
+    return ( $first->{id}, $first->{template}
+        ? "Odoo mails the template '$first->{template}' to the customer (the portal's acknowledgement) when the ticket is made in stage $first->{name}"
+        : "the ticket is made in stage $first->{name}, which has no mail template: Odoo mails the customer nothing" );
 }
 
 =head2 add_ticket($op, $plan, %change)

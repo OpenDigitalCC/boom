@@ -2529,3 +2529,10 @@ Findings: Odoo's stock first stage has no mail template (only Done, Cancelled an
 instance mails nothing until a stage first in the team's order has a template; a stage template's mail needs a sender, which is the
 company's email, and demo18 had none; on 18 the module sets the first stage itself when a team is given, so only 16 needed the stage
 sent; `helpdesk.create` sends no stage (an operator-made ticket on 16 gets no acknowledgement; the spec asked for it on raise only).
+
+## 2026-10-20 — `helpdesk.create` sends the team's first stage too (helpdesk-2 addendum)
+
+Targets: demo16 and demo18, one series at a time, under a fresh stamp each run; the mail catcher answered and both companies had an email.
+
+- `t/130-helpdesk-live.t`: 153/153 on 16, 155/155 on 18. New: a team of the test with a first stage that carries a mail template; the plan of an operator's `helpdesk.create` for that team sends the stage and names the template; Odoo makes the ticket in it; the acknowledgement reaches the catcher at the customer's address ("The ticket HT00170 stage has changed." on 16, "The ticket HT00130 stage has changed." on 18); a `stage` the caller names is sent instead. The test removes the team and the stage with the rest.
+- Offline: `t/143-helpdesk-2.t` (74 checks, 16 and 18): the first stage at create (a stage of another company is skipped; the plan line names the template or says there is none); a named stage; an unknown stage held `unknown-stage`; no team sends no stage.
