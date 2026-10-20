@@ -1,3 +1,11 @@
+libodoo-oom-perl (0.39) UNRELEASED; urgency=medium
+
+  * A mailing's plain-text part shown as a recipient gets it, and a running
+    oomd takes a changed pack list without a restart:
+    docs/specs/mail-39.md, oomd-39.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 20 Oct 2026 14:00:00 +0100
+
 libodoo-oom-perl (0.38) trixie; urgency=medium
 
   * Mailing on Odoo 18 and a chunked send, helpdesk that never deletes, and a
