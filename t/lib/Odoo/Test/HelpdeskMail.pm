@@ -13,6 +13,12 @@ use HTTP::Tiny;
 #
 #   my ($up, $server) = Odoo::Test::HelpdeskMail::prepare( $odoo, $catcher_url, $stamp );
 #   ... Odoo::Test::HelpdeskMail::remove( $odoo, $server ) at the end
+#
+# A server made here and not removed by the test (the test died first) is removed at exit, so an instance's mail is
+# never left pointing at the refusing server.
+
+my @MADE;
+END { local $@; remove( @$_ ) for reverse @MADE }
 
 sub prepare ( $odoo, $catcher, $stamp ) {
     my $up = HTTP::Tiny->new( timeout => 3 )->get("$catcher/api/v1/info")->{success} ? 1 : 0;
@@ -27,9 +33,15 @@ sub prepare ( $odoo, $catcher, $stamp ) {
     else {
         $server = $odoo->model('ir.mail_server')->create( { name => "oom-test-$stamp-void", smtp_host => '127.0.0.1', smtp_port => 9, smtp_encryption => 'none', sequence => $seq } );
     }
+    push @MADE, [ $odoo, $server ] if $server;
     return ( $up, $server );
 }
 
-sub remove ( $odoo, $server ) { eval { $odoo->model('ir.mail_server')->unlink( [$server] ) } if $server; return }
+sub remove ( $odoo, $server ) {
+    return if !$server;
+    @MADE = grep { $_->[1] != $server } @MADE;
+    eval { $odoo->model('ir.mail_server')->unlink( [$server] ) };
+    return;
+}
 
 1;
