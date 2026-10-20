@@ -120,7 +120,7 @@ sub by ($model, $field, $value) { ( grep { ( $_->{$field} // '' ) eq $value } @{
 sub fresh () {
     $runs = sprintf q(%s/runs%d), $tmp, ++$n;
     mkdir $runs;
-    ( $fake, $fx ) = Odoo::Test::MailingFixture->fake;
+    ( $fake, $fx ) = Odoo::Test::MailingFixture->fake( series => $ENV{OOM_MAILING_FAKE_SERIES} // 16 );
     $fx->{now} = stamp($T);
 }
 
@@ -277,8 +277,14 @@ my ( $mid, $list_id );
     delete $t2->{config}{mailcatcher};
     is( $t2->test( mailing => $mid, to => 'you@example.com' ), 0, 'test without a catcher exits 0' );
     like( $$out2, qr/no mailcatcher key: oom-mailshot test shows mailing\.preview's rendering instead; on a development cluster add `mailcatcher = http:\/\/127\.0\.0\.1:8025`/, 'and says plainly it used the preview, in the words doctor uses' );
-    is( $t2->result->{mail}{source}, 'preview', 'source: preview' );
-    like( $$out2, qr/unsubscribe link: .*confirm_unsubscribe.*token=<signed>/, 'the preview carries the unsubscribe link with the token elided' );
+    if ( ( $ENV{OOM_MAILING_FAKE_SERIES} // 16 ) == 16 ) {
+        is( $t2->result->{mail}{source}, 'preview', 'source: preview' );
+        like( $$out2, qr/unsubscribe link: .*confirm_unsubscribe.*token=<signed>/, 'the preview carries the unsubscribe link with the token elided' );
+    }
+    else {
+        is( $t2->result->{mail}{source}, 'none', 'source: none (Odoo 18 renders no preview)' );
+        like( $$out2, qr/no preview either: this Odoo has no public renderer for a mass mail/, 'and the tool says why' );
+    }
 }
 
 # --- send: the untested rule ------------------------------------------------------------------------------------------------
@@ -971,7 +977,7 @@ fresh();
 {
     $runs = sprintf q(%s/runs%d), $tmp, ++$n;
     mkdir $runs;
-    ( $fake, $fx ) = Odoo::Test::MailingFixture->fake( operator => 1 );
+    ( $fake, $fx ) = Odoo::Test::MailingFixture->fake( operator => 1, series => $ENV{OOM_MAILING_FAKE_SERIES} // 16 );
     $fx->{now} = stamp($T);
     $fake->insert( 'res.partner.category', { name => 'newsletter' } );
     my ( $t, $out ) = tool();
@@ -990,7 +996,7 @@ fresh();
 {
     $runs = sprintf q(%s/runs%d), $tmp, ++$n;
     mkdir $runs;
-    ( $fake, $fx ) = Odoo::Test::MailingFixture->fake( operator => 1 );
+    ( $fake, $fx ) = Odoo::Test::MailingFixture->fake( operator => 1, series => $ENV{OOM_MAILING_FAKE_SERIES} // 16 );
     $fx->{now} = stamp($T);
     # the file the guide's example uses, without its tags column: an operator may not make a tag (docs/specs/mailing-7.md item 2)
     open my $nt, '>', "$tmp/notags.csv" or die;

@@ -27,13 +27,13 @@ once.
 
 =head2 ready($op)
 
-The mailing profile for this server, or a refusal. A series with no
-profile of its own is refused by name (C<series>): the registry's
-fallback to the nearest lower profile is right for a pack whose model
-has not changed, but nothing here was probed on any series but 16, so
-loading the 16 file for a 17 server would be a guess. The profile is
-then checked against the live C<fields_get> (C<profile> when a mapped
-model or field is missing).
+The mailing profile for this server, or a refusal. The pack has a profile
+for Odoo 16 and one for 18. A series with no profile of its own is refused
+by name (C<series>): the registry's fallback to the nearest lower profile is
+right for a pack whose model has not changed, but nothing here was probed on
+any series but 16 and 18, so loading the 18 file for a 19 server would be a
+guess. The profile is then checked against the live C<fields_get>
+(C<profile> when a mapped model or field is missing).
 
 =cut
 
@@ -43,8 +43,8 @@ sub ready ($op) {
     Odoo::Error->throw(
         kind    => 'refused',
         code    => 'series',
-        message => $op->op_name . " is not probed on Odoo $series: the mailing pack has a profile for series "
-            . $p->series . ' only, and a later series is a profile and a probe away (docs/OPS.md)',
+        message => $op->op_name . " is not probed on Odoo $series: the mailing pack has profiles for series 16 and 18 only, "
+            . 'and a later series is a profile and a probe away (docs/OPS.md)',
     ) if $p->series != $series;
     my $v = $p->validate( $op->client );
     Odoo::Error->throw(
@@ -220,7 +220,8 @@ sub has_unsubscribe ($html, $href) {
 
 C<scope_for> for the operations that call Odoo methods whose names a
 profile owns: an entry written C<&name> in a declared scope is replaced
-by the physical method C<< $profile->action('name') >>. So an operation
+by the physical method C<< $profile->action('name') >>; an entry the profile
+does not name is left out (the operation says why it cannot run). So an operation
 declares C<< mailing => ['read', '&send_mail'] >> and a later series
 renames the method in its profile, not in the code.
 
@@ -228,7 +229,7 @@ renames the method in its profile, not in the code.
 
 sub scope ($op, $phase, $scope) {
     my $p = $op->profile;
-    return { map { my $m = $_; $m => [ sort map { /^&(.+)\z/ ? $p->action($1) : $_ } @{ $scope->{$m} } ] } keys %$scope };
+    return { map { my $m = $_; $m => [ sort map { /^&(.+)\z/ ? ( $p->has_action($1) ? $p->action($1) : () ) : $_ } @{ $scope->{$m} } ] } keys %$scope };
 }
 
 =head2 xmlid_id($op, $xmlid)
@@ -503,6 +504,34 @@ sub parse_domain ($text) {
         return undef if ref $term ne 'ARRAY' || @$term != 3;
     }
     return $dom;
+}
+
+=head2 remaining($op, $mailing_id, $domain_text)
+
+Who Odoo's own C<_get_remaining_recipients> would send to now, worked out the way
+it does (it is private, so it cannot be called): the contacts the mailing's
+domain gives, less those that already have a trace of this mailing. Returns
+C<< { ids => [ ... ], candidates => N, traced => M } >>, the ids in contact id
+order, C<traced> being the candidates that have a trace; or undef when the domain
+is one OOM cannot read (it is then not guessed at). An empty domain gives no
+recipient, as Odoo's does (its C<_parse_mailing_domain> falls back to no record
+when the text is not a domain).
+
+=cut
+
+sub remaining ($op, $mailing_id, $domain_text) {
+    my $p = $op->profile;
+    my $dom = !defined $domain_text || $domain_text !~ /\S/ ? [ [ 'id', 'in', [] ] ] : parse_domain($domain_text);
+    return undef if !$dom;
+    my $contacts = $op->model('contact')->all( $dom, ['id'] );
+    my @ids = map { $_->{id} } @$contacts;
+    my ( $tm, $tmail, $tres, $tmodel ) = ( $op->model('trace'), map { $p->field( trace => $_ ) } qw(mailing res_id model) );
+    my %traced;
+    for ( my $i = 0 ; $i < @ids ; $i += 1000 ) {
+        my @slice = @ids[ $i .. ( $i + 999 < $#ids ? $i + 999 : $#ids ) ];
+        $traced{ $_->{$tres} } = 1 for @{ $tm->all( [ [ $tmail, '=', $mailing_id ], [ $tmodel, '=', $p->model_name('contact') ], [ $tres, 'in', \@slice ] ], [$tres] ) };
+    }
+    return { ids => [ grep { !$traced{$_} } @ids ], candidates => scalar @ids, traced => scalar( grep { $traced{$_} } @ids ) };
 }
 
 =head2 countries($op, \@codes)

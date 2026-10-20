@@ -2536,3 +2536,47 @@ Targets: demo16 and demo18, one series at a time, under a fresh stamp each run; 
 
 - `t/130-helpdesk-live.t`: 153/153 on 16, 155/155 on 18. New: a team of the test with a first stage that carries a mail template; the plan of an operator's `helpdesk.create` for that team sends the stage and names the template; Odoo makes the ticket in it; the acknowledgement reaches the catcher at the customer's address ("The ticket HT00170 stage has changed." on 16, "The ticket HT00130 stage has changed." on 18); a `stage` the caller names is sent instead. The test removes the team and the stage with the rest.
 - Offline: `t/143-helpdesk-2.t` (74 checks, 16 and 18): the first stage at create (a stage of another company is skipped; the plan line names the template or says there is none); a named stage; an unknown stage held `unknown-stage`; no team sends no stage.
+## 2026-10-20 - The mailing pack on Odoo 18, and a chunked send (mail-38), live on demo16 and demo18
+
+Targets: demo16 and demo18 of the local odoo-cluster (`mass_mailing` installed on demo18 for this piece), with the cluster's mail
+catcher (Mailpit v1.31.6) behind the outgoing mail server: every mail went to it, none to a real address. Each live file ran alone,
+one series at a time, under its own stamp; every stamped record was removed (no mailing, contact, list, blacklist row, user or mail
+server was left on either instance, checked after the runs) and the catcher's copies deleted.
+
+- `t/85-mailing-live.t`: 279/279 on 16, 257/257 on 18. On 18 the same run-book with the 18 shapes: the subscription model
+  `mailing.subscription`, the unsubscribe link `confirm_unsubscribe?document_id=&email=&hash_token=` in each caught mail, the test
+  mail with the `[TEST]` subject and Odoo's generic link, `mailing.preview` answering `rendered_by: none` with the recipient, the
+  tracking and the tracked links (the click path built from them equals the link in the caught mail), the mailing operator block,
+  and a chunk of 2 as the operator (applied, not verified, the note naming `mail.mail`).
+- `t/83-mailshot-tool-live.t`: 166/166 on 16, 167/167 on 18 (the whole run-book through `oom-mailshot`; on 18 the test mail's
+  subject, the generic link and `none` for the preview fallback are asserted).
+- `t/139-mail37-live.t`: 96/96 on 16, 96/96 on 18 (it skipped 18 before): the country in bulk, the partition, three parts of one
+  message each mailing ten contacts once, a done mailing with mail still to go. The unsubscribe link of a part works on 18: the GET of
+  `/mailing/<id>/unsubscribe` with the mail's query opts the contact out of the mailing's lists (two lists for the contact on both),
+  and a contact of the same part who did not click and one of another part stayed subscribed.
+- `t/37-doctor-operator-live.t`: 20/20 on 16, 20/20 on 18 (it skipped 18 before, for want of the group): doctor as a user with
+  the mass-mailing group alone. On 18 the stock profile (standing in from 17) warns for any user; the test now names that and does
+  not count it against the user's rights.
+- `t/143-mail38-live.t` (new): 56/56 on 16, 56/56 on 18. A stamped mailing to 25 contacts: `mailing.send chunk=10` three times (10, 10,
+  then the 5 that remain when 10 is asked). After each chunk the catcher holds 10, 20, 25 mails of the mailing, each address once, and
+  the mailing has the same number of traces; `mailing.process` (the mass-mailing queue job run in the request, then the mail queue)
+  ran after each chunk and the catcher and the traces were unchanged; the mailing is `done` between chunks and at the end, and
+  `mailing.status remaining=1` reads 15, 5, 0. A further chunk is refused `nothing-remaining`; a mailing in the queue (scheduled a day ahead)
+  is refused `queued`. A second mailing is sent by `oom-mailshot drip --chunk 10 --every 0.1` (three chunks, 6 s apart at least, a
+  `--once` afterwards that finds none remain and sends nothing).
+- Offline, `./scripts/run-tests.sh --summary`: 160 files, 11,346 tests, green. New: `t/140-mail38.t` (37; the profile and the
+  behaviours of 18, and `t/42` 445, `t/137` 136, `t/138` 60 and `t/46` 438 run again against the 18 fake, which `MailingFixture`
+  builds with `series => 18`), `t/141-mail38-chunk.t` (117, on the 16 and the 18 fake) and `t/142-mail38-drip.t` (141, both fakes).
+  `t/42`, `t/46`, `t/137` and `t/138` also still pass on the 16 fake (494, 438, 136, 60).
+
+Findings: (1) Odoo 18 has no public method that renders a mass mail for a recipient (`mail.compose.message.get_mail_values` is gone,
+`_prepare_mail_values` and `_render_field` are private: "Private methods ... cannot be called remotely"), so `mailing.preview` cannot
+render there and says so. (2) A cancelled recipient (opted out, blacklisted, repeated) has a `mail.mail` in state `cancel` on both
+series, which the 16 behaviour file had called "no mail"; the wording is corrected. (3) A mailing sent in chunks is `done` between
+them, not `sending`: Odoo ends every `action_send_mail` with `done`, and `sending` is a state the queue job takes, so the chunked path
+leaves `done` and says so; the spec's "stays `sending`" cannot be had without writing the state or letting the job send the rest.
+(4) On 18 a test mail keeps the generic unsubscribe link and the real links are in the sent mails. (5) `t/83`'s check that a
+`cleanup --check` records no run counts the whole shared `runs_dir`: with another agent's tests running on the same instance it
+failed once (4910 against 4929) and passed alone. (6) `mailing.process` warned on a `mail.mail` with no mailing (an undefined id
+compared as a number); it compares 0 now. (7) The 16 and 18 instances have `mail.batch_size` and `mail.mail.force.send.limit` unset,
+so the defaults apply (500 on 16; on 18 100 recipients to send at once, a batch of 50 when the parameter is 0).

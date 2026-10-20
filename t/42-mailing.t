@@ -24,6 +24,11 @@ use Odoo::Test::MailingFixture;
 # mailing.cancel, mailing.status with traces and queue, the reverts, and
 # the refusal of a series with no profile.
 
+# The series of the fake: 16 by default; t/140-mail38.t runs this file against the 18 shapes
+# (mailing.subscription, subscription_ids, opt_out_datetime, no public renderer).
+my $SERIES = $ENV{OOM_MAILING_FAKE_SERIES} // 16;
+my $S16    = $SERIES == 16;
+my ( $SUB, $SUBF, $SINCE ) = $S16 ? ( 'mailing.contact.subscription', 'subscription_list_ids', 'unsubscription_date' ) : ( 'mailing.subscription', 'subscription_ids', 'opt_out_datetime' );
 my $tmp  = tempdir( CLEANUP => 1 );
 my $runs;    # one registry per fake: mailing ids repeat from 1
 my $reg = Odoo::Ops::Registry->new;
@@ -66,13 +71,13 @@ sub held ($plan, $bucket) { ( grep { $_->{bucket} eq $bucket } @{ $plan->changes
 sub contacts_of ($fake, $listname) {
     my $l = by( $fake, 'mailing.list', name => $listname ) or return {};
     return { map { lc( $fake->record( 'mailing.contact', $_->{contact_id} )->{email} ) => $_ }
-        grep { $_->{list_id} == $l->{id} } @{ rows( $fake, 'mailing.contact.subscription' ) } };
+        grep { $_->{list_id} == $l->{id} } @{ rows( $fake, $SUB ) } };
 }
 
 sub fresh (%o) {
     $runs = sprintf q(%s/runs%d), $tmp, ++$n;
     mkdir $runs;
-    my ( $fake, $fx ) = Odoo::Test::MailingFixture->fake(%o);
+    my ( $fake, $fx ) = Odoo::Test::MailingFixture->fake( series => $SERIES, %o );
     $fx->{now} = stamp($T);
     return ( $fake, $fx );
 }
@@ -86,13 +91,13 @@ Bob Example,BOB@Example.com,,newsletter
 Cat Example,cat@example.com,,
 CSV
 
-# --- the pack is registered, and 17 to 19 are refused by name ---------------------------------------
+# --- the pack is registered, and 17 and 19 are refused by name (16 and 18 have profiles; t/140 runs 18) ---------------------------------------
 {
     my @mine = grep { /^mailing\./ } $reg->names;
     is_deeply( \@mine, [qw(mailing.archive mailing.blacklist mailing.blacklisted mailing.cancel mailing.contact_country mailing.contacts mailing.create mailing.delete mailing.lists mailing.partition mailing.preview mailing.process mailing.send mailing.status mailing.subscribe mailing.test)],
         'the mailing operations are registered' );
     is( $reg->class_for($_)->pack, 'mailing', "$_ speaks the mailing pack" ) for @mine;
-    for my $series ( 17, 18, 19 ) {
+    for my $series ( 17, 19 ) {
         my ($fake) = fresh( series => $series );
         for my $op ( 'mailing.lists', 'mailing.subscribe', 'mailing.send', 'mailing.preview', 'mailing.delete', 'mailing.archive' ) {
             my %p = $op eq 'mailing.subscribe' ? ( list => 'X', rows => "$tmp/people.csv" ) : $op =~ /^mailing\.(?:send|preview|delete|archive)\z/ ? ( mailing => 1 ) : ();
@@ -147,9 +152,9 @@ my ( $fake, $fx ) = fresh();
     my $other = $fake->insert( 'mailing.contact', { name => 'Other', email => 'other@example.com' } );
     my $news = $fake->insert( 'mailing.list', { name => 'News' } );
     my $lst2 = $fake->insert( 'mailing.list', { name => 'Other list' } );
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $_, list_id => $news, opt_out => 0 } ) for $ann, $old;
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $out, list_id => $news, opt_out => 1 } );
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $other, list_id => $lst2, opt_out => 0 } );
+    $fake->insert( $SUB, { contact_id => $_, list_id => $news, opt_out => 0 } ) for $ann, $old;
+    $fake->insert( $SUB, { contact_id => $out, list_id => $news, opt_out => 1 } );
+    $fake->insert( $SUB, { contact_id => $other, list_id => $lst2, opt_out => 0 } );
     $fake->insert( 'mail.blacklist', { email => 'black@example.com' } );
     Odoo::Test::MailingFixture::recompute($fake);
     spew( "$tmp/mix.json", JSON::PP->new->encode( [
@@ -196,7 +201,7 @@ my ( $fake, $fx ) = fresh();
     ok( $ures->ok, 'unsubscribe applied' );
     my $c2 = contacts_of( $fake, 'News' );
     ok( $c2->{'ann@example.com'}{opt_out}, 'Ann is opted out, the subscription stays' );
-    ok( $c2->{'ann@example.com'}{unsubscription_date}, 'with the date Odoo stamps' );
+    ok( $c2->{'ann@example.com'}{$SINCE}, 'with the date Odoo stamps' );
     my $u2 = run_op( $fake, 'mailing.subscribe', list => 'News', rows => "$tmp/leave.csv", mode => 'unsubscribe' );
     is_deeply( buckets($u2), { 'already-unsubscribed' => 2, 'duplicate-in-input' => 1, 'not-subscribed' => 1, 'invalid-email' => 1 }, 'a second unsubscribe is already-unsubscribed' );
     my ( undef, $rv ) = revert_of( $fake, $udir );
@@ -323,7 +328,7 @@ my ( $L1, $L2 );
 {
     my $news = $fake->insert( 'mailing.list', { name => 'News' } );
     my @ppl = map { $fake->insert( 'mailing.contact', { name => $_, email => lc($_) . q(@example.com) } ) } qw(Ann Bob Cat Dan Eve);
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $_, list_id => $news, opt_out => 0 } ) for @ppl;
+    $fake->insert( $SUB, { contact_id => $_, list_id => $news, opt_out => 0 } ) for @ppl;
     Odoo::Test::MailingFixture::recompute($fake);
     my $mid = $fake->insert( 'mailing.mailing', { subject => 'October', state => 'draft', body_html => $html, mailing_model_id => 1,
         contact_list_ids => [$news], schedule_type => 'now', email_from => 'news@example.com', write_date => stamp($T) } );
@@ -479,7 +484,7 @@ my ( $L1, $L2 );
 {
     my $news = $fake->insert( 'mailing.list', { name => 'News' } );
     my @ppl = map { $fake->insert( 'mailing.contact', { name => $_, email => lc($_) . q(@example.com) } ) } qw(Ann Bob Cat);
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $_, list_id => $news, opt_out => 0 } ) for @ppl;
+    $fake->insert( $SUB, { contact_id => $_, list_id => $news, opt_out => 0 } ) for @ppl;
     my $mid = $fake->insert( 'mailing.mailing', { subject => 'Queued', state => 'draft', mailing_model_id => 1, contact_list_ids => [$news],
         schedule_type => 'scheduled', schedule_date => '2026-10-20 08:00:00', write_date => stamp($T) } );
     Odoo::Test::MailingFixture::recompute($fake);
@@ -545,7 +550,7 @@ my ( $L1, $L2 );
     my $ann = $fake->insert( 'mailing.contact', { name => 'Ann Example', email => 'ann@example.com' } );
     my $bob = $fake->insert( 'mailing.contact', { name => 'Bob Example', email => 'bob@example.com' } );
     my $news = $fake->insert( 'mailing.list', { name => 'News' } );
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $_, list_id => $news, opt_out => 0 } ) for $ann, $bob;
+    $fake->insert( $SUB, { contact_id => $_, list_id => $news, opt_out => 0 } ) for $ann, $bob;
     Odoo::Test::MailingFixture::recompute($fake);
 
     # subscribe: an address on its own makes a contact named from the local part
@@ -601,85 +606,102 @@ my ( $PM, $PN, @PC );
 {
     $PN = $fake->insert( 'mailing.list', { name => 'News' } );
     @PC = map { $fake->insert( 'mailing.contact', { name => $_, email => lc($_) . q(@example.com) } ) } qw(Ann Bob Cat);
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $PC[0], list_id => $PN, opt_out => 1 } );    # Ann opted out
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $_, list_id => $PN, opt_out => 0 } ) for @PC[ 1, 2 ];
+    $fake->insert( $SUB, { contact_id => $PC[0], list_id => $PN, opt_out => 1 } );    # Ann opted out
+    $fake->insert( $SUB, { contact_id => $_, list_id => $PN, opt_out => 0 } ) for @PC[ 1, 2 ];
     my $body = '<p>Hello <t t-out="object.name"/></p><p><a href="/offers">Offers</a> <a href="https://example.com/x?a=1&amp;b=2">Elsewhere</a></p><p><a href="/unsubscribe_from_list">Unsubscribe</a></p>';
     $PM = $fake->insert( 'mailing.mailing', { subject => 'Preview me', state => 'draft', body_html => $body, mailing_model_id => 1, contact_list_ids => [$PN],
         schedule_type => 'now', email_from => 'news@example.com', reply_to => 'reply@example.com', reply_to_mode => 'new', write_date => stamp($T) } );
     Odoo::Test::MailingFixture::recompute($fake);
 
-    my $before_mails = scalar @{ rows( $fake, 'mail.mail' ) };
-    my $r = run_op( $fake, 'mailing.preview', mailing => $PM );
-    is( $r->{rendered_by}, 'odoo', 'rendered by Odoo (the composer\'s public get_mail_values)' );
-    is( $r->{recipient}{email}, 'bob@example.com', 'default recipient: the first reachable subscription (Ann is opted out)' );
-    is( $r->{subject}, 'Preview me', 'subject' );
-    is( $r->{from}, 'news@example.com', 'from' );
-    is( $r->{reply_to}, 'reply@example.com', 'reply_to' );
-    like( $r->{html}, qr{<p>Hello Bob</p>}, 'the body is rendered for that recipient' );
-    like( $r->{html}, qr{href="https://odoo\.example/offers"}, 'relative links are absolute' );
-    like( $r->{html}, qr{o_layout}, 'inside the mass-mailing layout' );
-    like( $r->{unsubscribe_url}, qr{^https://odoo\.example/mailing/$PM/confirm_unsubscribe\?res_id=$PC[1]&email=bob%40example\.com&token=TOKEN-SIGNED-BY-ODOO-AT-SEND\z}, 'the unsubscribe URL has the real shape with a placeholder token' );
-    like( $r->{html}, qr{href="\Q$r->{unsubscribe_url}\E"|href="[^"]*confirm_unsubscribe\?res_id=$PC[1]&amp;email=bob%40example\.com&amp;token=TOKEN}, 'the anchor in the HTML is rewritten' );
-    unlike( $r->{html}, qr{/unsubscribe_from_list}, 'no raw anchor left in the HTML' );
-    like( $r->{text}, qr{Hello Bob}, 'the text part reads the body' );
-    like( $r->{text}, qr{Offers \[1\]}, 'links become footnotes' );
-    like( $r->{text}, qr{https://odoo\.example/unsubscribe_from_list}, 'the text part keeps the raw unsubscribe URL, as Odoo\'s send does (item 10)' );
-    is( $r->{text_derived_by}, 'oom', 'and says the text is derived here' );
-    ok( scalar @{ $r->{placeholders} }, 'what the preview does not carry is listed' );
-    ok( !$r->{tracking} && !@{ $r->{tracked_links} }, 'before a send: no trace, no tracked links' );
-    is( scalar @{ rows( $fake, 'mail.mail' ) }, $before_mails, 'nothing was mailed' );
-    is( scalar @{ rows( $fake, 'mailing.trace' ) }, 0, 'and no trace was made' );
-    ok( $r->{fields}{rendered_by}, 'the fields block explains the report' );
+    if ($S16) {
+        my $before_mails = scalar @{ rows( $fake, 'mail.mail' ) };
+        my $r = run_op( $fake, 'mailing.preview', mailing => $PM );
+        is( $r->{rendered_by}, 'odoo', 'rendered by Odoo (the composer\'s public get_mail_values)' );
+        is( $r->{recipient}{email}, 'bob@example.com', 'default recipient: the first reachable subscription (Ann is opted out)' );
+        is( $r->{subject}, 'Preview me', 'subject' );
+        is( $r->{from}, 'news@example.com', 'from' );
+        is( $r->{reply_to}, 'reply@example.com', 'reply_to' );
+        like( $r->{html}, qr{<p>Hello Bob</p>}, 'the body is rendered for that recipient' );
+        like( $r->{html}, qr{href="https://odoo\.example/offers"}, 'relative links are absolute' );
+        like( $r->{html}, qr{o_layout}, 'inside the mass-mailing layout' );
+        like( $r->{unsubscribe_url}, qr{^https://odoo\.example/mailing/$PM/confirm_unsubscribe\?res_id=$PC[1]&email=bob%40example\.com&token=TOKEN-SIGNED-BY-ODOO-AT-SEND\z}, 'the unsubscribe URL has the real shape with a placeholder token' );
+        like( $r->{html}, qr{href="\Q$r->{unsubscribe_url}\E"|href="[^"]*confirm_unsubscribe\?res_id=$PC[1]&amp;email=bob%40example\.com&amp;token=TOKEN}, 'the anchor in the HTML is rewritten' );
+        unlike( $r->{html}, qr{/unsubscribe_from_list}, 'no raw anchor left in the HTML' );
+        like( $r->{text}, qr{Hello Bob}, 'the text part reads the body' );
+        like( $r->{text}, qr{Offers \[1\]}, 'links become footnotes' );
+        like( $r->{text}, qr{https://odoo\.example/unsubscribe_from_list}, 'the text part keeps the raw unsubscribe URL, as Odoo\'s send does (item 10)' );
+        is( $r->{text_derived_by}, 'oom', 'and says the text is derived here' );
+        ok( scalar @{ $r->{placeholders} }, 'what the preview does not carry is listed' );
+        ok( !$r->{tracking} && !@{ $r->{tracked_links} }, 'before a send: no trace, no tracked links' );
+        is( scalar @{ rows( $fake, 'mail.mail' ) }, $before_mails, 'nothing was mailed' );
+        is( scalar @{ rows( $fake, 'mailing.trace' ) }, 0, 'and no trace was made' );
+        ok( $r->{fields}{rendered_by}, 'the fields block explains the report' );
 
-    my $e = run_op( $fake, 'mailing.preview', mailing => $PM, email => 'CAT@example.com' );
-    is( $e->{recipient}{contact_id}, $PC[2], 'email= picks the contact' );
-    like( $e->{html}, qr{Hello Cat}, 'and renders for it' );
-    my $c = run_op( $fake, 'mailing.preview', mailing => $PM, contact => $PC[0] );
-    like( $c->{html}, qr{Hello Ann}, 'contact= renders for a contact even if opted out' );
-    like( caught { run_op( $fake, 'mailing.preview', mailing => $PM, email => 'nobody@example.com' ) }->message, qr/no contact has the address nobody\@example\.com/, 'an unknown address is refused by name' );
-    like( caught { run_op( $fake, 'mailing.preview', mailing => $PM, email => 'a@example.com', contact => 1 ) }->message, qr/email or contact, not both/, 'email and contact together are refused' );
-    like( caught { run_op( $fake, 'mailing.preview', mailing => 999 ) }->message, qr/no mailing 999/, 'an unknown mailing' );
-    {
-        my $ex = caught { run_op( $fake, 'mailing.preview', mailing => 999 ) };
-        ok( $ex->kind eq 'refused' && $ex->code eq 'unknown-mailing' && $ex->fix =~ /mailing\.status/, 'an unknown mailing is a refusal, code unknown-mailing, with a fix' );
-        my $uc = caught { run_op( $fake, 'mailing.preview', mailing => $PM, contact => 9999 ) };
-        ok( $uc->kind eq 'refused' && $uc->code eq 'unknown-contact', 'an unknown contact id is a refusal, code unknown-contact' );
-        my $ue = caught { run_op( $fake, 'mailing.preview', mailing => $PM, email => 'nobody@example.com' ) };
-        ok( $ue->kind eq 'refused' && $ue->code eq 'unknown-contact', 'so is an address no contact has' );
-        my $ub = caught { run_op( $fake, 'mailing.preview', mailing => $PM, html => 'maybe' ) };
-        ok( $ub->kind eq 'usage' && $ub->fix =~ /oom-ops describe mailing\.preview/, 'a bad html value stays a usage error, with the describe fix' );
+        my $e = run_op( $fake, 'mailing.preview', mailing => $PM, email => 'CAT@example.com' );
+        is( $e->{recipient}{contact_id}, $PC[2], 'email= picks the contact' );
+        like( $e->{html}, qr{Hello Cat}, 'and renders for it' );
+        my $c = run_op( $fake, 'mailing.preview', mailing => $PM, contact => $PC[0] );
+        like( $c->{html}, qr{Hello Ann}, 'contact= renders for a contact even if opted out' );
+        like( caught { run_op( $fake, 'mailing.preview', mailing => $PM, email => 'nobody@example.com' ) }->message, qr/no contact has the address nobody\@example\.com/, 'an unknown address is refused by name' );
+        like( caught { run_op( $fake, 'mailing.preview', mailing => $PM, email => 'a@example.com', contact => 1 ) }->message, qr/email or contact, not both/, 'email and contact together are refused' );
+        like( caught { run_op( $fake, 'mailing.preview', mailing => 999 ) }->message, qr/no mailing 999/, 'an unknown mailing' );
+        {
+            my $ex = caught { run_op( $fake, 'mailing.preview', mailing => 999 ) };
+            ok( $ex->kind eq 'refused' && $ex->code eq 'unknown-mailing' && $ex->fix =~ /mailing\.status/, 'an unknown mailing is a refusal, code unknown-mailing, with a fix' );
+            my $uc = caught { run_op( $fake, 'mailing.preview', mailing => $PM, contact => 9999 ) };
+            ok( $uc->kind eq 'refused' && $uc->code eq 'unknown-contact', 'an unknown contact id is a refusal, code unknown-contact' );
+            my $ue = caught { run_op( $fake, 'mailing.preview', mailing => $PM, email => 'nobody@example.com' ) };
+            ok( $ue->kind eq 'refused' && $ue->code eq 'unknown-contact', 'so is an address no contact has' );
+            my $ub = caught { run_op( $fake, 'mailing.preview', mailing => $PM, html => 'maybe' ) };
+            ok( $ub->kind eq 'usage' && $ub->fix =~ /oom-ops describe mailing\.preview/, 'a bad html value stays a usage error, with the describe fix' );
+        }
+        my $lone = $fake->insert( 'mailing.list', { name => 'Lone' } );
+        $fake->insert( $SUB, { contact_id => $PC[0], list_id => $lone, opt_out => 1 } );
+        my $nm = $fake->insert( 'mailing.mailing', { subject => 'Nobody', state => 'draft', body_html => $body, mailing_model_id => 1, contact_list_ids => [$lone], write_date => stamp($T) } );
+        Odoo::Test::MailingFixture::recompute($fake);
+        my $ne = caught { run_op( $fake, 'mailing.preview', mailing => $nm ) };
+        ok( $ne && $ne->code eq 'no-recipients', 'a mailing nobody can be mailed for is refused as no-recipients' );
+        my $nb = $fake->insert( 'mailing.mailing', { subject => 'No link', state => 'draft', body_html => '<p>Hello</p>', mailing_model_id => 1, contact_list_ids => [$PN], write_date => stamp($T) } );
+        my $nl = run_op( $fake, 'mailing.preview', mailing => $nb );
+        ok( !defined $nl->{unsubscribe_url} && ( grep { /no way to opt out/ } @{ $nl->{placeholders} } ), 'a body with no unsubscribe anchor has no unsubscribe_url and says so' );
+
+        # after a send: the trace, the mail while it exists, and the tracked links Odoo made
+        $fake->insert( 'link.tracker', { mass_mailing_id => $PM, url => 'https://example.com/x?a=1&b=2', short_url => 'https://odoo.example/r/abc', count => 0 } );
+        $fx->{mail_server_down} = 1;
+        go( $fake, 'mailing.send', mailing => $PM, now => 1 );
+        my $ptrace = by( $fake, 'mailing.trace', email => 'bob@example.com' );
+        my $after = run_op( $fake, 'mailing.preview', mailing => $PM, email => 'bob@example.com' );
+        is( $after->{tracking}{trace_id}, $ptrace->{id}, 'after a send: the recipient\'s trace' );
+        ok( !exists $after->{tracking}{mail_id} || !defined $after->{tracking}{mail_id}, 'no mail id once the mail is gone' ) or diag explain $after->{tracking};
+        is( $after->{tracked_links}[0]{short_url}, 'https://odoo.example/r/abc', 'the tracked links Odoo made' );
+        my $mail = $fake->insert( 'mail.mail', { mailing_id => $PM, state => 'outgoing', email_to => 'cat@example.com' } );
+        $fake->record( 'mailing.trace', by( $fake, 'mailing.trace', email => 'cat@example.com' )->{id} )->{mail_mail_id} = $mail;
+        my $live = run_op( $fake, 'mailing.preview', mailing => $PM, email => 'cat@example.com' );
+        is( $live->{tracking}{mail_id}, $mail, 'while the mail exists, its id' );
+        like( $live->{tracking}{path}, qr{^/mail/track/$mail/<token>/blank\.gif\z}, 'and the tracking path, token left out' );
+        my $st = run_op( $fake, 'mailing.status', mailing => $PM, traces => 1 );
+        my ($ct) = grep { $_->{email} eq 'cat@example.com' } @{ $st->{rows}[0]{traces} };
+        is( $ct->{mail_id}, $mail, 'mailing.status carries the trace\'s mail_id while the mail exists' );
     }
-    my $lone = $fake->insert( 'mailing.list', { name => 'Lone' } );
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $PC[0], list_id => $lone, opt_out => 1 } );
-    my $nm = $fake->insert( 'mailing.mailing', { subject => 'Nobody', state => 'draft', body_html => $body, mailing_model_id => 1, contact_list_ids => [$lone], write_date => stamp($T) } );
-    Odoo::Test::MailingFixture::recompute($fake);
-    my $ne = caught { run_op( $fake, 'mailing.preview', mailing => $nm ) };
-    ok( $ne && $ne->code eq 'no-recipients', 'a mailing nobody can be mailed for is refused as no-recipients' );
-    my $nb = $fake->insert( 'mailing.mailing', { subject => 'No link', state => 'draft', body_html => '<p>Hello</p>', mailing_model_id => 1, contact_list_ids => [$PN], write_date => stamp($T) } );
-    my $nl = run_op( $fake, 'mailing.preview', mailing => $nb );
-    ok( !defined $nl->{unsubscribe_url} && ( grep { /no way to opt out/ } @{ $nl->{placeholders} } ), 'a body with no unsubscribe anchor has no unsubscribe_url and says so' );
-
-    # after a send: the trace, the mail while it exists, and the tracked links Odoo made
-    $fake->insert( 'link.tracker', { mass_mailing_id => $PM, url => 'https://example.com/x?a=1&b=2', short_url => 'https://odoo.example/r/abc', count => 0 } );
-    $fx->{mail_server_down} = 1;
-    go( $fake, 'mailing.send', mailing => $PM, now => 1 );
-    my $ptrace = by( $fake, 'mailing.trace', email => 'bob@example.com' );
-    my $after = run_op( $fake, 'mailing.preview', mailing => $PM, email => 'bob@example.com' );
-    is( $after->{tracking}{trace_id}, $ptrace->{id}, 'after a send: the recipient\'s trace' );
-    ok( !exists $after->{tracking}{mail_id} || !defined $after->{tracking}{mail_id}, 'no mail id once the mail is gone' ) or diag explain $after->{tracking};
-    is( $after->{tracked_links}[0]{short_url}, 'https://odoo.example/r/abc', 'the tracked links Odoo made' );
-    my $mail = $fake->insert( 'mail.mail', { mailing_id => $PM, state => 'outgoing', email_to => 'cat@example.com' } );
-    $fake->record( 'mailing.trace', by( $fake, 'mailing.trace', email => 'cat@example.com' )->{id} )->{mail_mail_id} = $mail;
-    my $live = run_op( $fake, 'mailing.preview', mailing => $PM, email => 'cat@example.com' );
-    is( $live->{tracking}{mail_id}, $mail, 'while the mail exists, its id' );
-    like( $live->{tracking}{path}, qr{^/mail/track/$mail/<token>/blank\.gif\z}, 'and the tracking path, token left out' );
-    my $st = run_op( $fake, 'mailing.status', mailing => $PM, traces => 1 );
-    my ($ct) = grep { $_->{email} eq 'cat@example.com' } @{ $st->{rows}[0]{traces} };
-    is( $ct->{mail_id}, $mail, 'mailing.status carries the trace\'s mail_id while the mail exists' );
+    else {
+        # Odoo 18 has no public renderer: the report says so and gives what a read knows
+        my $r = run_op( $fake, 'mailing.preview', mailing => $PM );
+        is( $r->{rendered_by}, 'none', 'preview on 18: nothing is rendered' );
+        is( $r->{recipient}{email}, 'bob@example.com', 'default recipient: the first reachable subscription (Ann is opted out)' );
+        ok( !exists $r->{subject} && !exists $r->{html} && !exists $r->{text} && !exists $r->{from} && !exists $r->{unsubscribe_url}, '... and there is no subject, from, html, text or unsubscribe url' );
+        like( join( ' ', @{ $r->{placeholders} } ), qr/no public method that renders a mass mail.*mailing\.test/s, 'the placeholders say why and name mailing.test' );
+        is( $r->{state}, 'draft', 'the state is read' );
+        ok( !$r->{tracking} && !@{ $r->{tracked_links} }, 'before a send: no trace, no tracked links' );
+        is( scalar @{ rows( $fake, 'mailing.trace' ) }, 0, 'a preview makes no trace' );
+        is( run_op( $fake, 'mailing.preview', mailing => $PM, email => 'CAT@example.com' )->{recipient}{contact_id}, $PC[2], 'email= picks the contact' );
+        is( run_op( $fake, 'mailing.preview', mailing => $PM, contact => $PC[0] )->{recipient}{contact_id}, $PC[0], 'contact= picks one even if opted out' );
+        ok( $r->{fields}{rendered_by}, 'the fields block explains the report' );
+        is_deeply( [ grep { /get_mail_values/ } @{ $fx->{log} } ], [], 'no render was asked of Odoo' );
+    }
 }
 
 # --- the preview's sender, shape and the unknown-record kinds (third try-out items 2, 9, 10, 16) ---------------------------
-{
+if ($S16) {
     my $pe = sub { run_op( $fake, 'mailing.preview', mailing => $PM, email => 'bob@example.com', @_ ) };
     my $setp = sub ($key, $val) {
         my ($row) = grep { $_->{key} eq $key } @{ rows( $fake, 'ir.config_parameter' ) };
@@ -763,7 +785,7 @@ my ( $PM, $PN, @PC );
 {
     my $news = $fake->insert( 'mailing.list', { name => 'News' } );
     my @ppl = map { $fake->insert( 'mailing.contact', { name => $_, email => lc($_) . q(@example.com) } ) } qw(Ann Bob);
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $_, list_id => $news, opt_out => 0 } ) for @ppl;
+    $fake->insert( $SUB, { contact_id => $_, list_id => $news, opt_out => 0 } ) for @ppl;
     Odoo::Test::MailingFixture::recompute($fake);
     my $draft = $fake->insert( 'mailing.mailing', { subject => 'Draft one', state => 'draft', body_html => $html, body_arch => $html, mailing_model_id => 1,
         contact_list_ids => [$news], schedule_type => 'now', email_from => 'news@example.com', reply_to => 'r@example.com', reply_to_mode => 'new', write_date => stamp($T) } );
@@ -815,7 +837,7 @@ my ( $PM, $PN, @PC );
     ok( ( grep { $_->{id} == $sent && !$_->{active} } @{ $with->{rows} } ), 'archived=1 includes it, flagged inactive' );
     ok( !( grep { $_->{id} == $sent } @{ run_op( $fake, 'mailing.status' )->{rows} } ), 'and it is out of the default list' );
     like( caught { run_op( $fake, 'mailing.preview', mailing => $sent ) }->message, qr/archived; pass archived=1/, 'preview of an archived mailing asks for archived=1' );
-    ok( run_op( $fake, 'mailing.preview', mailing => $sent, archived => 1 )->{subject}, 'and allows it with archived=1' );
+    ok( run_op( $fake, 'mailing.preview', mailing => $sent, archived => 1 )->{ $S16 ? 'subject' : 'recipient' }, 'and allows it with archived=1' );
     my $rp = run_op( $fake, 'mailing.archive', mailing => $sent, active => 1 );
     is_deeply( buckets($rp), { restore => 1 }, 'active=1 restores' );
     my ( undef, $rsres ) = go( $fake, 'mailing.archive', mailing => $sent, active => 1 );
@@ -838,11 +860,11 @@ my ( $PM, $PN, @PC );
     my $twin2 = $fake->insert( 'mailing.list', { name => 'Twin' } );
     my %c = map { $_ => $fake->insert( 'mailing.contact', { name => ucfirst $_, email => "$_\@example.com", company_name => "$_ Ltd" } ) } qw(ann bob cat);
     my $dup = $fake->insert( 'mailing.contact', { name => 'Ann again', email => 'ANN@Example.com' } );
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $c{ann}, list_id => $news, opt_out => 0 } );
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $c{ann}, list_id => $old, opt_out => 1 } );
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $c{bob}, list_id => $news, opt_out => 1 } );
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $c{cat}, list_id => $news, opt_out => 0 } );
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $dup, list_id => $old, opt_out => 0 } );
+    $fake->insert( $SUB, { contact_id => $c{ann}, list_id => $news, opt_out => 0 } );
+    $fake->insert( $SUB, { contact_id => $c{ann}, list_id => $old, opt_out => 1 } );
+    $fake->insert( $SUB, { contact_id => $c{bob}, list_id => $news, opt_out => 1 } );
+    $fake->insert( $SUB, { contact_id => $c{cat}, list_id => $news, opt_out => 0 } );
+    $fake->insert( $SUB, { contact_id => $dup, list_id => $old, opt_out => 0 } );
     Odoo::Test::MailingFixture::recompute($fake);
     my $m = $fake->insert( 'mailing.mailing', { subject => 'To news', state => 'draft', body_html => $html, mailing_model_id => 1, contact_list_ids => [$news], create_date => '2026-10-01 08:00:00', write_date => stamp($T) } );
     Odoo::Test::MailingFixture::recompute($fake);
@@ -900,7 +922,7 @@ my ( $PM, $PN, @PC );
     my ($dc) = grep { $_->{action} eq 'custom' } @{ $dp->changes };
     is( $dc->{kind}, 'delete-contact', 'a custom change (the runner does not recreate a plain unlink)' );
     is( $dc->{before}{name}, 'Cat', 'with a before-image' );
-    is( scalar @{ $dc->{before}{subscription_list_ids} }, 1, 'that includes the subscriptions' );
+    is( scalar @{ $dc->{before}{$SUBF} }, 1, 'that includes the subscriptions' );
     like( $dc->{reason}, qr/its 1 subscription\(s\) go with it \(News\)/, 'the reason says what cascades' );
     my $eff = $dp->effects->{'mailing.contact'};
     ok( ( grep { $_->{effect} =~ /^1 trace of mailing $m keeps its id and email; the contact is gone/ } @$eff ), 'the effects say what the traces keep and lose' ) or diag explain $eff;
@@ -920,7 +942,7 @@ my ( $PM, $PN, @PC );
     ok( $res->ok && $res->verified == 2, 'deleted, and the absence read back' );
     ok( !$fake->record( 'mailing.contact', $c{ann} ), 'the contact is gone' );
     cmp_ok( run_op( $fake, 'mailing.status', mailing => $m )->{rows}[0]{recipients_now}, '<', $now_before, 'recipients_now follows the lists: it falls when their contacts are deleted' );
-    ok( !( grep { $_->{contact_id} == $c{ann} } @{ rows( $fake, 'mailing.contact.subscription' ) } ), 'its subscriptions went with it' );
+    ok( !( grep { $_->{contact_id} == $c{ann} } @{ rows( $fake, $SUB ) } ), 'its subscriptions went with it' );
     ok( $fake->record( 'mailing.list', $old ) && $fake->record( 'mailing.list', $news ), 'the lists stay' );
     my ( $rplan, $rres ) = revert_of( $fake, $dir );
     is_deeply( buckets($rplan), { 'undo-delete' => 2 }, 'the revert plans two recreates' );
@@ -928,7 +950,7 @@ my ( $PM, $PN, @PC );
     my ($ann) = grep { $_->{name} eq 'Ann' } @{ rows( $fake, 'mailing.contact' ) };
     ok( $ann && $ann->{id} != $c{ann}, 'Ann is back with a new id' );
     is( $ann->{company_name}, 'ann Ltd', 'with her company' );
-    my %mem = map { $fake->record( 'mailing.list', $_->{list_id} )->{name} => $_->{opt_out} ? 1 : 0 } grep { $_->{contact_id} == $ann->{id} } @{ rows( $fake, 'mailing.contact.subscription' ) };
+    my %mem = map { $fake->record( 'mailing.list', $_->{list_id} )->{name} => $_->{opt_out} ? 1 : 0 } grep { $_->{contact_id} == $ann->{id} } @{ rows( $fake, $SUB ) };
     is_deeply( \%mem, { News => 0, Old => 1 }, 'the memberships are back, opted out where she was' );
     ok( ( grep { $_->{name} eq 'Ann again' && $_->{email} eq 'ANN@Example.com' } @{ rows( $fake, 'mailing.contact' ) } ), 'the other contact with the address is back too' );
     is( $ann->{is_blacklisted}, 1, 'and the blacklist row, which delete never touches, still applies' );
@@ -949,13 +971,13 @@ my ( $PM, $PN, @PC );
 
     my ( undef, $lres, $ldir ) = go( $fake, 'mailing.delete', list => 'Old' );
     ok( $lres->ok && !$fake->record( 'mailing.list', $old ), 'the unused list is deleted' );
-    is( scalar( grep { $_->{list_id} == $old } @{ rows( $fake, 'mailing.contact.subscription' ) } ), 0, 'its subscriptions went' );
+    is( scalar( grep { $_->{list_id} == $old } @{ rows( $fake, $SUB ) } ), 0, 'its subscriptions went' );
     ok( by( $fake, 'mailing.contact', name => 'Ann again' ), 'the contacts stay' );
     my ( undef, $lrev ) = revert_of( $fake, $ldir );
     ok( $lrev->ok, 'the revert applies' );
     my $oldback = by( $fake, 'mailing.list', name => 'Old' );
     ok( $oldback && $oldback->{id} != $old, 'the list is back with a new id' );
-    my %who = map { $fake->record( 'mailing.contact', $_->{contact_id} )->{name} => $_->{opt_out} ? 1 : 0 } grep { $_->{list_id} == $oldback->{id} } @{ rows( $fake, 'mailing.contact.subscription' ) };
+    my %who = map { $fake->record( 'mailing.contact', $_->{contact_id} )->{name} => $_->{opt_out} ? 1 : 0 } grep { $_->{list_id} == $oldback->{id} } @{ rows( $fake, $SUB ) };
     is_deeply( \%who, { Ann => 1, 'Ann again' => 0 }, 'with its subscriptions, opt-outs kept' ) or diag explain \%who;
 
     my ( undef, $fres, $fdir ) = go( $fake, 'mailing.delete', list => "$news", force => 1 );
@@ -965,9 +987,9 @@ my ( $PM, $PN, @PC );
     my ( undef, $frev ) = revert_of( $fake, $fdir );
     ok( $frev->ok, 'its revert applies' );
     my $newsback = by( $fake, 'mailing.list', name => 'News' );
-    is( scalar( grep { $_->{list_id} == $newsback->{id} } @{ rows( $fake, 'mailing.contact.subscription' ) } ), 3, 'the list is back with its three subscriptions' );
+    is( scalar( grep { $_->{list_id} == $newsback->{id} } @{ rows( $fake, $SUB ) } ), 3, 'the list is back with its three subscriptions' );
     is_deeply( $fake->record( 'mailing.mailing', $m )->{contact_list_ids}, [], 'the mailing does not get the list back (the effect said so)' );
-    for my $series ( 17, 18, 19 ) {
+    for my $series ( 17, 19 ) {
         my ($f2) = fresh( series => $series );
         my $e = caught { run_op( $f2, 'mailing.blacklisted' ) };
         ok( $e && $e->kind eq 'refused' && $e->code eq 'series', "mailing.blacklisted on $series is refused as not probed" );
@@ -979,12 +1001,12 @@ my ( $PM, $PN, @PC );
 {
     my $news = $fake->insert( 'mailing.list', { name => 'News' } );
     my $c1 = $fake->insert( 'mailing.contact', { name => 'A', email => 'a@example.com' } );
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $c1, list_id => $news, opt_out => 0 } );
+    $fake->insert( $SUB, { contact_id => $c1, list_id => $news, opt_out => 0 } );
     my $mid = $fake->insert( 'mailing.mailing', { subject => 'S', state => 'draft', mailing_model_id => 1, contact_list_ids => [$news], write_date => stamp($T) } );
     Odoo::Test::MailingFixture::recompute($fake);
     my $plan = run_op( $fake, 'mailing.send', mailing => $mid, now => 1 );
     my $c3 = $fake->insert( 'mailing.contact', { name => 'B', email => 'b@example.com' } );
-    $fake->insert( 'mailing.contact.subscription', { contact_id => $c3, list_id => $news, opt_out => 0 } );
+    $fake->insert( $SUB, { contact_id => $c3, list_id => $news, opt_out => 0 } );
     Odoo::Test::MailingFixture::recompute($fake);
     my $dir = "$runs/stale";
     mkdir $dir;
@@ -1002,7 +1024,7 @@ my ( $PM, $PN, @PC );
     my ( $f1, $fx1 ) = fresh( operator => 1 );
     my $ll = $f1->insert( 'mailing.list', { name => 'Ops' } );
     my $cc = $f1->insert( 'mailing.contact', { name => 'Ann', email => 'ann@example.com' } );
-    $f1->insert( 'mailing.contact.subscription', { contact_id => $cc, list_id => $ll, opt_out => 0 } );
+    $f1->insert( $SUB, { contact_id => $cc, list_id => $ll, opt_out => 0 } );
     my $q = $f1->insert( 'mailing.mailing', { subject => 'Queued', state => 'in_queue', mailing_model_id => 1, contact_list_ids => [$ll], write_date => stamp($T),
         body_html => '<p>a &middot; b&nbsp;c &amp; d &#169; &#xe9; &lt;b&gt; &eacute;t&eacute;</p><p><a href="/unsubscribe_from_list">Unsubscribe</a></p>',
         email_from => 'news@example.com', reply_to_mode => 'update' } );
@@ -1094,7 +1116,7 @@ my ( $PM, $PN, @PC );
         my ($f4) = fresh();
         my $l4 = $f4->insert( 'mailing.list', { name => 'Ops' } );
         my $c4 = $f4->insert( 'mailing.contact', { name => 'Ann', email => 'ann@example.com' } );
-        $f4->insert( 'mailing.contact.subscription', { contact_id => $c4, list_id => $l4, opt_out => 0 } );
+        $f4->insert( $SUB, { contact_id => $c4, list_id => $l4, opt_out => 0 } );
         my $d4 = $f4->insert( 'mailing.mailing', { subject => 'Draft', state => 'draft', mailing_model_id => 1, contact_list_ids => [$l4], write_date => stamp($T), body_html => '<p>x</p>' } );
         Odoo::Test::MailingFixture::recompute($f4);
         my ( undef, $ares ) = go( $f4, 'mailing.send', mailing => $d4, now => 1 );
@@ -1102,16 +1124,23 @@ my ( $PM, $PN, @PC );
         ok( !defined $ares->to_hash->{custom}[0]{returned}{note}, 'and no note' );
     }
 
-    # the preview: sent_from is a note, not a fault; entities decode
+    # the preview: sent_from is a note, not a fault; entities decode (Odoo 16; 18 renders none)
     my $pv = run_op( $f1, 'mailing.preview', mailing => $q );
-    like( $pv->{from_note}, qr/^the outgoing mail servers and the sender parameters not readable by this user \(ir\.mail_server needs Administration\/Settings\); the rewrite is not worked out/, 'preview: sent_from degrades with the group named' );
-    is( $pv->{sent_from}, 'news@example.com', 'and is the From as written' );
-    is( $pv->{tracking}{mail_id}, $mm1, 'preview: the trace\'s mail is named though mail.mail cannot be read' );
-    like( $pv->{tracking}{note}, qr/^whether the mail still exists not readable by this user \(mail\.mail needs Administration\/Settings\); mail_id is the trace's own record/, '... with a note that it is unchecked' );
-    # 3: the third - the derived text decodes entities
-    like( $pv->{text}, qr/^a \x{b7} b c & d \x{a9} \x{e9} <b> \x{e9}t\x{e9}$/m, 'preview: &middot; &nbsp; &amp; &#169; &#xe9; &lt; &eacute; read as their characters, a no-break space as a space' ) or diag $pv->{text};
-    unlike( $pv->{text}, qr/&(?:middot|nbsp|amp|eacute|#)/, 'no entity is left in the text' );
-    is( $pv->{text_derived_by}, 'oom', 'and the text is still said to be derived by oom' );
+    if ($S16) {
+        like( $pv->{from_note}, qr/^the outgoing mail servers and the sender parameters not readable by this user \(ir\.mail_server needs Administration\/Settings\); the rewrite is not worked out/, 'preview: sent_from degrades with the group named' );
+        is( $pv->{sent_from}, 'news@example.com', 'and is the From as written' );
+        is( $pv->{tracking}{mail_id}, $mm1, 'preview: the trace\'s mail is named though mail.mail cannot be read' );
+        like( $pv->{tracking}{note}, qr/^whether the mail still exists not readable by this user \(mail\.mail needs Administration\/Settings\); mail_id is the trace's own record/, '... with a note that it is unchecked' );
+        # 3: the third - the derived text decodes entities
+        like( $pv->{text}, qr/^a \x{b7} b c & d \x{a9} \x{e9} <b> \x{e9}t\x{e9}$/m, 'preview: &middot; &nbsp; &amp; &#169; &#xe9; &lt; &eacute; read as their characters, a no-break space as a space' ) or diag $pv->{text};
+        unlike( $pv->{text}, qr/&(?:middot|nbsp|amp|eacute|#)/, 'no entity is left in the text' );
+        is( $pv->{text_derived_by}, 'oom', 'and the text is still said to be derived by oom' );
+    }
+    else {
+        is( $pv->{rendered_by}, 'none', 'preview as the operator on 18: nothing rendered, no fault' );
+        is( $pv->{tracking}{mail_id}, $mm1, 'the trace\'s mail is named though mail.mail cannot be read' );
+        like( $pv->{tracking}{note}, qr/^whether the mail still exists not readable by this user \(mail\.mail needs Administration\/Settings\); mail_id is the trace's own record/, '... with a note that it is unchecked' );
+    }
 }
 
 # --- a refused read names the field and reads the rest (docs/specs/mailing-5.md) ---------------------------------------
@@ -1166,7 +1195,7 @@ my ( $PM, $PN, @PC );
         $g->{fields}{'mailing.contact'}{is_blacklisted}{store} = 0;
         my @l = map { $g->insert( 'mailing.list', { name => $_ } ) } qw(Alpha Beta);
         my $c = $g->insert( 'mailing.contact', { name => 'Ann', email => 'ann@example.com' } );
-        $g->insert( 'mailing.contact.subscription', { contact_id => $c, list_id => $l[0], opt_out => 0 } );
+        $g->insert( $SUB, { contact_id => $c, list_id => $l[0], opt_out => 0 } );
         my $mid = $g->insert( 'mailing.mailing', { subject => 'S', state => 'draft', mailing_model_id => 1, mailing_model_real => 'mailing.contact', contact_list_ids => [ $l[0] ], write_date => stamp($T), body_html => $html } );
         Odoo::Test::MailingFixture::recompute($g);
         $g->unreadable_field( 'mailing.list', 'contact_count_blacklisted', 'Contact', 'res.partner', 'Contact Creation' );

@@ -84,7 +84,7 @@ that will receive it is the plan's note (distinct addresses,
 subscribed to some list, not blacklisted). Odoo's
 C<expected> is 0 until a send makes traces.
 
-Series: written for Odoo 16; another series is refused by name until its
+Series: Odoo 16 and 18; another series is refused by name until its
 profile is probed.
 
 =cut

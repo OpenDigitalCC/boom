@@ -432,7 +432,7 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
 # --- a pack the series does not cover ----------------------------------------
 {
     my $f18 = fake( series => 18 );
-    for my $pack (qw(crm stock sale sale_stock purchase account discuss helpdesk)) {
+    for my $pack (qw(crm stock sale sale_stock purchase account discuss helpdesk mailing)) {
         my $p = Odoo::Ops::Profile->load( pack => $pack, series => 18 );
         for my $lm ( $p->models ) {
             my $m = $p->model_name($lm);
@@ -440,15 +440,25 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
         }
     }
     my $r = examine( conf(), fake => $f18 );
-    is( status( $r, 'profile.mailing' ), 'info', 'the mailing pack on 18 is information, not a failure' );
-    like( by_name($r)->{'profile.mailing'}{detail}, qr/^not covered on 18: the mailing pack has a profile for 16 only; its operations are refused by name\z/, '... saying why' );
-    is( scalar( grep { /^behaviour\.mailing\./ } keys %{ by_name($r) } ), 0, 'its behaviour lines are left out' );
-    isnt( status( $r, 'profile.mailing' ), 'fail', 'no fail line for it' );
+    is( status( $r, 'profile.mailing' ), 'ok', 'the mailing pack on 18 is checked, as on 16' ) or diag by_name($r)->{'profile.mailing'}{detail};
+    like( by_name($r)->{'profile.mailing'}{detail}, qr/^series 18, 15 model\(s\)/, '... against its own 18 profile' );
+    ok( scalar( grep { /^behaviour\.mailing\./ } keys %{ by_name($r) } ), 'and its behaviour lines are there' );
     ok( $r->{summary}{exit} < 2, 'doctor on a healthy 18 exits 0 or 1' ) or diag nonok($r);
     is( status( $r, 'profile.stock' ), 'warn', 'the stock profile falling back to 17 stays a warning' );
     like( by_name($r)->{'profile.stock'}{detail}, qr/no stock profile for series 18; using 17/, '... saying so' );
     my $r16 = examine( conf() );
     is( status( $r16, 'profile.mailing' ), 'ok', 'on 16 the mailing pack is checked as before' );
+    # a series with no profile of its own is information: the nearest below is another series
+    my $f19 = fake( series => 19 );
+    my $p19 = Odoo::Ops::Profile->load( pack => 'mailing', series => 19 );
+    for my $lm ( $p19->models ) {
+        my $m = $p19->model_name($lm);
+        $f19->{fields}{$m} = { %{ $f19->{fields}{$m} // {} }, map { $_ => { type => 'char', store => 1 } } @{ $p19->physical_fields($lm) } };
+    }
+    my $r19 = examine( conf(), fake => $f19 );
+    is( status( $r19, 'profile.mailing' ), 'info', 'the mailing pack on 19 is information, not a failure' );
+    like( by_name($r19)->{'profile.mailing'}{detail}, qr/^not covered on 19: the mailing pack has no profile for this series \(the nearest below is 18's\); its operations are refused by name\z/, '... saying why' );
+    is( scalar( grep { /^behaviour\.mailing\./ } keys %{ by_name($r19) } ), 0, 'its behaviour lines are left out' );
 }
 
 # --- the command line, without a network ------------------------------------

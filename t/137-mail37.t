@@ -65,7 +65,7 @@ sub contact ($fake, $email) { by( $fake, 'mailing.contact', email_normalized => 
 sub fresh (%o) {
     $runs = sprintf q(%s/runs%d), $tmp, ++$n;
     mkdir $runs;
-    my ( $fake, $fx ) = Odoo::Test::MailingFixture->fake(%o);
+    my ( $fake, $fx ) = Odoo::Test::MailingFixture->fake( series => $ENV{OOM_MAILING_FAKE_SERIES} // 16, %o );
     $fx->{now} = stamp($T);
     return ( $fake, $fx );
 }
@@ -148,7 +148,7 @@ sub seed ($fake) {
     ok( $e && $e->kind eq 'usage', 'two ways in are a usage error' );
     spew( "$tmp/countries.csv", "email,country\nbob\@example.com,JP\n" );
     is_deeply( buckets( run_op( $fake, 'mailing.contact_country', rows => "$tmp/countries.csv" ) ), { set => 1 }, 'a CSV file is read' );
-    for my $series ( 17, 18 ) {
+    for my $series ( 17, 19 ) {
         my ($f2) = fresh( series => $series );
         $e = caught { run_op( $f2, 'mailing.contact_country', records => [ { email => 'a@b.c', country => 'AU' } ] ) };
         ok( $e && $e->code eq 'series', "series $series is refused as not probed" );
@@ -307,7 +307,7 @@ sub seed ($fake) {
 
     # one address on two contacts in different parts
     my $twin = $fake->_create( 'mailing.contact', { name => 'Ann twin', email => 'ann@example.com', email_normalized => 'ann@example.com', country_id => cid( $fake, 'US' ) } );
-    $fake->_create( 'mailing.contact.subscription', { contact_id => $twin, list_id => by( $fake, 'mailing.list', name => 'News' )->{id}, opt_out => 0 } );
+    $fake->_create( ( $ENV{OOM_MAILING_FAKE_SERIES} // 16 ) == 18 ? 'mailing.subscription' : 'mailing.contact.subscription', { contact_id => $twin, list_id => by( $fake, 'mailing.list', name => 'News' )->{id}, opt_out => 0 } );
     Odoo::Test::MailingFixture::recompute($fake);
     $r = run_op( $fake, 'mailing.partition', lists => 'News', parts => \@parts );
     is( $r->{whole}{in_several_parts}{count}, 0, 'no contact is in two parts' );

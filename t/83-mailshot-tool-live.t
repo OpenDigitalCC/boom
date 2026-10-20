@@ -49,6 +49,7 @@ my $cfg = Odoo::Ops::Config->new( %$base_cfg, approval => 'self', mailcatcher =>
 
 my $odoo = Odoo::Client->new( map { $_ => $cfg->get($_) } grep { defined $cfg->get($_) } qw(url db login api_key_file transport ssl_ca_file) );
 my $series = $odoo->server_series;
+my $S16 = $series == 16;
 plan skip_all => 'mass_mailing is not installed' if !@{ $odoo->model('ir.module.module')->search_read( [ [ 'name', '=', 'mass_mailing' ], [ 'state', '=', 'installed' ] ], ['name'] ) };
 ok( $odoo->uid, "signed in on Odoo $series" );
 
@@ -139,9 +140,11 @@ $t = tool();
 is( $t->test( mailing => $mid, to => $test_to ), 0, 'test exits 0' ) or diag $buf;
 is( $t->result->{mail}{source}, 'catcher', 'the mail was read from the catcher' );
 like( $buf, qr/as the catcher at \S+ holds it/, 'and the output says so' );
-like( $buf, qr/subject: \Q$subject\E/, 'the subject' );
+# Odoo 18 prefixes a test mail's subject with [TEST]
+like( $buf, $S16 ? qr/subject: \Q$subject\E/ : qr/subject: \[TEST\] \Q$subject\E/, 'the subject' );
 like( $buf, qr/Autumn news/, 'the text part' );
-like( $buf, qr{unsubscribe link: \S+/mailing/$mid/confirm_unsubscribe\?\S*token=<signed>}, 'the unsubscribe link Odoo rewrote, token elided' );
+if ($S16) { like( $buf, qr{unsubscribe link: \S+/mailing/$mid/confirm_unsubscribe\?\S*token=<signed>}, 'the unsubscribe link Odoo rewrote, token elided' ) }
+else      { like( $buf, qr{unsubscribe link: \S+/unsubscribe_from_list \(Odoo's generic link: a test mail carries no recipient's own}, 'on 18 the test mail keeps Odoo\'s generic link and the output says so' ) }
 is( scalar @{ catch( $subject, to => $test_to ) }, 1, 'one test mail in the catcher' );
 
 # without the catcher in the config: the preview, and it says so
@@ -150,7 +153,8 @@ is( scalar @{ catch( $subject, to => $test_to ) }, 1, 'one test mail in the catc
     open my $fh, '>', \my $b;
     my $p = Odoo::Tools::Mailshot->new( config => $nocfg, conf => $conf_path, out => $fh );
     is( $p->test( mailing => $mid, to => $test_to ), 0, 'test with no catcher in the config' );
-    is( $p->result->{mail}{source}, 'preview', 'falls back to mailing.preview' );
+    is( $p->result->{mail}{source}, $S16 ? 'preview' : 'none', $S16 ? 'falls back to mailing.preview' : 'on 18 mailing.preview renders nothing, and the tool says so' );
+    like( $b, qr/no public renderer for a mass mail/, '... in words' ) if !$S16;
     like( $b, qr/no mailcatcher key: oom-mailshot test shows mailing\.preview's rendering instead; on a development cluster add `mailcatcher = http:\/\/127\.0\.0\.1:8025`/, 'and says plainly which it did, in the words doctor uses' );
 }
 

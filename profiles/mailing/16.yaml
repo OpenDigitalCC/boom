@@ -44,6 +44,7 @@ models:
       updated: write_date
       created: create_date
       active: active
+      ab_testing: ab_testing_enabled  # a mailing that sends a random share of its recipients; its remaining set is not the domain's
       total: total                    # contacts of the lists, opted-out and blacklisted included; expected is 0 until traces exist
       expected: expected              # traces made
       scheduled: scheduled

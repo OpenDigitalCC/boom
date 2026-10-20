@@ -487,14 +487,14 @@ SKIP: {
     my %k = map { $_->{name} => $_ } @{ Odoo::Ops::Core::Doctor->examine($conf_path)->{checks} };
     is( $k{'transport.session'}{status}, 'info', 'doctor on the API-key config: transport.session is information' );
 
-    # a pack the series does not cover is information (the mailing profile is 16 only), so a healthy 18 exits 0 or 1
+    # a pack the series does not cover is information (the mailing profiles are for 16 and 18), so a healthy 19 exits 0 or 1
     my $d = Odoo::Ops::Core::Doctor->examine($conf_path);
-    if ( $series != 16 ) {
+    if ( $series != 16 && $series != 18 ) {
         is( $k{'profile.mailing'}{status}, 'info', "doctor on $series: profile.mailing is information" ) or diag $k{'profile.mailing'}{detail};
         # a server without mass_mailing says that first (the module, not the series); one with it says the series
-        like( $k{'profile.mailing'}{detail}, qr/^(?:not applicable here: module mass_mailing is not installed|not covered on $series: the mailing pack has a profile for 16 only)/, '... saying why' );
+        like( $k{'profile.mailing'}{detail}, qr/^(?:not applicable here: module mass_mailing is not installed|not covered on $series: the mailing pack has no profile for this series)/, '... saying why' );
         is( scalar( grep { /^behaviour\.mailing\./ } keys %k ), 0, '... and its behaviour lines are left out' );
-        cmp_ok( $d->{summary}{exit}, '<', 2, 'doctor on demo18 exits 0 or 1' ) or diag $d->{summary}{text} if $series == 18;
+        cmp_ok( $d->{summary}{exit}, '<', 2, 'doctor on demo19 exits 0 or 1' ) or diag $d->{summary}{text} if $series == 19;
         diag "doctor on $series: $d->{summary}{text}";
     }
     else {

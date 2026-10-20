@@ -31,7 +31,7 @@ sub spew ($path, $text) { open my $fh, '>', $path or die "$path: $!"; print {$fh
 sub fresh () {
     $runs = sprintf q(%s/runs%d), $tmp, ++$n;
     mkdir $runs;
-    ( $fake, $fx ) = Odoo::Test::MailingFixture->fake;
+    ( $fake, $fx ) = Odoo::Test::MailingFixture->fake( series => $ENV{OOM_MAILING_FAKE_SERIES} // 16 );
     $fx->{now} = stamp($T);
 }
 sub tl (%o) { return (tool(%o))[0] }

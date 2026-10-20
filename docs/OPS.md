@@ -897,10 +897,10 @@ after it (a skipped check says which failure it waits on):
   line stays `ok` (it counts them: `1 not applicable here`); a field whose
   module is installed, or that names none, is still a `fail`. A pack whose own readiness test (the `ready` the mailing
   operations call) refuses the server's series by name (`refused/series`: the
-  mailing pack, whose profile is for 16 only) is one `info` line, `profile.mailing not covered on 18: the mailing pack
-  has a profile for 16 only; its operations are refused by name`, with its
+  mailing pack on 19, whose profiles are for 16 and 18) is one `info` line, `profile.mailing not covered on 19: the mailing pack
+  has no profile for this series (the nearest below is 18's); its operations are refused by name`, with its
   behaviour lines left out, because nothing is broken: a healthy
-  18 exits 0 or 1. `profile.stock no stock profile for series 18;
+  19 exits 0 or 1. `profile.stock no stock profile for series 18;
   using 17` is a warning, because the confirms make stock moves. Models without a behaviour file are named on one line. For
   each model doctor reads beyond the login has one `probe.rights:<model>` line
   (`ir.model.data`, `ir.cron`, `ir.mail_server`, `ir.config_parameter`):
@@ -1239,8 +1239,8 @@ shows it.
   `side effects: N standing`) and `failed_lines` / `fix_lines` (what an apply
   that failed prints). `oom-ops` and `oom-mailshot` call the same code.
 - `oom-mailshot` (`Odoo::Tools::Mailshot`): a mailing from contacts to
-  progress (`audience`, `prepare`, `partition`, `test`, `send`, `watch`, `status`,
-  `open-check`, `cleanup`), in the order and with the rules of
+  progress (`audience`, `prepare`, `partition`, `test`, `send`, `drip`, `watch`,
+  `status`, `open-check`, `click-check`, `cleanup`), in the order and with the rules of
   `docs/use-cases/mailshot.md` ("With the tool"). `perldoc oom-mailshot` has
   the options and exit codes. After a send, `prepare` of the same subject and
   list prints `mailing.create`'s `sent before` note, and `audience` of a list
@@ -2975,7 +2975,7 @@ meets the operations: by family (`core`, `comms`, `crm`, `stock`, `mailing`,
 `mailshot` tool), the core family by name (so `core.report` and `core.reports`
 sit among the core reads and the state operations with their packs), and the
 features last. `oom-mailshot` runs on the mailing pack, so where the pack's
-operations are refused by name (17 to 20: the profile is for 16 only) the
+operations are refused by name (17, 19 and 20: the pack has profiles for 16 and 18 only) the
 `mailshot.*` rows are `ref` with the same reason, not `-`; `t/43-matrix.t`
 holds them to the grade of the pack. The file carries the order; `Matrix.pm` does not sort, and
 `t/43-matrix.t` fails a row put out of place.
@@ -3003,14 +3003,51 @@ that write plan first and go through approve and apply like every other
 `comms.send` stays the one-to-one follow-up; this is the bulk mail, with
 Odoo's unsubscribe handling.
 
-**Series.** Written from the 16.0 source and proved live on 16 (demo16,
-`t/85-mailing-live.t`, 2026-10-15). `profiles/mailing/16.yaml` maps the
-models, fields and the names of the methods and cron xml ids the pack calls;
-`behaviours/mailing.mailing/16.yaml` and `behaviours/mailing.contact/16.yaml`
-say what a create or an action does beyond the record. 17, 18 and 19 have no
-profile: every `mailing.*` operation refuses them by name (`series`, "not
-probed on Odoo 18"), and does not borrow the 16 file. A later series is a
-profile and a probe.
+**Series.** Odoo 16 and 18. Written from the 16.0 source and proved live on 16
+(demo16, `t/85-mailing-live.t`, 2026-10-15), and from the 18.0 source and proved
+live on 18 (demo18, `t/85`, `t/83`, `t/139`, `t/143`, 2026-10-20).
+`profiles/mailing/16.yaml` and `profiles/mailing/18.yaml` map the models, fields
+and the names of the methods and cron xml ids the pack calls;
+`behaviours/mailing.mailing/`, `mailing.list/` and `mailing.contact/` (a file for
+each series) say what a create or an action does beyond the record. 17, 19 and
+20 have no profile: every `mailing.*` operation refuses them by name (`series`,
+"not probed on Odoo 19"), and does not borrow another series' file. A later
+series is a profile and a probe. What 18 does differently, and how the pack
+follows it:
+
+- The subscription model is `mailing.subscription`, with the contact's
+  `subscription_ids` and the opt-out time `opt_out_datetime`; the profile maps
+  them under the same logical names (`subscription`, `since`), so
+  `mailing.subscribe`, `mailing.contacts`, `mailing.lists` and
+  `mailing.delete` (with the memberships a revert recreates) run unchanged.
+- The unsubscribe link of a sent mail reads
+  `/mailing/<id>/confirm_unsubscribe?document_id=&email=&hash_token=` and the
+  opt-out is `GET /mailing/<id>/unsubscribe` with the same query (16:
+  `res_id`, `token`, `/mail/mailing/<id>/unsubscribe`). The anchor a body
+  carries is the same on both, `/unsubscribe_from_list`, which Odoo rewrites at
+  send, so `mailing.create`'s check is unchanged.
+- `mailing.test` mails the mailing with the subject prefixed `[TEST] ` and
+  leaves the unsubscribe anchor as Odoo's generic link (a test mail has no
+  recipient to sign one for); 16 rewrites it. `oom-mailshot test` says so
+  under `unsubscribe link:`.
+- `mailing.preview` renders nothing on 18: Odoo 18 has no public method that
+  renders a mass mail for a recipient (16's `get_mail_values` is the private
+  `_prepare_mail_values` there, and private methods cannot be called over RPC),
+  and OOM does not imitate Odoo's rendering. The report says
+  `rendered_by: none` and gives the recipient, `state`, and after a send
+  `tracking` and `tracked_links`; `mailing.test` is the way to see the mail.
+  `oom-mailshot click-check` needs only the links and works.
+- A cancelled recipient (opted out, blacklisted, repeated address) has a trace in
+  `cancel` and a `mail.mail` in `cancel` on both series; a delivered mail's row
+  is deleted on both.
+- Sending: 16 creates and sends a mass mailing in slices of `mail.batch_size`
+  (default 500) within one `action_send_mail`; 18 creates the mails in the
+  same slices and sends at once only up to `mail.mail.force.send.limit`
+  (default 100) recipients, else leaves them `outgoing` for the mail queue
+  cron, which drains a queued mailing without a pause (a job that reports
+  progress is re-run up to ten times in a row, then rescheduled at once). The
+  parameters are unset on the cluster's instances. MAPPER-SPEC section 9 has
+  each difference with its source and its evidence.
 
 **Reads**
 
@@ -3062,6 +3099,12 @@ profile and a probe.
   with `exception_note` for a user Odoo does not let read `mail.mail`) and a
   `note` in words when any is not zero. The counts come from the traces and
   agree with Odoo's own `scheduled` and `failed`.
+  With `remaining=1` a mailing to lists also carries `remaining`: the recipients
+  Odoo would send to now, worked out the way its private
+  `_get_remaining_recipients` does (the contacts of the mailing's domain that
+  have no trace of it); null with `remaining_note` for a domain OOM cannot
+  read. A mailing sent in chunks is `done` with `remaining` above 0 until its
+  last chunk.
 - `mailing.partition` (`lists`, `parts` JSON or `parts_file`, `check`): the
   parts of one message, each a name and `country_in` or `country_not_in`
   (ISO codes, unknown ones refused `usage`, naming them), and whether they
@@ -3190,7 +3233,9 @@ profile and a probe.
   under the mailing's own subject, sent at once, and no counter moves. Apply
   reads the outcome Odoo logs on the mailing and fails the change if any
   address did not get it. A mailing that is not draft or in_queue is refused
-  (`not-testable`). A test cannot be recalled, so a revert holds it.
+  (`not-testable`). A test cannot be recalled, so a revert holds it. On 18 the
+  mail's subject is prefixed `[TEST] ` and its unsubscribe anchor is Odoo's
+  generic link.
 - `mailing.send` (`mailing`, `now`, `max` 500): refuses by name
   `not-draft`, `not-a-list-mailing`, `no-recipients` (the refusal counts
   opted-out, blacklisted and address-less contacts) and `over-max`, and
@@ -3221,6 +3266,42 @@ profile and a probe.
   worker sends it within seconds, at its schedule date for a scheduled one;
   the daily interval of the queue cron matters only with no cron worker.
   A send cannot be taken back; a revert holds it.
+  **`chunk=N`** sends the next N of the mailing's remaining recipients and
+  leaves the rest, for a caller that keeps under a mail server's hourly
+  limit (`oom-mailshot drip` is the helper that repeats it). Who remains is
+  what Odoo's `_get_remaining_recipients` gives: the contacts the mailing's
+  domain gives, less those with a trace of the mailing (that method is
+  private, so OOM works the same out; `mailing.status remaining=1` reads it).
+  The N are the first by contact id. The plan names the chunk's size and
+  how many remain before and after, and counts who of the chunk Odoo will
+  mail and who it cancels (opted out, blacklisted). Apply passes exactly
+  those contacts to `action_send_mail(res_ids)` (public on 16 and 18, and
+  sending only the contacts given), reads the new traces back, and reports
+  `traces_made`, `traces_by_status` and `remaining`; the change is verified
+  when the traces made equal the chunk and the mailing is `done`. A chunk
+  over Odoo 18's `mail.mail.force.send.limit` is left `outgoing` by Odoo and
+  pushed by the apply, as `now` does. The mailing is a `draft`, or `done` with
+  recipients left (`not-draft` otherwise); `in_queue` and `sending` are
+  refused `queued`. Other refusals: `nothing-remaining`, `ab-testing` (Odoo
+  picks a random share of an A/B test's recipients, so the remaining set is not
+  the domain's), `unreadable-domain`, `over-max` (`max` limits the chunk), and
+  a plan applied after another chunk gave its recipients traces, which is
+  `stale` (or refused at apply naming the recipients that already have one).
+  **Odoo does not send the rest in the meantime.** `action_send_mail` ends every
+  send with the mailing `done`, whatever recipients remain (16
+  `mailing.py` 1045-1075; 18 `_action_send_mail` 1100-1155), so the mailing is
+  `done` between chunks and not `sending`. The mass-mailing queue job,
+  `_process_mass_mailing_queue` (cron `mass_mailing.ir_cron_mass_mailing_queue`),
+  searches `state in ('in_queue', 'sending')` only (16: 1108; 18: 1175), so it
+  never takes a done mailing; a mailing put `in_queue` (by `action_put_in_queue`,
+  which a chunk never calls) would be taken, and its job sends every recipient
+  that remains in one run (18 re-runs it up to ten times in a row). The mail
+  queue cron sends the `mail.mail` rows that exist, and the recipients not yet
+  given to a chunk have none. `t/143-mail38-live.t` ran `mailing.process` (the
+  job in the request, then the mail queue) after each chunk on demo16 and
+  demo18: the catcher and the traces held exactly the chunks sent. Odoo's own
+  state therefore says `done` for a partly sent mailing; `remaining` says how
+  many are left.
 - `mailing.process` (`mailing` optional): pushes Odoo's two queues now, as
   two changes in order: the mass-mailing cron
   (`mass_mailing.ir_cron_mass_mailing_queue` through
@@ -3235,7 +3316,9 @@ profile and a probe.
   state is refused (`not-queued`). Note that an unscheduled mailing leaves
   the queue within seconds; cancel is for one scheduled ahead.
 - `mailing.preview` (`mailing`, `email` or `contact`, `archived`, `html`; a read):
-  the mail one recipient would get, without sending and without a catcher.
+  the mail one recipient would get, without sending and without a catcher
+  (Odoo 16; on 18 `rendered_by` is `none`, see "Series" above, and what follows
+  about the rendered keys is 16's).
   The recipient is the contact with that address (or id), else the first
   reachable subscription. Returns `subject`, `from`, `sent_from`, `from_note`,
   `reply_to`, `text` and `html` (text first), `recipient`, `unsubscribe_url`,
@@ -3433,10 +3516,8 @@ administrator's rights. Three rules make it so.
   the send follow the stored domain. An unsubscribe link of a part opts the
   address out of every list the mailing names, whatever the domain. Proved
   live on demo16, 2026-10-19 (`t/139-mail37-live.t`). On 18 the same code
-  reads the same from the 18.0 source; demo18 has no `mass_mailing`, so
-  nothing was run there, and the mailing operations are refused `not-applicable`
-  (no module) and, on a server that has it, `series` (the pack has a profile
-  for 16 only).
+  reads the same from the 18.0 source and was proved live on demo18,
+  2026-10-20 (`t/139-mail37-live.t`).
 - `mailing.preview`'s derived text decodes HTML entities (named, decimal and
   hex, through `HTML::Entities`, `libhtml-parser-perl`): `&middot;` is `·`, a
   `&nbsp;` is a space. It is still `text_derived_by: oom`.
@@ -3460,7 +3541,11 @@ Offline: `t/42-mailing.t` on `t/lib/Odoo/Test/MailingFixture.pm` (a fake
 mass_mailing that keeps the facts above); the regional parts, the contacts'
 country, the partition and a done mailing's mail to go in `t/137-mail37.t`
 and, through the tool, `t/138-mail37-tool.t` (live: `t/139-mail37-live.t`,
-same gates). Live: `t/85-mailing-live.t`,
+same gates; mail-38: the chunked send in `t/141-mail38-chunk.t` and
+`oom-mailshot drip` in `t/142-mail38-drip.t` on both fakes, the pack's own tests
+run again against the 18 shapes by `t/140-mail38.t` (the fixture takes
+`series => 18`, and `OOM_MAILING_FAKE_SERIES=18` makes `t/42`, `t/46`, `t/137`
+and `t/138` use it), live `t/143-mail38-live.t` on 16 and 18). Live: `t/85-mailing-live.t`,
 gated by `ODOO_OOM_OPS_CONF` and `ODOO_OOM_LIVE_MAILING=1`, with the mail
 catcher at `ODOO_OOM_MAILCATCHER` (default `http://127.0.0.1:8025`). The
 workflow on top of these operations is `oom-mailshot` (see "Tools"): offline

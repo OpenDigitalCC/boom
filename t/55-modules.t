@@ -149,7 +149,7 @@ sub not_applicable ( $e, $re, $what ) {
     not_applicable( $e, qr/mailing\.lists: the mailing pack is not applicable here: module mass_mailing is not installed/, 'mailing.lists on a server without mass_mailing' );
     unlike( "$e", qr/series|probed/, '... and does not blame the series' );
 
-    my $m = fake( [qw(base mass_mailing)], series => 18, fields => { 'mailing.list' => { name => $char->() } } );
+    my $m = fake( [qw(base mass_mailing)], series => 19, fields => { 'mailing.list' => { name => $char->() } } );
     my $s = caught { run_op( $m, 'mailing.lists' ) };
     ok( $s && ( $s->code // '' ) eq 'series', 'with mass_mailing installed the series check still speaks' );
 
