@@ -80,6 +80,13 @@ rows:
     18: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner read by id; a plain crm.lead create faults on the demo18 instance, so no lead was read there)" }
     19: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner and a lead read by id, a many2one as id and label with its text type, a missing id refused)" }
     20: { grade: not-probed }
+  - name: core.group
+    kind: operation
+    16: { grade: live, evidence: "t/153-acct40-live.t 2026-10-21: 71 checks on 16 (a group by partner and month, aggregates, the group's own domain drilled into, refusals; core.read paged by offset with total)" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/153-acct40-live.t 2026-10-21: 71 checks on 18 (the same)" }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
   - name: core.has_groups
     kind: operation
     16: { grade: live, evidence: "t/79-core-has-groups-live.t 2026-10-18: 6 of 6 (26 assertions): a stamped internal and a stamped portal user, each on their own session" }
@@ -94,6 +101,13 @@ rows:
     18: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
     19: { grade: live, evidence: "t/96-core-import-live.t 2026-10-13: 31 checks on each of 16, 17, 18 and 19" }
     20: { grade: not-probed }
+  - name: core.mail
+    kind: operation
+    16: { grade: live, evidence: "t/153-acct40-live.t 2026-10-21: 71 checks on 16 (the invoice template with its PDF to a stamped partner, an extra recipient, the mail and its PDF in the catcher, the holds, a stale plan, the rows form)" }
+    17: { grade: refused, evidence: "Odoo::Ops::Core::Mail refuses by name: the composer is met on 16 and 18 only" }
+    18: { grade: live, evidence: "t/153-acct40-live.t 2026-10-21: 71 checks on 18 (the same, with the invoice report named in reports)" }
+    19: { grade: refused, evidence: "Odoo::Ops::Core::Mail refuses by name: the composer is met on 16 and 18 only" }
+    20: { grade: refused, evidence: "Odoo::Ops::Core::Mail refuses by name: the composer is met on 16 and 18 only" }
   - name: core.make
     kind: operation
     16: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner and a lead made, named, read back and reverted away; the lead is not judged by the CRM pack's probability-manual)" }
@@ -479,6 +493,27 @@ rows:
     18: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 110/110 on 18 (transitions, holds, effects, undo by revert, revert and import holds)" }
     19: { grade: live, evidence: "t/49-documents-pack-live.t 2026-10-15: 111/111 on 19 (transitions, holds, effects, undo by revert, revert and import holds)" }
     20: { grade: refused, evidence: "Odoo::Ops::Documents::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/account/20.yaml)" }
+  - name: account.reconcile
+    kind: operation
+    16: { grade: live, evidence: "t/153-acct40-live.t 2026-10-21: 71 checks on 16 (holds in Odoo's words, a full reconcile read back with A-number matching, a partial one, the revert, a stale plan)" }
+    17: { grade: refused, evidence: "account.reconcile refuses by name: met on 16 and 18 only" }
+    18: { grade: live, evidence: "t/153-acct40-live.t 2026-10-21: 71 checks on 18 (the same, matching_number the full reconcile's id or P and a number)" }
+    19: { grade: refused, evidence: "account.reconcile refuses by name: met on 16 and 18 only" }
+    20: { grade: refused, evidence: "account.reconcile refuses by name: met on 16 and 18 only" }
+  - name: account.unreconcile
+    kind: operation
+    16: { grade: live, evidence: "t/153-acct40-live.t 2026-10-21: 71 checks on 16 (the partials named, removed and read back, the revert reconciles again, not-reconciled)" }
+    17: { grade: refused, evidence: "account.unreconcile refuses by name: met on 16 and 18 only" }
+    18: { grade: live, evidence: "t/153-acct40-live.t 2026-10-21: 71 checks on 18 (the same)" }
+    19: { grade: refused, evidence: "account.unreconcile refuses by name: met on 16 and 18 only" }
+    20: { grade: refused, evidence: "account.unreconcile refuses by name: met on 16 and 18 only" }
+  - name: account.statement_undo
+    kind: operation
+    16: { grade: source, evidence: "plan against the server live 2026-10-21 (unknown-line); the apply is offline t/154-acct40-recon.t and from the 16.0 source: the login may not create a bank statement line" }
+    17: { grade: refused, evidence: "account.statement_undo refuses by name: met on 16 and 18 only" }
+    18: { grade: source, evidence: "plan against the server live 2026-10-21 (unknown-line); the apply is offline t/154-acct40-recon.t and from the 18.0 source: the login may not create a bank statement line" }
+    19: { grade: refused, evidence: "account.statement_undo refuses by name: met on 16 and 18 only" }
+    20: { grade: refused, evidence: "account.statement_undo refuses by name: met on 16 and 18 only" }
   - name: transport.jsonrpc
     kind: transport
     16: { grade: live, evidence: "t/99-integration.t and t/98-integration-write.t 2026-10-13: the read and write paths over /jsonrpc on 16, 17, 18 and 19" }

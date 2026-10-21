@@ -4,6 +4,16 @@ libodoo-oom-perl (0.40) UNRELEASED; urgency=medium
     mail on any record; the recon and credit packs (bank reconciliation
     evidence and models, counterparty statements, debtor follow-up):
     docs/specs/acct-40.md, recon-1.md, credit-1.md.
+  * Four generic pieces for the packs (acct-40): `core.group` (Odoo's
+    `read_group` as a read operation, rows with their own `__domain`);
+    `core.read` pages with `offset` and `total`; `account.reconcile`,
+    `account.unreconcile` and `account.statement_undo` (journal items and bank
+    statement lines through Odoo's `reconcile`, `remove_move_reconcile` and
+    `action_undo_reconciliation`, naming every partial and every line removed,
+    16 and 18); `core.mail` (a mail template on any record through the
+    composer, with report attachments, extra recipients and a rows form).
+    `Odoo::Ops::Pack` gains `group`, `page`, `reconcile`, `unreconcile`,
+    `statement_undo`, `mail` and `needs` for a pack to call them.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 08:00:00 +0100
 
