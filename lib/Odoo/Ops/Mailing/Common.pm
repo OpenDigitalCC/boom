@@ -446,6 +446,23 @@ C<'|', ('country_id', '=', False), ('country_id', 'not in', [...])>, so a
 contact with no country is in it. Ids are sorted, so the same filter is
 the same text.
 
+=head2 slice_domain($domain_text, $from_id, $before_id)
+
+A domain text with a contact id range added: C<('id', '>=', FROM)> and
+C<('id', '<', BEFORE)>, either left out when undef. Odoo's domains have no
+modulo, so a slice of a part is an id range; a range with no upper bound
+takes every contact made after it was planned. The terms follow whatever the
+domain holds (the lists and a country clause), so a slice is a part of a
+part.
+
+=head2 slice_words($from_id, $before_id)
+
+The range in words: C<contacts with id 1 or more and below 4,812>.
+
+=head2 commas($n)
+
+A count with thousands commas (C<4,812>).
+
 =head2 same_domain($a, $b)
 
 True when two domain texts are the same but for white space.
@@ -472,6 +489,19 @@ sub country_domain ($op, $list_ids, $mode, $country_ids) {
     return $mode eq 'in'
         ? "$base, ('$cf', 'in', [$ids])]"
         : "$base, '|', ('$cf', '=', False), ('$cf', 'not in', [$ids])]";
+}
+
+sub slice_domain ($text, $from, $before) {
+    ( my $base = $text ) =~ s/\]\s*\z//;
+    return $base . ( defined $from ? ", ('id', '>=', $from)" : '' ) . ( defined $before ? ", ('id', '<', $before)" : '' ) . ']';
+}
+
+sub commas ($n) { scalar reverse( join ',', unpack '(A3)*', reverse $n ) }
+
+sub slice_words ($from, $before) {
+    return 'contacts with id ' . commas($from) . ' or more and below ' . commas($before) if defined $from && defined $before;
+    return 'contacts with id ' . commas($from) . ' or more (no upper bound)' if defined $from;
+    return 'contacts with id below ' . commas($before) . ' (no lower bound)';
 }
 
 sub same_domain ($x, $y) {

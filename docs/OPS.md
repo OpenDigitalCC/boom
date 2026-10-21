@@ -809,7 +809,7 @@ When the key has expired, or the login is archived, or the key was deleted, the 
 | `mailing.status` | read | how a mailing is getting on, from Odoo's counters, per recipient with `traces=1` |
 | `mailing.subscribe` | write | put contacts on a list, opt them out or take them off, from a file |
 | `mailing.contact_country` | write | set the country of mailing contacts in bulk, from a file of email and country code |
-| `mailing.partition` | read | do the country-filtered parts of one message cover every contact of the lists once |
+| `mailing.partition` | read | do the country-filtered parts of one message cover every contact of the lists once, and where a part is cut into slices |
 | `mailing.blacklist` | write | add addresses to Odoo's mail blacklist or take them off |
 | `mailing.blacklisted` | read | the rows of Odoo's mail blacklist with their reason and the contacts that have the address |
 | `mailing.delete` | write | delete a draft mailing, mailing contacts or mailing lists |
@@ -1242,7 +1242,19 @@ shows it.
   progress (`audience`, `prepare`, `partition`, `test`, `send`, `drip`, `watch`,
   `status`, `open-check`, `click-check`, `cleanup`), in the order and with the rules of
   `docs/use-cases/mailshot.md` ("With the tool"). `perldoc oom-mailshot` has
-  the options and exit codes. After a send, `prepare` of the same subject and
+  the options and exit codes. `prepare --slices N --first T --every MINUTES`
+  (with `--parts` and `--part`, or alone for the whole of the lists) makes a
+  draft for each slice of a part, each scheduled in Odoo's queue: it runs
+  `mailing.partition` with `slices` first and refuses `not-a-partition` unless
+  the parts cover the lists once, prints one plan for all the slices (each
+  slice's range in words, Odoo's contact count, the addresses it would mail, its
+  time; `--max` is the limit per slice, `over-max` before any draft with
+  `--yes`), makes the drafts as any `prepare` does and, with `--yes`, queues
+  each with `mailing.send` without `now`. The slice is named `SUBJECT [part
+  NAME, slice k of m]` in the tool's step and approval note only; the subject
+  Odoo holds is unchanged. `status` of a slice also lists the other slices of
+  its part, found as the mailings of the same subject and lists whose domains
+  differ in the id range only. After a send, `prepare` of the same subject and
   list prints `mailing.create`'s `sent before` note, and `audience` of a list
   a mailing already uses ends with `then: ... status --mailing <id>` instead
   of `prepare`. `cleanup` prints a revert's counts as it does a delete's
@@ -3198,6 +3210,26 @@ follows it:
   contact is in no part or in two, or an address is in two parts; the message
   carries the counts and the first addresses. A read; the ownership of the
   filters stays with the caller.
+  `slices` (a whole number N, at least 1) cuts each part into slices of at
+  most N contacts, for a part too big for one mailing: each slice is its own
+  draft (`mailing.create` `slice`) with its own schedule. Odoo's domains have
+  no modulo, so a slice is a contact id range. The contacts Odoo's domain gives
+  for the part now are taken in id order and cut every N, and each part
+  carries `slices`, a list of `{ n, from_id, before_id, count, first_email,
+  last_email }`: the contacts with `id >= from_id` and `id < before_id`, and
+  `count` what Odoo's `search_count` gives for the part's domain and that range
+  (the contacts the domain gives, opted-out and blacklisted ones included, as
+  its `total` counts them). The first slice has no `from_id` and the last no
+  `before_id` (null), and a slice ends where the next begins, so every contact
+  of the part, one made after the cut points were read included, is in
+  exactly one slice. `slices_note` says so and gives the last slice's headroom
+  (N less its count): contacts added before the send can take that slice
+  over N, and a slice's plan shows the count at plan time only. With
+  `slices` the parts may be left out and the whole of the lists is one part,
+  named `all`. `addresses_in_several_parts` then also holds an address on
+  contacts in two slices: Odoo drops a repeated address within one mailing
+  only, so each slice mails it, and `ok` is false and `check=1` refuses
+  `not-a-partition` for it. A `slices` below 1 is `usage`.
 
 **Contacts**
 
@@ -3305,6 +3337,30 @@ follows it:
   (`exists`) and a mailing as sent before only when its domain is the same too.
   `mailing=ID` with a filter on a mailing to another model is refused
   `not-a-list-mailing`.
+  `slice` (`{ "from_id": N, "before_id": M }`; either may be left out, not both)
+  sends the mailing to one slice of its lists, or of the part a country filter
+  gives: the contacts with `id >= from_id` and `id < before_id`
+  (`mailing.partition` `slices` gives the cut points; the first slice has no
+  `from_id` and the last no `before_id`). The domain written is Odoo's default
+  for the lists, the country clause when there is one, and the id clause
+  (`[('list_ids', 'in', [ids]), ('country_id', 'in', [...]), ('id', '>=', N),
+  ('id', '<', M)]`). The plan states the range in words (`slice: contacts with
+  id 1 or more and below 4,812 of the part`), the domain and the number of
+  contacts Odoo's own domain gives at plan time, and the domain is read back
+  after apply as for a filter. A `from_id` that is not below `before_id`, a
+  `slice` that holds neither bound or anything else, and a bound that is not a
+  contact id are `usage`; `mailing=ID` on a mailing to another model is
+  `not-a-list-mailing`. Slices of one message share subject and lists and
+  differ in the range, so none is `exists` or `sent before` because of
+  another. Odoo recomputes the domain when the lists, the model, the type or
+  the filter of a mailing are written, so a slice is written with the lists or
+  asked for again, as a filter is; a slice written without the country filter
+  a draft has replaces it, and the plan says so. Each slice has its own
+  `schedule` and is queued by `mailing.send` without `now`: Odoo's mass-mailing
+  queue job takes mailings that are `in_queue` or `sending` and whose
+  `schedule_date` has passed, and sends the contacts of the stored domain
+  that have no trace (Odoo 16 and 18, read from `_process_mass_mailing_queue`
+  and `_get_remaining_recipients`), so nothing of ours runs at the time.
 - `mailing.test` (`mailing`, `to`: addresses, default the connected user's;
   without `to` the plan notes that the address is the connected user's own
   mailbox, a real one on a real instance, and that `to=` names a test address):
@@ -3651,7 +3707,9 @@ Offline: `t/42-mailing.t` on `t/lib/Odoo/Test/MailingFixture.pm` (a fake
 mass_mailing that keeps the facts above); the regional parts, the contacts'
 country, the partition and a done mailing's mail to go in `t/137-mail37.t`
 and, through the tool, `t/138-mail37-tool.t` (live: `t/139-mail37-live.t`,
-same gates; mail-38: the chunked send in `t/141-mail38-chunk.t` and
+same gates; mail-41: slices of a part in `t/157-mail41.t`, live `t/158-mail41-live.t`
+on 16 and 18, the slices queued for a day months ahead and cancelled, one
+sent to the catcher; mail-38: the chunked send in `t/141-mail38-chunk.t` and
 `oom-mailshot drip` in `t/142-mail38-drip.t` on both fakes, the pack's own tests
 run again against the 18 shapes by `t/140-mail38.t` (the fixture takes
 `series => 18`, and `OOM_MAILING_FAKE_SERIES=18` makes `t/42`, `t/46`, `t/137`

@@ -5,6 +5,26 @@ libodoo-oom-perl (0.41) UNRELEASED; urgency=medium
     names a field of that model: such a mailing's `recipients_now` is null
     with `recipients_now_note` naming its model, and it carries no
     `remaining`. Only a mailing to lists counts contacts of lists.
+  * Slices of one part, each scheduled in Odoo's queue (mail-41), for a part
+    too big to leave in one mailing. `mailing.partition` takes `slices=N`
+    and cuts each part (or, with no parts, the whole of the lists) by contact
+    id into slices of at most N: `slices` of `{ n, from_id, before_id,
+    count, first_email, last_email }` per part, the first with no `from_id`
+    and the last no `before_id`, so every contact, one made later included,
+    is in one slice; `slices_note` gives the last slice's headroom; an
+    address on contacts in two slices is in `addresses_in_several_parts`
+    and `check=1` refuses it. `mailing.create` takes `slice={from_id,
+    before_id}` with or without a country filter: the domain written is the
+    lists' default, the country clause and the id range; the plan gives the
+    range in words and Odoo's own count, the domain is read back, and
+    `usage` refuses a range that holds nothing.
+  * `oom-mailshot prepare --slices N --first T --every MINUTES` (with
+    `--parts` and `--part`, or alone for the whole lists) makes a draft per
+    slice, prints one plan for all of them (range, Odoo's count, addresses,
+    time; `--max` per slice) and with `--yes` queues each with
+    `mailing.send` without `now`: Odoo's cron sends each at its time, with no
+    agent connected. `partition --slices` prints the cut points, and `status`
+    of a slice lists the slices of its part.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 15:17:00 +0100
 

@@ -2658,3 +2658,28 @@ Target: demo16 (with OCA `account_reconcile_oca` 16.0.2.5.1 and `partner_stateme
 - Offline `packs/recon/t/10-recon.t` (new): 887 tests on the 16 and 18 fake and the 16 fake with OCA: the pack and its lint, the normalised label, every operation with its refusals and holds, the three apply paths, the revert, a stale plan, a reconcile that fails part-way (the line is put back), taxes, the models' conditions term by term (`contains`, `not_contains`, `match_regex` anchored and lower-cased, bands, partners), the proposals Odoo's way (percentages of what is left, fixed amounts), `unknown` when the login cannot read the installed modules, a CSV with its own columns, separator, dates and decimals. `./scripts/run-tests.sh --summary`: 175 files, 13,220 tests, green.
 
 Findings: (1) On 16 with OCA the stock `Invoices/Bills Perfect Match` model has `auto_reconcile` on, so a statement line that quotes an invoice number and names the partner is reconciled when it is created; a fixture that wants such lines to reach `recon.apply` makes them anonymous. (2) A posted statement entry cannot take new items (16: `You cannot delete an item linked to a posted entry.`; 18: `You cannot modify the following readonly fields on a posted move: line_ids`); `button_draft`, a `write` of `line_ids` commands and `action_post` do it on both, and `reconcile()` then works. (3) OCA's own reconcile path is reachable from outside: a `write` of `reconcile_data_info` and `reconcile_bank_line` reconcile a line, `unreconcile_bank_line` undoes it. (4) On 18 `checked` is true on a new statement line and stays true, so it does not tell a queue line from a reconciled one; 16's `to_check` is false on both. (5) The credit agent's fixture posted payments in the first run's bank journal (it takes the first bank journal; a new journal sorted first), which blocked its removal until those payments were gone; the fixture's journal now has `sequence` 900. (6) The statement entry's items after a reconcile on 18 are read back with `matching_number` an id (`205`) and no name on the full reconcile; the pack's key `F<id>` is the same on both. (7) `account.tax.compute_all` answers over RPC on both series; `group` is `null` on 16 and the text `account.tax()` on 18.
+
+## 2026-10-21 — mail-41: slices of one part, each scheduled in Odoo's queue, live on 16 and 18
+
+Target: demo16 and demo18 of the local odoo-cluster, mail to the cluster's catcher (Mailpit) only, stamped contacts, everything removed afterwards.
+
+- `t/158-mail41-live.t` (new): 77/77 on 16, 77/77 on 18. Thirty stamped contacts on one list (eighteen in Australia, twelve in Japan) get their
+  country through `mailing.contact_country`. `mailing.partition` with `slices=7` and two parts cuts the Australian part 7, 7, 4 and the rest 7, 5;
+  the first slice of each is open below, the last open above, each ends where the next begins, and each slice's `count` equals Odoo's own
+  `search_count` for the part's domain and that range. `mailing.create` with `slice` writes the domain, reads it back as written, and the
+  mailing's `total` is the slice's seven; a range that holds nothing is refused `usage`. `oom-mailshot prepare --slices 7 --first 2027-03-01
+  10:00:00 --every 60 --yes` makes a draft per slice (the subject unchanged, each an hour after the one before), one plan for all of them, and
+  queues each with `mailing.send` without `now`: five slices `in_queue`, Odoo's `recipients` the partition's counts, no trace made. A repeat is
+  refused `sent-before`. `status` of a slice lists the slices of its part. A contact made after planning is in the Australian slice with no
+  upper bound (total 4 to 5) and in no other, and a new partition reads the same cut points. The five slices are cancelled (back to draft, still
+  no trace); one slice of the second part is sent: the catcher holds one mail for each of its five contacts and for no other, its traces are
+  those contacts, nothing is left to go.
+- Offline, `./scripts/run-tests.sh --summary`: 179 files, 13,768 tests, green. New: `t/157-mail41.t` (199, on the 16 and the 18 fake: the cut
+  points, open ends, a contact added after planning, an address on two contacts in two slices, the domain written and read back, the refusals,
+  the tool's plan and drafts, `--yes` queueing, the over-max refusal, the status grouping).
+
+Findings: (1) The filing's "recomputed only when the lists change" is narrower than Odoo's: `_compute_mailing_domain` depends on
+`mailing_model_id`, `contact_list_ids`, `mailing_type` and `mailing_filter_id` on 16 and 18. (2) A repeat of `prepare --yes` finds the slices it
+queued: `mailing.create` notes them `sent before` (any state but draft), so the tool refuses `sent-before` rather than queue twice. (3) The
+count of a slice is over the contacts Odoo's domain gives, opted-out and blacklisted ones included (Odoo's `total`); `mailing.send` mails fewer
+when some are opted out, so a slice's size bounds its mails from above.
