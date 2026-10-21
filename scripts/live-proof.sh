@@ -73,6 +73,7 @@ export ODOO_OOM_LIVE_LATENCY=1
 export ODOO_OOM_LIVE_LAB36=1
 export ODOO_OOM_LIVE_HELPDESK=1
 export ODOO_OOM_LIVE_ACCT40=1
+export ODOO_OOM_LIVE_CREDIT=1
 # the directory of the helpdesk portal and service configs (ops-hd<series>-a1, -a2, -b1, -svc)
 export ODOO_OOM_HD_DIR
 ODOO_OOM_HD_DIR=$(dirname -- "$conf")

@@ -413,8 +413,7 @@ sub _read_group_rich ($self, $model, $f, $margs, $kw) {
             $r;
         } @rows;
     }
-    @rows = @rows[ $kw->{offset} .. $#rows ] if $kw->{offset} && $kw->{offset} <= $#rows;
-    @rows = () if $kw->{offset} && $kw->{offset} > $#rows + 1;
+    @rows = $kw->{offset} > $#rows ? () : @rows[ $kw->{offset} .. $#rows ] if $kw->{offset};
     @rows = @rows[ 0 .. $kw->{limit} - 1 ] if $kw->{limit} && @rows > $kw->{limit};
     return \@rows;
 }

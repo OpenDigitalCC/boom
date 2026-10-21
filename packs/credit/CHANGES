@@ -1,0 +1,13 @@
+credit 1.0.0
+  First release: debtor follow-up as a simple review on Odoo 16 and 18 (docs/specs/credit-1.md, built on acct-40's core.group,
+  core.read paging and core.mail):
+  - Reads: credit.aged (open receivable balance per customer in age buckets by days past due, each bucket one core.group read,
+    per currency, with the credit limit and how far over it), credit.followup (customers with overdue items for a minimum of
+    days and amount, sorted as the caller asks, with the overdue total, oldest due date, items, notes and promises, activities,
+    unapplied credit and the last reminder or statement sent, read from the chatter) and credit.items (one customer's open
+    items with age, payments applied and the invoice PDF).
+  - Writes: credit.remind (a mail.template on res.partner through core.mail, the overdue invoices' PDFs attached or not),
+    credit.statement (OCA partner_statement's outstanding or activity statement rendered by Odoo, or a PDF the caller supplies)
+    and credit.note (a note, a call or a promise to pay, and an activity). Reminders and statements take rows or items, show
+    each rendered mail in the plan, and log a support line in the customer's chatter once the mail is sent.
+  - The pack lists and sends; who is chased, how and when is the caller's. It runs as the operator's own login.

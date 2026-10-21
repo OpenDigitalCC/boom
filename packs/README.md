@@ -69,5 +69,6 @@ runs `packs/crm_page/t/` with OOM's harness against the fake Odoo (`t/lib`); the
 |---|---|
 | `shop` | The online shop as a web page needs it, on Odoo 16 (`packs/shop/README.md`): the catalogue, a product, availability bands, the signed-in customer's basket, address, delivery method and confirm, and their orders. Every operation acts for the person the request is, with a service credential. |
 | `crm_page` | The CRM as a web page needs it: the pipeline (`crm_page.leads`, `crm_page.stages`), one lead (`crm_page.lead`, `crm_page.messages`), move a stage (`crm_page.stage`), a note (`crm_page.note`) and a new lead (`crm_page.create`), by id and plain `str`, `int` and `bool` parameters. |
+| `credit` | Debtor follow-up on Odoo 16 and 18 (`packs/credit/README.md`): `credit.aged`, `credit.followup` and `credit.items` read the open receivable items (age buckets, customers with overdue items, one customer's items); `credit.remind`, `credit.statement` and `credit.note` send a reminder or a statement through Odoo and log a note or promise. The pack lists and sends; the caller decides who is chased. |
 
 A pack stays here when it is meant for more than one app. A pack that encodes one customer's rules stays with that app's own tree and is loaded the same way; moving a pack between the two is copying a directory.

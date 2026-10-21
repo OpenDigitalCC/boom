@@ -46,7 +46,9 @@ C<report_name> (rendered for the same record) or C<report:ID> (rendered for that
 as a statement report of a partner sent with an invoice). The report is rendered when the plan is made
 (L<core.report|Odoo::Ops::Core::Report> inline; C<report_source> says render, attachment or auto, default auto) and the
 plan carries it, so what is sent is what was approved; rendering needs a web session unless the report has a stored
-copy. C<partners> are extra recipients (C<res.partner> ids) added to the ones the template names.
+copy. C<partners> are extra recipients (C<res.partner> ids) added to the ones the template names. C<documents> attaches files the
+caller holds, a list of C<< { name, mimetype, content_base64 } >> (a statement rendered with the C<options> of
+L<core.report|Odoo::Ops::Core::Report>, a file read from disk); a row may carry its own.
 
 C<rows> (a C<.jsonl>, C<.json> or C<.csv> file) or C<items> (a list, in-process) gives one mail per row instead,
 each C<< { model, record, template, reports?, partners? } >> with the parameters above as defaults for a row that leaves
@@ -86,6 +88,7 @@ sub params ($class) {
         reports       => { type => 'list', help => 'reports to attach, rendered by Odoo: report_name or xml id, or report:ID for another record of the report\'s model' },
         report_source => { type => 'str',  default => 'auto', help => 'where a report\'s bytes come from: render (needs a web session), attachment (the stored copy) or auto' },
         partners      => { type => 'list', help => 'extra recipients: res.partner ids' },
+        documents     => { type => 'json', help => 'documents to attach that the caller holds: a list of { name, mimetype, content_base64 } (a statement rendered with core.report options, a file)' },
         rows          => { type => 'path', help => 'rows file: .jsonl, .json (a list) or .csv with model, record, template, reports, partners' },
         items         => { type => 'json', help => 'in-process rows (a list) - for a program, not the command line' },
     };
@@ -137,7 +140,7 @@ my %FIELDS16 = map { $_ => 1 } qw(subject body_html email_from email_to email_cc
 sub _usage ($why) { Odoo::Error->throw( kind => 'usage', message => "core.mail: $why", fix => 'oom-ops describe core.mail lists the parameters' ) }
 
 sub _jobs ($self) {
-    my %p = ( map { $_ => $self->param($_) } qw(model record records template reports report_source partners) );
+    my %p = ( map { $_ => $self->param($_) } qw(model record records template reports report_source partners documents) );
     my $rows = $self->param('rows');
     my $items = $self->param('items');
     _usage('give rows or items, or model with record or records, not both') if ( defined $rows || defined $items ) && ( defined $p{record} || @{ $p{records} // [] } );
@@ -153,6 +156,7 @@ sub _jobs ($self) {
             $j{record}   = $v{records} if !defined $v{record} && defined $v{records};
             $j{reports}  = _list( $v{reports} // $p{reports} );
             $j{partners} = _list( $v{partners} // $p{partners} );
+            $j{documents} = $v{documents} // $p{documents};
             $j{report_source} //= $source;
             $j{error} = $e->{error} if defined $e->{error};
             push @jobs, \%j;
@@ -160,7 +164,7 @@ sub _jobs ($self) {
         return @jobs;
     }
     _usage('give model, with record or records, and template, or rows') if !defined $p{model} || !defined $p{template};
-    return ( { key => 'mail', model => $p{model}, record => $p{record}, ids => $p{records}, template => $p{template}, reports => $p{reports} // [], partners => $p{partners} // [], report_source => $source } );
+    return ( { key => 'mail', model => $p{model}, record => $p{record}, ids => $p{records}, template => $p{template}, reports => $p{reports} // [], partners => $p{partners} // [], documents => $p{documents}, report_source => $source } );
 }
 
 sub _list ($v) { return [] if !defined $v; return $v if ref $v eq 'ARRAY'; return [ grep { length } map { s/^\s+|\s+\z//gr } split /,/, $v ] }
@@ -237,6 +241,12 @@ sub _plan_job ($self, $plan, $j, $tcache, $series) {
             $plan->add( bucket => 'unknown-report', action => 'hold', key => $key, reason => "$me: $what: $why" );
             next;
         }
+        my ( $docs, $bad ) = _documents( $j->{documents} );
+        if ($bad) {
+            $plan->add( bucket => 'invalid', action => 'hold', key => $key, reason => "$me: $what: $bad" );
+            next;
+        }
+        push @$attachments, @$docs;
         my $r = $self->_render( $series, $t, $model, $id );
         my @rcpt = $self->_recipients( $r->{partner_ids}, \@partners, \%pfound );
         if ( !@rcpt && !length( $r->{email_to} // '' ) && !length( $r->{email_cc} // '' ) ) {
@@ -271,12 +281,25 @@ sub _calls ($self, $series) {
         ( $series == 16 ? ( [ 'mail.compose.message', 'generate_email_for_composer' ] ) : () ) ];
 }
 
+# the documents the caller supplies: [ { name, mimetype, content_base64 } ] as attachments, or (undef, why)
+sub _documents ($docs) {
+    return ( [], undef ) if !defined $docs || ( ref $docs eq 'ARRAY' && !@$docs );
+    return ( undef, 'documents is a list of { name, mimetype, content_base64 }' ) if ref $docs ne 'ARRAY';
+    my @out;
+    for my $d (@$docs) {
+        return ( undef, 'a document is { name, mimetype, content_base64 }' ) if ref $d ne 'HASH' || !length( $d->{name} // '' ) || !length( $d->{content_base64} // '' );
+        return ( undef, "document '$d->{name}' is not base64" ) if $d->{content_base64} !~ m{\A[A-Za-z0-9+/=\s]+\z};
+        push @out, { name => $d->{name}, mimetype => $d->{mimetype} // 'application/octet-stream', datas => $d->{content_base64} =~ s/\s+//gr };
+    }
+    return ( \@out, undef );
+}
+
 # the reports to attach, rendered through core.report inline: [ { name, mimetype, datas } ] or (undef, why)
 sub _reports ($self, $j, $model, $id) {
     my @out;
     for my $ref ( @{ $j->{reports} } ) {
         my ( $report, $rid ) = $ref =~ /\A(.+):(\d+)\z/ ? ( $1, 0 + $2 ) : ( $ref, $id );
-        my $rep = eval { Odoo::Ops::Pack->read( $self, 'core.report', report => $report, ( $rid == $id ? ( model => $model ) : () ), ids => [$rid], inline => 1, source => $j->{report_source} ) };
+        my $rep = eval { Odoo::Ops::Pack->read( $self, 'core.report', report => $report, ( $ref =~ /:\d+\z/ ? () : ( model => $model ) ), ids => [$rid], inline => 1, source => $j->{report_source} ) };
         if ( my $e = $@ ) {
             my $m = ref $e && $e->can('message') ? $e->message : "$e";
             return ( undef, "report '$ref': $m" =~ s/\s+\z//r ) if ref $e && $e->can('code') && ( $e->code // '' ) eq 'unknown-report';
