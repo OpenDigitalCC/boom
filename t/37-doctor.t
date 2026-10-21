@@ -465,8 +465,18 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     like( by_name($r)->{'profile.mailing'}{detail}, qr/^series 18, 15 model\(s\)/, '... against its own 18 profile' );
     ok( scalar( grep { /^behaviour\.mailing\./ } keys %{ by_name($r) } ), 'and its behaviour lines are there' );
     ok( $r->{summary}{exit} < 2, 'doctor on a healthy 18 exits 0 or 1' ) or diag nonok($r);
-    is( status( $r, 'profile.stock' ), 'warn', 'the stock profile falling back to 17 stays a warning' );
-    like( by_name($r)->{'profile.stock'}{detail}, qr/no stock profile for series 18; using 17/, '... saying so' );
+    is( status( $r, 'profile.stock' ), 'ok', 'the stock pack on 18 is checked against its own 18 profile' );
+    like( by_name($r)->{'profile.stock'}{detail}, qr/^series 18, 11 model\(s\)/, '... saying so' );
+    # a series with no stock file falls back to the nearest below, as a warning
+    my $f20 = fake( series => 20 );
+    my $p20 = Odoo::Ops::Profile->load( pack => 'stock', series => 19 );
+    for my $lm ( $p20->models ) {
+        my $m = $p20->model_name($lm);
+        $f20->{fields}{$m} = { %{ $f20->{fields}{$m} // {} }, map { $_ => { type => 'char', store => 1 } } @{ $p20->physical_fields($lm) } };
+    }
+    my $r20 = examine( conf(), fake => $f20 );
+    is( status( $r20, 'profile.stock' ), 'warn', 'the stock profile falling back to 19 on 20 is a warning' );
+    like( by_name($r20)->{'profile.stock'}{detail}, qr/no stock profile for series 20; using 19/, '... saying so' );
     my $r16 = examine( conf() );
     is( status( $r16, 'profile.mailing' ), 'ok', 'on 16 the mailing pack is checked as before' );
     # a series with no profile of its own is information: the nearest below is another series

@@ -6,6 +6,9 @@ libodoo-oom-perl (0.42) UNRELEASED; urgency=medium
     with hours left is ok and no longer turns the doctor's exit to 1. The
     time left reads in hours under two days, else days, with the lifetime
     beside it. Without a readable start the 14-day rule stands.
+  * A stock profile for Odoo 18 (`profiles/stock/18.yaml`): `doctor` no
+    longer warns `profile.stock` on 18, and `core.check` validates the
+    pack there (11 models, 86 fields, none missing). Its fields are 17's.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 17:38:38 +0100
 
