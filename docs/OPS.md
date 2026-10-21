@@ -905,8 +905,8 @@ after it (a skipped check says which failure it waits on):
   mailing pack on 19, whose profiles are for 16 and 18) is one `info` line, `profile.mailing not covered on 19: the mailing pack
   has no profile for this series (the nearest below is 18's); its operations are refused by name`, with its
   behaviour lines left out, because nothing is broken: a healthy
-  19 exits 0 or 1. `profile.stock no stock profile for series 18;
-  using 17` is a warning, because the confirms make stock moves. Models without a behaviour file are named on one line. For
+  19 exits 0 or 1. `profile.stock no stock profile for series 20;
+  using 19` is a warning, because the confirms make stock moves. Models without a behaviour file are named on one line. For
   each model doctor reads beyond the login has one `probe.rights:<model>` line
   (`ir.model.data`, `ir.cron`, `ir.mail_server`, `ir.config_parameter`):
   `ok` when the acting user can read it, `info` with Odoo's own refusal

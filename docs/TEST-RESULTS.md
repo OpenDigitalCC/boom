@@ -2683,3 +2683,13 @@ Findings: (1) The filing's "recomputed only when the lists change" is narrower t
 queued: `mailing.create` notes them `sent before` (any state but draft), so the tool refuses `sent-before` rather than queue twice. (3) The
 count of a slice is over the contacts Odoo's domain gives, opted-out and blacklisted ones included (Odoo's `total`); `mailing.send` mails fewer
 when some are opted out, so a slice's size bounds its mails from above.
+
+## 2026-10-21 — stock18-42: a stock profile for Odoo 18, live on 18
+
+Target: demo18 of the local odoo-cluster. Series 17 is not probed (it shares the host's one spare name with 18).
+
+- `profiles/stock/18.yaml` (new). `oom-ops run core.check --set pack=stock` on the local 18: 11 models, 86 fields, none missing, none not applicable. `oom-ops doctor`: `profile.stock` is `ok` (`series 18, 11 model(s), 86 field(s)`), no `profile.stock` warning; the summary is 84 ok, 1 warn, 0 fail.
+- Live, `ODOO_OOM_LIVE_STOCK=1 ./scripts/live-proof.sh 18 t/94-stock-live.t t/81-stock-6-live.t t/88-stock-dispatch-live.t`: 122 tests in 3 files, all pass.
+- Offline, `./scripts/run-tests.sh --summary`: 179 files, 13,780 tests, green. `t/37-doctor.t` now expects `profile.stock` `ok` on the 18 fake and checks the fallback warning on a series 20 fake (`using 19`).
+
+Findings: (1) Every field 17's file maps exists on 18 with the same meaning: there is no 17-to-18 difference in the stock profile, and the 18 file differs from 17's in its series and header only (MAPPER-SPEC section 9, with the source lines). (2) 18 keeps `stock.quant.package` and `stock.move.name`, which 19 renamed and dropped.
