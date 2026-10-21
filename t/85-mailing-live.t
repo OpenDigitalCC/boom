@@ -682,14 +682,14 @@ SKIP: {
             ok( $pr && !defined $pr->{recipients}, 'its recipients is null' );
             like( $pr->{unreadable}{recipients} // '', qr/^recipients not readable by this user: its compute reads account\.move \(needs /, 'with unreadable naming the model and the groups' );
             is_deeply( $rs->{unreadable_fields}, ['recipients'], 'and the report lists unreadable_fields' );
-            ok( defined $pr->{recipients_now}, 'recipients_now is still given' );
+            ok( $pr && !defined $pr->{recipients_now} && ( $pr->{recipients_now_note} // '' ) =~ /a mailing to res\.partner/, 'recipients_now is null for a mailing to partners, with the note naming its model' );
             is_deeply( \@bad, ['total'], 'total is the one field that faults' );
         }
         else {
             ok( $pr && defined $pr->{recipients}, 'its recipients is read' );
             ok( !$pr->{unreadable}, 'with no unreadable note' );
             is_deeply( $rs->{unreadable_fields}, [], 'and unreadable_fields is empty' );
-            ok( defined $pr->{recipients_now}, 'recipients_now is given' );
+            ok( $pr && !defined $pr->{recipients_now} && ( $pr->{recipients_now_note} // '' ) =~ /a mailing to res\.partner/, 'recipients_now is null for a mailing to partners, with the note naming its model' );
             ok( 1, 'nothing faulted to name' );
         }
         my $solo = $as_op->( 'mailing.status', mailing => $pm )->{rows}[0];
