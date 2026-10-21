@@ -287,6 +287,27 @@ ok( !$reg->class_for('core.doctor')->writes, 'core.doctor is a read operation' )
     is( status( $soon, 'tls.chain' ), 'warn', 'a certificate under 14 days from expiry warns' );
 }
 {
+    # judged against its own lifetime (tls.chain, doctor-42)
+    my $leaf = sub ( $life, $left ) {
+        return sub { { verified => 1, subject => '/CN=x', not_after => $NOW + $left, not_before => $NOW + $left - $life } };
+    };
+    my $h = 3600;
+    my $d = 86400;
+    my $ok = examine( conf(), tls => $leaf->( 12 * $h, 8.2 * $h ) );
+    is( status( $ok, 'tls.chain' ), 'ok', 'a 12-hour leaf with 8 hours left is ok' );
+    like( by_name($ok)->{'tls.chain'}{detail}, qr/\(8\.2 hours left of a 12-hour certificate\)/, '... stating hours' );
+    my $late = examine( conf(), tls => $leaf->( 12 * $h, 1 * $h ) );
+    is( status( $late, 'tls.chain' ), 'warn', 'a 12-hour leaf with 1 hour left warns' );
+    like( by_name($late)->{'tls.chain'}{detail}, qr/1\.0 hours left of a 12-hour certificate\).*renewal is overdue: under a sixth of its lifetime is left/, '... saying why' );
+    is( status( examine( conf(), tls => $leaf->( 12 * $h, -60 ) ), 'tls.chain' ), 'fail', 'an expired leaf fails' );
+    my $long = examine( conf(), tls => $leaf->( 90 * $d, 20 * $d ) );
+    is( status( $long, 'tls.chain' ), 'ok', 'a 90-day leaf with 20 days left is ok' );
+    like( by_name($long)->{'tls.chain'}{detail}, qr/\(20 days left of a 90-day certificate\)/, '... stating days' );
+    is( status( examine( conf(), tls => $leaf->( 90 * $d, 10 * $d ) ), 'tls.chain' ), 'warn', 'a 90-day leaf with 10 days left warns' );
+    my $none = examine( conf(), tls => sub { { verified => 1, subject => '/CN=x', not_after => $NOW + 20 * $d } } );
+    is( status( $none, 'tls.chain' ), 'ok', 'no not_before: 20 days is ok under the 14-day rule' );
+}
+{
     my $r = examine( conf( extra => ['nonsense = 1'] ) );
     is( status( $r, 'config.keys' ), 'fail', 'an unknown key fails' );
     like( by_name($r)->{'config.keys'}{detail}, qr/unknown key 'nonsense'/, '... naming it' );

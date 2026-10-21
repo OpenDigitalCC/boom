@@ -1,3 +1,14 @@
+libodoo-oom-perl (0.42) UNRELEASED; urgency=medium
+
+  * `doctor`'s `tls.chain` judges the certificate against its own lifetime:
+    a warning when under a sixth of it is left (renewal at about a third
+    left is then overdue), so a 12-hour certificate from the local proxy
+    with hours left is ok and no longer turns the doctor's exit to 1. The
+    time left reads in hours under two days, else days, with the lifetime
+    beside it. Without a readable start the 14-day rule stands.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 17:38:38 +0100
+
 libodoo-oom-perl (0.41) trixie; urgency=medium
 
   * `mailing.status` with no `mailing=` no longer faults when a mailing to
