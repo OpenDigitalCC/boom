@@ -84,6 +84,7 @@ sub ids_of ($fake, @who) { map { contact( $fake, "$_\@example.com" )->{id} } @wh
 {
     is( Odoo::Ops::Mailing::Common::slice_domain( "[('list_ids', 'in', [1])]", 5, 9 ), "[('list_ids', 'in', [1]), ('id', '>=', 5), ('id', '<', 9)]", 'slice_domain adds both bounds after the rest' );
     is( Odoo::Ops::Mailing::Common::slice_domain( "[('list_ids', 'in', [1])]", undef, 9 ), "[('list_ids', 'in', [1]), ('id', '<', 9)]", 'and either alone' );
+    is( Odoo::Ops::Mailing::Common::slice_domain( '[]', 5, undef ), "[('id', '>=', 5)]", 'an empty domain takes the bound alone' );
     is( Odoo::Ops::Mailing::Common::slice_words( 1, 4812 ), 'contacts with id 1 or more and below 4,812', 'the range in words, with thousands commas' );
     like( Odoo::Ops::Mailing::Common::slice_words( 4812, undef ), qr/4,812 or more \(no upper bound\)/, 'an open end is said' );
     like( Odoo::Ops::Mailing::Common::slice_words( undef, 7 ), qr/below 7 \(no lower bound\)/, 'and an open start' );

@@ -493,7 +493,9 @@ sub country_domain ($op, $list_ids, $mode, $country_ids) {
 
 sub slice_domain ($text, $from, $before) {
     ( my $base = $text ) =~ s/\]\s*\z//;
-    return $base . ( defined $from ? ", ('id', '>=', $from)" : '' ) . ( defined $before ? ", ('id', '<', $before)" : '' ) . ']';
+    my @terms = ( ( defined $from ? "('id', '>=', $from)" : () ), ( defined $before ? "('id', '<', $before)" : () ) );
+    # an empty domain takes the terms alone; any other gets them after its own, which Odoo ANDs
+    return $base . ( $base =~ /\[\s*\z/ ? '' : ', ' ) . join( ', ', @terms ) . ']';
 }
 
 sub commas ($n) { scalar reverse( join ',', unpack '(A3)*', reverse $n ) }
