@@ -473,6 +473,19 @@ my ( $L1, $L2 );
     is( scalar @{ run_op( $fake, 'mailing.status', subject => 'octob' )->{rows} }, 1, 'a part of the subject finds it' );
     like( caught { run_op( $fake, 'mailing.status', mailing => 999 ) }->message, qr/no mailing 999/, 'an unknown mailing' );
 
+    # a mailing to partners keeps a list it once had; its domain names a partner field that mailing.contact has not
+    {
+        my $pm = $fake->insert( 'mailing.mailing', { subject => 'partners', state => 'done', mailing_model_id => 2,
+            contact_list_ids => [ rows( $fake, 'mailing.list' )->[0]{id} ], mailing_domain => q{[('parent_name', 'ilike', 'cronus')]} } );
+        my $all = run_op( $fake, 'mailing.status', remaining => 1 );
+        my ($prow) = grep { $_->{id} == $pm } @{ $all->{rows} };
+        ok( $prow, 'with no selector, a mailing to partners is read with the others' );
+        ok( !defined $prow->{recipients_now}, '... recipients_now is null for it' );
+        like( $prow->{recipients_now_note}, qr/a mailing to res\.partner, not to mailing lists/, '... with the note naming its model' );
+        ok( !exists $prow->{remaining}, '... and it has no remaining' );
+        delete $fake->{data}{'mailing.mailing'}{$pm};
+    }
+
     # a leftover mail shows in the queue read, with its reason
     $fake->insert( 'mail.mail', { mailing_id => $mid, state => 'exception', email_to => 'x@example.com', failure_reason => 'Connection refused' } );
     my $q = run_op( $fake, 'mailing.status', mailing => $mid, queue => 1 )->{rows}[0]{queue};

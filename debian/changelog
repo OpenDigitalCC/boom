@@ -1,3 +1,13 @@
+libodoo-oom-perl (0.41) UNRELEASED; urgency=medium
+
+  * `mailing.status` with no `mailing=` no longer faults when a mailing to
+    another model (`res.partner`, a lead) still has lists set and its domain
+    names a field of that model: such a mailing's `recipients_now` is null
+    with `recipients_now_note` naming its model, and it carries no
+    `remaining`. Only a mailing to lists counts contacts of lists.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 15:17:00 +0100
+
 libodoo-oom-perl (0.40) trixie; urgency=medium
 
   * Accounting: grouped reads, paging, reconcile actions and a templated
