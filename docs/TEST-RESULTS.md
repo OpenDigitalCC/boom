@@ -2683,3 +2683,9 @@ Findings: (1) The filing's "recomputed only when the lists change" is narrower t
 queued: `mailing.create` notes them `sent before` (any state but draft), so the tool refuses `sent-before` rather than queue twice. (3) The
 count of a slice is over the contacts Odoo's domain gives, opted-out and blacklisted ones included (Odoo's `total`); `mailing.send` mails fewer
 when some are opted out, so a slice's size bounds its mails from above.
+
+## small-42: unknown-run and mailing.status limit (2026-10-21)
+
+Offline, `./scripts/run-tests.sh --summary`: 179 files, 13833 checks, all pass. Changed or added: `t/31-runs.t`, `t/32-cli-runs.t` and `t/44-cli-ergonomics.t` (an unknown run is `refused/unknown-run`, exit 1, where it was `usage`, exit 2), `t/157-mail41.t` (108 slices of one subject are all in the group of `status`, a group cut by the tool's read limit says so, `mailing.status` reads 100 rows by default with a filter, honours `limit` and notes a cut, and refuses a `limit` below 1 or no number as `usage`), `t/47-agent-guide.t` (the `refused/unknown-run` row).
+
+Live, `./scripts/live-proof.sh 16 t/158-mail41-live.t` on 16: 77 checks, all pass (2026-10-21). No live test file reaches an unknown run, so none else was run. 17 not probed (unreachable); 18 and 19 not run for this piece.

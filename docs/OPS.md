@@ -529,8 +529,8 @@ state it left; the folder, the journal and the `TOUCHED` column stay as they
 are, and nothing goes to Odoo. It is allowed from `failed`, `partly-applied`
 and `partly-reverted`. From `planned` or `approved` it is refused `state` with
 a fix naming `withdraw`; from `applied`, `state` with a fix naming `revert`;
-from any other state, `state`. An unknown run or an empty `--reason` is
-`usage`. `runs` leaves a closed run out unless `--state closed` or `--all`
+from any other state, `state`. An unknown run is `refused/unknown-run`; an empty
+`--reason` is `usage`. `runs` leaves a closed run out unless `--state closed` or `--all`
 asks, and `apply`, `resume` and `revert` of it are refused `closed`, with the
 reason in the message. Several runs are closed one line each; a run that
 cannot be closed is named on stderr and the exit is 1 after the others are
@@ -1259,7 +1259,8 @@ shows it.
   NAME, slice k of m]` in the tool's step and approval note only; the subject
   Odoo holds is unchanged. `status` of a slice also lists the other slices of
   its part, found as the mailings of the same subject and lists whose domains
-  differ in the id range only. After a send, `prepare` of the same subject and
+  differ in the id range only, read up to 5000 of them; when that cut the group
+  a note says slices of older mailings can be missing. After a send, `prepare` of the same subject and
   list prints `mailing.create`'s `sent before` note, and `audience` of a list
   a mailing already uses ends with `then: ... status --mailing <id>` instead
   of `prepare`. `cleanup` prints a revert's counts as it does a delete's
@@ -3155,7 +3156,10 @@ follows it:
   list of `{ name, opt_out, since }`. The report says `matching` and `shown`,
   so a cut-off is never silent.
 - `mailing.status` (`mailing` id, `subject` contains, neither for the
-  latest 20; `traces`, `queue`, `archived`): per mailing the state, lists,
+  latest 20; `traces`, `queue`, `archived`; `limit`, a whole number of at
+  least 1 and else `usage`, the most mailings read: 100 with a filter, 20
+  without, and when `limit` is given and that many come back the report
+  carries `limit_note`): per mailing the state, lists,
   dates, `active`, `recipients` and every counter Odoo computes (`expected`,
   `scheduled`, `sent`, `delivered`, `opened`, `clicked`, `replied`,
   `bounced`, `failed`, `canceled`, `received_ratio`, `opened_ratio`) and

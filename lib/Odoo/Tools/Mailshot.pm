@@ -1331,13 +1331,14 @@ sub status ($self, %a) {
     my $group = $self->_slice_group( $r, archived => $a{archived} );
     if ($group) {
         $res{part} = $group;
-        $self->_p( "  part: this mailing is slice $group->{this} of " . scalar @{ $group->{slices} } . ' of one message (same subject, lists and filter; each its own contact id range)' );
+        $self->_p( '  part: this mailing is ' . ( defined $group->{this} ? "slice $group->{this} of " . scalar @{ $group->{slices} } : 'not among the ' . scalar @{ $group->{slices} } . ' slices read' ) . ' of one message (same subject, lists and filter; each its own contact id range)' );
         for my $g ( @{ $group->{slices} } ) {
             $self->_p( sprintf '    slice %d  mailing %d  %s%s  recipients %s  sent %s%s%s', $g->{n}, $g->{mailing}, $g->{state},
                 ( $g->{schedule_date} ? "  scheduled for $g->{schedule_date}" : '' ), $g->{recipients} // '-', $g->{sent} // 0,
                 ( $g->{still_to_go} ? "  still to go $g->{still_to_go}" : '' ), ( $g->{mailing} == $r->{id} ? '  (this one)' : '' ) );
         }
         $self->_p("  $_") for @{ $group->{gaps} };
+        $self->_p("  $group->{note}") if $group->{note};
     }
     $self->_p( "  remaining: $r->{remaining} recipient(s) have no trace yet (a mailing sent in chunks is done between them; oom-mailshot drip sends the rest)" )
         if $r->{state} eq 'done' && $r->{remaining};
@@ -1369,9 +1370,12 @@ sub _slice_range ($domain) {
 
 # The slices of the part this mailing is one of: the mailings of its subject, lists and filter that differ in the range
 # only, as Odoo holds them (nothing is kept here). Undef when the mailing is not a slice.
+our $SLICE_READ_LIMIT = 5000;
+
 sub _slice_group ($self, $row, %o) {
     my $me = _slice_range( $row->{domain} ) or return undef;
-    my $rep = $self->_read( 'mailing.status', subject => $row->{subject}, ( $o{archived} ? ( archived => 1 ) : () ) );
+    # a limit above what one subject can meet; a read the limit still cut says so in the group's note
+    my $rep = $self->_read( 'mailing.status', subject => $row->{subject}, limit => $SLICE_READ_LIMIT, ( $o{archived} ? ( archived => 1 ) : () ) );
     my $lists = join "\0", sort @{ $row->{lists} };
     my @all = sort { ( $a->{r}{from} // 0 ) <=> ( $b->{r}{from} // 0 ) || $a->{row}{id} <=> $b->{row}{id} }
         grep { $_->{r} && $_->{r}{base} eq $me->{base} }
@@ -1394,7 +1398,7 @@ sub _slice_group ($self, $row, %o) {
         push @gaps, "slices $p->{n} and $q->{n} do not meet: slice $p->{n} ends before id " . ( $p->{before_id} // 'no end' ) . ", slice $q->{n} starts at id " . ( $q->{from_id} // 'no start' );
     }
     my ($mine) = grep { $_->{mailing} == $row->{id} } @slices;
-    return { this => $mine ? $mine->{n} : undef, slices => \@slices, gaps => \@gaps };
+    return { this => $mine ? $mine->{n} : undef, slices => \@slices, gaps => \@gaps, ( $rep->{limit_note} ? ( note => "the group was read from the newest $SLICE_READ_LIMIT mailings of this subject and more may exist: slices of older mailings can be missing" ) : () ) };
 }
 
 # --- open-check -----------------------------------------------------------------------------------

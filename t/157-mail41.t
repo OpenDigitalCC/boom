@@ -441,6 +441,49 @@ sub ids_of ($fake, @who) { map { contact( $fake, "$_\@example.com" )->{id} } @wh
         $t6->status( mailing => $mids[0] );
         like( $$b6, qr/slices 1 and 2 do not meet|slices 2 and 3 do not meet/, 'ranges that do not meet are said' );
     }
+
+    # small-42 K-2: more than 100 mailings of one subject are all in the group, and a read the limit cuts says so
+    {
+        my $row0 = by( $fake, 'mailing.mailing', id => $mids[0] );
+        ( my $pre = $row0->{mailing_domain} ) =~ s/, \('id', '<', \d+\)\]\z//;
+        for my $k ( 1 .. 105 ) {
+            my %c = %$row0;
+            delete $c{id};
+            my $from = 100_000 + 2 * $k;
+            $c{mailing_domain} = "$pre, ('id', '>=', $from), ('id', '<', " . ( $from + 1 ) . ')]';
+            $fake->insert( 'mailing.mailing', \%c );
+        }
+        is( scalar( grep { $_->{subject} eq 'Autumn news' } @{ rows( $fake, 'mailing.mailing' ) } ), 109, 'the fake holds 109 mailings of the subject (108 slices and the americas part)' );
+        my ( $t7, $b7 ) = $tool->();
+        is( $t7->status( mailing => $mids[0] ), 0, 'status of a slice among more than 100' );
+        my $part = $t7->result->{part};
+        is( scalar @{ $part->{slices} }, 108, 'the group holds every slice, past the 100 rows a filtered read gives by default' );
+        ok( !$part->{note}, 'and has no note: nothing was cut' );
+        unlike( $$b7, qr/slices of older mailings can be missing/, 'none is printed' );
+        my ( $t8, $b8 ) = $tool->();
+        {
+            local $Odoo::Tools::Mailshot::SLICE_READ_LIMIT = 50;
+            $t8->status( mailing => $mids[2] );
+        }
+        like( $t8->result->{part}{note}, qr/newest 50 mailings of this subject and more may exist/, 'a group the limit cut says so in a note' );
+        like( $$b8, qr/slices of older mailings can be missing/, 'and the note is printed' );
+        # the operation: the default read is cut at 100, a limit is honoured and says so, a bad one is usage
+        my $dflt = run_op( $fake, 'mailing.status', subject => 'Autumn news' );
+        is( $dflt->{count}, 100, 'mailing.status with a subject reads 100 rows by default' );
+        ok( !exists $dflt->{limit_note}, 'with no note when no limit was given' );
+        my $all = run_op( $fake, 'mailing.status', subject => 'Autumn news', limit => 500 );
+        is( $all->{count}, 109, 'limit raises it' );
+        ok( !exists $all->{limit_note}, 'and says nothing when fewer rows than the limit came back' );
+        my $few = run_op( $fake, 'mailing.status', subject => 'Autumn news', limit => 3 );
+        is( $few->{count}, 3, 'limit lowers it' );
+        like( $few->{limit_note}, qr/newest 3 mailing\(s\) that match/, 'and says older ones are not in rows' );
+        for my $bad ( 0, -1 ) {
+            my $e = caught { run_op( $fake, 'mailing.status', limit => $bad ) };
+            ok( $e && $e->kind eq 'usage' && $e->message =~ /limit must be a whole number of at least 1/ && $e->fix, "limit $bad is usage" ) or diag $e;
+        }
+        my $ex = caught { run_op( $fake, 'mailing.status', limit => 'x' ) };
+        ok( $ex && $ex->kind eq 'usage', 'a limit that is no number is usage' ) or diag $ex;
+    }
 }
 
 # --- S-3: --yes queues each slice with mailing.send, no now ----------------------------------------------------

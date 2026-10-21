@@ -376,7 +376,7 @@ is( $rc, 1, 'an applied run cannot be withdrawn' );
 like( $err, qr{refused/state: run \Q$rid\E is applied}, 'named' );
 like( $err, qr/fix: to undo it, plan the undo: oom-ops revert --conf \Q$conf\E --journal/, 'with the way to undo it' );
 ( undef, $rc, $err ) = oom( 'withdraw', '--conf', $conf, '--run', 'no-such-run' );
-is( $rc, 2, 'an unknown run is a usage error' );
+is( $rc, 1, 'an unknown run is refused unknown-run' );
 ( undef, $rc ) = oom( 'withdraw', '--conf', $conf );
 is( $rc, 2, 'withdraw needs --run' );
 
