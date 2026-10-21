@@ -66,6 +66,7 @@ sub _fields ($series) {
         },
         'account.partial.reconcile' => {
             debit_move_id => $m2o->('account.move.line'), credit_move_id => $m2o->('account.move.line'), amount => $num->(), max_date => $date->(),
+            debit_amount_currency => $num->(), credit_amount_currency => $num->(),
             full_reconcile_id => $m2o->('account.full.reconcile'),
         },
         'account.full.reconcile' => { reconciled_line_ids => { type => 'one2many', relation => 'account.move.line', store => 1 }, ( $series == 16 ? ( name => $c->() ) : () ) },
@@ -85,7 +86,11 @@ sub _zero ($v) { return abs( $v // 0 ) < 5e-7 }
 sub fake ($class, %o) {
     my $series = $o{series} // 16;
     my $fx = { log => [], series => $series, %{ $o{fx} // {} } };
-    my $fake = Odoo::Test::FakeOdoo->new( series => $series, fields => fields($series) );
+    # a test that needs more fields (the recon pack's) gives them: model => { field => definition }
+    my $fields = fields($series);
+    for my $model ( keys %{ $o{extra_fields} // {} } ) { $fields->{$model}{$_} = $o{extra_fields}{$model}{$_} for keys %{ $o{extra_fields}{$model} } }
+    $_->{id} //= { type => 'integer', store => 1 } for values %$fields;
+    my $fake = Odoo::Test::FakeOdoo->new( series => $series, fields => $fields );
     $fake->{recon_fx} = $fx;
     $fx->{fake} = $fake;
     bless $fx, 'Odoo::Test::ReconFixture::Fx';
@@ -130,7 +135,9 @@ sub fake ($class, %o) {
                 last if _zero( $dl->{amount_residual_currency} );
                 next if _zero( $cl->{amount_residual_currency} );
                 my $amt = $dl->{amount_residual_currency} < -$cl->{amount_residual_currency} ? $dl->{amount_residual_currency} : -$cl->{amount_residual_currency};
-                my $pid = $fk->insert( 'account.partial.reconcile', { debit_move_id => $dl->{id}, credit_move_id => $cl->{id}, amount => $amt, max_date => '2026-10-21', full_reconcile_id => 0 } );
+                my $when = ( sort { $b cmp $a } grep { defined } $dl->{date}, $cl->{date} )[0] // '2026-10-21';
+                my $pid = $fk->insert( 'account.partial.reconcile', { debit_move_id => $dl->{id}, credit_move_id => $cl->{id}, amount => $amt, max_date => $when, full_reconcile_id => 0,
+                    debit_amount_currency => $amt, credit_amount_currency => $amt } );
                 push @made, $pid;
                 $dl->{amount_residual} = $dl->{amount_residual_currency} = $dl->{amount_residual_currency} - $amt;
                 $cl->{amount_residual} = $cl->{amount_residual_currency} = $cl->{amount_residual_currency} + $amt;

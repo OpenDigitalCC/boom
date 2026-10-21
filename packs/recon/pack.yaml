@@ -1,0 +1,6 @@
+name: recon
+version: 1.0.0
+oom_min: "0.39"
+namespace: Odoo::Pack::Recon
+series: [16, 18]
+summary: Bank reconciliation evidence and counterparty statements - the queue, a line traced to what it was matched with, history grouped into a draft reconciliation model, the model tested against history, saved and set to auto, reconcile as named, a partner's items and their comparison with the partner's statement - on Odoo 16 and 18
