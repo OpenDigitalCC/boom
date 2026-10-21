@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.41) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.41) trixie; urgency=medium
 
   * `mailing.status` with no `mailing=` no longer faults when a mailing to
     another model (`res.partner`, a lead) still has lists set and its domain
@@ -26,7 +26,7 @@ libodoo-oom-perl (0.41) UNRELEASED; urgency=medium
     agent connected. `partition --slices` prints the cut points, and `status`
     of a slice lists the slices of its part.
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 15:17:00 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 17:24:00 +0100
 
 libodoo-oom-perl (0.40) trixie; urgency=medium
 
