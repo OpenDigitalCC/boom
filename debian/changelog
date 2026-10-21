@@ -25,6 +25,16 @@ libodoo-oom-perl (0.40) UNRELEASED; urgency=medium
     with) and `core.mail` gains `documents` (files the caller holds); a
     `REPORT:ID` entry of `core.mail` `reports` is now rendered for the record
     named also when its id equals the id of the record mailed.
+  * The recon pack (recon-1, packs/recon, 1.0.0): bank reconciliation
+    evidence and counterparty statements on 16 and 18. `recon.queue`,
+    `recon.trace` (a matching key the same on both series), `recon.evidence`
+    (reconciled history grouped by a key the caller chooses, with a draft
+    reconciliation model), `recon.model_test` (a model replayed against
+    history, and the queue lines it selects), `recon.model_save`,
+    `recon.model_auto` (the plan carries the test counts and what applies
+    models on the instance), `recon.apply` (statement lines reconciled as
+    named, through OCA account_reconcile_oca on a 16 that has it, else by
+    Odoo's own calls), `recon.partner_items` and `recon.partner_compare`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 08:00:00 +0100
 

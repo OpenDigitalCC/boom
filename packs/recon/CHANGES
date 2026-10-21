@@ -1,0 +1,13 @@
+recon 1.0.0
+  First release: bank reconciliation evidence and counterparty statements on Odoo 16 and 18 (docs/specs/recon-1.md, built on acct-40):
+  - Reads: recon.queue (the unreconciled statement lines, a count and total per journal), recon.trace (a line's items, partials, documents,
+    write-offs and models; one matching key on both series, Odoo's own text beside it), recon.evidence (reconciled history grouped by the key
+    the caller chooses; signatures with shares, exceptions, models involved; a draft reconciliation model from the dominant signature),
+    recon.model_test (a model, existing or a draft, replayed against history: selected, agreeing, disagreeing, missed; the queue lines it
+    selects with what it proposes), recon.partner_items (a partner's items, running balance from an opening balance, open as at a date,
+    matching) and recon.partner_compare (the items against the counterparty's statement, rows or CSV).
+  - Writes: recon.model_save (create or update a model from a draft; auto_reconcile off unless the draft says), recon.model_auto (the
+    plan carries the model's test counts and what applies models on the instance) and recon.apply (statement lines reconciled to journal
+    items, a write-off or a model's counterpart: through OCA account_reconcile_oca on a 16 that has it, else by Odoo's own calls on the
+    statement entry and reconcile(); revert undoes the line's reconciliation).
+  - The normalised label is one stated rule; the pack never reads OCA's reconcile_data_info (a read of it can reconcile a line).
