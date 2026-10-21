@@ -1,3 +1,12 @@
+libodoo-oom-perl (0.40) UNRELEASED; urgency=medium
+
+  * Accounting: grouped reads, paging, reconcile actions and a templated
+    mail on any record; the recon and credit packs (bank reconciliation
+    evidence and models, counterparty statements, debtor follow-up):
+    docs/specs/acct-40.md, recon-1.md, credit-1.md.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 08:00:00 +0100
+
 libodoo-oom-perl (0.39) trixie; urgency=medium
 
   * A mailing's plain-text part shown as a recipient gets it, and a running
