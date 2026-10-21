@@ -19,6 +19,15 @@ libodoo-oom-perl (0.42) UNRELEASED; urgency=medium
     `limit_note` when a given limit cut the read. `oom-mailshot status` of a
     slice reads up to 5000 mailings of its subject to find the slices of its
     part, where it saw at most 100, and says so when that cut the group.
+  * The release proof is one command, `scripts/release-proof.sh`: the offline
+    suite, then 16 and 18, hr18 and shop16, logging to
+    `tmp/proof-<version>-*.log` and ending `release-proof: PASS` or `FAIL`
+    with the failing files. `live-proof.sh` exports the series' live config
+    for `t/90` and `t/93` (which skip, never die, when its key file cannot
+    be read), and `t/153` sends the 18 mail over the session config named in
+    `ODOO_OOM_LIVE_REPORT_CONF`. `t/60`'s
+    shift-planning part is skipped, saying why, for a login with no
+    timezone (`generate_shifts` reads it) or outside `group_shift_manager`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 17:38:38 +0100
 

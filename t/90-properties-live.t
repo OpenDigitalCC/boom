@@ -22,6 +22,7 @@ my %conf;
     close $fh;
 }
 plan skip_all => 'config has no api_key_file' if !$conf{api_key_file};
+plan skip_all => "cannot read the api_key_file the config names ($conf_path)" if !-r $conf{api_key_file};
 
 use Odoo::Client;
 use Odoo::Portable;

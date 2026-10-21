@@ -45,7 +45,8 @@ my $runs = $cfg->get('runs_dir') or plan skip_all => 'config has no runs_dir';
 my $catcher = $ENV{ODOO_OOM_MAILCATCHER} // 'http://127.0.0.1:8025';
 
 my $reg = Odoo::Ops::Registry->new;
-sub ctx () { Odoo::Ops::Context->new( config => $cfg ) }
+my $use = $cfg;    # the config the operations run under: the session config for the core.mail send on 18
+sub ctx () { Odoo::Ops::Context->new( config => $use ) }
 sub run_op ( $op, %params ) { $reg->class_for($op)->new( ctx => ctx(), params => \%params )->run }
 sub apply ($plan) {
     my $dir = tempdir( 'acct40-XXXX', DIR => $runs );
@@ -335,11 +336,21 @@ my ( $partial_ids, $full_id );
     ok( hold( $np, 'unknown-partner' ), 'an unknown partner is the hold unknown-partner' );
 
     # on 18 the invoice PDF is a named report, rendered by core.report, which needs a web session: a password config
-    if ( $series == 18 && !defined $cfg->get('password_file') ) {
+    # (ODOO_OOM_LIVE_REPORT_CONF names a password config of the same instance, which then carries the send)
+    my $sess;
+    if ( $series == 18 && !defined $cfg->get('password_file') && -r ( $ENV{ODOO_OOM_LIVE_REPORT_CONF} // '' ) ) {
+        my $c = Odoo::Ops::Config->load( $ENV{ODOO_OOM_LIVE_REPORT_CONF} );
+        $sess = $c if $c->allow_writes && defined $c->get('password_file');
+    }
+    if ( $series == 18 && !defined $cfg->get('password_file') && !$sess ) {
         fact( 'core.mail send', 'not run: on 18 the invoice PDF is rendered through a web session, and this config has no password credential' );
         diag 'the core.mail plan with attachments and the send are not run on this config: set a password config to run them';
     }
     else {
+        if ($sess) {
+            $use = $sess;
+            fact( 'core.mail send', 'run over the session config (ODOO_OOM_LIVE_REPORT_CONF): the key login has no web session' );
+        }
         my %extra = $series == 18 ? ( reports => ['account.account_invoices'] ) : ();
         my $plan = run_op( 'core.mail', model => 'account.move', record => $inv, template => $tmpl, partners => [$partner2], %extra );
         is_deeply( $plan->buckets, { mail => 1 }, 'core.mail: one change, bucket mail' ) or diag explain $plan->buckets;
@@ -379,6 +390,7 @@ my ( $partial_ids, $full_id );
         my $rp2 = run_op( 'core.mail', rows => $rows );
         is_deeply( $rp2->buckets, { mail => 1, 'unknown-record' => 1 }, 'the rows form plans one mail per row' ) or diag explain $rp2->buckets;
         unlink $rows;
+        $use = $cfg;
     }
 }
 

@@ -24,6 +24,7 @@ my %conf;
 }
 my $key_file = $conf{json2_key_file} // $conf{api_key_file};
 plan skip_all => 'config names no key file' if !$key_file;
+plan skip_all => "cannot read the key file the config names ($conf_path)" if !-r $key_file;
 
 use Odoo::Client;
 use Odoo::Error;

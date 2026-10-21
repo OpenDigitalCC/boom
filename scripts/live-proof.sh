@@ -48,6 +48,11 @@ if [[ $# -eq 0 ]]; then
 fi
 
 export ODOO_OOM_OPS_CONF=$conf
+# t/90 and t/93 read this live config (a key login); a named instance has none, so they skip
+live=$repo/tmp/live-local$series.conf
+[[ -f $live ]] || live=/srv/projects/odoo/oom/tmp/live-local$series.conf
+export ODOO_OOM_TEST_CONF=/nonexistent
+[[ -z $conf_name && -f $live ]] && ODOO_OOM_TEST_CONF=$live
 # a custom change declares its calls and an apply makes only those (Odoo::Ops::Guard)
 export OOM_STRICT_CALLS=1
 export ODOO_OOM_LIVE_MAILING=1
