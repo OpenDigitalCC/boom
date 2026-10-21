@@ -1,6 +1,6 @@
 name: credit
 version: 1.0.0
-oom_min: "0.39"
+oom_min: "0.40"
 namespace: Odoo::Pack::Credit
 series: [16, 18]
 summary: Debtor follow-up as a simple review - aged balances, customers with overdue items, one customer's items, a reminder or a statement sent through Odoo, and a note or promise logged - on Odoo 16 and 18; the pack lists and sends, the caller decides who is chased
