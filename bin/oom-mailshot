@@ -201,15 +201,20 @@ sub cmd_prepare () {
         [ 'country-not-in=s', 'send only to the contacts whose own country is none of these codes, and to those with no country' ],
         [ 'parts=s',      'a JSON file of the message\'s parts (name, country_in or country_not_in); read first, refused unless they cover the lists once; goes with --part' ],
         [ 'part=s',       'the part of --parts this mailing is' ],
+        [ 'slices=i',     'cut the part (or, with no --parts, the lists) into slices of at most N contacts, each its own draft scheduled in Odoo\'s queue; needs --first and --every' ],
+        [ 'first=s',      'with --slices: the UTC time of the first slice, "YYYY-MM-DD HH:MM:SS"' ],
+        [ 'every=f',      'with --slices: the minutes between two slices' ],
+        [ 'max=i',        'with --slices: refuse a slice that would mail more than N addresses (default 500)' ],
     );
-    return tool($opt)->prepare( map { $_ => $opt->$_ } grep { defined $opt->$_ } qw(list subject body contacts from reply_to schedule new_draft country_in country_not_in parts part) );
+    return tool($opt)->prepare( map { $_ => $opt->$_ } grep { defined $opt->$_ } qw(list subject body contacts from reply_to schedule new_draft country_in country_not_in parts part slices first every max) );
 }
 
 sub cmd_partition () {
     my $opt = options( 'partition %o', [ 'list|l=s', 'the lists, names or ids, comma-separated', { required => 1 } ],
-        [ 'parts=s', 'a JSON file of parts: [{"name":"apac","country_in":["AU","JP"]},{"name":"rest","country_not_in":["AU","JP"]}]', { required => 1 } ],
-        [ 'check',   'exit 1 (refused/not-a-partition) when a contact is in no part or in two' ] );
-    return tool($opt)->partition( list => $opt->list, parts => $opt->parts, check => $opt->check );
+        [ 'parts=s', 'a JSON file of parts: [{"name":"apac","country_in":["AU","JP"]},{"name":"rest","country_not_in":["AU","JP"]}]; may be left out with --slices (the whole of the lists is one part)' ],
+        [ 'check',   'exit 1 (refused/not-a-partition) when a contact is in no part or in two' ],
+        [ 'slices=i', 'also cut each part into slices of at most N contacts, by contact id, and print the cut points' ] );
+    return tool($opt)->partition( list => $opt->list, ( defined $opt->parts ? ( parts => $opt->parts ) : () ), check => $opt->check, ( defined $opt->slices ? ( slices => $opt->slices ) : () ) );
 }
 
 sub cmd_test () {
@@ -293,7 +298,9 @@ oom-mailshot - a mailing from contacts to progress, over the oom-ops mailing ope
   oom-mailshot prepare    --conf C --list NAME --subject S --body FILE.html [--contacts FILE.csv]
                           [--from A] [--reply-to A] [--schedule T] [--new-draft]
                           [--country-in CODES | --country-not-in CODES | --parts FILE --part NAME] [--yes] [--json]
-  oom-mailshot partition  --conf C --list NAME|ID[,NAME|ID...] --parts FILE.json [--check] [--json]
+  oom-mailshot prepare    --conf C --list NAME[,NAME...] --subject S --body FILE.html [--parts FILE --part NAME]
+                          --slices N --first "YYYY-MM-DD HH:MM:SS" --every MINUTES [--max N] [--yes] [--json]
+  oom-mailshot partition  --conf C --list NAME|ID[,NAME|ID...] --parts FILE.json [--check] [--slices N] [--json]
   oom-mailshot test       --conf C --mailing ID --to A,B|me [--yes] [--json]
   oom-mailshot send       --conf C --mailing ID [--now] [--max N] [--force-untested] [--yes] [--json]
   oom-mailshot drip       --conf C --mailing ID --chunk N --every MINUTES [--until done] [--once] [--max N] [--force-untested] [--despite-outgoing] [--yes] [--json]
@@ -354,13 +361,39 @@ named part of a parts file (the same file C<partition> reads) and first
 checks that the parts cover the lists once, refusing C<not-a-partition>
 (exit 1) otherwise.
 
+C<--slices N --first T --every MINUTES> cuts the message, or its part, into
+slices of at most N contacts, each its own draft scheduled in Odoo's queue; see
+L</Slices>.
+
+=head2 Slices
+
+For a part too big to leave in one mailing. C<prepare --parts FILE --part NAME
+--slices N --first "2026-12-08 10:00:00" --every 60> (with C<--list>, C<--subject>
+and C<--body> as for any prepare; without C<--parts> the whole of the lists is
+the part) first runs C<mailing.partition> with C<slices> and refuses
+C<not-a-partition> unless the parts cover the lists once and no address lies in
+two slices. It then makes one draft per slice: the same subject, lists, body and
+country filter, a contact id range of its own (the first slice has no lower
+bound and the last no upper, so a contact made after the cut points were read
+falls in the last), and the schedule C<--first> plus C<--every> minutes for each
+slice before it. The subject the recipient sees is unchanged; the slice is named
+C<SUBJECT [part NAME, slice k of m]> in the tool's own record only. One plan is
+printed for all of them: each slice's range in words, Odoo's contact count, the
+addresses it would mail and its time; C<--max> (default 500) is the limit per
+slice. The drafts follow the usual approval; with C<--yes> each is then queued
+with C<mailing.send> (no C<--now>) and Odoo's own mass-mailing cron sends it at
+its time, with no agent or timer of ours running. Without C<--yes> the C<then:>
+lines are the C<mailing.send> commands. C<status --mailing ID> of any slice
+shows all the slices of the part.
+
 =head2 partition
 
 C<mailing.partition> over C<--list> (one or several) and the parts file:
 each part's contacts (Odoo's own count for its domain), the lists' contacts,
 and the addresses of contacts in no part, in two parts, or whose address is
 on contacts in different parts (up to 20 each). With C<--check> a problem is
-C<refused/not-a-partition>, exit 1.
+C<refused/not-a-partition>, exit 1. C<--slices N> also prints each part's cut
+points (see L</Slices>), and then C<--parts> may be left out.
 
 =head2 test
 
@@ -430,7 +463,10 @@ id, status and times, C<--queue> the mail still waiting in Odoo's queue.
 A cleaned-up sent mailing is archived: C<status> of it is refused
 C<refused/archived> (the fix names the flag) and C<--archived> reads it. A
 done mailing with traces still outgoing or in error, or mail in exception,
-says so under its counters (the count and the first addresses of each).
+says so under its counters (the count and the first addresses of each). A
+mailing that is one slice of a part is shown with the other slices of it (state,
+schedule, recipients, sent, what is still to go), and a line when the slices'
+ranges do not meet end to end.
 
 =head2 open-check
 

@@ -148,6 +148,25 @@ The plan says how many go now and how many will remain; the apply sends exactly 
 
 and the same as a systemd timer, `mailshot-drip.timer` with `OnCalendar=hourly` and a service that runs the command (`Type=oneshot`; the lock below makes an overlapping start harmless). The first chunk of a draft needs the test that `send` needs; `--force-untested` overrides it.
 
+# 11. A part in slices, each in Odoo's queue
+
+A part can be too big to leave in one mailing: a mail server that allows so many mails an hour needs it in slices an hour apart. Every mail leaves from Odoo's own queue at a time set in advance, with no agent connected and no cron line or timer of ours: each slice is its own draft mailing, scheduled and put in the queue with `mailing.send` (no `now`), and Odoo's mass-mailing cron sends it at its schedule date. (Odoo 16 and 18 take a mailing that is `in_queue` or `sending` whose `schedule_date` has passed, and mail the contacts of its stored domain that have no trace.)
+
+Odoo's domains have no modulo, so a slice is a contact id range: `('id', '>=', from)` and `('id', '<', before)`. `mailing.partition` with `slices` cuts a part there:
+
+```bash
+oom-ops run   mailing.partition --conf C --set lists=A,B --set parts_file=parts.json --set slices=400
+oom-ops run   mailing.create --conf C --set subject="Winter news" --set lists=A,B \
+    --set body_file=body.html --set country_not_in=AU,JP,SG \
+    --set 'slice={"from_id":4812,"before_id":9001}' --set schedule="2026-12-08 11:00:00"
+```
+
+Each part reports `slices`, a list of `{ n, from_id, before_id, count, first_email, last_email }`. The contacts Odoo's domain gives for the part now are taken in id order and cut every N; a slice ends where the next begins, the first has no `from_id` and the last no `before_id`, so every contact of the part is in exactly one slice, and a contact made after the cut points were read falls in the last. `slices_note` says so and gives the last slice's headroom: contacts added before the send can take it over N, and the plan of that slice shows the count at plan time only. An address held by contacts in two slices gets a mail from each (Odoo drops a repeated address within one mailing only), so `addresses_in_several_parts` holds it and `check=1` refuses it. Without `parts` the whole of the lists is one part, `all`.
+
+`mailing.create` with `slice` writes the mailing's `mailing_domain`: Odoo's default for the lists, the country clause when there is one, and the id clause. The plan states the range in words and the number of contacts Odoo's own domain gives, and the domain is read back. Slices of one message share subject and lists and differ in the range, so none is held `exists` or noted `sent before` because of another. Odoo recomputes a domain when the lists change, so the slice is written with the lists or asked for again.
+
+`oom-mailshot prepare --parts parts.json --part london --slices 400 --first "2026-12-08 10:00:00" --every 60` does the whole: it runs the partition and refuses `not-a-partition` unless the parts cover the lists once, prints one plan for all the slices (each slice's range, Odoo's contact count, the addresses it would mail and its time, the first plus `--every` minutes for each slice before it), makes one draft per slice with the same subject, lists, body and country filter, and with `--yes` queues each. `--max` (default 500) applies to each slice, and with `--yes` a slice over it is refused `over-max` before any draft is made. Without `--yes` the drafts are made when the approval allows and the `then:` lines are the `mailing.send` of each slice. A slice is named `SUBJECT [part NAME, slice k of m]` in the tool's record only; the subject the recipient sees is unchanged. `mailing.cancel` returns a queued slice to draft. `status` of any slice lists all the slices of its part with their state and schedule, and says when their ranges do not meet end to end. A repeat of `prepare --yes` after the slices are queued is refused `sent-before`; a slice Odoo refuses to queue (nobody to mail) is said, the others are queued, and the exit is 1.
+
 # With the tool
 
 The seven steps above are `oom-ops` commands, one primitive at a time; what
@@ -188,6 +207,10 @@ oom-mailshot click-check --conf C --mailing ID --email a@example.com     # 6. se
 oom-mailshot partition  --conf C --list A,B --parts parts.json --check   # 9. do the parts cover the lists once
 oom-mailshot prepare    --conf C --list A,B --subject "Autumn news" \
     --body body.html --parts parts.json --part apac                      # 9. one part: partition first, then the draft
+oom-mailshot partition  --conf C --list A,B --parts parts.json --slices 400   # 11. where each part is cut into slices
+oom-mailshot prepare    --conf C --list A,B --subject "Winter news" --body body.html \
+    --parts parts.json --part london --slices 400 \
+    --first "2026-12-08 10:00:00" --every 60                             # 11. a draft per slice; --yes queues each
 oom-mailshot cleanup    --conf C --stamp TOKEN --check                   #    what a cleanup would remove
 oom-mailshot cleanup    --conf C --stamp TOKEN                           #    remove what a test made
 ```
