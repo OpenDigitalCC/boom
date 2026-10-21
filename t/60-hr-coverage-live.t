@@ -602,33 +602,43 @@ sub param_now ($key) { my $r = sr( 'ir.config_parameter', [ [ 'key', '=', $key ]
 
 # ---- shift planning: no name field, so the test finds its plan by the key the import used (year 2088, week 17) -------------------
 {
-    my $had = scalar @{ sr( 'hr.shift.planning', [ [ 'year', '=', 2088 ], [ 'week_number', '=', 17 ] ], 'id' ) };
-    is( $had, 0, 'no shift planning for 2088 week 17 before the test' );
-    my $mark = scalar @{ sr( 'hr.employee', [ [ 'shift_planning', '=', $T ] ], 'id' ) };
-    rpc( 'hr.employee', 'write', [ [$emp], { shift_planning => $T } ] );
-    my ( $p, $r ) = imp( 'hr.shift.planning', [ 'year', 'week_number' ], [ { year => 2088, week_number => 17 } ] );
-    ok( $r->ok && $p->buckets->{create}, 'core.import made a shift planning (key year,week_number: no name field)' ) or diag failmsg($r) . $json->encode( $p->buckets );
-    my ($pl) = @{ sr( 'hr.shift.planning', [ [ 'year', '=', 2088 ], [ 'week_number', '=', 17 ] ], 'id', 'state', 'start_date', 'end_date' ) };
-    made( 'hr.shift.planning', $pl->{id} );
-    is( $pl->{state}, 'new', '... in state new' );
-    is( run_op( 'core.import', model => 'hr.shift.planning', key => [ 'year', 'week_number' ], records => [ { key => 'r', values => { year => 2088, week_number => 17 } } ] )->buckets->{unchanged}, 1, '... a second run is unchanged' );
-    fact( 'hr.shift.planning created', $pl->{id} );
-    fact( 'hr.shift.planning', "start_date $pl->{start_date}, end_date $pl->{end_date}; employees flagged for shift planning: " . ( $mark + 1 ) );
-    my ( $gp, $gr ) = act( 'hr.shift.planning', $pl->{id}, 'generate_shifts' );
-    ok( $gr->ok, 'generate_shifts applied' ) or diag failmsg($gr);
-    my @sh = @{ sr( 'hr.shift.planning.shift', [ [ 'planning_id', '=', $pl->{id} ] ], 'id', 'employee_id' ) };
-    is( scalar @sh, $mark + 1, '... a shift for each flagged employee' ) or diag explain \@sh;
-    ok( ( grep { $_->{employee_id} && $_->{employee_id}[0] == $emp } @sh ), '... one of them is the test employee\'s' );
-    is( st( 'hr.shift.planning', $pl->{id} ), 'assignment', '... the planning reads assignment' );
-    my @ms = of_model( madeof($gr), 'hr.shift.planning.shift' );
-    is( scalar @ms, scalar @sh, '... the result names the shifts Odoo made' ) or diag explain madeof($gr);
-    fact( 'hr.shift.planning generate_shifts changes', scalar @{ $gr->to_hash->{custom} } );
-    fact( 'hr.shift.planning generate_shifts', says($gr) . '; ' . join( '; ', Odoo::Ops::PlanPrint::made_lines( madeof($gr) ) ) );
-    ok( hold( revplan($gr), 'irreversible' ), 'generate_shifts has no undo: the revert holds irreversible' );
-    my ( undef, $rg ) = act( 'hr.shift.planning', $pl->{id}, 'regenerate_shifts' );
-    ok( $rg->ok, 'regenerate_shifts applied' ) or diag failmsg($rg);
-    is( scalar @{ sr( 'hr.shift.planning.shift', [ [ 'planning_id', '=', $pl->{id} ] ], 'id' ) }, $mark + 1, '... the planning still holds one shift per employee' );
-    rpc( 'hr.employee', 'write', [ [$emp], { shift_planning => $F } ] );
+    # generate_shifts reads the acting user's tz (hr_shift: pytz.timezone(template.tz or user.tz)), and Odoo answers
+    # "Odoo Server Error: False" when the login has none; the planning is made and written under hr_shift.group_shift_manager
+    my $mgr   = run_op( 'core.has_groups', groups => 'hr_shift.group_shift_manager' )->{groups}{'hr_shift.group_shift_manager'};
+    my $my_tz = rpc( 'res.users', 'read', [ [ $ctx->client->uid ], ['tz'] ] )->[0]{tz};
+    my $why = !$mgr ? 'the login is not in the group hr_shift.group_shift_manager' : !$my_tz ? 'the login has no timezone (res.users tz), which generate_shifts reads' : '';
+    if ($why) {
+        diag "shift planning not run: $why; it is proved by LIVE_AS_ADMIN=1";
+    }
+    else {
+        my $had = scalar @{ sr( 'hr.shift.planning', [ [ 'year', '=', 2088 ], [ 'week_number', '=', 17 ] ], 'id' ) };
+        is( $had, 0, 'no shift planning for 2088 week 17 before the test' );
+        my $mark = scalar @{ sr( 'hr.employee', [ [ 'shift_planning', '=', $T ] ], 'id' ) };
+        rpc( 'hr.employee', 'write', [ [$emp], { shift_planning => $T } ] );
+        my ( $p, $r ) = imp( 'hr.shift.planning', [ 'year', 'week_number' ], [ { year => 2088, week_number => 17 } ] );
+        ok( $r->ok && $p->buckets->{create}, 'core.import made a shift planning (key year,week_number: no name field)' ) or diag failmsg($r) . $json->encode( $p->buckets );
+        my ($pl) = @{ sr( 'hr.shift.planning', [ [ 'year', '=', 2088 ], [ 'week_number', '=', 17 ] ], 'id', 'state', 'start_date', 'end_date' ) };
+        made( 'hr.shift.planning', $pl->{id} );
+        is( $pl->{state}, 'new', '... in state new' );
+        is( run_op( 'core.import', model => 'hr.shift.planning', key => [ 'year', 'week_number' ], records => [ { key => 'r', values => { year => 2088, week_number => 17 } } ] )->buckets->{unchanged}, 1, '... a second run is unchanged' );
+        fact( 'hr.shift.planning created', $pl->{id} );
+        fact( 'hr.shift.planning', "start_date $pl->{start_date}, end_date $pl->{end_date}; employees flagged for shift planning: " . ( $mark + 1 ) );
+        my ( $gp, $gr ) = act( 'hr.shift.planning', $pl->{id}, 'generate_shifts' );
+        ok( $gr->ok, 'generate_shifts applied' ) or diag failmsg($gr);
+        my @sh = @{ sr( 'hr.shift.planning.shift', [ [ 'planning_id', '=', $pl->{id} ] ], 'id', 'employee_id' ) };
+        is( scalar @sh, $mark + 1, '... a shift for each flagged employee' ) or diag explain \@sh;
+        ok( ( grep { $_->{employee_id} && $_->{employee_id}[0] == $emp } @sh ), '... one of them is the test employee\'s' );
+        is( st( 'hr.shift.planning', $pl->{id} ), 'assignment', '... the planning reads assignment' );
+        my @ms = of_model( madeof($gr), 'hr.shift.planning.shift' );
+        is( scalar @ms, scalar @sh, '... the result names the shifts Odoo made' ) or diag explain madeof($gr);
+        fact( 'hr.shift.planning generate_shifts changes', scalar @{ $gr->to_hash->{custom} } );
+        fact( 'hr.shift.planning generate_shifts', says($gr) . '; ' . join( '; ', Odoo::Ops::PlanPrint::made_lines( madeof($gr) ) ) );
+        ok( hold( revplan($gr), 'irreversible' ), 'generate_shifts has no undo: the revert holds irreversible' );
+        my ( undef, $rg ) = act( 'hr.shift.planning', $pl->{id}, 'regenerate_shifts' );
+        ok( $rg->ok, 'regenerate_shifts applied' ) or diag failmsg($rg);
+        is( scalar @{ sr( 'hr.shift.planning.shift', [ [ 'planning_id', '=', $pl->{id} ] ], 'id' ) }, $mark + 1, '... the planning still holds one shift per employee' );
+        rpc( 'hr.employee', 'write', [ [$emp], { shift_planning => $F } ] );
+    }
 }
 
 # ---- recruitment skills and survey -----------------------------------------------------------------------------------------
