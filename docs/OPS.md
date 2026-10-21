@@ -866,8 +866,13 @@ after it (a skipped check says which failure it waits on):
   (the line names the strategy, the login and the file).
 - `tls.ca`, `tls.chain`: `ssl_ca_file` holds a certificate; the server's
   certificate verifies against it (one TLS connection); its subject and
-  expiry (a warning under 14 days). The local cluster's proxy issues
-  short-lived certificates, so this warns there.
+  expiry. The time left is judged against the certificate's own lifetime
+  (`not_after` less `not_before`): a warning when under a sixth is left,
+  because renewal at about a third left is overdue by then. It reads in
+  hours under two days, else days, with the lifetime beside it (`8.2 hours
+  left of a 12-hour certificate`), so the local cluster's 12-hour proxy
+  certificates are ok. A certificate whose start the probe cannot read
+  warns under 14 days.
 - `reach.*`: `common.version` answers (the series), `/web/login`
   answers 200, and the server clock against the `Date` header (a warning
   over 60 seconds).
