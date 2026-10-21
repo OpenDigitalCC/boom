@@ -14,6 +14,17 @@ libodoo-oom-perl (0.40) UNRELEASED; urgency=medium
     composer, with report attachments, extra recipients and a rows form).
     `Odoo::Ops::Pack` gains `group`, `page`, `reconcile`, `unreconcile`,
     `statement_undo`, `mail` and `needs` for a pack to call them.
+  * The credit pack (credit-1; `packs/credit`): `credit.aged` (open receivable
+    balance per customer in age buckets, each bucket one `core.group` read, with
+    the credit limit and how far over it), `credit.followup` (customers with
+    overdue items, thresholds and order as the caller asks, notes, promises,
+    activities and the last reminder or statement sent, read from the chatter),
+    `credit.items`, `credit.remind`, `credit.statement` (OCA `partner_statement`
+    rendered by Odoo, or a PDF the caller supplies) and `credit.note`, on 16 and
+    18. `core.report` gains `options` (the data a wizard-driven report is printed
+    with) and `core.mail` gains `documents` (files the caller holds); a
+    `REPORT:ID` entry of `core.mail` `reports` is now rendered for the record
+    named also when its id equals the id of the record mailed.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 08:00:00 +0100
 

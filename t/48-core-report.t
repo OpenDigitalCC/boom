@@ -81,7 +81,9 @@ package FakeWeb {
     }
     sub get ($s, $url, $o = {}) {
         my ($path) = $url =~ m{^https?://[^/]+(/.*)$};
-        push @{ $s->{gets} }, { path => $path, headers => $o->{headers} };
+        my $query;
+        ( $path, $query ) = split /\?/, $path, 2;
+        push @{ $s->{gets} }, { path => $path, query => $query, headers => $o->{headers} };
         my $login = { success => 0, status => 303, reason => 'See Other', headers => { location => 'https://odoo.example/web/login?redirect=' . $path }, content => '' };
         return { %$login } if $s->{mode}{always_redirect} || !$s->_ok_cookies( $o->{headers} // {} );
         if ( delete $s->{mode}{lose_session} ) { %{ $s->{sessions} } = (); return { %$login } }
@@ -628,6 +630,26 @@ ok( !$reg->class_for($_)->writes, "$_ is a read operation" ) for qw(core.reports
     unlike( $JSON->encode($r), qr/\Q$PASSWORD\E/, 'the password is not in the report' );
     unlike( $JSON->encode( $ctx->audit->records ), qr/\Q$PASSWORD\E/, 'nor in the audit' );
     unlike( $JSON->encode( [ map { $_->{headers} } @{ $web->{gets} } ] ), qr/\Q$PASSWORD\E/, 'nor in the request headers' );
+}
+
+# --- options: the data a report is printed with (a statement rendered from a wizard's data) -----------------------
+{
+    my ( $ctx, $fake, $web ) = setup();
+    my %opt = ( date_end => '2026-10-31', partner_ids => [1], show_aging_buckets => JSON::PP::true, note => "a&b c\x{e9}" );
+    my $r = run_op( $ctx, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1, inline => 1, options => \%opt );
+    is( $r->{count}, 1, 'options: one document' );
+    is( $web->{gets}[-1]{path}, '/report/pdf/base.report_statement/1', '... on the report route of the record' );
+    like( $web->{gets}[-1]{query}, qr/\Aoptions=%7B/, '... the options ride in the query, percent-encoded' );
+    unlike( $web->{gets}[-1]{query}, qr/[ &"{]/, '... with no character that would split it' );
+    my $sent = $web->{gets}[-1]{query} =~ s/^options=//r =~ s/%([0-9A-F]{2})/chr hex $1/ger;
+    my $back = JSON::PP->new->utf8->decode($sent);
+    is_deeply( [ @$back{qw(date_end partner_ids)}, $back->{show_aging_buckets} ? 1 : 0, $back->{note} ], [ '2026-10-31', [1], 1, "a&b c\x{e9}" ], '... and decode to the data given, text and all' );
+    run_op( $ctx, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1, inline => 1 );
+    ok( !defined $web->{gets}[-1]{query}, 'without options the route carries no query' );
+    my $e = caught { run_op( $ctx, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1, inline => 1, options => [1] ) };
+    like( $e->message, qr/options is a map/, 'options that is no map: usage' );
+    $e = caught { run_op( $ctx, 'core.report', report => 'base.report_statement', model => 'res.partner', record => 1, inline => 1, options => { a => 1 }, source => 'attachment' ) };
+    like( $e->message, qr/source must be render/, 'options with a stored copy: usage' );
 }
 
 # --- inline (params-2, O-11) ----------------------------------------------------------------------------

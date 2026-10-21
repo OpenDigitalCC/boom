@@ -70,34 +70,40 @@ sub fake ($class, %o) {
         ( $series == 16 ? ( report_template => $fx->{report} ) : ( report_template_ids => [] ) ) } );
     $fake->insert( 'ir.model.data', { module => 'account', name => 'email_template_edi_invoice', model => 'mail.template', res_id => $fx->{template} } );
     $fake->insert( 'ir.model.data', { module => 'account', name => 'account_invoices', model => 'ir.actions.report', res_id => $fx->{report} } );
-    $fx->{render} //= sub ($rec) { return { subject => "Invoice $rec->{name}", body => "<p>Dear @{[ $d->{'res.partner'}{ $rec->{partner_id} }{name} // 'customer' ]},</p><p>Here is invoice $rec->{name}.</p>", partners => [ $rec->{partner_id} ] } };
+    $fx->{render} //= sub ($rec, $model = 'account.move') {
+        return { subject => "Reminder for $rec->{name}", body => "<p>Dear $rec->{name},</p><p>Your account needs attention.</p>", partners => [ $rec->{id} ] } if $model eq 'res.partner';
+        return { subject => "Invoice $rec->{name}", body => "<p>Dear @{[ $d->{'res.partner'}{ $rec->{partner_id} }{name} // 'customer' ]},</p><p>Here is invoice $rec->{name}.</p>", partners => [ $rec->{partner_id} ] } };
 
     my $m = $fake->{methods};
     my $log = sub ($model, $meth, $ids) { push @{ $fx->{log} }, "$model.$meth(" . join( ',', @$ids ) . ')' };
     my $rec = sub ($fk, $model, $id) { $fk->{data}{$model}{$id} or _fault( 'MissingError', "$model $id gone" ) };
+    # a test's own render takes the record alone (invoices); the partner render takes the model too
+    my $render = sub ($r, $model) { $model eq 'account.move' ? $fx->{render}->($r) : $fx->{render}->( $r, $model ) };
     my $pdf = sub ($r) { return [ "Invoice_$r->{name}.pdf" =~ s{/}{_}gr, MIME::Base64::encode_base64( "%PDF-fake $r->{name}", '' ) ] };
 
     if ( $series == 16 ) {
         $m->{'mail.template.generate_email'} = sub ( $fk, $args, $kw ) {
             my ( $tids, $res_ids, $fields ) = @$args;
             $log->( 'mail.template', 'generate_email', $res_ids );
+            my $model = $rec->( $fk, 'mail.template', $tids->[0] )->{model};
             my %out;
             for my $rid (@$res_ids) {
-                my $r = $rec->( $fk, 'account.move', $rid );
-                my $x = $fx->{render}->($r);
+                my $r = $rec->( $fk, $model, $rid );
+                my $x = $render->( $r, $model );
                 $out{$rid} = { subject => $x->{subject}, body_html => $x->{body}, body => $x->{body}, email_from => '"Administrator" <admin@example.com>', email_to => $x->{email_to} // '', email_cc => '', reply_to => '',
-                    partner_ids => [ @{ $x->{partners} } ], attachment_ids => [], model => 'account.move', res_id => $rid, attachments => [ $pdf->($r) ] };
+                    partner_ids => [ @{ $x->{partners} } ], attachment_ids => [], model => $model, res_id => $rid, attachments => $model eq 'account.move' ? [ $pdf->($r) ] : [] };
             }
             return \%out;
         };
         $m->{'mail.compose.message.generate_email_for_composer'} = sub ( $fk, $args, $kw ) {
             my ( $tid, $res_ids, $fields ) = @$args;
             $log->( 'mail.compose.message', 'generate_email_for_composer', $res_ids );
+            my $model = $rec->( $fk, 'mail.template', $tid )->{model};
             my %out;
             for my $rid (@$res_ids) {
-                my $r = $rec->( $fk, 'account.move', $rid );
-                my $x = $fx->{render}->($r);
-                $out{$rid} = { subject => $x->{subject}, body => $x->{body}, email_from => '"Administrator" <admin@example.com>', partner_ids => [ @{ $x->{partners} } ], attachments => [ $pdf->($r) ] };
+                my $r = $rec->( $fk, $model, $rid );
+                my $x = $render->( $r, $model );
+                $out{$rid} = { subject => $x->{subject}, body => $x->{body}, email_from => '"Administrator" <admin@example.com>', partner_ids => [ @{ $x->{partners} } ], attachments => $model eq 'account.move' ? [ $pdf->($r) ] : [] };
             }
             return $res_ids->[0] && @$res_ids == 1 ? $out{ $res_ids->[0] } : \%out;
         };
@@ -107,7 +113,7 @@ sub fake ($class, %o) {
             my ( undef, $vals, $names, $spec ) = @$args;
             $log->( 'mail.compose.message', 'onchange', [ $vals->{template_id} ] );
             my ($rid) = $vals->{res_ids} =~ /(\d+)/;
-            my $x = $fx->{render}->( $rec->( $fk, 'account.move', $rid ) );
+            my $x = $render->( $rec->( $fk, $vals->{model}, $rid ), $vals->{model} );
             return { value => { subject => $x->{subject}, body => $x->{body}, partner_ids => [ map { [ 4, $_, { id => $_ } ] } @{ $x->{partners} } ] } };
         };
         # the computed fields of the composer: subject, body and recipients from the template when it is created
@@ -116,7 +122,7 @@ sub fake ($class, %o) {
             $log->( 'mail.compose.message', 'create', [] );
             if ( $v->{template_id} && !defined $v->{subject} ) {
                 my ($rid) = ( $v->{res_ids} // '' ) =~ /(\d+)/;
-                my $x = $fx->{render}->( $rec->( $fk, 'account.move', $rid ) );
+                my $x = $render->( $rec->( $fk, $v->{model}, $rid ), $v->{model} );
                 $v->{subject} = $x->{subject};
                 $v->{body} = $x->{body};
                 $v->{partner_ids} = [ [ 6, 0, $x->{partners} ] ];
