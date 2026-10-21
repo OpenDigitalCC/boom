@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.42) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.42) trixie; urgency=medium
 
   * `doctor`'s `tls.chain` judges the certificate against its own lifetime:
     a warning when under a sixth of it is left (renewal at about a third
@@ -29,7 +29,7 @@ libodoo-oom-perl (0.42) UNRELEASED; urgency=medium
     shift-planning part is skipped, saying why, for a login with no
     timezone (`generate_shifts` reads it) or outside `group_shift_manager`.
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 17:38:38 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 20:35:00 +0100
 
 libodoo-oom-perl (0.41) trixie; urgency=medium
 
