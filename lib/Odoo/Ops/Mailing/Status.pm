@@ -124,6 +124,12 @@ counter is null with the same note, never 0; C<recipients_now>, which OOM
 counts from the subscriptions, is still given. A refusal of C<subject> or
 C<state> is a fault, with a C<fix> line naming the model and the groups.
 
+C<limit> is the most mailings read, a whole number of at least 1 (else
+C<usage>); without it a read with C<subject> or C<archived> takes the newest 100
+and any other the newest 20. When C<limit> is given and that many rows come
+back, the report carries C<limit_note>: older mailings that match are not in
+C<rows>.
+
 C<archived> includes archived mailings (and C<active> on each row says
 which they are), as C<mailing.lists> does for lists; naming an archived
 mailing by C<mailing> without it is refused with that advice.
@@ -164,6 +170,7 @@ sub fields ($class) {
         { name => 'queue_due', meaning => 'When Odoo next moves a queued mailing by itself; null when this user may not read the cron records' },
         { name => 'queue_due_note', meaning => 'Present when queue_due is null: what this user may not read and which group would' },
         { name => 'unreadable', meaning => 'On a row: { field => why } for each field this user may not compute (that field is null on the row)' },
+        { name => 'limit_note', meaning => 'Present when limit was given and as many mailings were read: older matches are not in rows' },
         { name => 'unreadable_fields', meaning => 'At the top: the fields that are null on some row because this user may not compute them' },
     ];
 }
@@ -174,6 +181,7 @@ sub params ($class) {
         traces  => { type => 'bool', default => 0, help => 'one row per recipient' },
         queue   => { type => 'bool', default => 0, help => 'the mail.mail rows of the mailing, by state' },
         archived => { type => 'bool', default => 0, help => 'include archived mailings' },
+        limit   => { type => 'int',  help => 'most mailings read (a whole number of at least 1; default 100 with subject or archived, 20 without)' },
         remaining => { type => 'bool', default => 0, help => 'per mailing to lists: how many recipients Odoo would still send to (its domain less the traces)' },
     };
 }
@@ -196,6 +204,9 @@ my $TRACE_LIMIT = 2000;
 
 sub report ($self) {
     my $p = Odoo::Ops::Mailing::Common::ready($self);
+    my $limit = $self->param('limit');
+    Odoo::Error->throw( kind => 'usage', message => "mailing.status: limit must be a whole number of at least 1, not '$limit'", fix => 'pass --set limit=<how many mailings to read, 1 or more>' )
+        if defined $limit && ( $limit !~ /\A\d+\z/ || $limit < 1 );
     my $f = sub ( $lm, $lf ) { $p->field( $lm => $lf ) };
     my $mm = $self->model('mailing');
     my @read = map { $f->( mailing => $_ ) } qw(subject state lists schedule_date sent_date updated created total active domain model_real), @COUNTERS;
@@ -206,7 +217,7 @@ sub report ($self) {
     # a computed field this user may not run (total, over a partner domain that reaches account.move) is
     # named and read per row, not a fault of the whole read; subject and state cannot be done without
     my ( $rows, $info ) = Odoo::Ops::Mailing::Common::search_read_named( $self, 'mailing', \@dom, \@read,
-        order => 'id desc', limit => ( @dom ? 100 : 20 ), required => [ map { $f->( mailing => $_ ) } qw(subject state) ] );
+        order => 'id desc', limit => ( $limit // ( @dom ? 100 : 20 ) ), required => [ map { $f->( mailing => $_ ) } qw(subject state) ] );
     my %rowkey = ( $f->( mailing => 'total' ) => 'recipients', map { $f->( mailing => $_ ) => $_ } @COUNTERS );
     if ( defined $self->param('mailing') && !@$rows ) {
         my $gone = !$self->param('archived')
@@ -278,7 +289,9 @@ sub report ($self) {
         }
         push @out, \%row;
     }
-    my %rep = ( count => scalar @out, queue_due => $due, ( defined $due_note ? ( queue_due_note => $due_note ) : () ), rows => \@out, unreadable_fields => [ sort keys %unreadable ], fields => $self->_fields );
+    my %rep = ( count => scalar @out,
+        ( defined $limit && @out >= $limit ? ( limit_note => "read the newest $limit mailing(s) that match; older ones are not in rows (raise limit)" ) : () ),
+        queue_due => $due, ( defined $due_note ? ( queue_due_note => $due_note ) : () ), rows => \@out, unreadable_fields => [ sort keys %unreadable ], fields => $self->_fields );
     my %by_id = map { $_->{id} => $_ } @out;
     my @ids = map { $_->{id} } @out;
     if ( $self->param('traces') && @ids ) {

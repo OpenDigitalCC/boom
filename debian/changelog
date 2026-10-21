@@ -9,6 +9,16 @@ libodoo-oom-perl (0.42) UNRELEASED; urgency=medium
   * A stock profile for Odoo 18 (`profiles/stock/18.yaml`): `doctor` no
     longer warns `profile.stock` on 18, and `core.check` validates the
     pack there (11 models, 86 fields, none missing). Its fields are 17's.
+  * A run id that does not exist is `refused/unknown-run`, not `usage`, in
+    every `Odoo::Ops::Runs` method that takes one (`record`, `approve`,
+    `withdraw`, `close_run`, `mark_reverted`), so `oom-ops show`, `withdraw`
+    and `runs close` of an unknown run exit 1 and not 2. The message and the
+    fix are as before.
+  * `mailing.status` takes `limit` (a whole number of at least 1, else
+    `usage`; the default stays 100 with a filter and 20 without) and says
+    `limit_note` when a given limit cut the read. `oom-mailshot status` of a
+    slice reads up to 5000 mailings of its subject to find the slices of its
+    part, where it saw at most 100, and says so when that cut the group.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 17:38:38 +0100
 

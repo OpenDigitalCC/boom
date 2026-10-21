@@ -470,6 +470,7 @@ refused/needs-approval  the tool may not approve (cleanup)          --yes, or ap
 refused/untested    send: no applied test since the mailing was last written  oom-mailshot test, then send; --force-untested only when told
 refused/sent-before prepare: a mailing of this subject and lists was sent  --new-draft, or oom-mailshot status
 refused/unknown-mailing  no mailing has that id                     oom-ops run mailing.status lists the mailings
+refused/unknown-run  no run folder has that id (show, approve, withdraw, runs close, record)  oom-ops runs --conf <conf> lists the runs
 hold/ambiguous      a state operation (name=), or core.import (the key, or a value naming a related record), matches more than one record; the reason names the ids  name it by id (core.import: lookup {"field":"id"})
 hold/posted         account.cancel: the move is posted            oom-ops run account.draft first
 refused/unknown-list  no list has that id or name                   oom-ops run mailing.lists lists them
@@ -531,7 +532,6 @@ fix: add allow_writes = 1 to the config you apply with, if this instance may be 
 oom-ops: refused/fingerprint: plan fingerprint does not match its content; it was edited after planning - re-plan
 fix: plan again with oom-ops run (a plan is never edited by hand)
 oom-ops: transport: session.authenticate: Could not connect to '127.0.0.1:1': Connection refused
-
 fix: check the url, the CA file and that the instance answers: oom-ops doctor --conf $C
 ```
 

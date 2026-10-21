@@ -88,7 +88,7 @@ close $ef;
 like( $out, qr{refused/fingerprint}, 'an edited plan is refused at approve' );
 
 ( $out, $rc ) = oom("show nonesuch --conf $conf");
-is( $rc, 2, 'show of an unknown run is a usage error' );
+is( $rc, 1, 'show of an unknown run is refused unknown-run' );
 
 # --- several withdrawals, and a run with nothing to apply (runner-3 item 8) ---------------------------
 {
@@ -170,7 +170,7 @@ is( $rc, 2, 'show of an unknown run is a usage error' );
     is( $rc, 2, 'an empty reason is a usage error' );
     like( $out, qr/usage: close: --reason/, '... naming it' );
     ( $out, $rc ) = oom(qq(runs close --conf $conf --run no-such-run --reason "x"));
-    is( $rc, 2, 'an unknown run is a usage error' );
+    is( $rc, 1, 'an unknown run is refused unknown-run' );
     ( $out, $rc ) = oom(qq(runs close --conf $conf --run $il --reason "x"));
     is( $rc, 1, 'a planned run is refused' );
     like( $out, qr{refused/state: run \Q$il\E is planned.*\n.*fix: .*oom-ops withdraw --conf \S+ --run \Q$il\E}s, '... with a fix naming withdraw' ) or diag $out;

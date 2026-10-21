@@ -222,6 +222,8 @@ is( code_of( caught { $runs->approve('20261013103000-test.late') } ), 'expired',
 }
 
 is( $runs->get('nope'), undef, 'unknown run is undef' );
-like( caught { $runs->record('nope') }->message, qr/no run 'nope'/, 'record on an unknown run names it' );
+my $e = caught { $runs->record('nope') };
+like( $e->message, qr/no run 'nope'/, 'record on an unknown run names it' );
+is( $e->kind . '/' . $e->code, 'refused/unknown-run', 'and refuses it unknown-run' );
 
 done_testing;
