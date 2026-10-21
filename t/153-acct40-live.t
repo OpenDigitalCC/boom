@@ -289,7 +289,10 @@ my ( $partial_ids, $full_id );
         my $inv3 = new_invoice(1);
         my $i3 = rcv( 'account.move', $inv3 );
         my $susp = $odoo->model('account.move.line')->search_read( [ [ 'move_id', '=', $mv ], [ 'balance', '<', 0 ] ], ['id'] )->[0];
+        # a posted entry's lines are read only: back to draft, the suspense line to the receivable, posted again
+        $odoo->execute_kw( 'account.move', 'button_draft', [ [$mv] ] );
         $odoo->execute_kw( 'account.move', 'write', [ [$mv], { line_ids => [ [ 1, $susp->{id}, { account_id => $i3->{account_id}[0], partner_id => $partner } ] ] } ] );
+        $odoo->execute_kw( 'account.move', 'action_post', [ [$mv] ] );
         $odoo->execute_kw( 'account.move.line', 'reconcile', [ [ $susp->{id}, $i3->{id} ] ] );
         my $up = run_op( 'account.statement_undo', lines => [$st] );
         is_deeply( $up->buckets, { undo => 1 }, 'a reconciled statement line plans the undo' ) or diag explain $up->buckets;
@@ -331,45 +334,52 @@ my ( $partial_ids, $full_id );
     my $np = run_op( 'core.mail', model => 'account.move', record => $inv, template => $tmpl, partners => [999999991] );
     ok( hold( $np, 'unknown-partner' ), 'an unknown partner is the hold unknown-partner' );
 
-    my %extra = $series == 18 ? ( reports => ['account.account_invoices'] ) : ();
-    my $plan = run_op( 'core.mail', model => 'account.move', record => $inv, template => $tmpl, partners => [$partner2], %extra );
-    is_deeply( $plan->buckets, { mail => 1 }, 'core.mail: one change, bucket mail' ) or diag explain $plan->buckets;
-    my $text = join "\n", @{ $plan->notes };
-    like( $text, qr/subject: .*\Q$name\E/, '... the plan shows the rendered subject' ) or diag $text;
-    like( $text, qr/\Q$stamp\E\@example\.invalid/, '... and the recipient\'s address' );
-    like( $text, qr/\.pdf/i, '... and the attachment' ) or diag $text;
-    my $n0 = scalar $odoo->model('mail.message')->search( [ [ 'model', '=', 'account.move' ], [ 'res_id', '=', $inv ] ] )->@*;
-    my $n1 = scalar $odoo->model('mail.message')->search( [ [ 'model', '=', 'account.move' ], [ 'res_id', '=', $inv ] ] )->@*;
-    is( $n1, $n0, '... planning posted nothing' );
-    my @before = Odoo::Test::HelpdeskMail::mail_to( $catcher, $to, subject => qr/\Q$name\E/ );
-    my ( undef, $res ) = go( 'core.mail', model => 'account.move', record => $inv, template => $tmpl, partners => [$partner2], %extra );
-    ok( $res->ok && $res->verified == 1, 'core.mail applied and verified' ) or diag explain [ failed($res) ];
-    my $r = custom($res)->{returned};
-    ok( $r->{message_id}, "... the message Odoo posted is read back (mail.message $r->{message_id})" ) or diag explain $r;
-    fact( 'core.mail read-back', join '; ', map { "$_->{status}" . ( $_->{failure_type} ? " $_->{failure_type}" : '' ) } @{ $r->{notifications} } );
-    ok( scalar @{ $r->{attachments} } >= 1, '... with its attachment(s): ' . scalar @{ $r->{attachments} } );
-    ok( scalar @{ $r->{notifications} } >= 2, '... one notification per recipient (the customer and the extra partner)' ) or diag explain $r->{notifications};
-    if ($up) {
-        my @got = Odoo::Test::HelpdeskMail::mail_to( $catcher, $to, subject => qr/\Q$name\E/, after => scalar @before, wait => 30 );
-        ok( @got > @before, 'the catcher holds the mail to the customer' ) or diag explain [ map { $_->{Subject} } @got ];
-        if (@got) {
-            my $d = JSON::PP::decode_json( $cb->get("$catcher/api/v1/message/$got[0]{ID}")->{content} );
-            my @pdf = grep { ( $_->{FileName} // '' ) =~ /\.pdf\z/i } @{ $d->{Attachments} // [] };
-            ok( @pdf >= 1, 'the mail in the catcher carries a PDF: ' . join( ', ', map { $_->{FileName} } @pdf ) ) or diag explain $d->{Attachments};
-            my @cc = Odoo::Test::HelpdeskMail::mail_to( $catcher, "cc$stamp\@example.invalid", subject => qr/\Q$name\E/, wait => 4 );
-            fact( 'extra recipient', scalar(@cc) . ' mail(s) to the extra partner in the catcher' );
-        }
+    # on 18 the invoice PDF is a named report, rendered by core.report, which needs a web session: a password config
+    if ( $series == 18 && !defined $cfg->get('password_file') ) {
+        fact( 'core.mail send', 'not run: on 18 the invoice PDF is rendered through a web session, and this config has no password credential' );
+        diag 'the core.mail plan with attachments and the send are not run on this config: set a password config to run them';
     }
-    my ( $rp, $rres ) = revert($res);
-    ok( ( grep { $_->{bucket} eq 'irreversible' } @{ $rp->changes } ), 'core.mail: the revert is held irreversible' ) or diag explain $rp->buckets;
-    my $rows = "$runs/acct40-$stamp.jsonl";
-    open my $fh, '>', $rows or die "cannot write $rows: $!";
-    print {$fh} JSON::PP->new->canonical->encode( { model => 'account.move', record => $inv, template => $tmpl } ), "\n";
-    print {$fh} JSON::PP->new->canonical->encode( { model => 'account.move', record => 999999991, template => $tmpl } ), "\n";
-    close $fh;
-    my $rp2 = run_op( 'core.mail', rows => $rows );
-    is_deeply( $rp2->buckets, { mail => 1, 'unknown-record' => 1 }, 'the rows form plans one mail per row' ) or diag explain $rp2->buckets;
-    unlink $rows;
+    else {
+        my %extra = $series == 18 ? ( reports => ['account.account_invoices'] ) : ();
+        my $plan = run_op( 'core.mail', model => 'account.move', record => $inv, template => $tmpl, partners => [$partner2], %extra );
+        is_deeply( $plan->buckets, { mail => 1 }, 'core.mail: one change, bucket mail' ) or diag explain $plan->buckets;
+        my $text = join "\n", @{ $plan->notes };
+        like( $text, qr/subject: .*\Q$name\E/, '... the plan shows the rendered subject' ) or diag $text;
+        like( $text, qr/\Q$stamp\E\@example\.invalid/, '... and the recipient\'s address' );
+        like( $text, qr/\.pdf/i, '... and the attachment' ) or diag $text;
+        my $n0 = scalar $odoo->model('mail.message')->search( [ [ 'model', '=', 'account.move' ], [ 'res_id', '=', $inv ] ] )->@*;
+        my $n1 = scalar $odoo->model('mail.message')->search( [ [ 'model', '=', 'account.move' ], [ 'res_id', '=', $inv ] ] )->@*;
+        is( $n1, $n0, '... planning posted nothing' );
+        my @before = Odoo::Test::HelpdeskMail::mail_to( $catcher, $to, subject => qr/\Q$name\E/ );
+        my ( undef, $res ) = go( 'core.mail', model => 'account.move', record => $inv, template => $tmpl, partners => [$partner2], %extra );
+        ok( $res->ok && $res->verified == 1, 'core.mail applied and verified' ) or diag explain [ failed($res) ];
+        my $r = custom($res)->{returned};
+        ok( $r->{message_id}, "... the message Odoo posted is read back (mail.message $r->{message_id})" ) or diag explain $r;
+        fact( 'core.mail read-back', join '; ', map { "$_->{status}" . ( $_->{failure_type} ? " $_->{failure_type}" : '' ) } @{ $r->{notifications} } );
+        ok( scalar @{ $r->{attachments} } >= 1, '... with its attachment(s): ' . scalar @{ $r->{attachments} } );
+        ok( scalar @{ $r->{notifications} } >= 2, '... one notification per recipient (the customer and the extra partner)' ) or diag explain $r->{notifications};
+        if ($up) {
+            my @got = Odoo::Test::HelpdeskMail::mail_to( $catcher, $to, subject => qr/\Q$name\E/, after => scalar @before, wait => 30 );
+            ok( @got > @before, 'the catcher holds the mail to the customer' ) or diag explain [ map { $_->{Subject} } @got ];
+            if (@got) {
+                my $d = JSON::PP::decode_json( $cb->get("$catcher/api/v1/message/$got[0]{ID}")->{content} );
+                my @pdf = grep { ( $_->{FileName} // '' ) =~ /\.pdf\z/i } @{ $d->{Attachments} // [] };
+                ok( @pdf >= 1, 'the mail in the catcher carries a PDF: ' . join( ', ', map { $_->{FileName} } @pdf ) ) or diag explain $d->{Attachments};
+                my @cc = Odoo::Test::HelpdeskMail::mail_to( $catcher, "cc$stamp\@example.invalid", subject => qr/\Q$name\E/, wait => 4 );
+                fact( 'extra recipient', scalar(@cc) . ' mail(s) to the extra partner in the catcher' );
+            }
+        }
+        my ( $rp, $rres ) = revert($res);
+        ok( ( grep { $_->{bucket} eq 'irreversible' } @{ $rp->changes } ), 'core.mail: the revert is held irreversible' ) or diag explain $rp->buckets;
+        my $rows = "$runs/acct40-$stamp.jsonl";
+        open my $fh, '>', $rows or die "cannot write $rows: $!";
+        print {$fh} JSON::PP->new->canonical->encode( { model => 'account.move', record => $inv, template => $tmpl } ), "\n";
+        print {$fh} JSON::PP->new->canonical->encode( { model => 'account.move', record => 999999991, template => $tmpl } ), "\n";
+        close $fh;
+        my $rp2 = run_op( 'core.mail', rows => $rows );
+        is_deeply( $rp2->buckets, { mail => 1, 'unknown-record' => 1 }, 'the rows form plans one mail per row' ) or diag explain $rp2->buckets;
+        unlink $rows;
+    }
 }
 
 $cleanup->();
