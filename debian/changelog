@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.40) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.40) trixie; urgency=medium
 
   * Accounting: grouped reads, paging, reconcile actions and a templated
     mail on any record; the recon and credit packs (bank reconciliation
@@ -21,8 +21,8 @@ libodoo-oom-perl (0.40) UNRELEASED; urgency=medium
     activities and the last reminder or statement sent, read from the chatter),
     `credit.items`, `credit.remind`, `credit.statement` (OCA `partner_statement`
     rendered by Odoo, or a PDF the caller supplies) and `credit.note`, on 16 and
-    18. `core.report` gains `options` (the data a wizard-driven report is printed
-    with) and `core.mail` gains `documents` (files the caller holds); a
+    18. `core.report` gains `options` (the data a wizard-driven report is
+    printed with) and `core.mail` gains `documents` (files the caller holds); a
     `REPORT:ID` entry of `core.mail` `reports` is now rendered for the record
     named also when its id equals the id of the record mailed.
   * The recon pack (recon-1, packs/recon, 1.0.0): bank reconciliation
@@ -36,7 +36,7 @@ libodoo-oom-perl (0.40) UNRELEASED; urgency=medium
     named, through OCA account_reconcile_oca on a 16 that has it, else by
     Odoo's own calls), `recon.partner_items` and `recon.partner_compare`.
 
- -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 08:00:00 +0100
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 21 Oct 2026 14:56:00 +0100
 
 libodoo-oom-perl (0.39) trixie; urgency=medium
 
