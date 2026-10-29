@@ -2698,3 +2698,18 @@ Findings: (1) Every field 17's file maps exists on 18 with the same meaning: the
 Offline, `./scripts/run-tests.sh --summary`: 179 files, 13833 checks, all pass. Changed or added: `t/31-runs.t`, `t/32-cli-runs.t` and `t/44-cli-ergonomics.t` (an unknown run is `refused/unknown-run`, exit 1, where it was `usage`, exit 2), `t/157-mail41.t` (108 slices of one subject are all in the group of `status`, a group cut by the tool's read limit says so, `mailing.status` reads 100 rows by default with a filter, honours `limit` and notes a cut, and refuses a `limit` below 1 or no number as `usage`), `t/47-agent-guide.t` (the `refused/unknown-run` row).
 
 Live, `./scripts/live-proof.sh 16 t/158-mail41-live.t` on 16: 77 checks, all pass (2026-10-21). No live test file reaches an unknown run, so none else was run. 17 not probed (unreachable); 18 and 19 not run for this piece.
+
+## fields-43: text, many-to-many and empty values (2026-10-29)
+
+Offline, `./scripts/run-tests.sh --summary`: 181 files, 13,927 tests, green. New `t/163-fields43.t` (129 checks: D-1 through `oom-ops`
+into the fake, D-2 to D-6). Changed: `t/65`, `t/76-rows-params.t` (a many2many is now accepted), the fake (`hide_record`), `CliFake` (UTF-8 state).
+
+Live, `./scripts/live-proof.sh 16|18 t/164-fields43-live.t`, 2026-10-29: 55 checks each, all pass (16 and 18). 19, not asked, ran 43 checks and passed
+them, then stopped at `core.make hr.employee`, which on 19 also needs `version_ids`. 17 not probed. Covered live: an accent, dash and emoji given to
+`oom-ops --set` stored as typed; a many2many by ids, by names and mixed, reverted; `[]` and `false` clearing in `core.set` and `core.import` with the
+before value reverted; a calendar event whose default attendee is cleared after the create (control event keeps it); `hr.employee` made by `core.make`;
+a salesman reading another's order: `refused/access` on both, a missing id `refused/missing`. D-6 offline only (no installed method answers a URL).
+
+Findings: (1) `core.import` has no required-field check to share with `core.make`; `core.make` now finds a delegated field through the model's
+`related` fields. (2) 19's `hr.employee` needs `version_ids` (a required one2many Odoo fills): not handled. (3) `oom-accounts handover --out` wrote
+its file without an encoding layer; it now writes UTF-8. (4) A resume plan cannot carry an `id_ref` write whose create was done in the first run.

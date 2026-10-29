@@ -186,7 +186,6 @@ warn    tls.chain                  verifies; expires 2026-10-17T08:01:48Z (0 day
 ok      reach.version              server_version 16.0, series 16
 ok      profile.mailing            series 16, 14 model(s), 95 field(s); every mapped field exists
 ok      probe.rights:ir.cron       ir.cron is readable by this user
-...
 summary: 57 ok, 1 warn, 0 fail, 0 skipped, series 16, uid 2, exit 1
 ```
 
@@ -430,6 +429,7 @@ refused/series      the profile is for another series              none: not pro
 usage               the call or the data is wrong: an unknown operation or parameter (the message names the known set), no such record, a one2many field in a row, a text key, an output file that exists, a count that differs, an empty --reason, a set.<field> naming no field or holding a value of another type, a required field core.make left out  oom-ops list; oom-ops describe <op>; the fix line names the one change (overwrite=1, another key, the model's own import)
 config              the config file, the credential files or the transport setup is wrong: an unknown key, an unreadable file, a key file of the wrong mode  correct the config file; oom-ops doctor
 refused/missing     core.get: no record of the model has that id         core.read finds records by a domain
+refused/access      core.get, core.set: the record exists and Odoo refuses to show it to this login (the message has Odoo's text)  ask for a login that may read it; it is not missing
 transport           the server did not answer                       oom-ops doctor; try again when it answers
 transport/daemon-down  a call to oomd with the socket absent or nothing answering on it, and the client set not to fall back (the message names the daemon and its socket)  start the daemon (oomd status lists them), or give the client a config to fall back to in-process
 fault               Odoo refused the call, in Odoo's words: a write or a delete it would not do, an HTTP error from the report route that carries Odoo's message  read the message; do not retry blindly

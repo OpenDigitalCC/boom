@@ -1044,7 +1044,18 @@ string, booleans as true/false/yes/no/1/0 (a JSON `true` or `false` is a
 boolean), selections by value or
 label, dates `YYYY-MM-DD`, datetimes `YYYY-MM-DD HH:MM:SS` in UTC, html from
 plain text. An empty value is
-never written and never clears. A value of the wrong type is held `invalid`
+never written and never clears, with two exceptions that say empty on purpose: a
+JSON `[]` for a many2many and a JSON `false` for a many2one (or a many2many).
+Under the policy `overwrite` for that field - a many2one takes `on_match`, a
+many2many needs `policy` to say `overwrite`, its default is `add` - the row
+clears the field: the plan has an `update` that writes the empty value with the
+field's before value, `unchanged` when the field is empty already, and `revert`
+writes the before value back. Under any other policy the value leaves the field
+alone. `false` is never the id 0. A row that creates a record writes what it
+clears in a second, support change on the record just made (`after the create,
+clears user_ids`, with an `id_ref` to the create): Odoo may fill the field again
+in the create itself (a task's assignee), which no value in the create can stop;
+the revert of the run removes the record and so the second change. A value of the wrong type is held `invalid`
 with a reason that names the field's type (`nick: a boolean true where one char
 value is expected`, `tags: a list where one char value is expected`). Buckets: `create`, `update`,
 `unchanged`, `no-key`, `ambiguous` (the key matches more than one record, or a
@@ -2159,7 +2170,11 @@ The row has the fields asked, a many2one as its id under the field and its
 label under `<field>_name`; `fields` in the report gives every field its type
 and portable type (the label is `text`, a many2one's id `integer`, a selection
 `enum` with its keys). An id no record has is `refused/missing`, naming the
-model and the id.
+model and the id. A record that exists but that Odoo does not show to this
+login (a record rule hides it from a search, which then comes back empty as it
+does for a missing id) is `refused/access`, with Odoo's own text from reading
+it: the id is read once to tell the two apart. `core.set` does the same for its
+record; only a record that is not there is held `unknown-record`.
 
 `core.set` (`model`, `id`, and one `set.<field>` for each field) and
 `core.make` (`model` and the `set.<field>` pairs) plan one `write` or one
@@ -2174,12 +2189,20 @@ never a value. A value is read as its field's type:
 | boolean | `1 0 true false yes no` |
 | date, datetime | `YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS` |
 | selection | the key |
-| many2one | an id |
+| many2one | an id, or `false` (empty) |
+| many2many | a list: `[3,4]` (ids), `["Sales","HR"]` (names; a JSON number is an id, a string a name) or `3,4` / `3;Sales` (a whole number is an id, anything else a name); `[]`, `false` or nothing means none |
 | char, text | the text |
 | html | text that starts with a tag is kept; other text becomes paragraphs |
 
 An empty value clears a char, text, html, date, datetime, selection or
-many2one, and is refused for a number or a boolean. The plan of `core.set`
+many2one, and is refused for a number or a boolean. A many2many is replaced as a
+whole: the change is Odoo's replace command (`[[6, 0, ids]]`), the before-image
+is the ids the record has, so `revert` puts the old set back, and a record that
+holds exactly the ids is `unchanged`. A name is looked up by the related
+model's `name`, without case, archived records included, as `core.import` looks
+a many2many name up; a name no record has, or several have, is a usage error
+(the ids are named, and the fix says to give the id). In `core.make`, `[]` is
+written in the create and so overrides the default Odoo would give. The plan of `core.set`
 carries the before-image of the fields that differ, and a line for each
 (`crm.lead 12: stage_id 1 -> 3; priority 1 -> 2`, a value over 40 characters
 cut for the line); a field already holding its value is left out, and a record
@@ -2189,10 +2212,17 @@ made (`created:` and `made:` on `oom-ops apply`, `created` in `--json`); a
 revert removes it.
 
 A usage error with a `fix:` line names the field: a field the model does not have,
-a value that is not the field's type, a one2many or many2many field (a later
-piece, as are reference, json and properties; a binary field takes a file, see "File parameters"), and for `core.make` a
-required, stored field that nothing sets and `default_get` gives no value for
-(every such field is named). Held:
+a value that is not the field's type, a one2many field (`core.make` takes it as
+`lines.<field>`; reference, json and properties are a later piece; a binary field takes a file, see "File parameters"), and for `core.make` a
+required, stored field that nothing sets and that Odoo does not fill (every such
+field is named). Odoo fills a required field when `default_get` gives it a value,
+when it computes the stored field at create (the field names what it `depends`
+on), and, for a model that delegates to another, by making the record the field
+points at: `hr.employee` and its `resource_id`, found by other fields of the model
+being `related` to it. The plan names those fields in a note (`left for Odoo to
+fill: company_id (computed by Odoo when the record is made); resource_id (the record
+Odoo makes with this one (fields of hr.employee are read through it))`) and does not
+ask for them; `core.import` makes no such check, Odoo decides at the create. Held:
 `unknown-record` (`core.set`, no record has that id) and `state-field` (the pair
 sets the state of a model whose behaviour file says Odoo changes it by its own
 actions, as `core.import` holds it; the reason names the operation). Odoo's own
@@ -2211,7 +2241,7 @@ oom-ops run core.make --conf C --set model=sale.order --set set.partner_id=7 \
 
 The field must be a one2many of the model, and each key of a line a field of
 the comodel, typed as a `set.` value of that field is (`fields_get` of both
-is read at plan); a many2many or one2many inside a line is refused by name.
+is read at plan); a one2many inside a line is refused by name, a many2many takes ids or names as in a `set.` value.
 A usage error names the row and the key (`lines.order_line row 2:
 sale.order.line.product_uom_qty: 'many' is not a number`). The plan has one
 `create` whose line says `order_line 2 lines of sale.order.line`; the apply
@@ -2402,7 +2432,10 @@ back and reports the state before and after as a fact, with what Odoo answered:
 
 An answer is `nothing`, `true` or `false` (a server boolean arrives as 1 or 0, so
 those two numbers read as the words), `Odoo answered with a window: <res_model>
-(<view_mode>)`, `Odoo answered with an action: <type>`, or the value. A window
+(<view_mode>)`, `Odoo answered with a URL: <url> (target <target>)` (an
+`ir.actions.act_url`: the link whole, and `url` in the change's returned facts as
+`{ url, target }`; the audit line keeps the link without its query or fragment, which may carry a token),
+`Odoo answered with an action: <type>`, or the value. A window
 means Odoo wants a wizard or shows a record; OOM does not follow it. When the
 behaviour file names the wizard for the method, the line goes on `; it is a
 wizard: use core.wizard --set model=... --set for=... --set method=...`. The
@@ -3705,6 +3738,15 @@ several options. A second pair after one `--set` (`--set subject=... lists=...`)
 is refused `one --set takes one key=value; give --set lists=... as its own
 option` (usage, exit 2) before anything runs, for `run` and `skeleton`; a value
 may hold an equals sign.
+
+**Text on the command line.** `oom-ops`, `oom-mailshot` and `oom-accounts` read
+their arguments as UTF-8 text, decoded once before anything else
+(`Odoo::Ops::Utf8`), and write standard output and error as UTF-8: a title with
+an accent, a dash or an emoji given with `--set` is stored as typed (it was
+stored double-encoded, with a `Wide character` warning, and a JSON file was
+right). An argument that is not valid UTF-8 is a usage error (exit 2) naming its
+position. Proved offline in `t/163-fields43.t` through `oom-ops` into the fake,
+and live on 16 and 18 in `t/164-fields43-live.t`.
 
 Live: `t/85` and `t/83` each make a user with only the mass-mailing group
 through `core.user` under the stamp, a password credential config copy at

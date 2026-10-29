@@ -390,11 +390,22 @@ sub _audit_action ($class, $ctx, $c, $entry) {
             ( ( $v->{on} // "" ) eq "model" ? ( args_count => scalar @{ $v->{args} // [] } ) : () ),
             ( exists $r->{state_before} ? ( state_before => $r->{state_before} ) : () ),
             ( exists $r->{state_after}  ? ( state_after  => $r->{state_after} )  : () ),
-            ( defined $r->{says} ? ( answer => $r->{says} ) : () ),
+            ( defined $r->{says} ? ( answer => _audit_says($r) ) : () ),
             ( ref $r->{created} eq 'ARRAY' ? ( created => $r->{created} ) : () ),
         );
     };
     return;
+}
+
+# the answer as the audit holds it: a URL Odoo gave keeps its scheme, host and path, never its query or fragment
+# (a link may carry a token)
+sub _audit_says ($r) {
+    my $says = $r->{says};
+    my $u    = ref $r->{url} eq 'HASH' ? $r->{url}{url} : undef;
+    return $says if !defined $u || $u !~ /[?#]/;
+    my $bare = $u =~ s/[?#].*\z//sr;
+    $says =~ s/\Q$u\E/$bare/;
+    return $says;
 }
 
 # The audit line of an apply, a revert or a resume that finished: the run's state,
@@ -431,7 +442,7 @@ sub _scope_reads ($plan, $model) {
 sub _entry ($c) {
 
     return map { $_ => $c->{$_} } grep { exists $c->{$_} }
-        qw(seq bucket action kind model id method handler before vals key ref support context reason path params precondition fault_note compare);
+        qw(seq bucket action kind model id id_ref method handler before vals key ref support context reason path params precondition fault_note compare);
 }
 
 # a plain create: no reference to an earlier change's id, nothing narrowing the read-back
@@ -652,6 +663,7 @@ sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
         return $class->_compared( $c, $entry, $after );
     }
     if ( $action eq 'write' ) {
+        $entry->{id} //= $c->{id};    # a write on a record made earlier in the run (id_ref) learns its id only now
         $model->write( $c->{id}, $c->{vals}, @ctx );
         my $after = $class->_read_back( $model, $c->{id}, $c->{vals} );
         $entry->{after} = $after;
@@ -999,6 +1011,14 @@ sub revert_plan ($class, $ctx, $journal_path, %o) {
                 ( @effects ? ( effects => \@effects ) : () ),
             );
             $scope{ $c->{model} }{$_} = 1 for qw(read unlink);
+        }
+        elsif ( $c->{action} eq 'write' && defined $c->{id_ref} ) {
+            # a write on a record this run made (a field the create's default filled, cleared after it): the undo of
+            # the create removes the record, so there is nothing to put back
+            $plan->add(
+                bucket => 'undo-write', action => 'skip', model => $c->{model}, id => $c->{id}, of_seq => $c->{seq}, undoes => $c->{seq},
+                reason => "$c->{model} $c->{id} was made by this run; undoing its create removes it, with this write",
+            );
         }
         elsif ( $c->{action} eq 'write' ) {
             my $types = $ctx->client->model( $c->{model} )->fields;

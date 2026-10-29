@@ -25,7 +25,7 @@ a refusal. Its notes and messages are C<crm_page.messages>.
 sub op_name ($class) { 'crm_page.lead' }
 sub summary ($class) { 'One CRM lead by id, for a detail page' }
 sub params ($class) { { id => { type => 'int', required => 1, help => 'the lead id' } } }
-sub read_scope ($class) { { 'crm.lead' => ['search_read'] } }
+sub read_scope ($class) { { 'crm.lead' => ['search_read', 'read'] } }
 sub fields ($class) { [ { name => 'rows', meaning => 'the lead, as one row (none when it cannot be read)' } ] }
 
 my $FIELDS = join ',', qw(name type partner_name contact_name email_from phone website description stage_id user_id team_id

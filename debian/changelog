@@ -1,6 +1,17 @@
 libodoo-oom-perl (0.43) trixie; urgency=medium
 
   * Specified: quiet-43, revert-43, fields-43, people-43.
+  * fields-43: `oom-ops`, `oom-mailshot` and `oom-accounts` decode their
+    arguments as UTF-8 once (`Odoo::Ops::Utf8`) and write UTF-8, so text given
+    with `--set` is stored as typed (it was double-encoded); a non-UTF-8
+    argument is a usage error. `core.set` and `core.make` take a many2many as
+    ids or names (replace command, before-image, revert); `[]` and `false`
+    clear a many2many, `false` a many2one, in `core.set` and, under the policy
+    overwrite, in `core.import` (a created record's clear is written after the
+    create); `false` is no longer the id 0. `core.get` and `core.set` tell
+    `refused/access` from a missing record. `core.make` does not ask for a
+    required field Odoo fills (default, computed, delegated) and names them in
+    a note. `core.action` and `core.wizard` give the URL of an act_url answer.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 29 Oct 2026 12:00:00 +0000
 

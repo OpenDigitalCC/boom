@@ -243,7 +243,7 @@ sub go ($fake, $plan) {
     $e = caught { run_op( $f, 'core.make', model => 'sale.order', 'set.partner_id' => '5', 'lines.order_line' => '[{"product_id":3,"product_uom_qty":2},{"product_uom_qty":"many"}]' ) };
     like( msg_of($e), qr/lines\.order_line row 2: sale\.order\.line\.product_uom_qty: 'many' is not a number/, 'a value of the wrong type: row 2 named' );
     $e = caught { run_op( $f, 'core.make', model => 'sale.order', 'set.partner_id' => '5', 'lines.order_line' => '[{"tax_ids":"1"}]' ) };
-    like( msg_of($e), qr/row 1: .*many2many/, 'an x2many inside a line is refused by name' );
+    ok( !$e, 'a many2many inside a line is typed (ids or names, t/163)' );
     $e = caught { run_op( $f, 'core.make', model => 'sale.order', 'set.partner_id' => '5', 'lines.partner_id' => '[{"name":"x"}]' ) };
     like( msg_of($e), qr/sale\.order\.partner_id is a many2one field, not a one2many/, 'a field that is not a one2many is refused' );
     $e = caught { run_op( $f, 'core.make', model => 'sale.order', 'set.partner_id' => '5', 'lines.nope' => '[{"name":"x"}]' ) };
