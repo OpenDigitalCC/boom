@@ -173,7 +173,10 @@ if ( eval { scalar @{ rpc( 'ir.module.module', 'search_read', [ [ [ 'name', '=',
     my $ok = eval {
         $emp   = rpc( 'hr.employee', 'create', [ { name => "$stamp Employee" } ] );
         $emp   = $emp->[0] if ref $emp;
-        $user  = rpc( 'res.users', 'create', [ { name => "$stamp User", login => "$stamp\@example.invalid", email => "$stamp\@example.invalid" } ], { context => { no_reset_password => JSON::PP::true } } );
+        # Internal User only: without groups_id a new user gets the template user's groups (quiet-43 Q-4)
+        my $gu = rpc( 'ir.model.data', 'check_object_reference', [ 'base', 'group_user' ] )->[1];
+        my $gf = ( ref rpc( 'res.users', 'fields_get', [ ['group_ids'] ] ) eq 'HASH' && %{ rpc( 'res.users', 'fields_get', [ ['group_ids'] ] ) } ) ? 'group_ids' : 'groups_id';
+        $user  = rpc( 'res.users', 'create', [ { name => "$stamp User", login => "$stamp\@example.invalid", email => "$stamp\@example.invalid", $gf => [ [ 6, 0, [$gu] ] ] } ], { context => { no_reset_password => JSON::PP::true } } );
         $user  = $user->[0] if ref $user;
         rpc( 'hr.employee', 'write', [ [$emp], { user_id => $user } ] );
         $lt = rpc( 'hr.leave.type', 'create', [ { name => "$stamp Type", leave_validation_type => 'hr', requires_allocation => 'no', request_unit => 'day' } ] );

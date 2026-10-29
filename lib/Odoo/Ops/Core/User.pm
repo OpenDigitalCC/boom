@@ -13,6 +13,7 @@ use Odoo::Commands qw(x2m_set);
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Credential;
+use Odoo::Ops::Quiet qw(quiet_context);
 use Odoo::Ops::ResetForm;
 use Odoo::Ops::Rows;
 use Odoo::Transport::Session ();
@@ -257,6 +258,11 @@ sub plan ($self) {
     for my $row (@$rows) {
         $self->_plan_row( $plan, $row, \%have );
     }
+    # Odoo 18 and later mail the user whose password is written ("Security Update: Password Changed", mail.res_users
+    # _notify_security_setting_update); no context key silences it (read in the 18.0 source), so the plan says so.
+    my $sets = grep { $_->{bucket} eq 'password' || $_->{bucket} eq 'reset-take' } @{ $plan->changes };
+    $plan->note("Odoo mails each of the $sets user(s) whose password is set a \"Security Update: Password Changed\" message; no context silences it, so a login with an email address on an instance with an outgoing mail server gets it")
+        if $sets && $self->client->server_series >= 18;
     return $plan;
 }
 
@@ -518,7 +524,7 @@ sub _plan_portal ($self, $plan, $row, $v, $login, $name, $company, $extra) {
         $plan->add( bucket => 'new-partner', action => 'create', model => 'res.partner', key => $key, ref => $pref, support => 1,
             vals => { name => $pname_use, email => $email, ( defined $company ? ( company_id => $company ) : () ),
                 ( $extra->{lang} ? ( lang => $extra->{lang} ) : () ) },
-            context => { tracking_disable => JSON::PP::true, mail_create_nosubscribe => JSON::PP::true } );
+            context => quiet_context() );
     }
     my $partner = defined $pid ? $pid : { '$ref' => $pref };
     if ( !$self->{portal_wizard} ) {
