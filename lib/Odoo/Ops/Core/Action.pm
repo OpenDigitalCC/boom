@@ -111,6 +111,8 @@ sub scope_for ( $self, $phase ) {
     if ( defined $model ) {
         $s{$model}{$_} = 1 for qw(search_read read);
         $s{$model}{ $self->param('method') } = 1 if $phase eq 'apply' && defined $self->param('method');
+        # a done_as entry reads the activity's type to say what becomes of the activity
+        if ($model eq 'mail.activity') { $s{'mail.activity.type'}{$_} = 1 for qw(search_read read) }
     }
     if ( $phase eq 'apply' && defined $model && defined $self->param('method') && $self->ctx ) {
         my $entry = eval { $self->ctx->behaviour($model)->action( $self->param('method') ) };
@@ -180,12 +182,15 @@ sub plan ($self) {
     my $m      = eval { $self->client->model($model) };
     my $fields = eval { $m->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, $me, $model, $@ );
     my @state = grep { $fields->{$_} } $beh->state_fields;
-    my @read  = ( 'id', 'display_name', @state );
+    # an activity marked done is deleted or archived: its active flag is the state read back
+    push @state, 'active' if defined $entry->{done_as} && $fields->{active} && !grep { $_ eq 'active' } @state;
+    my @read  = ( 'id', 'display_name', @state, ( defined $entry->{done_as} ? grep { $fields->{$_} } qw(activity_type_id res_model res_id user_id) : () ) );
 
     my $creates = $AC->creates_specs( $self->ctx, $entry );
     my ( $want, $by_id ) = $AC->resolve_records( $self->client, $me, $model, $fields, $self->param('record'), $self->param('records'), \@read );
     my $plan = $self->new_plan( input_count => scalar @$want );
     $plan->note("$model $method: $entry->{note}") if length( $entry->{note} // '' );
+    my $types = defined $entry->{done_as} ? $self->_done_types($by_id) : {};
     for my $w (@$want) {
         my ( $id, $label ) = @$w;
         my $key = "$model:" . ( $id // $label );
@@ -198,6 +203,7 @@ sub plan ($self) {
         my $what = "$model $id" . $AC->name_of($row);
         my %before = map { $_ => $row->{$_} } @state;
         my $sline = @state ? '; ' . join( ', ', map { "$_ " . $AC->state_text( $row->{$_} ) } @state ) : '';
+        my $done = defined $entry->{done_as} ? $self->_done_words( $entry, $row, $types ) : undef;
         my ($wiz) = defined $entry->{wizard} ? grep { $_->{model} eq $entry->{wizard} } @{ $beh->wizards } : ();
         $plan->add(
             bucket => 'call', action => 'custom', handler => $me, kind => 'action', key => $key, id => $id, model => $model,
@@ -210,11 +216,48 @@ sub plan ($self) {
                 ( @$creates ? ( creates => $creates ) : () ),
                 ( defined $entry->{wizard} ? ( wizard => $entry->{wizard}, ( $wiz ? ( wizard_method => $wiz->{method} ) : () ) ) : () ),
             },
-            line   => "$what: $method$sline; " . $AC->creates_words($creates),
-            reason => "$what: Odoo's $method is called" . ( @state ? '; ' . join( ', ', map { "$_ reads " . $AC->state_text( $row->{$_} ) } @state ) . ' now' : '' ),
+            line   => "$what: $method$sline; " . ( $done ? "$done; " : '' ) . $AC->creates_words($creates),
+            reason => "$what: Odoo's $method is called" . ( @state ? '; ' . join( ', ', map { "$_ reads " . $AC->state_text( $row->{$_} ) } @state ) . ' now' : '' )
+                . ( $done ? "; $done" : '' ),
         );
     }
     return $plan;
+}
+
+# The activity types behind the rows of a done_as entry, read once: the name,
+# whether the type keeps done activities (keep_done exists on 17 and 18 only)
+# and its chain.
+sub _done_types ( $self, $by_id ) {
+    my %ids = map { ref $_->{activity_type_id} eq 'ARRAY' ? ( $_->{activity_type_id}[0] => 1 ) : () } values %$by_id;
+    return {} if !%ids;
+    my $tm = $self->client->model('mail.activity.type');
+    my $tf = eval { $tm->fields } || {};
+    my @f  = grep { $tf->{$_} } qw(name keep_done chaining_type triggered_next_type_id);
+    my $rows = $tm->search_read( [ [ 'id', 'in', [ sort { $a <=> $b } keys %ids ] ] ], [ 'id', @f ], context => { active_test => JSON::PP::false } );
+    return { map { $_->{id} => { %$_, _has_keep_done => ( $tf->{keep_done} ? 1 : 0 ) } } @$rows };
+}
+
+# What Odoo will do to this activity when it is marked done, in words: deleted
+# or archived (the entry's done_as says which rule the series follows), who it
+# is assigned to, the chain, the record the message goes on, and that nothing
+# takes it back.
+sub _done_words ( $self, $entry, $row, $types ) {
+    my $tid  = ref $row->{activity_type_id} eq 'ARRAY' ? $row->{activity_type_id}[0] : undef;
+    my $type = defined $tid ? $types->{$tid} : undef;
+    my $tname = $type && defined $type->{name} ? $type->{name} : ( ref $row->{activity_type_id} eq 'ARRAY' ? $row->{activity_type_id}[1] : 'no type' );
+    my $how = $entry->{done_as};
+    my $fate = $how eq 'keep_done'
+        ? ( $type && $type->{keep_done} ? "archived (type '$tname' keeps done activities)" : "deleted (type '$tname' does not keep done activities)" )
+        : "$how (every activity of this series is $how when done; type '$tname')";
+    my $words = "the activity will be $fate";
+    my $chain = $type && ( $type->{chaining_type} // '' ) eq 'trigger'
+        ? '; the chain makes the next activity' . ( ref $type->{triggered_next_type_id} eq 'ARRAY' ? " of type '$type->{triggered_next_type_id}[1]'" : '' )
+        : '; no next activity is made';
+    my $on = defined $row->{res_model} && defined $row->{res_id} ? "; Odoo posts the done note on $row->{res_model} $row->{res_id}" : '';
+    my $who = ref $row->{user_id} eq 'ARRAY'
+        ? '; assigned to ' . $row->{user_id}[1] . ( $row->{user_id}[0] == $self->client->uid ? ' (the signed-in user)' : ' (not the signed-in user)' )
+        : '';
+    return "$words$chain$on$who; there is no revert: Odoo removes or archives the activity and OOM does not put it back";
 }
 
 # the state fields of a read row, plain

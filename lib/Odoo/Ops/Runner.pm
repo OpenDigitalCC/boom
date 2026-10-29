@@ -262,7 +262,8 @@ sub apply ($class, $ctx, $plan, %opts) {
                 ( defined $entry->{error}{code} ? ( code => $entry->{error}{code} ) : () ),
                 ( $unknown ? ( reason => UNKNOWN_REASON ) : () ) };
             my $transport = $is_err && $err->kind eq 'transport';
-            $stopped = $c->{seq} if $transport || !$keep_going;
+            # a change marked independent (core.user delete) fails alone: the rows after it go on
+            $stopped = $c->{seq} if $transport || !( $keep_going || $c->{independent} );
             $stopped = $c->{seq} if $opts{stop_after} && ( $counts{failed} // 0 ) + 1 >= $opts{stop_after};
             return $unknown ? 'unknown' : 'failed';
         };

@@ -5,6 +5,7 @@ use warnings;
 use feature qw(signatures);
 no warnings 'experimental::signatures';
 
+use JSON::PP ();
 use Odoo::Error;
 use Odoo::JSON ();
 use Odoo::Ops::Modules;
@@ -45,6 +46,17 @@ C<probability-manual> invariant judges the pack's own writes).
 A pair for a state field of a model whose state Odoo changes through its own
 action is held C<state-field>, as C<core.set> holds it.
 
+C<quiet> (default off) sends the context that the model's behaviour file records as
+silencing what a create triggers: the C<suppress: { context: ... }> of its C<create>
+effects that apply to the fields set. For C<mail.activity> that is
+C<mail_activity_quick_update>, so Odoo does not email the assignee; every other
+model with such an effect works the same way. The plan line says whether the
+assignee is mailed (a quiet create names the context; one that is not quiet says
+Odoo mails and how to stop it). A model whose behaviour file records no silencing
+context for the fields set refuses C<quiet> as a C<usage> error naming the model:
+OOM sends no context it has no recorded fact for. (The shared quiet context of
+C<core.import> is separate: this option sends only what the behaviour file names.)
+
 A binary field takes a file: C<set.E<lt>fieldE<gt>> is a file value (C<< { name,
 bytes, mimetype? } >>, see L<Odoo::Ops::File>) in a program, and
 C<--file set.E<lt>fieldE<gt>=PATH> on the command line. The plan shows the name,
@@ -69,6 +81,7 @@ sub summary ($class) { 'Plan creating one record, each set.<field> typed from fi
 sub pack    ($class) { undef }
 sub params ($class) {
     {   model         => { type => 'str', required => 1, help => 'physical model, e.g. crm.lead' },
+        quiet         => { type => 'bool', default => 0, help => 'send the context the behaviour file records as silencing the create (mail.activity: mail_activity_quick_update, so the assignee is not mailed); refused for a model with none' },
         'set.<field>' => { type => 'str', help => 'one per field of the new record: --set set.name=Acme --set set.type=opportunity (the value is typed from fields_get); a binary field takes a file: --file set.image_1920=PATH' },
         'lines.<field>' => { type => 'rows', max => MAX_LINES, row => 'the fields of the one2many\'s comodel', help => 'one per one2many field: --set lines.order_line=\'[{"product_id":3,"product_uom_qty":2}]\' or --rows lines.order_line=FILE; a flat object per line, its keys fields of the comodel, typed from fields_get' },
     };
@@ -194,12 +207,31 @@ sub plan ($self) {
         message => "core.make: $model needs " . join( ', ', @required ) . ' (required, and Odoo gives no default)',
         fix => 'add ' . join( ' ', map { "--set set.$_=..." } @required ) ) if @required;
 
+    # the context that silences what this create triggers, from the behaviour file only
+    my %quiet_ctx;
+    my @mailing;
+    {
+        my $beh = $self->ctx->behaviour($model);
+        for my $e ( $beh->effects_for( 'create', [ keys %$vals ] ) ) {
+            my $sc = ref $e->{suppress} eq 'HASH' ? $e->{suppress}{context} : undef;
+            next if ref $sc ne 'HASH';
+            push @mailing, $e;
+            %quiet_ctx = ( %quiet_ctx, %$sc );
+        }
+    }
+    my $quiet = $self->param('quiet');
+    Odoo::Error->throw( kind => 'usage', message => "core.make: quiet is not available for $model: its behaviour file records no silencing context for a create of " . join( ', ', sort keys %$vals ),
+        fix => 'drop quiet, or set the fields whose create effect the behaviour file silences (mail.activity: user_id)' ) if $quiet && !%quiet_ctx;
+    my $qnote = $quiet ? '; quiet: sends ' . join( ', ', map { "$_=" . ( $quiet_ctx{$_} ? 'true' : 'false' ) } sort keys %quiet_ctx ) . ' (' . join( '; ', map { $_->{effect} } @mailing ) . ' is silenced)'
+        : @mailing ? '; not quiet: ' . $mailing[0]{effect} . ' (--set quiet=1 sends ' . join( ', ', sort keys %quiet_ctx ) . ')' : '';
+
     my @line = ( ( map { "$_ " . ( $file_shown{$_} // Odoo::Ops::Core::OneRecord->shown( $vals->{$_} ) ) } grep { ref $vals->{$_} eq 'HASH' || ref $vals->{$_} ne 'ARRAY' || !@{ $vals->{$_} } || ref $vals->{$_}[0] ne 'ARRAY' } sort keys %$vals ), @lines_shown );
     my %is_file = map { $_ => 1 } @file_fields;
     $plan->add(
         bucket => 'make', action => 'create', key => $key, model => $model, vals => $vals,
         ( @file_fields ? ( readback => [ grep { !$is_file{$_} } sort keys %$vals ] ) : () ),
-        line   => "$model new: " . join( '; ', @line ), reason => "creates one $model",
+        ( $quiet ? ( context => { map { $_ => JSON::PP::true } sort keys %quiet_ctx } ) : () ),
+        line   => "$model new: " . join( '; ', @line ) . $qnote, reason => "creates one $model" . ( $quiet ? ', quiet' : '' ),
     );
     return $plan;
 }

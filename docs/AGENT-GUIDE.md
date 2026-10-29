@@ -463,6 +463,7 @@ refused/not-a-partition  mailing.partition check=1: a contact is in no part or i
 refused/unlisted-action  core.action: the method is private or not in the model's behaviour file  the fix names the file to add it to; oom-ops describe core.action --set model=M lists the methods
 refused/unlisted-wizard  core.wizard: the wizard model and method are not in the target model's behaviour file  the fix names the file; oom-ops describe core.wizard --set for=M lists the wizards
 refused/not-applicable  an operation, a model, a core.action method or a core.wizard entry whose module is not installed on this server (the message names the module)  install the module on this server, or leave the call to a server that has it
+refused/protected-user  core.user delete: the login is the config's own or the admin user  archive it with a deactivate row
 refused/no-recipients  nobody on the lists can be mailed           oom-mailshot audience --list L
 refused/redirect    the server answered a redirect, which OOM follows none of, or the response is over the size cap (refused/oversize)  correct the url in the config; for the size, narrow the read
 refused/http-<status>  a lazysite manager answered that HTTP status  read the message (401: the token expired)
@@ -948,7 +949,7 @@ applied 20261016203252-mailing.send: done 1, verified 0, not verified 1
 mailing 553: done; recipients 1, expected 1, sent 1, delivered 1, opened 0, clicked 0, bounced 0, cancelled 0, failed 0
 ```
 
-When the work is done, take the user away with an administrator's config and one row, `{"action":"deactivate","login":"g10-1016-op@example.com"}`, in `oom-ops run core.user --conf $C --set rows=off.jsonl`. It archives the user. The user's partner stays active; `oom-ops run core.archive --conf $C --set model=res.partner --set record=email=g10-1016-op@example.com` archives it. The config copy and the password file are yours to delete.
+When the work is done, take the user away with an administrator's config and one row, `{"action":"deactivate","login":"g10-1016-op@example.com"}`, in `oom-ops run core.user --conf $C --set rows=off.jsonl`. It archives the user (a login that never did anything can be removed with `{"action":"delete",...}` instead, Odoo's own unlink, with no revert; its partner stays). The user's partner stays active; `oom-ops run core.archive --conf $C --set model=res.partner --set record=email=g10-1016-op@example.com` archives it. The config copy and the password file are yours to delete.
 
 # 8. The other tool: oom-accounts
 
