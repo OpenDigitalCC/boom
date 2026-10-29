@@ -77,7 +77,9 @@ END {
 }
 my $cfg = Odoo::Ops::Config->load("$dir/audited.conf");
 
-$uid = $odoo->model('res.users')->create( { name => "OOM credential test $stamp", login => $login, email => $login, password => $pw[0] } );
+$uid = $odoo->model('res.users')->create( { name => "OOM credential test $stamp", login => $login, email => $login, password => $pw[0],
+    # Internal User only: without groups_id a new user gets the template user's groups
+    ( $odoo->model('res.users')->fields->{group_ids} ? 'group_ids' : 'groups_id' ) => [ [ 6, 0, [ $odoo->execute_kw( 'ir.model.data', 'check_object_reference', [ 'base', 'group_user' ] )->[1] ] ] ] } );
 ok( $uid, "test user $login made" );
 $cur = $pw[0];
 

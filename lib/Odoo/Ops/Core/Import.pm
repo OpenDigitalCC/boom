@@ -11,6 +11,7 @@ use Odoo::JSON ();
 
 use Odoo::Error;
 use Odoo::Ops::Modules;
+use Odoo::Ops::Quiet qw(quiet_context);
 use Odoo::Ops;
 use Odoo::Ops::Rows;
 use Odoo::Ops::Source;
@@ -108,8 +109,10 @@ their model is in C<create_missing>: then they are planned as support
 creates before the rows that use them.
 
 Writes carry C<tracking_disable>, C<mail_create_nolog>,
-C<mail_notrack> and C<mail_create_nosubscribe> (C<quiet>, default
-on), so a load leaves no chatter and sends no mail.
+C<mail_notrack>, C<mail_create_nosubscribe> and
+C<mail_auto_subscribe_no_notify> (C<quiet>, default on; the set is
+L<Odoo::Ops::Quiet>), so a load leaves no chatter and sends no mail,
+the "You have been assigned to" mail of a task included.
 
 =cut
 
@@ -318,10 +321,7 @@ sub _plan_rows ($self, $model, $f, $keys, $rows, $on_match, $archived) {
         my $s = $self->{support}{$ref};
         $plan->add( %$s, support => 1, ref => $ref );
     }
-    my $ctx = $self->param('quiet')
-        ? { tracking_disable => JSON::PP::true, mail_create_nolog => JSON::PP::true,
-            mail_notrack => JSON::PP::true, mail_create_nosubscribe => JSON::PP::true }
-        : undef;
+    my $ctx = $self->param('quiet') ? quiet_context() : undef;
     for my $d (@decisions) {
         $d->{context} = $ctx if $ctx && ( $d->{action} eq 'create' || $d->{action} eq 'write' );
         $plan->add(%$d);

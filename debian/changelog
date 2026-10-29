@@ -27,6 +27,16 @@ libodoo-oom-perl (0.43) trixie; urgency=medium
     behaviour keys: `guards`, `undo_when`, `creates` on an effect on create,
     `only_for`. New behaviour files: res.users 16 and 18, account.journal
     16 and 18, hr.employee 16.
+  * quiet-43: one quiet context (`Odoo::Ops::Quiet`) holds every flag OOM
+    sends when quiet, now with `mail_auto_subscribe_no_notify`, and
+    `core.import`, `mailing.subscribe`, `mailing.contact_country` and
+    `core.user` use it. Behaviour files record the assignment mail of
+    `project.task` (silenced by the key on 17 to 19, not on 16) and the
+    "Password Changed" mail of `res.users` (18 and later; a plan that sets
+    a password there says so). Live tests give their users explicit
+    groups; `ResetLive` removes its mail server at exit; new
+    `scripts/test-leftovers.sh <ops conf>` lists, read only, what the
+    live tests left on an instance.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 29 Oct 2026 12:00:00 +0000
 

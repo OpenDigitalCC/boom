@@ -1164,8 +1164,14 @@ row with a part empty is held `no-key` naming the field (`key field product_id
 is empty`). Live on 16 and 19 (t/96, sale order lines). The lines of an order
 are not written through the order: a one2many in a row is refused (`usage`),
 and the order's lines are loaded by their own import. Writes carry
-`tracking_disable` and the mail-silencing context (`quiet`), so a
-load leaves no chatter.
+the mail-silencing context (`quiet`, the one set in `Odoo::Ops::Quiet`:
+`tracking_disable`, `mail_create_nolog`, `mail_notrack`,
+`mail_create_nosubscribe` and `mail_auto_subscribe_no_notify`), so a load
+leaves no chatter and sends no "You have been assigned to" mail. The last
+key silences an assignment on a record that uses the mail thread's own
+notification (a `crm.lead`, any series) and a `project.task` on 17 to 19;
+on 16 a task's mail tests no key and is sent whatever the context
+(`behaviours/project.task`).
 
 Variants: `product.template` keyed by `default_code` creates the
 templates and their variants; a second import on `product.product`
@@ -1197,6 +1203,16 @@ case-insensitively. A portal user is made by Odoo's portal wizard
 wizard's rules apply - a portal login is the partner's email address,
 the invitation email is sent - and the plan says so; an instance
 without the wizard gets a `res.users` create with the portal group.
+
+Odoo 18 and later mail a user whose password is written a "Security
+Update: Password Changed" message, and no context key silences it
+(`behaviours/res.users`); a plan that sets a password there says so in a
+note naming the mail. 16 sends none.
+
+`./scripts/test-leftovers.sh <ops conf>` is a read-only report of what OOM's live
+tests left on an instance: `ir.mail_server` rows named `oom-test-*` and active
+users whose login is `oomu*`, `oomacc*`, `p2-*` or `td*-test`, each with its
+number of groups. It removes nothing.
 
 No password is ever a row value. `password` and `api-key` read a file
 (mode 0600, first line) at apply: the plan names the file, never the

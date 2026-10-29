@@ -147,7 +147,8 @@ diag 'keys listed for the user (admin read): ' . scalar(@$ak) . ( @$ak ? " name 
 
 # --- reset: held without an email; with one, Odoo's own message ---------------------------------------------------
 my $nm = "$stamp-nomail";
-$odoo->model('res.users')->create( { login => $nm, name => "OOM Nomail $stamp", email => 0 }, context => { no_reset_password => JSON::PP::true } );
+# Internal User only: without groups_id Odoo gives a new user the template user's groups (docs/specs/quiet-43.md Q-4)
+$odoo->model('res.users')->create( { login => $nm, name => "OOM Nomail $stamp", email => 0, $gfield => [ [ 6, 0, [ $odoo->execute_kw( 'ir.model.data', 'check_object_reference', [ 'base', 'group_user' ] )->[1] ] ] ] }, context => { no_reset_password => JSON::PP::true } );
 $plan = plan_users( { action => 'reset', login => $nm }, { action => 'reset', login => $internal } );
 is_deeply( $plan->buckets, { 'no-email' => 1, reset => 1 }, 'reset: held without an email' );
 $r = apply($plan);

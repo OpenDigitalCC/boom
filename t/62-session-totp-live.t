@@ -63,7 +63,9 @@ END {
     }
 }
 
-$uid = $odoo->model('res.users')->create( { name => "OOM session test $stamp", login => $login, email => $login, password => $pw } );
+$uid = $odoo->model('res.users')->create( { name => "OOM session test $stamp", login => $login, email => $login, password => $pw,
+    # Internal User only: without groups_id a new user gets the template user's groups
+    ( $odoo->model('res.users')->fields->{group_ids} ? 'group_ids' : 'groups_id' ) => [ [ 6, 0, [ $odoo->execute_kw( 'ir.model.data', 'check_object_reference', [ 'base', 'group_user' ] )->[1] ] ] ] } );
 ok( $uid, "test user $login made" );
 
 # --- two-factor on, through auth_totp's own wizard, as the user ----------------------------
