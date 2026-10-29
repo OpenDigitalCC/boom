@@ -13,6 +13,7 @@ use Odoo::JSON ();
 use Scalar::Util qw(blessed);
 
 use Odoo::Ops::Trail;
+use Odoo::Ops::Utf8;
 use Odoo::Tools::Mailshot;
 
 # Thin front door: parse, dispatch, print. The logic is Odoo::Tools::Mailshot.
@@ -80,6 +81,10 @@ EOT
     return $t;
 }
 
+eval { Odoo::Ops::Utf8->start( \@ARGV ); 1 } or do {
+    print STDERR 'oom-mailshot: usage: ', $@->message, "\n", ( $@->fix ? 'fix: ' . $@->fix . "\n" : '' );
+    exit 2;
+};
 Odoo::Ops::Trail->program('oom-mailshot');
 eval { Odoo::Ops::Trail->take_actor_option(\@ARGV); 1 } or do {
     print STDERR 'oom-mailshot: usage: ', $@->message, "\n", ( $@->fix ? 'fix: ' . $@->fix . "\n" : '' );
@@ -114,7 +119,7 @@ my $rc = eval { Odoo::Ops::Trail->begin(\@ARGV); $impl->() } // do {
     if ($WANT_JSON) {
         my %o = $e ? ( kind => $e->kind, code => $e->code // $e->kind, message => $e->message, fix => $fix )
                    : ( kind => 'error', code => 'error', message => "$err" =~ s/\n+\z//r, fix => undef );
-        print Odoo::JSON->new( pretty => 1 )->encode( { error => \%o } );
+        print Odoo::JSON->new( pretty => 1, utf8 => 0 )->encode( { error => \%o } );
     }
     elsif ($e) {
         print STDERR 'oom-mailshot: ', $e->kind, ( $e->code && $e->code ne $e->kind ? '/' . $e->code : '' ), ': ', $e->message, "\n";

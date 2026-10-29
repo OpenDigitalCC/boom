@@ -106,6 +106,13 @@ sub unreadable_rows ($self, $model, $field, @ids) {
     return $self;
 }
 
+# A record a record rule hides from this user, as Odoo does: a search leaves it out, as it leaves out a record
+# that does not exist, and reading it by id is an AccessError (Odoo's words).
+sub hide_record ($self, $model, $id) {
+    $self->{hidden}{$model}{$id} = 1;
+    return $self;
+}
+
 sub _access_fault ($self, $label, $relation, $groups) {
     _fault( 'AccessError', "You are not allowed to access '$label' ($relation) records.\n"
         . ( @$groups ? "This operation is allowed for the following groups:\n" . join( '', map { "\t- $_\n" } @$groups ) : '' ) );
@@ -260,6 +267,9 @@ sub call ($self, $service, $method, @args) {
         } sort keys %n ];
     }
     if ( $m eq 'read' ) {
+        for my $id ( grep { $self->{hidden}{$model}{$_} } @{ $margs->[0] } ) {
+            _fault( 'AccessError', "Due to security restrictions, you are not allowed to access '$model' ($model) records.\nContact your administrator to request access if necessary." );
+        }
         return [ map { $self->_read_row( $model, $_, $kw->{fields} ) }
                 grep { $self->{data}{$model}{$_} } @{ $margs->[0] } ];
     }
@@ -536,7 +546,7 @@ sub _search ($self, $model, $domain, $context = undef) {
         return $r if !%dotted;
         return { %$r, map { $_ => $follow->( $_, $r ) } keys %dotted };
     };
-    return grep { _eval_domain( $view->( $self->{data}{$model}{$_} ), [@dom] ) } @ids;
+    return grep { !$self->{hidden}{$model}{$_} && _eval_domain( $view->( $self->{data}{$model}{$_} ), [@dom] ) } @ids;
 }
 
 # Odoo domains: prefix '|', '&', '!' over terms; implicit '&' between

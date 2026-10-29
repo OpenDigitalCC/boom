@@ -46,7 +46,9 @@ method and the record's state as read now; it does not say what the method will
 do (C<from> and C<to> in the behaviour file are for C<describe>, not for the
 plan). Apply calls the method on the record with the context and arguments
 given, reads the record back and reports the state before and after as a
-fact, with Odoo's answer: nothing, C<true>, or a window (C<Odoo answered with a
+fact, with Odoo's answer: nothing, C<true>, a URL (C<Odoo answered with a URL:
+https://example.test/meet (target new)>, and C<returned.url> holds C<< { url, target } >>;
+the audit keeps the link without its query) or a window (C<Odoo answered with a
 window: hr.holidays.cancel.leave (form)>). A window means Odoo wants a wizard or
 shows a record; OOM does not follow it, and when the behaviour file names the
 wizard for the method the line says to use C<core.wizard>. If Odoo refuses, the
@@ -293,6 +295,7 @@ sub _apply_model_level ( $class, $client, $c ) {
         returned => {
             method => $v->{method}, on => 'model', says => $says, args_count => scalar @{ $v->{args} // [] },
             ( $ans->{window} ? ( window => $ans->{window} ) : () ),
+            ( $ans->{url} ? ( url => $ans->{url} ) : () ),
             ( defined $ret && ref $ret ? ( value => $ret ) : () ),
             $AC->found_returned($found),
         },
@@ -340,6 +343,7 @@ sub apply_custom ( $class, $client, $c ) {
             method => $v->{method}, says => $says,
             ( @$fields ? ( state_before => $swas, state_after => $snow ) : () ),
             ( $ans->{window} ? ( window => $ans->{window} ) : () ),
+            ( $ans->{url} ? ( url => $ans->{url} ) : () ),
             $AC->found_returned($found),
             ( $now ? () : ( gone => JSON::PP::true ) ),
         },

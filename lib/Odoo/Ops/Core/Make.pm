@@ -9,6 +9,7 @@ use JSON::PP ();
 use Odoo::Error;
 use Odoo::JSON ();
 use Odoo::Ops::Modules;
+use Odoo::Ops::Core::Import;
 use Odoo::Ops::Core::OneRecord;
 use Odoo::Ops::File;
 
@@ -31,10 +32,15 @@ Odoo::Ops::Core::Make - create one record, its fields typed from fields_get
 
 C<core.make> creates one record. The parameters are C<model> and one
 C<set.E<lt>fieldE<gt>> per field, typed as C<core.set> types them (see
-L<Odoo::Ops::Core::Set>). The plan holds one C<create> change. A required,
+L<Odoo::Ops::Core::Set>; a many2many takes ids or names, and C<[]> makes it empty,
+which overrides what Odoo would default). The plan holds one C<create> change. A required,
 stored field that the pairs do not set, that C<default_get> gives no value and
-that Odoo does not compute at create (a field with C<depends>) is a usage error
-at plan naming every such field.
+that Odoo does not fill itself is a usage error at plan naming every such field.
+Odoo fills a required field when it has a default, when it computes the stored field at
+create (a field with C<depends>), or, for a model that delegates to another
+(C<hr.employee> and its C<resource_id>), makes the record the field points at: other
+fields of the model are C<related> to it. The plan names those fields in a note
+(C<left for Odoo to fill: resource_id (...)>) and does not ask for them.
 
 The apply creates the record once, reads the fields back, journals the
 change and names the record (C<created: crm.lead: 41>, and C<made: crm.lead 41>
@@ -134,6 +140,14 @@ sub scope_for ($self, $phase) {
     return { $m => $phase eq 'apply' ? [qw(create read search_read)] : [qw(default_get search_read)] };
 }
 
+# a name in a many2many value is looked up as core.import looks it up, in the related model
+sub _resolver ($self) {
+    return sub ( $relation, $name ) {
+        return $self->ctx->guard->with_scope( { %{ $self->scope_for('plan') }, $relation => ['search_read'] }, $self->op_name,
+            sub { Odoo::Ops::Core::Import::lookup( $self, $relation, 'name', $name ) } );
+    };
+}
+
 # fields Odoo fills itself, never asked of the caller
 my %MAGIC = map { $_ => 1 } qw(id create_uid create_date write_uid write_date display_name __last_update);
 
@@ -147,7 +161,7 @@ sub plan ($self) {
 
     my $m = $self->client->model($model);
     my $f = eval { $m->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, 'core.make', $model, $@ );
-    my $vals = Odoo::Ops::Core::OneRecord->typed_values( 'core.make', $model, $f, $set );
+    my $vals = Odoo::Ops::Core::OneRecord->typed_values( 'core.make', $model, $f, $set, resolver => $self->_resolver );
     my @lines_shown;
     for my $k (@line_keys) {
         my $field = substr $k, 6;
@@ -155,7 +169,7 @@ sub plan ($self) {
         Odoo::Error->throw( kind => 'usage', message => "core.make: $model has no field '$field'",
             fix => "oom-ops run core.skeleton --conf <conf> --set model=$model lists the fields" ) if !$d;
         Odoo::Error->throw( kind => 'usage', message => "core.make: $model.$field is a $d->{type} field, not a one2many; lines.$field does not apply",
-            fix => ( $d->{type} =~ /\Amany2many\z/ ? 'a many2many is not set here' : "give it as set.$field" ) ) if $d->{type} ne 'one2many';
+            fix => ( $d->{type} =~ /\Amany2many\z/ ? "give it as set.$field, a list of ids or names" : "give it as set.$field" ) ) if $d->{type} ne 'one2many';
         Odoo::Error->throw( kind => 'usage', message => "core.make: $model.$field is given twice (set.$field and $k)", fix => "give it once" ) if exists $vals->{$field} || exists $set->{$field};
         my $relation = $d->{relation} or Odoo::Error->throw( kind => 'usage', message => "core.make: $model.$field names no comodel" );
         my $cf = eval { $self->client->model($relation)->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, 'core.make', $relation, $@ );
@@ -164,7 +178,7 @@ sub plan ($self) {
         for my $row ( @{ $all->{$k} } ) {
             $n++;
             Odoo::Error->throw( kind => 'usage', message => "core.make: $k row $n holds no key", fix => 'give each line at least one field of ' . $relation ) if !%$row;
-            my $typed = eval { Odoo::Ops::Core::OneRecord->typed_values( 'core.make', $relation, $cf, $row ) };
+            my $typed = eval { Odoo::Ops::Core::OneRecord->typed_values( 'core.make', $relation, $cf, $row, resolver => $self->_resolver ) };
             if ( my $e = $@ ) {
                 die $e if !ref $e || !$e->isa('Odoo::Error');
                 ( my $why = $e->message ) =~ s/\Acore\.make: //;
@@ -190,22 +204,37 @@ sub plan ($self) {
         $vals->{$n} = $plan->blob_value( Odoo::Ops::File->base64( $vals->{$n} ) );
         push @file_fields, $n;
     }
-    # a required, stored field that nothing gives a value: Odoo would refuse the create, and says which only one at a time
+    # a required, stored field that nothing gives a value: Odoo would refuse the create, and says which only one at a time.
+    # A required field is not missing when Odoo fills it: a default (default_get), a stored field it computes at create
+    # (sale.order's pricelist_id from its partner: it names what it depends on), or the record a delegating model makes
+    # with its own (hr.employee's resource_id: other fields of the model are related to it). Those are named in the plan.
     my @required = grep { !$MAGIC{$_} && !exists $vals->{$_} && $f->{$_}{required} && ( $f->{$_}{store} // 1 ) && !$f->{$_}{readonly} } sort keys %$f;
+    my %filled;
     if (@required) {
         my $defaults = eval { $m->default_get( \@required ) };
         $defaults = {} if ref $defaults ne 'HASH';
+        $filled{$_} = 'its default' for grep { exists $defaults->{$_} } @required;
         @required = grep { !exists $defaults->{$_} } @required;
-        # a stored field Odoo computes at create (sale.order's pricelist_id from its partner) names what it
-        # depends on: Odoo fills it in, so nothing is missing
         if (@required) {
-            my $dep = eval { $self->client->execute_kw( $model, 'fields_get', [ \@required ], { attributes => ['depends'] } ) };
-            @required = grep { !( ref $dep eq 'HASH' && ref $dep->{$_}{depends} eq 'ARRAY' && @{ $dep->{$_}{depends} } ) } @required;
+            my $meta = eval { $self->client->execute_kw( $model, 'fields_get', [], { attributes => [ 'depends', 'related' ] } ) };
+            $meta = {} if ref $meta ne 'HASH';
+            my @rest;
+            for my $n (@required) {
+                my $dep = $meta->{$n}{depends};
+                if ( ref $dep eq 'ARRAY' && @$dep ) { $filled{$n} = 'computed by Odoo when the record is made'; next }
+                if ( ( $f->{$n}{type} // '' ) eq 'many2one' && grep { ( $meta->{$_}{related} // '' ) =~ /\A\Q$n\E\./ } keys %$meta ) {
+                    $filled{$n} = "the record Odoo makes with this one (fields of $model are read through it)";
+                    next;
+                }
+                push @rest, $n;
+            }
+            @required = @rest;
         }
     }
     Odoo::Error->throw( kind => 'usage',
         message => "core.make: $model needs " . join( ', ', @required ) . ' (required, and Odoo gives no default)',
         fix => 'add ' . join( ' ', map { "--set set.$_=..." } @required ) ) if @required;
+    $plan->note( 'left for Odoo to fill: ' . join( '; ', map { "$_ ($filled{$_})" } sort keys %filled ) ) if %filled;
 
     # the context that silences what this create triggers, from the behaviour file only
     my %quiet_ctx;
@@ -225,7 +254,7 @@ sub plan ($self) {
     my $qnote = $quiet ? '; quiet: sends ' . join( ', ', map { "$_=" . ( $quiet_ctx{$_} ? 'true' : 'false' ) } sort keys %quiet_ctx ) . ' (' . join( '; ', map { $_->{effect} } @mailing ) . ' is silenced)'
         : @mailing ? '; not quiet: ' . $mailing[0]{effect} . ' (--set quiet=1 sends ' . join( ', ', sort keys %quiet_ctx ) . ')' : '';
 
-    my @line = ( ( map { "$_ " . ( $file_shown{$_} // Odoo::Ops::Core::OneRecord->shown( $vals->{$_} ) ) } grep { ref $vals->{$_} eq 'HASH' || ref $vals->{$_} ne 'ARRAY' || !@{ $vals->{$_} } || ref $vals->{$_}[0] ne 'ARRAY' } sort keys %$vals ), @lines_shown );
+    my @line = ( ( map { "$_ " . ( $file_shown{$_} // Odoo::Ops::Core::OneRecord->shown( $vals->{$_}, $f->{$_}{type} ) ) } grep { ( $f->{$_}{type} // '' ) ne 'one2many' } sort keys %$vals ), @lines_shown );
     my %is_file = map { $_ => 1 } @file_fields;
     $plan->add(
         bucket => 'make', action => 'create', key => $key, model => $model, vals => $vals,

@@ -11,6 +11,7 @@ use Getopt::Long::Descriptive;
 use Scalar::Util qw(blessed);
 
 use Odoo::Ops::Trail;
+use Odoo::Ops::Utf8;
 use Odoo::Tools::Accounts;
 
 # Thin front door: parse, dispatch, print. The logic is Odoo::Tools::Accounts.
@@ -28,6 +29,10 @@ my %COMMAND = (
     list      => \&cmd_list,
 );
 
+eval { Odoo::Ops::Utf8->start( \@ARGV ); 1 } or do {
+    print STDERR 'oom-accounts: usage: ', $@->message, "\n";
+    exit 2;
+};
 Odoo::Ops::Trail->program('oom-accounts');
 eval { Odoo::Ops::Trail->take_actor_option(\@ARGV); 1 } or do {
     print STDERR 'oom-accounts: usage: ', $@->message, "\n";

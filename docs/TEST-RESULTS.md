@@ -2734,3 +2734,17 @@ Targets: demo16 and demo18 of the local odoo-cluster. 17 is not probed (it share
 - Offline, `./scripts/run-tests.sh --summary`: 179 files plus 2 pack files: 181 files, 13,834 checks, green. New: `t/159-quiet43.t` (34 checks).
 
 Findings: (1) On Odoo 16 `project.task._task_message_auto_subscribe_notify` tests no context key (17 added the test), so the filing's key cannot silence a task's assignment mail on 16; it silences a lead's. `project` is not installed on the local 16, 18 and 19, so the task path is from the source only. (2) The mail server of stamp `oomu2440874` on hr18 (id 10) came from `Odoo::Test::ResetLive`, which had no cleanup at exit; `HelpdeskMail` already had one. It is still on hr18 and was not removed. (3) Test users made by `ResetLive` (no `groups`) held 25 to 27 groups on 16 and 18; it now passes `base.group_user`.
+## fields-43: text, many-to-many and empty values (2026-10-29)
+
+Offline, `./scripts/run-tests.sh --summary`: 181 files, 13,927 tests, green. New `t/163-fields43.t` (129 checks: D-1 through `oom-ops`
+into the fake, D-2 to D-6). Changed: `t/65`, `t/76-rows-params.t` (a many2many is now accepted), the fake (`hide_record`), `CliFake` (UTF-8 state).
+
+Live, `./scripts/live-proof.sh 16|18 t/164-fields43-live.t`, 2026-10-29: 55 checks each, all pass (16 and 18). 19, not asked, ran 43 checks and passed
+them, then stopped at `core.make hr.employee`, which on 19 also needs `version_ids`. 17 not probed. Covered live: an accent, dash and emoji given to
+`oom-ops --set` stored as typed; a many2many by ids, by names and mixed, reverted; `[]` and `false` clearing in `core.set` and `core.import` with the
+before value reverted; a calendar event whose default attendee is cleared after the create (control event keeps it); `hr.employee` made by `core.make`;
+a salesman reading another's order: `refused/access` on both, a missing id `refused/missing`. D-6 offline only (no installed method answers a URL).
+
+Findings: (1) `core.import` has no required-field check to share with `core.make`; `core.make` now finds a delegated field through the model's
+`related` fields. (2) 19's `hr.employee` needs `version_ids` (a required one2many Odoo fills): not handled. (3) `oom-accounts handover --out` wrote
+its file without an encoding layer; it now writes UTF-8. (4) A resume plan cannot carry an `id_ref` write whose create was done in the first run.

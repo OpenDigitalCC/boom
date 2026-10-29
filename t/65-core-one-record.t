@@ -197,7 +197,7 @@ for my $op (qw(core.get core.set core.make)) {
         'bad many2one'  => [ 'set.stage_id'       => 'New',  qr/stage_id: 'New' is not an id/ ],
         'bad date'      => [ 'set.date_deadline'  => '1/2/26', qr/date_deadline: '1\/2\/26' is not a date/ ],
         'empty integer' => [ 'set.color'          => '',     qr/color: an empty value is not a integer value/ ],
-        'many2many'     => [ 'set.tag_ids'        => '1,2',  qr/tag_ids is a many2many field/ ],
+        'many2many'     => [ 'set.tag_ids'        => '[1,',  qr/tag_ids: '\[1,' is not a JSON list/ ],
         'one2many'      => [ 'set.message_ids'    => '1',    qr/message_ids is a one2many field/ ],
     );
     for my $k ( sort keys %bad ) {
@@ -247,7 +247,7 @@ for my $op (qw(core.get core.set core.make)) {
     ok( !( run_op( $f, 'core.make', model => 'crm.lead', 'set.name' => 'n' ) )->isa('Odoo::Error'), 'a field with a default (type) is not asked for' );
     my $p = run_op( $f, 'core.make', model => 'sale.order', 'set.state' => 'sale' );
     is_deeply( $p->buckets, { 'state-field' => 1 }, 'a state field on make is held state-field' );
-    like( msg_of( caught { run_op( $f, 'core.make', model => 'crm.lead', 'set.tag_ids' => '1' ) } ), qr/many2many/, 'x2many refused by name' );
+    like( msg_of( caught { run_op( $f, 'core.make', model => 'crm.lead', 'set.message_ids' => '1' ) } ), qr/one2many/, 'one2many refused by name (a many2many is set from a list: t/163)' );
     like( msg_of( caught { run_op( $f, 'core.make', model => 'crm.lead' ) } ), qr/no field to set/, 'nothing to set' );
 }
 

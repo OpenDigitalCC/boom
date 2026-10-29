@@ -230,7 +230,8 @@ sub add ($self, %c) {
         Odoo::Error->throw( kind => 'usage', message => "$c{action} needs a model" ) if !$c{model};
     }
     if ( $c{action} =~ /^(write|unlink)\z/ ) {
-        Odoo::Error->throw( kind => 'usage', message => "$c{action} needs an id" ) if !$c{id};
+        # a write may name the record an earlier change makes (id_ref) instead of an id it cannot have yet
+        Odoo::Error->throw( kind => 'usage', message => "$c{action} needs an id" ) if !$c{id} && !( $c{action} eq 'write' && defined $c{id_ref} );
     }
     # ids that were Perl hash keys are strings; Odoo takes numbers, and a value that is no id is refused by name
     for my $k (qw(id ids)) {
