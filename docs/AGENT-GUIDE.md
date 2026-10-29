@@ -118,7 +118,6 @@ oom-ops apply --conf $C --plan $P --json
 A read prints `{ "rows": [...], "count": N }` (the mailing reads add `matching` and `shown`, `queue_due` and `unreadable_fields`); its `fields` block, which says what each key means, is printed only with `--schema` or `--set fields=1`; the hint on stderr that names it is dropped with `--quiet` on `oom-ops run` and is never printed with `--json`. A read is recorded too: its `report.json` is in a run folder (`--check` records nothing, and neither does a config with `record_reads = 0`; the default is 1).
 
 ## Which stream carries what
-
 Parse stdout; read stderr for hints and errors. Every command:
 
 ```text
@@ -420,6 +419,7 @@ refused/approval-stale  not the plan that was approved              approve the 
 refused/expired     past its time (24 hours, or plan_ttl)          plan again
 refused/withdrawn   ended with withdraw                              plan again if the change is still wanted
 refused/closed      ended with runs close                           plan again if the change is still wanted
+refused/template-groups-propagate  a revert would put groups back on the default user template, and Odoo gives them to every internal user  add the groups wanted to the users who need them (core.user groups row); leave the template
 refused/audit-unavailable  the config's audit cannot be written     tell the config's owner; do not work round it
 refused/fingerprint the plan file was edited after planning         plan again; never edit a plan
 refused/read-only   the config lacks allow_writes = 1               ask for a config that permits writes

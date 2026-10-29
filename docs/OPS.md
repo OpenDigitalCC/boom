@@ -219,6 +219,85 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   lets through (a section or note line, a zero line of a posted move on 18
   and 19). `core.import` deletes nothing, so it makes no such look;
   `mailing.delete` has no parent rule.
+- A revert that would write groups back onto the default user template is
+  refused, `refused/template-groups-propagate`. On Odoo 16 and 18 the user
+  `base.default_user` (found by its xml id) is the template new internal
+  users copy their groups from, and `res.users.write` links every group
+  added to the template to every other internal user. Taking a group off
+  the template reaches no one; putting it back (the revert) hands it to
+  everyone. The refusal names the groups (eight at most, then `and N more`),
+  the count of internal users who would receive them, and the fix: add the
+  groups wanted to the users who need them, explicitly (a `core.user`
+  `groups` row). It is raised by `revert` and `revert --check`, before any
+  plan exists, and only for a template that still holds what the run left
+  (one that moved on is `changed-since`). A forward write that adds groups
+  to the template (`core.user`, a `groups` row for the login `default`)
+  is planned, and its `effects` state the propagation with the count (`1
+  group added to the default user template are given by Odoo to the 20
+  internal users who exist`). Odoo 19 has no template user (the defaults
+  are the implied groups of `base.default_user_group`) and 17 was not
+  probed, so neither is checked. (`res.users` behaviour file, `only_for:
+  default-user-template`; t/161, live t/162 on 16 and 18: 20 of 20 and 30
+  of 30 internal users received the group the plan counted.)
+- A behaviour file's `guards:` list writes Odoo refuses once something
+  exists (`field`, `value`, `refused_when` a model and a domain with
+  `"$record"` for the record, `message` Odoo's sentence, `evidence`). The
+  revert of a write whose restored value is the guard's value holds the
+  change when `refused_when` finds a record: bucket `refused-by-odoo`,
+  reason `Odoo refuses this: "<message>" (account.journal 5,
+  restrict_mode_hash_table back to off)`, with the other fields of the same
+  write named as held with it. `account.journal` 16 and 18 carry the one
+  guard so far: "secure posted entries with hash" cannot be turned off once
+  a posted entry of the journal carries a hash (16: a
+  `secure_sequence_number`; 18: an `inalterable_hash`). Before such an entry
+  exists the revert is planned as before. If the look fails the plan notes
+  it and Odoo decides at apply. (t/161; live t/162 on 16 and 18, in Odoo's
+  words.)
+- An action entry may carry `undo_when: { field, note }`: a revert that
+  undoes it on a record whose `field` is set adds `note` to the undo's
+  line. `hr.payslip` `action_payslip_done` names `action_payslip_draft` as
+  its undo and notes, for a payslip with an entry (`move_id`), that the
+  undo leaves the entry in place and that an instance whose record rules
+  lock a done payslip with an entry refuses it as an access error. hr18's
+  four such rules (`ir.rule` 477 to 480, global, write and unlink, no
+  xml id, made by hand on 2026-10-27) are that instance's configuration,
+  not the payroll module's: the undo is planned, and Odoo's refusal at
+  apply is the answer.
+- The records Odoo makes beside a created row are named. A behaviour
+  file's effect `on: create` may carry `creates:` (the list an action
+  carries: `model`, `link`, and `removed_with: record` for a record Odoo
+  deletes with its parent) and `creates_evidence`. Apply reads the highest
+  id of each listed model before the first create of the model, and after
+  each create names the records above it that the session's login made,
+  moving the mark up so the next row is not given them. They are kept
+  as `created` on the journal change, shown by `oom-ops show` under the
+  change, and listed in the result's `custom` as a `made alongside` entry
+  (`made: res.partner 42561 (Name)`); a plan of such creates declares the
+  reads in its apply scope, and the creates are sent one at a time, not
+  in a batch. The revert of the import lists each record as left behind
+  (an `effects` line on the unlink, `Odoo made res.partner 42561 (Name)
+  when it made this row; the revert does not remove it`, and the
+  per-model note) and plans no change to it; a record marked `removed_with:
+  record` is not listed. Listed so far: `hr.employee` on 18 (the work
+  contact, `work_contact_id`, which stays; the resource, `resource_id`,
+  which goes with the employee) and on 16 (the resource only);
+  `hr.attendance` on 18 (`hr.attendance.overtime` rows, from the source;
+  not run live, `hr_attendance` is not installed on the cluster
+  instances). A bare `hr.employee` create made no `resource.calendar` on
+  16 or 18: the company's calendar is linked. (t/161; live t/162 on 16
+  and 18.)
+- The applicant's Send Interview window (`survey.invite`, method
+  `action_invite`, from `hr.applicant` `action_send_survey`) is listed in
+  the `hr.applicant` behaviour file, with the applicant set from the
+  record (`default_applicant_id`) and the mail layout the button sets, so
+  `core.wizard` reaches it without a hand-built context; it and the
+  `survey.survey` window name what they make (`survey.user_input`, one per
+  person not already invited, and `mail.mail`), so the run names them and
+  a revert lists them. From the source; not run live (`hr_recruitment_survey`
+  and `survey` are not installed on the cluster instances). An attendance
+  revert that leaves overtime holding the reverted hours is not
+  reproduced: the 18 source recomputes the overtime on `unlink`, and
+  skips an employee on a fully flexible calendar.
 - A revert's unlink is read back as absence and counts `verified`; an
   undo-write compares what it read back with the values it meant to
   restore, and a field that did not take is named (`unrestored` in the

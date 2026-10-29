@@ -581,16 +581,34 @@ if ($POSTS) {
     is( failed($cx), 1, 'action_payslip_cancel of a done payslip: Odoo refuses' );
     fact( 'hr.payslip action_payslip_cancel of a done payslip (payroll_account)', failmsg($cx) );
     ok( !gone( 'account.move', $p->{move_id}[0] ), '... the refusal rolled the removal of the entry back: the entry is still there' ) if $p->{move_id};
+    # hr18 holds four global record rules that lock a done payslip with an entry (ir.rule 477 to 480, made by hand: instance
+    # configuration, not the payroll module); an instance with them refuses action_payslip_draft, one without takes it
+    my $locked = eval {
+        scalar @{ rpc( 'ir.rule', 'search', [ [ [ 'model_id.model', '=', 'hr.payslip' ], [ 'global', '=', $T ], [ 'perm_write', '=', $T ], [ 'domain_force', 'like', 'move_id' ] ] ] ) }
+    } ? 1 : 0;
+    fact( 'record rules that lock a done payslip with an entry', $locked ? 'present on this instance' : 'none on this instance' );
     my ( $rp, $rr ) = revert($dn);
-    is( st( 'hr.payslip', $ps ), 'draft', 'the revert of action_payslip_done ran action_payslip_draft' );
-    my $after = rd( 'hr.payslip', $ps, 'move_id' );
-    fact( 'move_id after action_payslip_draft', $json->encode($after) );
-    like( join( ' ', map { $_->{reason} // '' } @{ $rp->changes } ), qr/\S/, 'the revert plan of the done payslip has a reason' );
-    my ( undef, $cx2 ) = act( 'hr.payslip', $ps, 'action_payslip_cancel' );
-    ok( $cx2->ok, 'action_payslip_cancel of a draft payslip applied' ) or diag failmsg($cx2);
-    fact( 'hr.payslip action_payslip_cancel (payroll_account)', $cx2->ok ? says($cx2) : failmsg($cx2) );
-    fact( 'the payslip after the cancel', $json->encode( rd( 'hr.payslip', $ps, 'state', 'move_id' ) ) );
-    ok( gone( 'account.move', $p->{move_id}[0] ), 'the cancel took the payslip\'s entry away (payroll_account)' ) if $p->{move_id};
+    like( join( ' ', map { $_->{line} // '' } @{ $rp->changes } ), qr/this payslip has a journal entry \(move_id\)\..*not the payroll module/, 'the revert plan says a payslip with an entry may be refused by the instance\'s rules' );
+    if ($locked) {
+        is( failed($rr), 1, 'the revert of action_payslip_done: this instance\'s record rules refuse action_payslip_draft' );
+        like( failmsg($rr), qr/not allowed|security restrictions|access/i, '... as an access error' );
+        fact( 'action_payslip_draft of a done payslip with an entry (record rules)', failmsg($rr) );
+        is( st( 'hr.payslip', $ps ), 'done', '... the payslip stays done' );
+        ok( !gone( 'account.move', $p->{move_id}[0] ), '... with its entry' ) if $p->{move_id};
+        push @left, "hr.payslip $ps (done, with its entry: the instance's record rules lock it)";
+        diag 'the cancel of the draft payslip is not run: the instance locks a done payslip with an entry';
+    }
+    else {
+        is( st( 'hr.payslip', $ps ), 'draft', 'the revert of action_payslip_done ran action_payslip_draft' );
+        my $after = rd( 'hr.payslip', $ps, 'move_id' );
+        fact( 'move_id after action_payslip_draft', $json->encode($after) );
+        like( join( ' ', map { $_->{reason} // '' } @{ $rp->changes } ), qr/\S/, 'the revert plan of the done payslip has a reason' );
+        my ( undef, $cx2 ) = act( 'hr.payslip', $ps, 'action_payslip_cancel' );
+        ok( $cx2->ok, 'action_payslip_cancel of a draft payslip applied' ) or diag failmsg($cx2);
+        fact( 'hr.payslip action_payslip_cancel (payroll_account)', $cx2->ok ? says($cx2) : failmsg($cx2) );
+        fact( 'the payslip after the cancel', $json->encode( rd( 'hr.payslip', $ps, 'state', 'move_id' ) ) );
+        ok( gone( 'account.move', $p->{move_id}[0] ), 'the cancel took the payslip\'s entry away (payroll_account)' ) if $p->{move_id};
+    }
 }
 
 # ---- hr_payroll_document: the send wizard --------------------------------------------------------------------------------------

@@ -191,7 +191,7 @@ my @mods = qw(hr_expense hr_expense_tier_validation hr_expense_exception payroll
     is_deeply( [ grep { $_->{model} eq 'account.move' } @{ created($res) } ], [ { model => 'account.move', id => 1, name => 'MISC/1', state => 'posted' } ], 'the posted entry Odoo made is named' ) or diag explain created($res);
     ok( ( grep { $_->{field} eq 'move_id' && $_->{made} } @{ ret($res)->{links} } ), '... move_id reads back as made' );
     my $undo = Odoo::Ops::Runner->revert_plan( ctx_for($f), "$dir/journal.jsonl" );
-    like( $undo->changes->[0]{line}, qr/: action_payslip_draft; Odoo made account\.move 1 \(MISC\/1, posted\) when it ran; the revert does not remove it$/, 'the revert plan runs the undo and says the entry stays' ) or diag $undo->changes->[0]{line};
+    like( $undo->changes->[0]{line}, qr/: action_payslip_draft; Odoo made account\.move 1 \(MISC\/1, posted\) when it ran; the revert does not remove it; this payslip has a journal entry \(move_id\)\. action_payslip_draft is a plain write of state that leaves the entry in place/, 'the revert plan runs the undo, says the entry stays and what the instance\'s rules may do' ) or diag $undo->changes->[0]{line};
 }
 
 # ---- core.import holds the status of a review -----------------------------------------------------------------------------------

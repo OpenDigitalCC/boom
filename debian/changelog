@@ -12,6 +12,21 @@ libodoo-oom-perl (0.43) trixie; urgency=medium
     login and the admin user. `core.access` roles take `group: module.name` to
     add access rows and rules to an existing group; the category note quotes
     Odoo's refusal (HR-490).
+  * revert-43: a revert that would put groups back on the default user
+    template is refused (`refused/template-groups-propagate`, naming the
+    groups and the internal users who would receive them), and a forward
+    write to the template states the count; a revert of a journal's hash
+    seal is held once a hashed entry exists (`refused-by-odoo`, Odoo's
+    sentence); the payslip undo carries what an instance's record rules do
+    to a payslip with an entry (hr18's rules 477 to 480 are configuration,
+    not the payroll module); `core.import` names the records Odoo made
+    beside a created row (hr.employee: contact and resource; hr.attendance:
+    overtime) in the summary and the journal, and a revert lists them as left
+    behind; the applicant's Send Interview window is listed, and it and the
+    survey window name the answer records and mails they make. New
+    behaviour keys: `guards`, `undo_when`, `creates` on an effect on create,
+    `only_for`. New behaviour files: res.users 16 and 18, account.journal
+    16 and 18, hr.employee 16.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 29 Oct 2026 12:00:00 +0000
 
