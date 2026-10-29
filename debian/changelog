@@ -1,3 +1,9 @@
+libodoo-oom-perl (0.43) trixie; urgency=medium
+
+  * Specified: quiet-43, revert-43, fields-43, people-43.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 29 Oct 2026 12:00:00 +0000
+
 libodoo-oom-perl (0.42) trixie; urgency=medium
 
   * `doctor`'s `tls.chain` judges the certificate against its own lifetime:
