@@ -2698,3 +2698,24 @@ Findings: (1) Every field 17's file maps exists on 18 with the same meaning: the
 Offline, `./scripts/run-tests.sh --summary`: 179 files, 13833 checks, all pass. Changed or added: `t/31-runs.t`, `t/32-cli-runs.t` and `t/44-cli-ergonomics.t` (an unknown run is `refused/unknown-run`, exit 1, where it was `usage`, exit 2), `t/157-mail41.t` (108 slices of one subject are all in the group of `status`, a group cut by the tool's read limit says so, `mailing.status` reads 100 rows by default with a filter, honours `limit` and notes a cut, and refuses a `limit` below 1 or no number as `usage`), `t/47-agent-guide.t` (the `refused/unknown-run` row).
 
 Live, `./scripts/live-proof.sh 16 t/158-mail41-live.t` on 16: 77 checks, all pass (2026-10-21). No live test file reaches an unknown run, so none else was run. 17 not probed (unreachable); 18 and 19 not run for this piece.
+
+## people-43: activities done, quiet create, user delete, rules on existing groups (2026-10-29)
+
+Target: demo16 and demo18 of the local odoo-cluster, as the config's administrator. Series 17 not probed (it shares the host's one spare name with 18); 19 is reachable but the spec asks 16 and 18 only, so 19 is not probed live. hr18 is not used.
+
+- Live, `./scripts/live-proof.sh 16 t/166-people43-live.t`: 55 checks, all pass. `./scripts/live-proof.sh 18 t/166-people43-live.t`: 54 checks, all pass. Every record carries the stamp `oomp43<digits>` and is removed by the test (`LEFT 16: nothing`, `LEFT 18: nothing`); the logins it makes are deleted by the test's own `core.user delete` or its clean-up.
+- Offline, `./scripts/run-tests.sh --summary`: 181 files, 13,965 tests, green. New: `t/165-people43.t` (166 checks: `mail.activity` done on the 16, 18 and 19 fakes, `core.make quiet`, `core.user delete`, roles on an existing group on 16, 18 and 19, the category note).
+
+Findings:
+
+(1) `action_feedback` and `action_done` on `mail.activity`: 16 deletes the activity (the type has no `keep_done`); 18 archives it when the type has `keep_done` and deletes it otherwise; 19 always archives. The plan reads the activity's type and says which. Live on 16 and 18: an activity of the To Do type was deleted, the feedback text is a message on the partner's chatter, an `action_done` with no feedback behaves the same, and a type with `trigger` chaining made the next activity, which the result names as made by this login (`made: mail.activity`). On 18 a type with `keep_done` archived the activity (`active true -> false`).
+
+(2) The assignment mail: with `core.make quiet=1` on `mail.activity` no `user_notification` message was posted to the assignee on 16 or 18; the same create without `quiet` posted one on each.
+
+(3) `core.user delete`: Odoo refuses the superuser row ("You can not remove the admin user as it is used internally for resources created by Odoo (updates, module installation, ...)") and the run goes on to the next row without `--continue-on-error`. A login with activities assigned to it is refused on 16 (`mail_activity_user_id_fkey`, "another model requires the record being deleted") and deleted on 18, which cascades the activities (17, 18 and 19 declare `ondelete='cascade'` on `mail.activity.user_id`; 16 does not). A clean login is deleted, its partner stays, and the result names it (`partner 25008 (...) is left behind`). Records that depend on a user therefore differ by series; OOM reports Odoo's answer and decides nothing.
+
+(4) HR-490: an administrator cannot create an `ir.module.category` on 16 or 18. The access list gives `group_erp_manager` read only (16.0, 18.0, 19.0 `ir.model.access.csv`), and Odoo answers "You are not allowed to create 'Application' (ir.module.category) records. No group currently allows this operation." The code already made the group without a category; the plan note now quotes Odoo's words and names the fix (a module's data file). It is a refusal to report, not a bug to fix.
+
+(5) A role file's `group: base.group_partner_manager` made the access row and the rule on the existing group on 16 and 18, left the group's name and implied groups as they were, and `revert` removed the row and the rule and kept the group.
+
+Not probed live: that an assignee without rights on the record may close their own activity (source: 17, 18 and 19 browse the record with sudo; 16 does not and needs the record's post right); a login with that restriction was not made.

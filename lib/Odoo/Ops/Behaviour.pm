@@ -347,6 +347,7 @@ sub _check_actions ( $path, $d ) {
         for my $k (qw(from to)) {
             $bad->("action $a->{method}: $k must be a list of states") if exists $a->{$k} && ref $a->{$k} ne 'ARRAY';
         }
+        $bad->("action $a->{method}: done_as must be deleted, archived or keep_done") if exists $a->{done_as} && ( ref $a->{done_as} || ( $a->{done_as} // '' ) !~ /\A(?:deleted|archived|keep_done)\z/ );
         $check_on->( $a );
         $check_creates->( "action $a->{method}", $a );
         push @actions, {%$a};

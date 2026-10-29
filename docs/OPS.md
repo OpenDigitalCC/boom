@@ -1112,7 +1112,7 @@ Actions: `create` (`kind` internal or portal; internal takes `groups` as
 xml ids, `email`, `company`, `lang`, `tz`; portal takes `partner`
 - `ref=C001`, `email=a@b.example` or a bare value - or makes a partner
 from `name`), `password`, `reset`, `api-key`, `api-key-revoke`, `totp`, `reset-take`,
-`deactivate`, `activate`, `groups` (`add` and `remove` lists of xml ids). Logins match
+`deactivate`, `activate`, `groups` (`add` and `remove` lists of xml ids), `delete`. Logins match
 case-insensitively. A portal user is made by Odoo's portal wizard
 (`portal.wizard` and `portal.wizard.user.action_grant_access`), so the
 wizard's rules apply - a portal login is the partner's email address,
@@ -1198,8 +1198,30 @@ held `not-a-reset-form`, as is any URL that is not the reset page. A link for
 another instance is held `url-mismatch`, one for another database
 `db-mismatch`. `oom-accounts take-reset` is the workflow around the row.
 
+`delete` (`{"action":"delete","login":"oomu123-test"}`) is Odoo's own `unlink` on
+`res.users`, for a login that never did anything (a test login). The plan reads
+the user and says whether it has ever signed in (`login_date`, and the rows of
+`res.users.log`), its partner, which stays (Odoo's unlink does not remove it,
+and the result names it as `partner_left`), and any `hr.employee` linked to it.
+The change carries the user's before-image (`login`, `name`, `active`, `partner_id`),
+which the journal keeps. There is no revert: a deleted user cannot be made again
+as it was, the plan line ends `there is no revert`, and `revert` holds it
+`irreversible`. Odoo decides what it refuses: a row it refuses fails alone,
+with Odoo's words, and the rows after it go on whether or not `apply` was given
+`--continue-on-error` (a delete change is marked `independent`; a dead connection
+still stops the run). Read live on 16 and 18 (`t/166-people43-live.t`, 2026-10-29):
+the superuser row is refused with "You can not remove the admin user as it is used
+internally ..."; the user that activities are assigned to is refused on 16
+(`mail_activity_user_id_fkey`: "another model requires the record being deleted")
+and deleted on 18, which cascades the activities (17.0, 18.0 and 19.0 declare
+`ondelete='cascade'` on `mail.activity.user_id`; 16.0 does not). Two logins are
+refused before anything is planned, `refused/protected-user`: the login the
+config signs in as, and the admin user (id 2, or the user `base.user_admin`
+names); archive those with `deactivate`. A login that no user has is the hold
+`unknown-user`.
+
 Buckets: `create`, `password`, `reset`, `api-key`, `api-key-revoke`,
-`totp`, `reset-take`, `deactivate`, `activate`, `groups`, `unchanged`, and holds named for the reason:
+`totp`, `reset-take`, `deactivate`, `activate`, `groups`, `delete`, `unchanged`, and holds named for the reason:
 `unknown-user`, `exists`, `unknown-group`, `unknown-partner`,
 `ambiguous-partner`, `unknown-company`, `no-email`, `login-not-email`,
 `password-file-missing` (the reason says missing, unreadable or a file
@@ -1449,6 +1471,17 @@ before-image in the journal so `oom-ops revert` recreates it; nothing
 without an `__oom__` xml id is touched. Rights flags on an access row
 default to refused; on a rule they default to applying (Odoo's default).
 
+A role may name a group that exists already instead of making one, with
+`group: <module.name>` (for example `hr_payroll.group_hr_payroll_user`, Payroll /
+Officer). Its `access` rows and `rules` are then made for that group, by the same
+`__oom__` xml ids, and nothing about the group changes: `name` and `implied`
+beside `group` are a `config` error, the plan has one `unchanged` line naming the
+group by xml id and display name, and `oom-ops revert` removes only the rows and
+rules the role added, never the group. A `group` xml id the instance does not have
+is refused (`config`) with its name. Removal considers only rows named
+`oom:<role>:...`, so two roles on one existing group do not remove each other's
+rows. Live on 16 and 18 (`t/166-people43-live.t`, 2026-10-29, on `base.group_partner_manager`).
+
 Buckets: `role-create`, `role-update`, `access-create`, `access-update`,
 `access-remove`, `rule-create`, `rule-update`, `rule-remove`, `unchanged`;
 holds `unknown-model`, `unknown-implied-group`, `invalid-domain` (with the
@@ -1476,7 +1509,12 @@ Where the series groups groups: 16 and 18 hold `res.groups.category_id`
 `check_access_rights` and, where create is refused, makes no category: the
 group is created without one (16 and 18: no category, shown under "Other"
 on the user form; 19: the privilege is made, with no category), and the
-plan says so in a note.
+plan says so in a note that quotes Odoo's words (HR-490, read live on 16 and 18
+2026-10-29: "You are not allowed to create 'Application' (ir.module.category)
+records. No group currently allows this operation."). The access list gives
+`group_erp_manager` read on `ir.module.category` and nothing more (16.0, 18.0
+and 19.0 `ir.model.access.csv`), so no RPC login can make one, `core.make`
+included; the fix is a module's data file, which can.
 
 `oom-accounts probe` proves a role from the consumer's side and `list`
 shows it as Odoo holds it (see "Accounts"). Offline: `t/41-core-access.t`,
@@ -2200,6 +2238,22 @@ rules, a constraint or an access rule, are Odoo's to refuse, and its answer is
 reported as it gave it. A model whose required field Odoo fills through
 inheritance (`res.users` and its `partner_id`) is refused by name for that field.
 
+`core.make` also takes `quiet` (default off): it sends the context that the
+model's behaviour file records as silencing what a create triggers, the
+`suppress: { context: ... }` of the `create` effects that apply to the fields set.
+For `mail.activity` that is `mail_activity_quick_update`, so Odoo does not email
+the assignee ("activity assigned", from the signed-in user). The plan line says
+which: `quiet: sends mail_activity_quick_update=true (emails "activity assigned"
+to the assignee ... is silenced)`, or, when `quiet` is not given and an effect
+applies, `not quiet: emails "activity assigned" to the assignee ... (--set quiet=1
+sends mail_activity_quick_update)`. A model whose behaviour file records no
+silencing context for the fields set (no `user_id` on an activity, or a model with
+no such effect) refuses `quiet` as `usage`, naming the model: OOM sends no context
+it has no recorded fact for. The key holds on 16, 17, 18 and 19 (the source of
+each; live 2026-10-29 on 16 and 18, `t/166-people43-live.t`: no
+`user_notification` message after the quiet create, one after the same create
+without `quiet`). `core.import`'s quiet flags are a separate set.
+
 `core.make` also takes `lines.<field>`: the lines of one of the model's
 one2many fields, created in the same create. The value is a JSON array of flat
 objects (at most 200), or a file given with `--rows lines.order_line=FILE`:
@@ -2498,6 +2552,32 @@ that action on the record, as bucket `undo-action`, compared against the state
 the run left. An entry with none is held `irreversible`, naming the method; OOM
 does not guess an inverse. A wizard's `undo` is an action of the target model
 and is planned for a wizard that acted on one record.
+
+### An activity marked done (`mail.activity`)
+
+`mail.activity` lists `action_feedback` (keywords `feedback`, optional
+`attachment_ids`; pass them in `args` as an object, `--set 'args={"feedback":"seen"}'`)
+and `action_done` (the same with no feedback). The entry's `done_as` says what
+Odoo does to the activity, and the plan line reads the activity's type and says
+which will happen to this one: `the activity will be deleted (type 'To Do' does
+not keep done activities)`, or `archived`. 16: always deleted (the type has no
+`keep_done`). 17 and 18: archived when the type has `keep_done`, deleted
+otherwise. 19: always archived (the type has no `keep_done`; the feedback is
+stored on the activity). The line also names the assignee (and whether that is
+the signed-in user), the record the done note is posted on, whether the type
+chains a next activity (`the chain makes the next activity of type 'X'`, made by
+the signed-in login and so named in `made:`), and ends `there is no revert`
+(`revert` holds it `irreversible`). The activity's `active` flag is the state read
+back: gone (deleted) or `active true -> false` (archived).
+
+Access: on 17, 18 and 19 the record is browsed with `sudo` while the done note is
+posted, so the assignee may close their own activity without rights on the record;
+16 browses the record as the signed-in user and posts through `mail.message`
+create, which needs the post right of the record's model (`_mail_post_access`,
+write by default), so an assignee without it is refused by Odoo in its words
+(source; not probed live with such a login). The call runs as the signed-in user,
+or the person acted for, like every `core.action`. Live on 16 and 18, with
+activities assigned to the config user (`t/166-people43-live.t`, 2026-10-29).
 
 ### What an action made
 

@@ -1,6 +1,17 @@
 libodoo-oom-perl (0.43) trixie; urgency=medium
 
   * Specified: quiet-43, revert-43, fields-43, people-43.
+  * people-43: `mail.activity` lists `action_feedback` and `action_done` for
+    `core.action` (16 to 19 behaviour files, 17 and 19 from source); the plan
+    says whether the activity will be deleted or archived, who it is assigned
+    to, the chain and that there is no revert. `core.make` takes `quiet`, which
+    sends the silencing context a behaviour file records for the create
+    (`mail_activity_quick_update` on `mail.activity`). `core.user` has a
+    `delete` row: Odoo's unlink of a login that did nothing, per row, the
+    partner named, no revert, `refused/protected-user` for the config's own
+    login and the admin user. `core.access` roles take `group: module.name` to
+    add access rows and rules to an existing group; the category note quotes
+    Odoo's refusal (HR-490).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 29 Oct 2026 12:00:00 +0000
 
