@@ -2352,7 +2352,9 @@ field is named). Odoo fills a required field when `default_get` gives it a value
 when it computes the stored field at create (the field names what it `depends`
 on), and, for a model that delegates to another, by making the record the field
 points at: `hr.employee` and its `resource_id`, found by other fields of the model
-being `related` to it. The plan names those fields in a note (`left for Odoo to
+being `related` to it; on 19 also `hr.employee`'s required `version_ids`, the one2many
+of the `hr.version` records that the delegate `version_id` makes in the same create (the
+model has a many2one to the same comodel that other fields are `related` to). The plan names those fields in a note (`left for Odoo to
 fill: company_id (computed by Odoo when the record is made); resource_id (the record
 Odoo makes with this one (fields of hr.employee are read through it))`) and does not
 ask for them; `core.import` makes no such check, Odoo decides at the create. Held:
@@ -2363,21 +2365,28 @@ rules, a constraint or an access rule, are Odoo's to refuse, and its answer is
 reported as it gave it. A model whose required field Odoo fills through
 inheritance (`res.users` and its `partner_id`) is refused by name for that field.
 
-`core.make` also takes `quiet` (default off): it sends the context that the
-model's behaviour file records as silencing what a create triggers, the
-`suppress: { context: ... }` of the `create` effects that apply to the fields set.
-For `mail.activity` that is `mail_activity_quick_update`, so Odoo does not email
-the assignee ("activity assigned", from the signed-in user). The plan line says
-which: `quiet: sends mail_activity_quick_update=true (emails "activity assigned"
-to the assignee ... is silenced)`, or, when `quiet` is not given and an effect
-applies, `not quiet: emails "activity assigned" to the assignee ... (--set quiet=1
-sends mail_activity_quick_update)`. A model whose behaviour file records no
-silencing context for the fields set (no `user_id` on an activity, or a model with
-no such effect) refuses `quiet` as `usage`, naming the model: OOM sends no context
-it has no recorded fact for. The key holds on 16, 17, 18 and 19 (the source of
-each; live 2026-10-29 on 16 and 18, `t/166-people43-live.t`: no
-`user_notification` message after the quiet create, one after the same create
-without `quiet`). `core.import`'s quiet flags are a separate set.
+`core.make`, `core.set` and `core.action` take `quiet` (default off), by one rule: the
+context sent is the shared quiet context (`Odoo::Ops::Quiet`: no tracking message, no
+"created" message, no follower, no assignment mail) joined with the
+`suppress: { context: ... }` of every effect the model's behaviour file records for the
+write (`create` for `core.make`, `write` for `core.set`, the method for `core.action`).
+For a `mail.activity` created with a `user_id` that adds `mail_activity_quick_update`, so
+Odoo does not email the assignee ("activity assigned", from the signed-in user); for a
+`crm.lead` assignee the shared `mail_auto_subscribe_no_notify` is the recorded key. The
+plan line names the keys and the effect: `quiet: sends mail_activity_quick_update, ...
+(silences: emails "activity assigned" to the assignee ...)`. When no recorded effect
+applies to what is written (a model with none, or no `user_id` on an activity) the
+shared context is sent all the same, as it does no harm, and the line says `no
+recorded effect applies, so only the shared context is sent`; no `quiet` is refused
+for that (`core.make` refused it before 0.44). A create that is not quiet and has a
+recorded effect says `not quiet: ... (--set quiet=1 sends ...)`. On `core.action` a key
+given in `context` wins over the quiet one. The context rides on the planned change
+only; a revert is planned without it. The keys hold on 16, 17, 18 and 19 (the source
+of each; live 2026-10-29 on 16 and 18, `t/166-people43-live.t`: no `user_notification`
+message after the quiet create, one after the same create without `quiet`; live
+2026-11-04 on 16 and 18, `t/172-import44-live.t`: a `crm.lead` assignee written with
+`core.set` and `quiet=1` posts none, the same write without `quiet` posts one).
+`core.import`'s quiet flags are the same shared set.
 
 `core.make` also takes `lines.<field>`: the lines of one of the model's
 one2many fields, created in the same create. The value is a JSON array of flat
@@ -3140,13 +3149,45 @@ lines; `key:` is the column that keys a row). DBI is loaded only then,
 and `libdbi-perl` plus the database's driver are Recommends of the
 package. New transforms: `title_case`, `strip_html`, `round:N`,
 `regex:PATTERN:REPLACEMENT`, `vat:CC` (GB numbers get the modulus-97
-check), `phone:CC` (a calling code, `phone:44`). A field may carry
+check), `phone:CC` (a calling code, `phone:44`), `datetime:FORMAT:ZONE` (below). A field may carry
 `require: present|email|number|date|regex:PATTERN`, or a list of them; a
 value that fails it, or a `vat:` number that cannot be one, holds the row
 as `rule:FIELD REQUIRE failed` (every failure listed), which both imports
 report as `held-rule`. An empty value passes every check but `present`:
 `require: email` is "optional, valid when given" and `require: [present,
 email]` is "mandatory and valid".
+
+`datetime:FORMAT:ZONE` turns a local date and time into the UTC text Odoo stores,
+`YYYY-MM-DD HH:MM:SS`. Time clocks export local time, often on a 12-hour clock or with
+an offset:
+
+    attended:
+      from: CLOCK_IN
+      transform: ["datetime:%m/%d/%Y %I:%M %p:America/New_York"]
+    stamped:
+      from: STAMP
+      transform: ["datetime:%Y-%m-%dT%H:%M:%S%z"]      # +05:30, -0800 or Z is in the value
+    seen:
+      from: SEEN
+      transform: ["datetime:%Y-%m-%d %H:%M:@TZ"]        # the zone is in the row's TZ column
+
+FORMAT reads `%Y %y %m %d %e %H %I %M %S %p %b %B %z %T` and `%%`; a space in it
+matches any run of spaces. It must give a year, a month and a day; `%I` needs `%p`
+(12 AM is midnight, 12 PM noon); a missing time is 00:00:00. ZONE is an IANA name
+(`America/New_York`), `UTC`, a fixed offset (`+05:30`) or `@column`, the zone read from
+that column of the same row in any of those forms. With `%z` in FORMAT the offset comes
+from the value, ZONE may be left out, and an offset in the value wins over a ZONE
+given as well. A FORMAT, an unknown zone or a missing zone is refused when the mapping
+loads, by field. A row is held, as `rule:FIELD invalid:datetime ...` (and `core.import`
+reports it `held-rule`), when the value does not match the format or is not a real date,
+when the `@column` is empty or names an unknown zone, or when the local time is
+ambiguous: the message names the value, the zone and what is wrong. A time the clocks
+skip (02:30 on the spring change) and a time they repeat (01:30 on the autumn change)
+are not guessed; the message gives the two UTC instants it could be, and the caller
+chooses (write the offset in the source, or correct it). The zone rules come from
+`DateTime::TimeZone`, which reads the tz database of the host's `tzdata`; the package
+now depends on `libdatetime-perl` and `libdatetime-timezone-perl` for it (an offset
+needs neither). Offline in `t/171-import44.t`.
 
 A site's data tables are a Source too: `reader: kind: lazysite-table`
 reads one table of a lazysite site through its manager API

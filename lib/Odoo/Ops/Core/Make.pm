@@ -12,6 +12,7 @@ use Odoo::Ops::Modules;
 use Odoo::Ops::Core::Import;
 use Odoo::Ops::Core::OneRecord;
 use Odoo::Ops::File;
+use Odoo::Ops::Quiet ();
 
 use parent 'Odoo::Ops::Operation';
 
@@ -52,16 +53,16 @@ C<probability-manual> invariant judges the pack's own writes).
 A pair for a state field of a model whose state Odoo changes through its own
 action is held C<state-field>, as C<core.set> holds it.
 
-C<quiet> (default off) sends the context that the model's behaviour file records as
-silencing what a create triggers: the C<suppress: { context: ... }> of its C<create>
-effects that apply to the fields set. For C<mail.activity> that is
-C<mail_activity_quick_update>, so Odoo does not email the assignee; every other
-model with such an effect works the same way. The plan line says whether the
-assignee is mailed (a quiet create names the context; one that is not quiet says
-Odoo mails and how to stop it). A model whose behaviour file records no silencing
-context for the fields set refuses C<quiet> as a C<usage> error naming the model:
-OOM sends no context it has no recorded fact for. (The shared quiet context of
-C<core.import> is separate: this option sends only what the behaviour file names.)
+C<quiet> (default off) sends the quiet context: the shared one of
+L<Odoo::Ops::Quiet> (no tracking, no "created" message, no follower, no assignment
+mail) joined with the C<suppress: { context: ... }> that the model's behaviour file
+records for a create of the fields set. For C<mail.activity> that adds
+C<mail_activity_quick_update>, so Odoo does not email the assignee. The plan line
+names the keys sent and the effect they silence; when no recorded effect applies
+to the fields set it says so, and the shared context is sent all the same (it
+does no harm). C<core.set> and C<core.action> take the same option by the same
+rule. A create that is not quiet and has a recorded effect says that Odoo mails
+and how to stop it.
 
 A binary field takes a file: C<set.E<lt>fieldE<gt>> is a file value (C<< { name,
 bytes, mimetype? } >>, see L<Odoo::Ops::File>) in a program, and
@@ -87,7 +88,7 @@ sub summary ($class) { 'Plan creating one record, each set.<field> typed from fi
 sub pack    ($class) { undef }
 sub params ($class) {
     {   model         => { type => 'str', required => 1, help => 'physical model, e.g. crm.lead' },
-        quiet         => { type => 'bool', default => 0, help => 'send the context the behaviour file records as silencing the create (mail.activity: mail_activity_quick_update, so the assignee is not mailed); refused for a model with none' },
+        quiet         => { type => 'bool', default => 0, help => 'send the quiet context (no tracking, no chatter, no assignment mail) and whatever the behaviour file records as silencing this create (mail.activity: mail_activity_quick_update); the plan names the keys and the effect, or says no recorded effect applies' },
         'set.<field>' => { type => 'str', help => 'one per field of the new record: --set set.name=Acme --set set.type=opportunity (the value is typed from fields_get); a binary field takes a file: --file set.image_1920=PATH' },
         'lines.<field>' => { type => 'rows', max => MAX_LINES, row => 'the fields of the one2many\'s comodel', help => 'one per one2many field: --set lines.order_line=\'[{"product_id":3,"product_uom_qty":2}]\' or --rows lines.order_line=FILE; a flat object per line, its keys fields of the comodel, typed from fields_get' },
     };
@@ -228,6 +229,27 @@ sub plan ($self) {
                 }
                 push @rest, $n;
             }
+            # a required one2many that is the inverse of the record a delegating model makes (hr.employee on 19: version_ids,
+            # the versions whose version_id the employee delegates to). Odoo makes that record and points its inverse field
+            # back in the same create, so the one2many is filled without being asked for.
+            my @still;
+            for my $n (@rest) {
+                my $d = $f->{$n};
+                my $via;
+                if ( ( $d->{type} // '' ) eq 'one2many' ) {
+                    # the delegate is the candidate most fields are read through
+                    my ( $best, $most ) = ( undef, 0 );
+                    for my $cand ( sort keys %$f ) {
+                        next if ( $f->{$cand}{type} // '' ) ne 'many2one' || ( $f->{$cand}{relation} // '' ) ne ( $d->{relation} // "\0" );
+                        my $count = grep { ( $meta->{$_}{related} // '' ) =~ /\A\Q$cand\E\./ } keys %$meta;
+                        ( $best, $most ) = ( $cand, $count ) if $count > $most;
+                    }
+                    $via = $best;
+                }
+                if ( defined $via ) { $filled{$n} = "the $d->{relation} records Odoo makes with this one, through $via" }
+                else { push @still, $n }
+            }
+            @rest = @still;
             @required = @rest;
         }
     }
@@ -236,30 +258,18 @@ sub plan ($self) {
         fix => 'add ' . join( ' ', map { "--set set.$_=..." } @required ) ) if @required;
     $plan->note( 'left for Odoo to fill: ' . join( '; ', map { "$_ ($filled{$_})" } sort keys %filled ) ) if %filled;
 
-    # the context that silences what this create triggers, from the behaviour file only
-    my %quiet_ctx;
-    my @mailing;
-    {
-        my $beh = $self->ctx->behaviour($model);
-        for my $e ( $beh->effects_for( 'create', [ keys %$vals ] ) ) {
-            my $sc = ref $e->{suppress} eq 'HASH' ? $e->{suppress}{context} : undef;
-            next if ref $sc ne 'HASH';
-            push @mailing, $e;
-            %quiet_ctx = ( %quiet_ctx, %$sc );
-        }
-    }
+    # quiet: the shared quiet context plus what the behaviour file records as silencing this create (Odoo::Ops::Quiet)
     my $quiet = $self->param('quiet');
-    Odoo::Error->throw( kind => 'usage', message => "core.make: quiet is not available for $model: its behaviour file records no silencing context for a create of " . join( ', ', sort keys %$vals ),
-        fix => 'drop quiet, or set the fields whose create effect the behaviour file silences (mail.activity: user_id)' ) if $quiet && !%quiet_ctx;
-    my $qnote = $quiet ? '; quiet: sends ' . join( ', ', map { "$_=" . ( $quiet_ctx{$_} ? 'true' : 'false' ) } sort keys %quiet_ctx ) . ' (' . join( '; ', map { $_->{effect} } @mailing ) . ' is silenced)'
-        : @mailing ? '; not quiet: ' . $mailing[0]{effect} . ' (--set quiet=1 sends ' . join( ', ', sort keys %quiet_ctx ) . ')' : '';
+    my $q     = Odoo::Ops::Quiet::quiet_for( $self->ctx->behaviour($model), 'create', [ keys %$vals ] );
+    my $qnote = $quiet ? "; $q->{words}"
+        : @{ $q->{effects} } ? "; not quiet: $q->{effects}[0] (--set quiet=1 sends " . join( ', ', @{ $q->{keys} } ) . ')' : '';
 
     my @line = ( ( map { "$_ " . ( $file_shown{$_} // Odoo::Ops::Core::OneRecord->shown( $vals->{$_}, $f->{$_}{type} ) ) } grep { ( $f->{$_}{type} // '' ) ne 'one2many' } sort keys %$vals ), @lines_shown );
     my %is_file = map { $_ => 1 } @file_fields;
     $plan->add(
         bucket => 'make', action => 'create', key => $key, model => $model, vals => $vals,
         ( @file_fields ? ( readback => [ grep { !$is_file{$_} } sort keys %$vals ] ) : () ),
-        ( $quiet ? ( context => { map { $_ => JSON::PP::true } sort keys %quiet_ctx } ) : () ),
+        ( $quiet ? ( context => $q->{context} ) : () ),
         line   => "$model new: " . join( '; ', @line ) . $qnote, reason => "creates one $model" . ( $quiet ? ', quiet' : '' ),
     );
     return $plan;

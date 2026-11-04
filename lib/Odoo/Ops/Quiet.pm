@@ -8,7 +8,7 @@ no warnings 'experimental::signatures';
 use Exporter 'import';
 use JSON::PP ();
 
-our @EXPORT_OK = qw(quiet_context);
+our @EXPORT_OK = qw(quiet_context quiet_for);
 
 =head1 NAME
 
@@ -50,6 +50,18 @@ when it is set, and on 17 to 19 so does C<project.task._task_message_auto_subscr
 Every site that builds a quiet context calls this sub, so the set cannot differ
 between sites. A caller that needs more keys adds them to the hash it gets.
 
+=head2 quiet_for($behaviour, $on, $what)
+
+The one rule for the C<quiet> option of C<core.make>, C<core.set> and
+C<core.action>: the context sent is the union of C<quiet_context> and the
+C<suppress: { context: ... }> of every effect the model's behaviour file
+records for this write (C<$on> is C<create>, C<write> or C<call>; C<$what> the
+field names or the method, as L<Odoo::Ops::Behaviour/effects_for> takes them).
+It returns C<< { context, keys, effects, words } >>: the hash to send, its keys
+sorted, the effect texts that the behaviour keys silence, and a sentence for the
+plan line that names the keys and the effect, or says that no recorded effect
+applies (the shared context is sent all the same; it does no harm).
+
 =cut
 
 sub quiet_context () {
@@ -61,6 +73,23 @@ sub quiet_context () {
         mail_create_nosubscribe       => $t,
         mail_auto_subscribe_no_notify => $t,
     };
+}
+
+sub quiet_for ($beh, $on, $what) {
+    my ( %own, @effects );
+    for my $e ( $beh->effects_for( $on, $what ) ) {
+        my $sc = ref $e->{suppress} eq 'HASH' ? $e->{suppress}{context} : undef;
+        next if ref $sc ne 'HASH';
+        push @effects, $e->{effect};
+        $own{$_} = 1 for keys %$sc;
+    }
+    my $ctx  = quiet_context();
+    $ctx->{$_} = JSON::PP::true for keys %own;
+    my @keys = sort keys %$ctx;
+    my $words = 'quiet: sends ' . join( ', ', @keys ) . ( @effects
+        ? ' (silences: ' . join( '; ', @effects ) . ')'
+        : '; no recorded effect applies, so only the shared context is sent' );
+    return { context => $ctx, keys => \@keys, effects => \@effects, words => $words };
 }
 
 1;
