@@ -4,7 +4,7 @@ subtitle: "A group add Odoo dropped in the same write was reported verified; the
 brand: plain
 ---
 
-Read first: `docs/specs/README.md`; the filing `inbox/2026-10-30-core-user-verified-a-group-odoo-dropped.md`; `lib/Odoo/Ops/Runner.pm` (the read-back after a write, `verified` and `not_verified`), `lib/Odoo/Ops/Core/User.pm` (the `groups` row), `lib/Odoo/Ops/Result.pm`.
+Read first: `docs/specs/README.md`; the filing `inbox/archive/2026-11-04-answered/2026-10-30-core-user-verified-a-group-odoo-dropped.md`; `lib/Odoo/Ops/Runner.pm` (the read-back after a write, `verified` and `not_verified`), `lib/Odoo/Ops/Core/User.pm` (the `groups` row), `lib/Odoo/Ops/Result.pm`.
 
 # V-1: a write is verified against what it asked
 
