@@ -327,9 +327,11 @@ sub apply ($class, $ctx, $plan, %opts) {
                 else {
                     my $ok = eval {
                         $ctx->audit->ready;
-                        # id_ref: a custom change on a record an earlier change makes; its id is known now
+                        # id_ref: a write, call or custom change on a record an earlier change makes; its id is known now
                         my $resolved = { %$c, vals => _resolve_refs( $c->{vals}, \%refs ),
                             ( defined $c->{id_ref} ? ( id => _resolve_refs( { '$ref' => $c->{id_ref} }, \%refs ) ) : () ) };
+                        # the journal names the record an id_ref change acted on (a call has no later place to learn it)
+                        $entry{id} //= $resolved->{id} if defined $c->{id_ref};
                         $entry{vals} = $orig{ $c->{seq} } ? _resolve_refs( $orig{ $c->{seq} }{vals}, \%refs ) : $resolved->{vals} if exists $c->{vals};
                         my $after = $class->_do_change( $client, $resolved, \%entry, $ctx );
                         if ($after) { $verified++ } else { $not_verified++ }

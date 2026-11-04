@@ -147,6 +147,24 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   escaped, so `first_last@x.com` never matches `firstXlast@x.com`.
   Names stay exact. (Odoo 16: t/84.)
   A `unique_by` that is neither a field name nor a hash (a list, for one) is refused when the change is added (`usage`, naming the change's key and the forms allowed), not at apply inside Odoo.
+- A change that makes a record may carry `ref => 'name'`. A later change names that record in either of two ways. In its `vals` (any
+  depth, a many2one value or inside an x2many command) it writes `{ '$ref' => 'name' }`. As a whole it carries `id_ref => 'name'`
+  in place of `id`, and `id_ref` is taken by every action that acts on one record: a `write`, a `call` and a `custom` change.
+  The runner resolves both once the create is done, and a `call` or a `custom` change then runs on the new id; the journal entry
+  of the later change carries the id it resolved. A name no earlier change makes is refused when the change is added (`usage`,
+  `id_ref 'name' is not created by an earlier change`). A `call` has no inverse, so a revert unlinks the create and holds the
+  call `irreversible`. One plan that makes a channel and adds two members to it:
+
+        my $plan = Odoo::Ops::Plan->new( op => 'mine', instance => $ctx->instance );
+        $plan->add( bucket => 'make', action => 'create', model => 'discuss.channel', ref => 'chan', key => 'chan',
+            vals => { name => 'Project chat', channel_type => 'group' }, readback => ['name'] );
+        $plan->add( bucket => 'members', action => 'call', model => 'discuss.channel', id_ref => 'chan', key => 'members',
+            method => 'add_members', kwargs => { partner_ids => [ 102, 103 ] } );
+        $plan->set_scope( { 'discuss.channel' => [ 'create', 'add_members', 'read' ] } );
+        $plan->finalize;
+
+  `t/169-discuss44.t` runs it on the fake. `discuss.channel_create` and `discuss.members` are the operations that do this with
+  the reads, the holds and the inverses around it.
 - Reads meant for display return `rows` beside `fields`, the
   descriptors of those rows keyed by logical field with a portable
   type (`Operation->fields_for`; `crm.export --set inline=1`).
@@ -4126,6 +4144,55 @@ channel; `live-proof.sh SERIES t/64-discuss-live.t` sets the gate (a key config 
 a password config both run it). 17 is not probed. Offline: `t/64-discuss.t` (16)
 and `t/64-discuss-series.t` (18, 19 and the 17 refusal) on
 `t/lib/Odoo/Test/DiscussFixture.pm`.
+
+### Channels, members, pins and leaving (`discuss.channel_create`, `discuss.members`, `discuss.pin`, `discuss.leave`)
+
+Four verbs for a project chat, each a plan, applied through the runner and read back. They run as the login the config runs as and need
+no web session (all four use public methods or plain rows). 17 is refused `refused/series` as it is for the rest of the pack.
+
+`discuss.channel_create --set name=N [--set type=channel|group] [--set members=LOGIN,PARTNER-ID,...] [--set description=TEXT]` makes
+the channel with a plain create and one link command (`[4, id, 0]`) per member; Odoo's create reads a set command (`[6, 0, ids]`) as a list inside a set
+and faults `unhashable type: 'list'` (16.0 to 19.0 source; live on 16). Odoo makes a member row for every partner named and for the
+creator whether named or not, and posts no message; the plan names them all, the creator first, and the apply names the rows Odoo
+made. A chat is Odoo's own (between two people) and is refused by name. A channel of that name and type this login can read is
+skipped `exists`; a member that matches no login or partner is held `unknown-member`. The revert unlinks the channel (Odoo lets
+only an administrator unlink one; the member rows go with it).
+
+`discuss.members --set channel=ID [--set add=LIST] [--set remove=LIST]`: one change per person, with `already-member` and
+`not-a-member` skipped and the unknown channel or person held. An add is Odoo's public `add_members`; a remove is the member row's
+unlink, because no public method takes someone else out of a channel (`action_unfollow` is the acting user leaving). Odoo's record
+rule lets a login delete its own row and an administrator any, and refuses anyone else in its words on apply. What an add posts
+differs by series: 16 and 18 post `joined the channel` (the acting user) or `invited NAME to the channel` on every channel type;
+19 posts it on a group or a chat only and nothing on a channel. A remove posts nothing. The revert of an add is a remove and of a
+remove an add; a notice Odoo posted stays, and the revert says so.
+
+`discuss.pin --set channel=ID --set message=ID [--set pinned=0]` is Odoo's `set_message_pin` (17 to 19; 17 is not probed). It sets
+`pinned_at`, posts `NAME pinned a message to this channel.` when pinning and nothing when unpinning, and returns without a word for
+a message on another channel or in the state asked, so the plan holds the first (`message-elsewhere`) and skips the second
+(`already-pinned`, `already-unpinned`). The revert is the opposite pin. Odoo 16 has no pinned message (no `pinned_at` field, no
+method; its `channel_pin` pins the channel in one member's sidebar), so the operation is refused `series` there with that reason.
+
+`discuss.leave --set channel=ID` is Odoo's `action_unfollow` for the acting user: the member row goes and the partner stops following.
+Odoo posts `left the channel` as the leaver on 16 and 18 on every type and on 19 on a group or a chat only. A login that is no
+member is skipped. There is no revert: the plan says so, and a revert holds the row `irreversible`; `discuss.members` with `add`
+brings the person back. After a leave the login may not be able to read a group, so the notice is listed when it can be read and
+the journal says when it could not.
+
+The channel models have behaviour files (`behaviours/mail.channel/16.yaml`, `behaviours/discuss.channel/17.yaml`, `18.yaml`, `19.yaml`),
+so `core.action` plans `add_members`, `action_unfollow`, `channel_pin`, `channel_rename`, `channel_change_description`,
+`action_archive` and `action_unarchive` on a channel (and `set_message_pin` from 17), each with the records and notices it makes. A
+create of a channel makes member rows: the file says so, and every plan of a create names them. Source facts (the filing of
+2026-10-28): the creator becomes a member; any internal user can add themselves to a sub-channel (18 and later) and still cannot
+read it; a mention in a sub-channel invites the person (`_message_post_after_hook`). `_create_sub_channel` is private; a plain
+create with a `parent_channel_id` works.
+
+Add to a channel: Odoo 16 refuses a partner who is not in the channel's group (a new channel defaults to Internal User; a create does not check) in its
+words, `Channel "X" only accepts members of group "Internal User". Forbidden for: P`; 18 and 19 check nothing in `add_members`. The plan does not
+predict it; Odoo decides on apply and the failure is in the result.
+
+Live on 16, 18 and 19, 2026-11-04: `t/170-discuss44-live.t` (54, 61 and 61 checks), gated by `ODOO_OOM_OPS_CONF` and `ODOO_OOM_LIVE_DISCUSS=1`
+(`live-proof.sh SERIES t/170-discuss44-live.t`), with a stamped open channel, a stamped group, one stamped internal user and two stamped partners, all
+removed at the end. 17 is not probed. Offline: `t/169-discuss44.t` on `t/lib/Odoo/Test/DiscussFixture.pm`.
 
 ## Helpdesk (`helpdesk.*`)
 
