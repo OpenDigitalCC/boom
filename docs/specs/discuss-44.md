@@ -4,7 +4,7 @@ subtitle: "The discuss pack gains the verbs a project chat needs, and discuss.ch
 brand: plain
 ---
 
-Read first: `docs/specs/README.md`; the filing `inbox/2026-10-27-non-ascii-set-and-wizard-listing.md` (section HR-486); `lib/Odoo/Ops/Discuss/*.pm` and `profiles/discuss/*.yaml`; `behaviours/mail.activity/18.yaml` for the file shape; the HR-client operations that were written in its place, under `/srv/projects/clients/hr-client/` (find them with `grep -rl discuss.channel /srv/projects/clients/hr-client/tools /srv/projects/clients/hr-client/tmp/agent 2>/dev/null`; read only).
+Read first: `docs/specs/README.md`; the filing `inbox/2026-10-27-non-ascii-set-and-wizard-listing.md` (the 'also found' section on project chat); `lib/Odoo/Ops/Discuss/*.pm` and `profiles/discuss/*.yaml`; `behaviours/mail.activity/18.yaml` for the file shape.
 
 # C-1: a behaviour file for `discuss.channel`
 

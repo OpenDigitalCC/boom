@@ -45,7 +45,7 @@ actions:
 - method: action_payslip_draft
   to: [draft]
   note: 'the payroll module writes state draft and nothing else (it does not look at the entry). Whether Odoo takes it depends on the instance: on hr18 four global record rules (ir.rule 477 payslip, 478 line, 479 input, 480 worked days: domain state != done or move_id = False, made by hand on 2026-10-27 with no xml id, so instance configuration and not module behaviour) refuse a write to a done payslip that has an entry, as an access error naming the rule; a done payslip without an entry, and every payslip on an instance without such rules, goes back to draft'
-  evidence: 'source OCA payroll hr_payslip.action_payslip_draft (return self.write({"state": "draft"})); live 2026-10-16 t/97-hr-actions-live.t on hr18 (cancel -> draft, done -> draft, no entry); read-only look at hr18 on 2026-10-29: ir.rule 477 to 480 are global, write and unlink, with no ir.model.data row; the refusal of reset to draft on a confirmed payslip with an entry, for a payroll officer, a payroll manager and a manager with invoicing rights, from clients/hr-client HR-207 phase 2 (tmp/agent/HR-207/7-locked.out); not re-run, hr18 is not written'
+  evidence: 'source OCA payroll hr_payslip.action_payslip_draft (return self.write({"state": "draft"})); live 2026-10-16 t/97-hr-actions-live.t on hr18 (cancel -> draft, done -> draft, no entry); read-only look at hr18 on 2026-10-29: ir.rule 477 to 480 are global, write and unlink, with no ir.model.data row; the refusal of reset to draft on a confirmed payslip with an entry, for a payroll officer, a payroll manager and a manager with invoicing rights, from the filing of 2026-10-27; not re-run, hr18 is not written'
 - method: refund_sheet
   creates:
   - model: hr.payslip

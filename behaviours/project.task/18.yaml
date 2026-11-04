@@ -32,7 +32,7 @@ effects:
   fields: [user_ids]
   effect: emails each assignee other than the acting user "You have been assigned to <task>"
   suppress: { context: { mail_auto_subscribe_no_notify: true } }
-  evidence: source 18.0 project_task.create calls _task_message_auto_subscribe_notify (line 1162), which returns when the context carries mail_auto_subscribe_no_notify (line 1520); live 2026-10-27 hr18, 394 mails from a load made without the key (clients/hr-client filing)
+  evidence: source 18.0 project_task.create calls _task_message_auto_subscribe_notify (line 1162), which returns when the context carries mail_auto_subscribe_no_notify (line 1520); live 2026-10-27 hr18, 394 mails from a load made without the key (filing 2026-10-27)
 - on: write
   fields: [user_ids]
   effect: emails each newly added assignee other than the acting user "You have been assigned to <task>"

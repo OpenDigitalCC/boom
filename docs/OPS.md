@@ -1615,7 +1615,7 @@ Where the series groups groups: 16 and 18 hold `res.groups.category_id`
 `check_access_rights` and, where create is refused, makes no category: the
 group is created without one (16 and 18: no category, shown under "Other"
 on the user form; 19: the privilege is made, with no category), and the
-plan says so in a note that quotes Odoo's words (HR-490, read live on 16 and 18
+plan says so in a note that quotes Odoo's words (filing 2026-10-27, read live on 16 and 18
 2026-10-29: "You are not allowed to create 'Application' (ir.module.category)
 records. No group currently allows this operation."). The access list gives
 `group_erp_manager` read on `ir.module.category` and nothing more (16.0, 18.0

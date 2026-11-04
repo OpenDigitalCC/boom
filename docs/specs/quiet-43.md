@@ -4,7 +4,7 @@ subtitle: "Assignment and password mails sent under quiet flags; a test mail ser
 brand: plain
 ---
 
-Read first: `docs/specs/README.md`; the filings `inbox/2026-10-27-task-assignment-mail-and-clearing-a-field-on-import.md` (gap 1 and "also noticed") and `inbox/2026-10-27-non-ascii-set-and-wizard-listing.md` (sections HR-484, HR-486); `lib/Odoo/Ops/Core/Import.pm` (the quiet context near line 322), `lib/Odoo/Ops/Core/User.pm`, `lib/Odoo/Ops/Mailing/Subscribe.pm` and `ContactCountry.pm` (their own `$QUIET`); `t/lib/Odoo/Test/HelpdeskMail.pm` and `t/lib/Odoo/Test/ResetLive.pm`.
+Read first: `docs/specs/README.md`; the filings `inbox/2026-10-27-task-assignment-mail-and-clearing-a-field-on-import.md` (gap 1 and "also noticed") and `inbox/2026-10-27-non-ascii-set-and-wizard-listing.md` (the 'also found' sections on Technical Features and project chat); `lib/Odoo/Ops/Core/Import.pm` (the quiet context near line 322), `lib/Odoo/Ops/Core/User.pm`, `lib/Odoo/Ops/Mailing/Subscribe.pm` and `ContactCountry.pm` (their own `$QUIET`); `t/lib/Odoo/Test/HelpdeskMail.pm` and `t/lib/Odoo/Test/ResetLive.pm`.
 
 # Q-1: the quiet context includes the assignment-mail switch
 

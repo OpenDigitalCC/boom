@@ -195,7 +195,7 @@ my ( $raised, $raised_num, $raised_dir );
     is( $odoo->model('helpdesk.ticket')->read_one( $raised, ['stage_id'] )->{stage_id}[0], $ack_stage, '... in the team\'s first stage' );
     if ($catcher_up && $tpl_ok) {
         my @ack = Odoo::Test::HelpdeskMail::mail_to( $catcher, $a1_email, after => $mail0, wait => 40 );
-        cmp_ok( scalar @ack, '>', $mail0, "... the acknowledgement reaches the mail catcher, as the portal's form would send it (subject: " . ( $ack[0]{Subject} // '' ) . ')' );
+        cmp_ok( Odoo::Test::HelpdeskMail::mail_count( $catcher, $a1_email ), '>', $mail0, "... the acknowledgement reaches the mail catcher, as the portal's form would send it (subject: " . ( $ack[0]{Subject} // '' ) . ')' );
         like( $ack[0]{Subject} // '', qr/\Q$row->{number}\E/, '... and names the ticket by its number' );
     }
     ok( scalar( grep { $_ == $partner{a1} } @{ $row->{message_partner_ids} } ), '... the customer follows it' );

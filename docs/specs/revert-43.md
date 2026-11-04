@@ -4,13 +4,13 @@ subtitle: "The default-user template, a sealed journal, the payslip undo on hr18
 brand: plain
 ---
 
-Read first: `docs/specs/README.md`; the filings `inbox/2026-10-27-non-ascii-set-and-wizard-listing.md` (F2, HR-207, HR-289, HR-490) and `inbox/2026-10-27-time-zones-in-mapping-and-records-odoo-makes-on-import.md` (F3 and "seen, not yet reproduced"); `lib/Odoo/Ops/Runner.pm` (`revert_plan`), `lib/Odoo/Ops/Runs.pm`, `lib/Odoo/Ops/Behaviour.pm`, `lib/Odoo/Ops/Core/Import.pm`, `lib/Odoo/Ops/Core/ActionCommon.pm` (how `core.action` reports what an action made); `behaviours/hr.payslip/18.yaml`.
+Read first: `docs/specs/README.md`; the filings `inbox/2026-10-27-non-ascii-set-and-wizard-listing.md` (F2 and the 'also found' sections on posted pay history, the pulse survey and hr18 user settings) and `inbox/2026-10-27-time-zones-in-mapping-and-records-odoo-makes-on-import.md` (F3 and "seen, not yet reproduced"); `lib/Odoo/Ops/Runner.pm` (`revert_plan`), `lib/Odoo/Ops/Runs.pm`, `lib/Odoo/Ops/Behaviour.pm`, `lib/Odoo/Ops/Core/Import.pm`, `lib/Odoo/Ops/Core/ActionCommon.pm` (how `core.action` reports what an action made); `behaviours/hr.payslip/18.yaml`.
 
 OOM states facts; the caller decides. Where a revert would cause harm, the plan says so in Odoo's terms and names what would happen; refuse only where the spec says refuse.
 
 # R-1: reverting a write to the default user template
 
-Odoo 18 copies every group added to the default user template onto every internal user (read the source: `res_users`, `res.groups` write of `users`/`implied_ids`, the template `base.default_user` and how 18 propagates; check 16 too). A revert of a write that removed groups from the template puts them back, and Odoo then hands them to every internal user. HR-490 had such a run of 39 groups.
+Odoo 18 copies every group added to the default user template onto every internal user (read the source: `res_users`, `res.groups` write of `users`/`implied_ids`, the template `base.default_user` and how 18 propagates; check 16 too). A revert of a write that removed groups from the template puts them back, and Odoo then hands them to every internal user. the filing had such a run of 39 groups.
 
 - When a revert plan (`revert --check` and `revert`) would write groups back onto the default template (find the template by xml id per series, not by name), it refuses with `refused/template-groups-propagate`, naming the groups and the count of internal users who would receive them, and a fix that tells the caller to add the groups they actually want explicitly. Record the propagation as an effect in a `res.users` (or `res.groups`) behaviour file for 18, and for 16 if 16 behaves alike.
 - The same check applies to a forward write through `core.access` or `core.user` that adds groups to the template: the plan states the propagation with the count; it is not refused.

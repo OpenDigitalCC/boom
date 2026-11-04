@@ -4,7 +4,7 @@ subtitle: "UTF-8 on the command line, many-to-many in core.set and core.make, cl
 brand: plain
 ---
 
-Read first: `docs/specs/README.md`; the filings `inbox/2026-10-27-non-ascii-set-and-wizard-listing.md` (F1, F3, HR-207, HR-289), `inbox/2026-10-27-task-assignment-mail-and-clearing-a-field-on-import.md` (gap 2), `inbox/2026-10-28-core-import-cannot-empty-a-many2many.md`, `inbox/2026-10-27-three-gaps-from-the-payslip-access-work.md` (1 and 2); `lib/Odoo/Ops/Core/Set.pm`, `Make.pm`, `Import.pm`, `Get.pm`, `Action.pm`, `ActionCommon.pm`; `bin/oom-ops` (argument handling).
+Read first: `docs/specs/README.md`; the filings `inbox/2026-10-27-non-ascii-set-and-wizard-listing.md` (F1, F3 and the 'also found' sections on posted pay history and the pulse survey), `inbox/2026-10-27-task-assignment-mail-and-clearing-a-field-on-import.md` (gap 2), `inbox/2026-10-28-core-import-cannot-empty-a-many2many.md`, `inbox/2026-10-27-three-gaps-from-the-payslip-access-work.md` (1 and 2); `lib/Odoo/Ops/Core/Set.pm`, `Make.pm`, `Import.pm`, `Get.pm`, `Action.pm`, `ActionCommon.pm`; `bin/oom-ops` (argument handling).
 
 # D-1: `--set` decodes its arguments as UTF-8 once
 

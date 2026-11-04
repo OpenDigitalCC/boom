@@ -4,7 +4,7 @@ subtitle: "mail.activity feedback and done, a quiet activity create, a planned d
 brand: plain
 ---
 
-Read first: `docs/specs/README.md`; the filings `inbox/2026-10-28-mail-activity-done-and-feedback.md`, `inbox/2026-10-29-hr-client-hr18-13-proof-accounts-archived-and-user-delete.md` (gap), `inbox/2026-10-27-three-gaps-from-the-payslip-access-work.md` (3), `inbox/2026-10-27-non-ascii-set-and-wizard-listing.md` (HR-490 group category); `behaviours/mail.activity/*.yaml`; `lib/Odoo/Ops/Core/Action.pm`, `ActionCommon.pm`, `User.pm`, `Access.pm`; the `crm` pack's activity operations.
+Read first: `docs/specs/README.md`; the filings `inbox/2026-10-28-mail-activity-done-and-feedback.md`, `inbox/2026-10-29-hr18-13-proof-accounts-archived-and-user-delete.md` (gap), `inbox/2026-10-27-three-gaps-from-the-payslip-access-work.md` (3), `inbox/2026-10-27-non-ascii-set-and-wizard-listing.md` (the 'also found' section on hr18 user settings); `behaviours/mail.activity/*.yaml`; `lib/Odoo/Ops/Core/Action.pm`, `ActionCommon.pm`, `User.pm`, `Access.pm`; the `crm` pack's activity operations.
 
 # P-1: an activity marked done, with or without feedback
 
@@ -27,7 +27,7 @@ The `mail.activity` behaviour already records that create and write of `user_id`
 
 Roles can create groups with their own access rows and rules but cannot attach a rule to an existing group, such as Payroll / Officer. Let a role file name an existing group by xml id as the target of rules and access rows, alongside the groups it creates. The plan names the group with its xml id and display name; the revert removes only what the role added, never the group. Refuse a group xml id that does not exist with its name.
 
-`core.access` could not create a group category with the admin config (HR-490). Reproduce offline from the code path (`ir.module.category` create) and on 16 live, find why, and fix it or report the refusal with Odoo's text and a fix line.
+`core.access` could not create a group category with the admin config (filing 2026-10-27). Reproduce offline from the code path (`ir.module.category` create) and on 16 live, find why, and fix it or report the refusal with Odoo's text and a fix line.
 
 Offline tests for both; live on 16 with a stamped role.
 

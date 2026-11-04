@@ -355,7 +355,7 @@ for my $series ( 16, 18, 19 ) {
     like( "$e6", qr/implied belongs to a group the role creates/, "$series: implied beside group is refused" );
 }
 
-# HR-490: an administrator cannot make a group category; the plan quotes Odoo and says what to do
+# category refusal (filing 2026-10-27): an administrator cannot make a group category; the plan quotes Odoo and says what to do
 for my $series ( 16, 18 ) {
     spew( "$tmp/own.yaml", "role: lazy\nname: lazy group\naccess:\n  - { model: hr.payslip.line, read: true }\n" );
     my $f = access_fake( $series, deny_category => 1 );

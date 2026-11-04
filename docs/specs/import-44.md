@@ -4,7 +4,7 @@ subtitle: "A time-zone transform in the mapping file; the quiet option on the th
 brand: plain
 ---
 
-Read first: `docs/specs/README.md`; the filing `inbox/2026-10-27-time-zones-in-mapping-and-records-odoo-makes-on-import.md` (F1); `lib/Odoo/Ops/Source.pm` and the mapping grammar in `docs/OPS.md` (the `datetime` transform); `lib/Odoo/Ops/Quiet.pm` (from quiet-43) and `lib/Odoo/Ops/Core/Make.pm` (its `quiet`, from people-43); `lib/Odoo/Ops/Core/Set.pm`, `Action.pm`; the HR-client mapping `/srv/projects/clients/hr-client/tools/time-import/layouts/standard/mapping.yaml` (read only).
+Read first: `docs/specs/README.md`; the filing `inbox/2026-10-27-time-zones-in-mapping-and-records-odoo-makes-on-import.md` (F1); `lib/Odoo/Ops/Source.pm` and the mapping grammar in `docs/OPS.md` (the `datetime` transform); `lib/Odoo/Ops/Quiet.pm` (from quiet-43) and `lib/Odoo/Ops/Core/Make.pm` (its `quiet`, from people-43); `lib/Odoo/Ops/Core/Set.pm`, `Action.pm`.
 
 # T-1: a time-zone transform
 

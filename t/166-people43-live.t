@@ -10,7 +10,7 @@ use JSON::PP ();
 # people-43 live (docs/specs/people-43.md), on a cluster instance (16 or 18): P-1 an activity marked done with
 # action_feedback and action_done, P-2 an activity made without mailing the assignee (core.make quiet), P-3 core.user
 # delete of a stamped login this test makes, P-4 rules and access rows on an existing group, and the category
-# refusal of HR-490. Everything is made under the stamp oomp43 and taken away at the end; FACT lines are what the
+# refusal of the group category create (filing 2026-10-27). Everything is made under the stamp oomp43 and taken away at the end; FACT lines are what the
 # run saw, for MAPPER-SPEC and TEST-RESULTS.
 #
 # Gated like t/97: an ops config with allow_writes = 1 (an administrator) and ODOO_OOM_LIVE_RUNNER=1.
@@ -279,7 +279,7 @@ close $fh;
 my $e3 = refused { run_op( 'core.access', file => $mis ) };
 ok( $e3 && $e3->message =~ /group base\.group_nothing_here does not exist on this instance/, 'P-4: a group that does not exist is refused by name' ) or diag "$e3";
 
-# ---- HR-490: a group category with the administrator's config ---------------------------------------------------------
+# ---- category refusal: a group category with the administrator's config ---------------------------------------------------------
 my $own_role = "$dir/own.yaml";
 open $fh, '>', $own_role or die $!;
 print {$fh} "role: $role-own\nname: $stamp own group\naccess:\n  - { model: res.partner.industry, read: true }\n";
@@ -287,14 +287,14 @@ close $fh;
 my $oplan = run_op( 'core.access', file => $own_role );
 my ($cnote) = grep { /ir\.module\.category/ } @{ $oplan->to_hash->{notes} };
 my $can = eval { rpc( 'ir.module.category', 'check_access_rights', [], { operation => 'create', raise_exception => $F } ) };
-if ($can) { fact( "HR-490 $series", 'the administrator may create ir.module.category here; the plan makes the category' ) }
+if ($can) { fact( "category refusal $series", 'the administrator may create ir.module.category here; the plan makes the category' ) }
 else {
-    ok( $cnote, 'HR-490: the plan says the category cannot be made' );
-    like( $cnote // '', qr/Odoo says '/, 'HR-490: and quotes Odoo' );
-    fact( "HR-490 $series plan note", $cnote // 'no note' );
+    ok( $cnote, 'category refusal: the plan says the category cannot be made' );
+    like( $cnote // '', qr/Odoo says '/, 'category refusal: and quotes Odoo' );
+    fact( "category refusal $series plan note", $cnote // 'no note' );
     my $err = refused { rpc( 'ir.module.category', 'create', [ { name => "$stamp category" } ] ) };
-    ok( $err, 'HR-490: Odoo refuses the create' );
-    fact( "HR-490 $series create refusal", "$err" =~ s/\s+/ /gr );
+    ok( $err, 'category refusal: Odoo refuses the create' );
+    fact( "category refusal $series create refusal", "$err" =~ s/\s+/ /gr );
 }
 
 cleanup();

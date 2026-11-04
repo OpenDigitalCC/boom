@@ -387,7 +387,7 @@ sub _container ($self, $plan) {
         $cat = $self->_support( $plan, 'category_external', 'ir.module.category', sub { { name => 'External applications' } } );
     }
     elsif ( !$self->{noted_category}++ ) {
-        # Odoo's access list gives group_erp_manager read only on ir.module.category (16, 18, 19; HR-490), so
+        # Odoo's access list gives group_erp_manager read only on ir.module.category (16, 18, 19; filing 2026-10-27), so
         # no administrator can make one over RPC; the group works without it
         $plan->note( 'ir.module.category cannot be created by this user on this instance'
             . ( length $why ? ": Odoo says '$why'" : '' )

@@ -320,7 +320,7 @@ my ( $tid, $tnum );
     is( $odoo->model('helpdesk.ticket')->read_one( $aid, ['stage_id'] )->{stage_id}[0], $ack_stage, '... Odoo made the ticket in that stage' );
     if ( $catcher_up && $tpl_ok ) {
         my @ack = Odoo::Test::HelpdeskMail::mail_to( $catcher, $cust_email, after => $mail0, wait => 40 );
-        cmp_ok( scalar @ack, '>', $mail0, '... the acknowledgement reaches the mail catcher (subject: ' . ( $ack[0]{Subject} // '' ) . ')' );
+        cmp_ok( Odoo::Test::HelpdeskMail::mail_count( $catcher, $cust_email ), '>', $mail0, '... the acknowledgement reaches the mail catcher (subject: ' . ( $ack[0]{Subject} // '' ) . ')' );
         push @mail_ids, map { $_->{ID} } @ack;
     }
     # a stage the caller names is used instead of the first
@@ -368,7 +368,7 @@ my ( $tid, $tnum );
     cmp_ok( $mails1, '>', $mails0, '... the stage\'s email went to the customer (a mail.mail made)' );
     if ($catcher_up && $tpl_ok) {
         my @cm = Odoo::Test::HelpdeskMail::mail_to( $catcher, $cust_email, after => $cm0, wait => 40 );
-        cmp_ok( scalar @cm, '>', $cm0, '... and the close email reached the mail catcher (the customer\'s address)' );
+        cmp_ok( Odoo::Test::HelpdeskMail::mail_count( $catcher, $cust_email ), '>', $cm0, '... and the close email reached the mail catcher (the customer\'s address)' );
         push @mail_ids, map { $_->{ID} } @cm;
     }
     is_deeply( run_op( $ctx, 'helpdesk.close', ticket => $tnum )->buckets, { unchanged => 1 }, '... closing again is unchanged' );

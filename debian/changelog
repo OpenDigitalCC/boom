@@ -11,7 +11,7 @@ libodoo-oom-perl (0.43) trixie; urgency=medium
     partner named, no revert, `refused/protected-user` for the config's own
     login and the admin user. `core.access` roles take `group: module.name` to
     add access rows and rules to an existing group; the category note quotes
-    Odoo's refusal (HR-490).
+    Odoo's refusal (filing 2026-10-27).
   * revert-43: a revert that would put groups back on the default user
     template is refused (`refused/template-groups-propagate`, naming the
     groups and the internal users who would receive them), and a forward
