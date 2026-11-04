@@ -50,6 +50,8 @@ sub new ($class, %args) {
         unreadable     => {},
         require_fields => $args{require_fields} ? 1 : 0,
         fieldless      => [],
+        # "model.field" => 1: a written value Odoo drops inside the same write (an override resets it, as a role module does)
+        drop_writes    => {%{ $args{drop_writes} // {} }},
     }, $class;
     for my $m ( keys %{ $args{records} // {} } ) {
         $self->insert( $m, $_ ) for @{ $args{records}{$m} };
@@ -450,6 +452,7 @@ sub _assign ($self, $model, $r, $vals) {
     for my $k ( keys %$vals ) {
         my $type = $f->{$k}{type} // _fault( 'ValidationError', "no field $k on $model" );
         my $v    = $vals->{$k};
+        next if $self->{drop_writes}{"$model.$k"};
         if ( $type eq 'many2many' || $type eq 'one2many' ) {
             my %set = map { $_ => 1 } @{ $r->{$k} // [] };
             for my $cmd (@$v) {

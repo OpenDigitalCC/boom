@@ -245,6 +245,10 @@ sub apply ($class, $ctx, $plan, %opts) {
                 push @custom, { key => $c->{key}, kind => 'read-back differs',
                     returned => { rewritten => $entry->{rewritten}, note => 'Odoo stored ' . join( ', ', map { "$_ as " . ( Odoo::Ops::json()->encode( $entry->{rewritten}{$_}{now} ) ) } sort keys %{ $entry->{rewritten} } ) . ', not as planned' } };
             }
+            # a value Odoo did not keep is told with the result, field by field
+            if ( $outcome eq 'done' && ref $entry->{not_held} eq 'HASH' ) {
+                push @custom, { key => $c->{key}, kind => 'not held', returned => { not_held => $entry->{not_held}, note => $entry->{unverified} } };
+            }
             $entry->{outcome} = $outcome;
             # the audit trail names every button pressed, and what Odoo answered
             $class->_audit_action( $ctx, $c, $entry ) if $c->{action} eq 'route' || $c->{action} eq 'custom' && ( $c->{handler} // '' ) =~ /\A(?:core\.(?:action|wizard)|discuss\.\w+)\z/;
@@ -672,7 +676,10 @@ sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
         my $rb = $c->{readback} ? { map { $_ => 1 } @{ $c->{readback} } } : $c->{vals};
         my $after = $class->_read_back( $model, $id, $rb );
         $entry->{after} = $after;
-        return $class->_compared( $c, $entry, $after );
+        $after = $class->_compared( $c, $entry, $after );
+        # a create names the fields to read back (readback); each is held to what was asked
+        $after = $class->_held( $model, $c, $entry, $after, only => $c->{readback} ) if $after && $c->{readback} && @{ $c->{readback} };
+        return $after;
     }
     if ( $action eq 'write' ) {
         $entry->{id} //= $c->{id};    # a write on a record made earlier in the run (id_ref) learns its id only now
@@ -680,6 +687,7 @@ sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
         my $after = $class->_read_back( $model, $c->{id}, $c->{vals} );
         $entry->{after} = $after;
         $after = $class->_compared( $c, $entry, $after );
+        $after = $class->_held( $model, $c, $entry, $after, only => $c->{readback} ) if $after;
         # an undo says what it meant what it meant to put back (restores): the read-back
         # is compared with it, and a field that did not take is named
         if ( my $want = $c->{restores} ) {
@@ -832,6 +840,101 @@ sub _read_back ($class, $model, $id, $vals) {
 # never compared when deciding whether a record changed since a journal or
 # a plan, or a revert would be refused over a timestamp.
 my %MOVES_ALONE = map { $_ => 1 } qw(id write_date write_uid __last_update message_ids activity_ids);
+
+# --- is what was asked what Odoo holds? -------------------------------------------------------------------------
+# After a write (or a create that names readback fields) each field asked is compared with the after-image, by its
+# type: a scalar equal; a many2one by id; a many2many command list as the commands say (4 present, 3 and 2 absent,
+# 6 and 5 the whole set); a float to the places Odoo kept; a char without the blanks round it; a selection by key.
+# A field that does not hold what was asked makes the change not verified: entry->{not_held} names it with the
+# asked and found values and entry->{unverified} says so in words. A field that cannot be compared (a binary or
+# html Odoo rewrites, a field that is not stored, a one2many create or update command) is listed in
+# entry->{unchecked} with the reason, never passed silently as held.
+sub _held ($class, $model, $c, $entry, $after, %o) {
+    return $after if ref $c->{vals} ne 'HASH' || ref $after ne 'HASH';
+    my $meta = eval { $model->fields } // {};
+    my %only = $o{only} && @{ $o{only} } ? map { $_ => 1 } @{ $o{only} } : ();
+    my $names = ref $c->{names} eq 'HASH' ? $c->{names} : {};
+    my ( %bad, %skip, @words );
+    for my $f ( sort keys %{ $c->{vals} } ) {
+        next if %only && !$only{$f};
+        next if $MOVES_ALONE{$f};
+        my $m = $meta->{$f};
+        if ( !$m )                           { $skip{$f} = 'the field is not described by the server'; next }
+        if ( !exists $after->{$f} )          { $skip{$f} = 'not read back'; next }
+        if ( defined $m->{store} && !$m->{store} && !_truthy( $m->{store} ) ) { $skip{$f} = 'not stored (computed), so a written value is not kept as written'; next }
+        my ( $ok, $why, $found ) = _holds( $m->{type} // q(), $c->{vals}{$f}, $after->{$f}, ref $names->{$f} eq q(HASH) ? $names->{$f} : {} );
+        if ( !defined $ok ) { $skip{$f} = $why; next }
+        next if $ok;
+        $bad{$f} = { asked => $c->{vals}{$f}, found => _plain( $after->{$f} ), ( $found ? %$found : () ) };
+        push @words, "$f: $why";
+    }
+    $entry->{unchecked} = \%skip if %skip;
+    return $after if !%bad;
+    $entry->{not_held}  = \%bad;
+    $entry->{unverified} = "Odoo did not keep what was asked on $c->{model}" . ( defined $entry->{id} // $c->{id} ? ' ' . ( $entry->{id} // $c->{id} ) : '' ) . ' (' . join( '; ', @words ) . ')';
+    return undef;
+}
+
+sub _truthy ($v) { return ref $v ? ( $v ? 1 : 0 ) : ( defined $v && $v ne '' && $v ne '0' ? 1 : 0 ) }
+
+# a read value as plain data, a many2one as its id
+sub _plain ($v) {
+    return undef if Odoo::Portable::is_false_value($v);
+    return Odoo::JSON::is_bool($v) ? 1 : $v if !ref $v || Odoo::JSON::is_bool($v);
+    return $v->[0] if ref $v eq 'ARRAY' && @$v == 2 && !ref $v->[0] && defined $v->[1] && $v->[1] !~ /^-?\d+\z/;
+    return $v;
+}
+
+sub _named ( $names, @ids ) { return join ', ', map { defined $names->{$_} ? "$_ ($names->{$_})" : $_ } @ids }
+
+# (1) held, (0, how, extra) not held, (undef, why) cannot be compared
+sub _holds ( $type, $asked, $got, $names ) {
+    return ( undef, "a $type is not compared" ) if $type =~ /\A(?:binary|html|reference|properties|json|image)\z/;
+    if ( $type eq 'many2many' || $type eq 'one2many' ) {
+        my @have = sort { $a <=> $b } grep { !ref } @{ ref $got eq 'ARRAY' ? $got : [] };
+        my %have = map { $_ => 1 } @have;
+        my ( %want, %lack, $whole );
+        if ( !_is_command_list($asked) ) { $whole = 1; %want = map { $_ => 1 } grep { !ref } @{ ref $asked eq 'ARRAY' ? $asked : [] } }
+        else {
+            for my $cmd (@$asked) {
+                my ( $op, $id, $arg ) = ref $cmd eq 'ARRAY' ? @$cmd : ( -1 );
+                if    ( $op == 4 ) { $want{$id} = 1; delete $lack{$id} }
+                elsif ( $op == 3 || $op == 2 ) { $lack{$id} = 1; delete $want{$id} }
+                elsif ( $op == 6 ) { $whole = 1; %want = map { $_ => 1 } @{ $arg // [] }; %lack = () }
+                elsif ( $op == 5 ) { $whole = 1; %want = (); %lack = () }
+                else { return ( undef, "a $type create or update command is not compared" ) }
+            }
+        }
+        my @missing = sort { $a <=> $b } grep { !$have{$_} } keys %want;
+        my @present = sort { $a <=> $b } grep { $have{$_} } keys %lack;
+        my @extra   = $whole ? sort { $a <=> $b } grep { !$want{$_} } @have : ();
+        return 1 if !@missing && !@present && !@extra;
+        my @say = ( ( @missing ? 'missing ' . _named( $names, @missing ) : () ), ( @present ? 'still present ' . _named( $names, @present ) : () ), ( @extra ? 'not asked but present ' . _named( $names, @extra ) : () ) );
+        return ( 0, join( ', ', @say ), { missing => \@missing, still_present => \@present, ( @extra ? ( extra => \@extra ) : () ) } );
+    }
+    my ( $a, $g ) = ( _plain($asked), _plain($got) );
+    my $ok;
+    if    ( $type eq 'many2one' ) { $ok = _norm($a) eq _norm($g) }
+    elsif ( $type eq 'boolean' )  { $ok = _truthy($a) == _truthy($g) }
+    elsif ( $type eq 'integer' )  { $ok = ( $a // 0 ) == ( $g // 0 ) }
+    elsif ( $type =~ /\A(?:float|monetary)\z/ ) {
+        # Odoo keeps the places the field's digits give; the places found are the ones compared
+        my $dec = defined $g && "$g" =~ /\.(\d+)\z/ ? length $1 : 0;
+        $ok = sprintf( "%.${dec}f", $a // 0 ) eq sprintf( "%.${dec}f", $g // 0 );
+    }
+    elsif ( $type =~ /\A(?:char|text)\z/ ) {
+        my ( $x, $y ) = map { my $t = defined $_ ? "$_" : ''; $t =~ s/\A\s+|\s+\z//g; $t } ( $a, $g );
+        $ok = $x eq $y;
+    }
+    elsif ( $type =~ /\A(?:date|datetime)\z/ ) {
+        my ( $x, $y ) = map { my $t = defined $_ ? "$_" : ''; $t =~ s/T/ /; $t } ( $a, $g );
+        $ok = $x eq $y;
+    }
+    else { $ok = _norm($a) eq _norm($g) }
+    return 1 if $ok;
+    return ( 0, 'asked ' . _show($asked) . ', found ' . _show($got) );
+}
+
 
 # The fields where a wanted image and a live row differ, as
 # [ field, was, now ], sorted by field. Only fields the image holds are

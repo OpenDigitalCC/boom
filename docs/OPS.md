@@ -90,6 +90,29 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   call on a model with no state field stays `not verified`, and the journal
   entry says so in `unverified` (`not verified: stock.move names no state
   field in its behaviour file, and the call named no verify`).
+- `verified` on a write means the after-image holds what was asked, not
+  that the read-back answered. After a write, and after a create that names
+  `readback` fields, each field asked is compared with what Odoo now holds,
+  by its type: a scalar equal; a many2one by id; a many2many command list as
+  the commands say (4 present, 3 and 2 absent, 6 and 5 the whole set); a
+  float to the places Odoo kept; a text without the blanks round it; a
+  selection by key. A field that does not hold what was asked makes the change
+  `not_verified`: the journal line carries `not_held` (the field, what was
+  asked, what was found; for a x2many the ids `missing` and `still_present`),
+  `unverified` says it in words, and the result lists it under `custom` as
+  `not held`. The change is still `done`: Odoo accepted the write and an
+  override reset the value inside it (OCA `base_user_role` resets a user's
+  groups from the roles). A field that cannot be compared (a binary, an html
+  Odoo sanitises, a field that is not stored, a one2many create or update
+  command) is named in the journal line's `unchecked` with the reason, and is
+  never counted held. A `core.user` `groups` row is read back on `groups_id`
+  (`group_ids` on 19) and names the groups missing or still present by xml
+  id; where `base_user_role` is installed and the user has an enabled role
+  line, its plan note says the groups come from the roles, that a direct change
+  is reset by the module's write, and that the fix is to change the role or add
+  the group to it. The plan still goes on: the caller decides. Proved offline
+  (`t/167-verify44.t`) and live on 16 and 18 for a group add and remove
+  (`t/168-verify44-live.t`); the module itself is not on those instances.
 - The scope an operation declares is checked when its plan is made. After
   `plan`, OOM lists the (model, method) pairs the changes will call at apply
   (a create is `create` and the `read` of its read-back, with `search_read`

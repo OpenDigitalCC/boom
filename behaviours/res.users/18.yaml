@@ -22,3 +22,8 @@ effects:
   fields: [email]
   effect: 'emails the user''s previous address "Security Update: Email Changed"'
   evidence: 'source 18.0 mail res_users.write (line 135)'
+- on: write
+  fields: [groups_id]
+  effect: "with OCA base_user_role installed a user's groups are set from their enabled role lines inside every write (set_groups_from_roles), so a group added or removed directly on a user with a role line is reset in the same write and the user does not hold it; change the role, or add the group to it. The write is accepted and Odoo answers success"
+  requires: { "module:base_user_role": installed }
+  evidence: 'filing 2026-10-30: base_user_role 18.0.1.2.0 on the hr18 instance, a groups add on a role holder was reported verified while the journal after-image lacked the group; offline t/167-verify44.t. Not probed on the cluster instances (the module is not installed there) and not probed on 16, 17 or 19'

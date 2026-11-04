@@ -1,6 +1,17 @@
 libodoo-oom-perl (0.44) trixie; urgency=medium
 
   * Specified: verify-44, discuss-44, import-44, sbom-44.
+  * verify-44: a write is verified against what it asked. The Runner compares
+    each field written (and each `readback` field of a create) with the
+    after-image by its type; a value Odoo dropped or changed in the same write
+    makes the change `not_verified` with the field, the asked and found values
+    (a x2many: the ids missing or still present) in the journal (`not_held`)
+    and in the result (`custom`, `not held`). Fields that cannot be compared
+    are named in `unchecked`. `core.user` `groups` now reads `groups_id` back
+    (it read only the id) and names the groups by xml id; its plan notes that
+    a user with an enabled `base_user_role` line gets their groups from the
+    roles (filing 2026-10-30). `res.users` 18 behaviour file records the
+    module's effect. The fake gains `drop_writes`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 04 Nov 2026 16:00:00 +0000
 

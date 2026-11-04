@@ -2748,3 +2748,18 @@ a salesman reading another's order: `refused/access` on both, a missing id `refu
 Findings: (1) `core.import` has no required-field check to share with `core.make`; `core.make` now finds a delegated field through the model's
 `related` fields. (2) 19's `hr.employee` needs `version_ids` (a required one2many Odoo fills): not handled. (3) `oom-accounts handover --out` wrote
 its file without an encoding layer; it now writes UTF-8. (4) A resume plan cannot carry an `id_ref` write whose create was done in the first run.
+
+## verify-44: verified means the after-image holds what was asked (2026-11-04)
+
+Offline, `./scripts/run-tests.sh --summary`: 189 files, 14,257 tests, green. New `t/167-verify44.t` (41 checks: scalars, many2one,
+many2many add, remove, replace and clear, normalised floats, trimmed text, fields named as unchecked, a create with `readback`, `core.user` groups that
+Odoo drops, and the `base_user_role` plan note). The fake gains `drop_writes` (a written value dropped inside the same write).
+
+Live, `./scripts/live-proof.sh 16|18 t/168-verify44-live.t`, 2026-11-04: 11 checks each, all pass. A stamped login given `base.group_partner_manager` and
+then losing it through `core.user`: `done 1, verified 1, not verified 0` for each, and the group read from Odoo agrees. Regression, the same day on 16 and 18:
+t/35, t/36, t/54, t/65-core-one-record, t/84, t/97, t/98, t/99-integration, t/112, t/160, t/162, t/164, t/166 and t/168 pass (430 checks on 16, 402 on 18)
+with the new comparison in the Runner.
+
+Findings: (1) `core.user` `groups` read back only the record id (`readback => []`), so its `verified` never said anything about the groups; it now reads
+`groups_id` (`group_ids` on 19). (2) `base_user_role` is on neither instance here, so the dropped group is proved offline only; the filing's hr18 case was
+not re-run (hr18 is not written to). (3) A float is compared to the places Odoo returned, since `fields_get` here does not ask for `digits`.
