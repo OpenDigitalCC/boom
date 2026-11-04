@@ -2748,3 +2748,19 @@ a salesman reading another's order: `refused/access` on both, a missing id `refu
 Findings: (1) `core.import` has no required-field check to share with `core.make`; `core.make` now finds a delegated field through the model's
 `related` fields. (2) 19's `hr.employee` needs `version_ids` (a required one2many Odoo fills): not handled. (3) `oom-accounts handover --out` wrote
 its file without an encoding layer; it now writes UTF-8. (4) A resume plan cannot carry an `id_ref` write whose create was done in the first run.
+
+## 2026-11-04 - import-44: `datetime:FORMAT:ZONE`, `quiet` on `core.set` and `core.action`, `hr.employee` on 19
+
+Offline, `./scripts/run-tests.sh --summary`: 189 files, 14,294 tests, green. New `t/171-import44.t` (75 checks: the transform across the New York clock
+changes, an offset in the value, a fixed zone, a zone from a column, every held case and every load refusal; `quiet` on the three operations on 16 and 18;
+a 19-shaped `hr.employee`). Changed: `t/165-people43.t` (`core.make` no longer refuses `quiet`), `t/166-people43-live.t` (the plan wording).
+
+Live, `./scripts/live-proof.sh 16|18|19 t/172-import44-live.t`, 2026-11-04: 20 checks on 16, 20 on 18, 8 on 19 (T-2 is 16 and 18 only), all pass; `t/166-people43-live.t`
+and `t/164-fields43-live.t` re-run on 16 and 18, pass. 17 not probed. Covered: a stamped lead assigned with `core.set quiet=1` posts no `user_notification` message, the
+same write without `quiet` posts one (16 and 18); `core.make` quiet with an assignee, `core.action` quiet; `core.make` of an `hr.employee` plans, applies and reverts on
+16, 18 and 19.
+
+Findings: (1) 19's `hr.employee` lists `version_ids` as required with no default; Odoo makes the `hr.version` through the `_inherits` delegate `version_id` in the same create
+(one version after the create), so `core.make` now leaves it for Odoo, found by a many2one to the same comodel that other fields are `related` to. (2) The loud assignee
+write was accepted on both series (the acting login has an email), so the control posts one message. (3) A skipped or repeated local time cannot be told apart by
+core Perl without a tz database call per candidate; `DateTime::TimeZone` is used (new Depends).

@@ -12,6 +12,7 @@ use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Core::ActionCommon;
 use Odoo::Ops::Modules;
+use Odoo::Ops::Quiet ();
 
 use parent 'Odoo::Ops::Operation';
 
@@ -81,6 +82,13 @@ C<revert> of a change: when the behaviour file names an C<undo> action for the
 method, the revert plans that action; otherwise it is held C<irreversible>,
 naming the method.
 
+C<quiet> (default off) sends the quiet context of L<Odoo::Ops::Quiet> (no tracking
+message, no follower, no assignment mail) joined with the C<suppress: { context: ...
+}> that the behaviour file records for the method, as C<core.make> and C<core.set>
+do, merged under the C<context> parameter (a key given there wins). The plan line
+names the keys sent and the effect silenced, or says that no recorded effect applies
+and that only the shared context is sent.
+
 A write operation: plans only; C<apply> carries it out.
 
 =cut
@@ -93,6 +101,7 @@ sub params ($class) {
         record  => { type => 'str',  help => 'one record: an id, or field=value such as name=X (not for an on: model entry)' },
         records => { type => 'list', help => 'comma-separated record ids (instead of record)' },
         method  => { type => 'str',  required => 1, help => 'a public method the model\'s behaviour file lists under actions (oom-ops describe core.action --set model=M)' },
+        quiet   => { type => 'bool', default => 0, help => 'send the quiet context (no tracking, no chatter, no assignment mail) and whatever the behaviour file records as silencing this method; the plan names the keys and the effect, or says no recorded effect applies; keys in context win' },
         context => { type => 'json', help => 'the context of the call, a JSON object (merged over the config\'s)' },
         args    => { type => 'json', help => 'the arguments after the ids: a JSON list (positional) or object (keyword); for an on: model entry the whole argument list, checked against the entry\'s params' },
     };
@@ -146,6 +155,11 @@ sub plan ($self) {
     my ( $args, $kwargs ) = _call_args( $me, $self->param('args') );
 
     my $beh = $self->ctx->behaviour($model);
+    # quiet: the shared context and the behaviour file's silencing context for this method (Odoo::Ops::Quiet);
+    # a key the caller gives in context wins
+    my $q = $self->param('quiet') ? Odoo::Ops::Quiet::quiet_for( $beh, 'call', $method ) : undef;
+    $ctx_in = { %{ $q->{context} }, %$ctx_in } if $q;
+    my $qwords = $q ? "; $q->{words}" : '';
     # a model of a module this server lacks is not applicable here, before any question of what is listed
     if ( my $why = Odoo::Ops::Modules->missing( $self->ctx, $beh->module ) ) { Odoo::Ops::Modules->refuse_model( $me, $model, $why ) }
     $AC->refuse_unlisted( $self->ctx, $model, 'action', "$me: $model $method is private (a method that starts with _ is never called)" )
@@ -175,7 +189,8 @@ sub plan ($self) {
                 ( defined $entry->{undo} ? ( undo => $entry->{undo} ) : () ),
                 ( @$creates ? ( creates => $creates ) : () ),
             },
-            line   => "$model: $method(" . $shown . '); no records; ' . $AC->creates_words($creates),
+            ( $q ? ( context => $q->{context} ) : () ),
+            line   => "$model: $method(" . $shown . '); no records; ' . $AC->creates_words($creates) . $qwords,
             reason => "$model: Odoo's model-level $method is called" . ( length $shown ? " with $shown" : ' with no arguments' ),
         );
         return $plan;
@@ -218,7 +233,8 @@ sub plan ($self) {
                 ( @$creates ? ( creates => $creates ) : () ),
                 ( defined $entry->{wizard} ? ( wizard => $entry->{wizard}, ( $wiz ? ( wizard_method => $wiz->{method} ) : () ) ) : () ),
             },
-            line   => "$what: $method$sline; " . ( $done ? "$done; " : '' ) . $AC->creates_words($creates),
+            ( $q ? ( context => $q->{context} ) : () ),
+            line   => "$what: $method$sline; " . ( $done ? "$done; " : '' ) . $AC->creates_words($creates) . $qwords,
             reason => "$what: Odoo's $method is called" . ( @state ? '; ' . join( ', ', map { "$_ reads " . $AC->state_text( $row->{$_} ) } @state ) . ' now' : '' )
                 . ( $done ? "; $done" : '' ),
         );

@@ -15,6 +15,7 @@ use Odoo::Ops::Runner;
 use Odoo::Ops::Core::Import;
 use Odoo::Ops::Core::OneRecord;
 use Odoo::Ops::File;
+use Odoo::Ops::Quiet ();
 
 use parent 'Odoo::Ops::Operation';
 
@@ -76,6 +77,15 @@ C<unknown-record>. Held:
     unknown-record   no record has that id
     state-field      the pair sets the state of a model whose state Odoo changes through its own action; the operation is named
 
+C<quiet> (default off) sends the quiet context of L<Odoo::Ops::Quiet> (no
+tracking message, no follower, no assignment mail) joined with the
+C<suppress: { context: ... }> that the model's behaviour file records for a write
+of the fields set, as C<core.make> and C<core.action> do. The plan line names the
+keys sent and the effect silenced (C<crm.lead> C<user_id>: the assignment mail);
+when no recorded effect applies it says so, and the shared context is sent all
+the same. The context rides on the planned write only; a revert is planned
+without it.
+
 Odoo's own rules (a required field, a constraint) are Odoo's to refuse.
 
 =cut
@@ -86,6 +96,7 @@ sub pack    ($class) { undef }
 sub params ($class) {
     {   model         => { type => 'str', required => 1, help => 'physical model, e.g. crm.lead' },
         id            => { type => 'int', required => 1, help => 'the record id' },
+        quiet         => { type => 'bool', default => 0, help => 'send the quiet context (no tracking, no chatter, no assignment mail) and whatever the behaviour file records as silencing this write (an assignee: mail_auto_subscribe_no_notify); the plan names the keys and the effect, or says no recorded effect applies' },
         'set.<field>' => { type => 'str', help => 'one per field to write: --set set.stage_id=3 --set set.priority=2 (the value is typed from fields_get; a many2many takes ids or names, [] clears it); a binary field takes a file: --file set.image_1920=PATH' },
     };
 }
@@ -174,9 +185,12 @@ sub plan ($self) {
         $plan->add( bucket => 'unchanged', action => 'skip', key => $key, model => $model, id => $id, reason => "$model $id already holds every value" );
         return $plan;
     }
+    # quiet: the shared context and the behaviour file's silencing context for the fields written (Odoo::Ops::Quiet)
+    my $q = $self->param('quiet') ? Odoo::Ops::Quiet::quiet_for( $self->ctx->behaviour($model), 'write', [ sort( keys %new ), @file_names ] ) : undef;
     $plan->add(
         bucket => 'set', action => 'write', key => $key, model => $model, id => $id, vals => \%new, before => \%before,
-        line   => "$model $id: " . join( '; ', @line ), reason => "$model $id: " . join( ', ', sort keys %new ),
+        ( $q ? ( context => $q->{context} ) : () ),
+        line   => "$model $id: " . join( '; ', @line ) . ( $q ? "; $q->{words}" : '' ), reason => "$model $id: " . join( ', ', sort keys %new ) . ( $q ? ', quiet' : '' ),
     ) if %new;
     my $first = %new ? 0 : 1;    # the plan counts the record once: the changes after the first are support
     for my $n (@file_names) {
@@ -185,9 +199,10 @@ sub plan ($self) {
             ( $first-- > 0 ? () : ( support => 1 ) ),
             bucket => 'set', action => 'custom', handler => 'core.set', kind => 'set-binary', key => $key, model => $model, id => $id + 0,
             calls => [ [ $model, 'write' ], [ $model, 'read' ] ],
+            ( $q ? ( context => $q->{context} ) : () ),
             vals => { $n => $plan->blob_value( Odoo::Ops::File->base64( $vals->{$n} ) ) },
             file => { field => $n, name => $s->{name}, bytes => $s->{bytes}, sha256 => $s->{sha256}, mimetype => $s->{mimetype} },
-            line => "$model $id: $n <- $s->{name} ($s->{bytes} bytes, sha256 $s->{sha256}, $s->{mimetype})",
+            line => "$model $id: $n <- $s->{name} ($s->{bytes} bytes, sha256 $s->{sha256}, $s->{mimetype})" . ( $q ? "; $q->{words}" : '' ),
             reason => "$model $id: $n, held once in the run folder (blobs/) and checked by digest at apply",
         );
     }
@@ -209,7 +224,7 @@ sub apply_custom ($class, $client, $c) {
     my $b64 = $c->{vals}{ $f->{field} };
     Odoo::Error->throw( kind => 'refused', code => 'blob', message => "the bytes for $c->{model}.$f->{field} are not the file that was planned (digest differs)",
         fix => 'plan again with oom-ops run core.set' ) if Digest::SHA::sha256_hex( decode_base64($b64) ) ne $f->{sha256};
-    $m->write( $c->{id}, { $f->{field} => $b64 } );
+    $m->write( $c->{id}, { $f->{field} => $b64 }, ( $c->{context} ? ( context => $c->{context} ) : () ) );
     my $row = $m->read_one( $c->{id}, [ $f->{field} ] );
     my $got = ref $row eq 'HASH' && defined $row->{ $f->{field} } && !ref $row->{ $f->{field} } ? decode_base64( $row->{ $f->{field} } ) : undef;
     my $ok  = defined $got && Digest::SHA::sha256_hex($got) eq $f->{sha256} && length($got) == $f->{bytes};

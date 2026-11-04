@@ -11,6 +11,8 @@ Build-Depends:
  libgetopt-long-descriptive-perl,
  libtemplate-perl,
  libtext-csv-xs-perl,
+ libdatetime-perl,
+ libdatetime-timezone-perl,
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 
@@ -26,6 +28,8 @@ Depends:
  libgetopt-long-descriptive-perl,
  libtemplate-perl,
  libtext-csv-xs-perl,
+ libdatetime-perl,
+ libdatetime-timezone-perl,
 Recommends:
  libdbi-perl,
  libcpanel-json-xs-perl,

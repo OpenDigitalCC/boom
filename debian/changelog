@@ -1,6 +1,21 @@
 libodoo-oom-perl (0.44) trixie; urgency=medium
 
   * Specified: verify-44, discuss-44, import-44, sbom-44.
+  * import-44: the mapping transform `datetime:FORMAT:ZONE` turns a local date and time
+    into Odoo's UTC text: FORMAT reads `%Y %y %m %d %e %H %I %M %S %p %b %B %z %T`
+    (a 12-hour clock with `%p`), ZONE is an IANA name, `UTC`, an offset (`+05:30`) or
+    `@column`; with `%z` the offset is in the value. A value that does not parse, an
+    unknown zone, and a local time a clock change skips or repeats hold the row,
+    naming the value and the zone (and the two UTC candidates). Zone rules come from
+    DateTime::TimeZone, so the package now Depends on libdatetime-perl and
+    libdatetime-timezone-perl (they read the tzdata the host already has; core Perl
+    cannot tell a skipped from a repeated local time). `core.set` and `core.action`
+    take `quiet`, by one rule with `core.make`: the shared quiet context joined with
+    the behaviour file's silencing context for the write, the plan naming the keys
+    and the effect, or saying no recorded effect applies; `core.make` no longer
+    refuses `quiet` on a model with none. `core.make` of an `hr.employee` on 19
+    leaves the required `version_ids` to Odoo, which makes the version through the
+    delegate (filing 2026-10-27).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 04 Nov 2026 16:00:00 +0000
 

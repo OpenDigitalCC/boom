@@ -150,18 +150,18 @@ for my $series ( 16, 18, 19 ) {
     like( $loud->changes->[0]{line}, qr/not quiet: emails "activity assigned" to the assignee.*--set quiet=1 sends mail_activity_quick_update/, "$series: the plan says the assignee is mailed and how to stop it" );
     my $q = run_op( $f, 'core.make', %p, quiet => 1 );
     ok( $q->changes->[0]{context}{mail_activity_quick_update}, "$series: quiet carries mail_activity_quick_update" );
-    like( $q->changes->[0]{line}, qr/quiet: sends mail_activity_quick_update=true \(.*is silenced\)/, "$series: the plan says the assignee is not mailed" );
+    like( $q->changes->[0]{line}, qr/quiet: sends .*mail_activity_quick_update.* \(silences: .*\)/, "$series: the plan says the assignee is not mailed" );
     my ( $res ) = go( $f, $q );
     is( $res->to_hash->{counts}{done}, 1, "$series: applied" );
     my $cr = $f->object_calls('create')->[0];
     ok( $cr && JSON::PP::encode_json( $cr->[8] // {} ) =~ /mail_activity_quick_update/, "$series: the create reached Odoo with the context" ) or diag explain $cr;
-    # a model with no silencing context refuses quiet by name
-    my $e = caught { run_op( $f, 'core.make', model => 'res.partner', 'set.name' => 'X', quiet => 1 ) };
-    like( "$e", qr/quiet is not available for res\.partner/, "$series: quiet on a model with no recorded context is refused" );
-    is( ref $e && $e->kind, 'usage', "$series: as usage" );
-    # without user_id the create effect does not apply: no silencing context, quiet refused too
-    my $e2 = caught { run_op( $f, 'core.make', model => 'mail.activity', 'set.summary' => 'x', 'set.res_id' => 1, quiet => 1 ) };
-    like( "$e2", qr/quiet is not available for mail\.activity/, "$series: quiet with no assignee set has nothing to silence" );
+    # import-44: a model with no recorded silencing context is still sent the shared context, and the plan says no effect applies
+    my $e = run_op( $f, 'core.make', model => 'res.partner', 'set.name' => 'X', quiet => 1 );
+    ok( $e->changes->[0]{context}{tracking_disable}, "$series: quiet on a model with no recorded context sends the shared context" );
+    like( $e->changes->[0]{line}, qr/no recorded effect applies/, "$series: and the plan says no recorded effect applies" );
+    my $e2 = run_op( $f, 'core.make', model => 'mail.activity', 'set.summary' => 'x', 'set.res_id' => 1, quiet => 1 );
+    like( $e2->changes->[0]{line}, qr/no recorded effect applies/, "$series: quiet with no assignee set has nothing to silence, and says so" );
+    ok( !$e2->changes->[0]{context}{mail_activity_quick_update}, "$series: the behaviour key is not sent when its effect does not apply" );
 }
 
 # ---- P-3: core.user delete --------------------------------------------------------------------------------------
