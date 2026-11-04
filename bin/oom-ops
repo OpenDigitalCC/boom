@@ -18,6 +18,7 @@ use Scalar::Util qw(blessed);
 
 use Odoo::Ops;
 use Odoo::Ops::Config;
+use Odoo::Ops::Input;
 use Odoo::Ops::Modules;
 use Odoo::Ops::Context;
 use Odoo::Ops::Plan;
@@ -292,6 +293,11 @@ sub refuse_stray_pairs (@stray) {
 # --set name=value (repeatable) into a hash
 sub set_params ($opt) {
     my %params;
+    # a file read here is bounded by the config's max_input_bytes; a config that does not load is reported by the command itself
+    if ( $opt->can('conf') && defined $opt->conf ) {
+        my $cfg = eval { Odoo::Ops::Config->load( $opt->conf ) };
+        Odoo::Ops::Input->configure( $cfg ? $cfg->get('max_input_bytes') : undef );
+    }
     for my $kv ( @{ $opt->set // [] } ) {
         my ( $k, $v ) = $kv =~ /^([\w.-]+)=(.*)\z/s
             or die Odoo::Error->new( kind => 'usage', message => "--set expects name=value, got '$kv'",
@@ -307,6 +313,7 @@ sub set_params ($opt) {
             if exists $params{$k};
         die Odoo::Error->new( kind => 'usage', message => "--rows $k: cannot read $path: no such file", fix => 'give the path of a JSON file holding an array of objects' )
             if !-f $path;
+        Odoo::Ops::Input->check_file( $path, "--rows $k" );
         die Odoo::Error->new( kind => 'usage', message => "--rows $k: $path is larger than 4 MiB", fix => 'a rows parameter takes at most the max its declaration gives' )
             if -s _ > 4 * 1024 * 1024;
         open my $rh, '<:raw', $path
@@ -352,7 +359,9 @@ sub pack_of_op ($name) {
 }
 
 sub use_conf ($conf_path) {
-    Odoo::Ops::Registry->use_config( defined $conf_path ? Odoo::Ops::Config->load($conf_path) : undef );
+    my $cfg = defined $conf_path ? Odoo::Ops::Config->load($conf_path) : undef;
+    Odoo::Ops::Input->configure( $cfg ? $cfg->get('max_input_bytes') : undef );
+    Odoo::Ops::Registry->use_config($cfg);
     return;
 }
 

@@ -403,7 +403,6 @@ An error prints on stderr as `oom-ops: kind/code: message`, then `fix: what to d
 ```bash
 oom-ops apply --conf $C --plan $P
 ```
-
 ```text
 oom-ops: refused/stale: plan is stale: live data differs from the before-image of change(s) 1 (mailing.mailing 545: reply_to: "Administrator" <admin@example.com> -> b@g10-1016.example.com) - re-plan
 fix: plan again (oom-ops run): the record changed between planning and applying
@@ -484,6 +483,7 @@ refused/needs-session  core.report render, and core.credential's two-factor acti
 refused/unknown-report  core.report: no report has that report_name or xml id  oom-ops run core.reports lists them
 refused/no-stored-copy  core.report: source=attachment, and the report has no attachment expression or the record holds no attachment (the message says which)  source=render, or source=auto
 refused/too-large  core.report inline=1: the document is larger than max_inline_bytes (default 10 MiB)  write it to a file with dir=..., or raise max_inline_bytes in the config
+refused/input-too-large  a rows, mapping or plan file, or a JSON/CSV value, is over max_input_bytes (default 64 MiB); the message names the size and the bound  give a smaller file or split it; the config's owner raises max_input_bytes
 transport/session-lost  core.report: the web session was lost, and opening it again did not help  the server needs a sticky session cookie or a shared session directory
 fault/second-factor-required  a session sign-in: the password was right and the user has two-factor on  ask the person for their Odoo authenticator code, then Odoo::Transport::Session complete_totp (OPS.md, two-factor sign-in)
 hold/already        sale.confirm and the other state operations, core.archive, core.unarchive: the record is in the target state already  none: nothing to do

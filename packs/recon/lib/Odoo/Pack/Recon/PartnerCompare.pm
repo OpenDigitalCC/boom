@@ -160,6 +160,7 @@ sub _statement ($self) {
         return ( \@ok, \@bad );
     }
     my $bytes = $file->{bytes};
+    Odoo::Ops::check_input_text( $bytes, 'the statement file', 'recon.partner_compare' );
     $bytes =~ s/\A\xEF\xBB\xBF//;
     my $delim = $self->param('delimiter');
     if ( !defined $delim ) {

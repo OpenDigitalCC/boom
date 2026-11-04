@@ -178,9 +178,7 @@ sub rows ( $who, $path, $items ) {
     }
     return () if !defined $path;
     Odoo::Error->throw( kind => 'usage', message => "$who: cannot read $path", fix => 'check the path exists and this user can read it' ) if !-r $path;
-    open my $fh, '<:raw', $path or Odoo::Error->throw( kind => 'usage', message => "$who: cannot read $path: $!" );
-    my $raw = do { local $/; <$fh> };
-    close $fh;
+    my $raw = Odoo::Ops::read_input( $path, $who );
     my $json = Odoo::Ops::json();
     if ( $path =~ /\.jsonl\z/i ) {
         my $n = 0;

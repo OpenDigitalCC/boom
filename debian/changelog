@@ -1,6 +1,14 @@
 libodoo-oom-perl (0.44) trixie; urgency=medium
 
   * Specified: verify-44, discuss-44, import-44, sbom-44.
+  * sbom-44: `scripts/sbom.sh` writes `dist/sbom-<version>.json` (CycloneDX 1.6: the three
+    packages, their dependencies with the installed version and a `pkg:deb` purl, perl and
+    the bound C libraries) from `debian/control`, `debian/copyright` and dpkg alone, and
+    `release.sh` runs it after the build. A file an outside party can supply (rows, Source
+    readers and mappings, `--rows`, a plan, the credit rows file, the partner statement) over
+    the config's `max_input_bytes` (default 64 MiB) is `refused/input-too-large` before any
+    parser sees it. `doctor` has a `config.deps` line with the versions of `Text::CSV_XS`,
+    the JSON encoder, `XML::LibXML` and libxml2, `IO::Socket::SSL` and OpenSSL, `Template`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 04 Nov 2026 16:00:00 +0000
 
