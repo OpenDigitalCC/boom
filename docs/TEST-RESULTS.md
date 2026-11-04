@@ -2748,3 +2748,25 @@ a salesman reading another's order: `refused/access` on both, a missing id `refu
 Findings: (1) `core.import` has no required-field check to share with `core.make`; `core.make` now finds a delegated field through the model's
 `related` fields. (2) 19's `hr.employee` needs `version_ids` (a required one2many Odoo fills): not handled. (3) `oom-accounts handover --out` wrote
 its file without an encoding layer; it now writes UTF-8. (4) A resume plan cannot carry an `id_ref` write whose create was done in the first run.
+
+## discuss-44: channels made, joined, pinned and left (2026-11-04)
+
+Offline, `./scripts/run-tests.sh --summary`: 189 files, 14,260 tests, green. New `t/169-discuss44.t` (the behaviour files of the channel
+models on 16, 17, 18 and 19; `discuss.channel_create`, `discuss.members`, `discuss.pin`, `discuss.leave` on 16, 18 and 19 and refused on 17; `id_ref` on a
+`call`), on `DiscussFixture`, which now does a channel create, `add_members`, `action_unfollow`, `set_message_pin` and a member unlink as the sources do.
+
+Live, `./scripts/live-proof.sh 16|18|19 t/170-discuss44-live.t`, 2026-11-04: 54 checks on 16, 61 on 18, 61 on 19, all pass. Covered: a stamped open channel made
+with a partner as member (creator and member are the rows, no message, description stored), the same name skipped; a login added (the invitation posted on 16
+and 18, written `@NAME` on 18, nothing on a 19 channel), the revert a remove; a partner with no login refused by Odoo 16 outside the channel's group, accepted on
+18 and 19; a member taken out by the administrator (nothing posted) and put back by the revert; a login with the internal group alone leaves the channel (`left the
+channel` on 16 and 18, nothing on 19), is told a leave has no revert, joins again (`joined the channel`, nothing on 19); a message pinned on 18 and 19 (`pinned_at`,
+one notification, a second pin skipped, the revert unpins and posts nothing) and refused by name on 16; a stamped group made with a login and a partner, the login
+leaves it and is invited back (both notices on every series), the create reverted by unlink. The stamped channels, user and partners are gone at the end.
+
+Findings: (1) A channel create given `[6, 0, ids]` for `channel_partner_ids` faults `unhashable type: 'list'` on 16 (and in the 18 and 19 source): the code adds `cmd[2]`, the
+list, to a set; link commands `[4, id, 0]` work, and the verb sends those. (2) 16's `add_members` checks the channel's `group_public_id`; a new channel gets Internal User
+by default, so a partner without a login cannot be added to an open channel there; 18 and 19 do not check. (3) What a join and a leave post differs by series: 16 and 18 post
+on every channel type; 19 only on a group or a chat. (4) 16 has no pinned messages. (5) No public method of Odoo takes another person out of a channel, so a remove is the
+member row's unlink, which Odoo allows for an administrator and for the row's own login. (6) A journal entry of a `call` change with `id_ref` carried no id; the runner now
+records the id it resolved. (7) The `id_ref` of a `call` (and a `write`) was documented nowhere; it is now in the `Odoo::Ops::Plan` POD and `docs/OPS.md`. 17 not probed; 19 was probed
+beyond the 16 and 18 the spec asked for.

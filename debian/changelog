@@ -1,6 +1,14 @@
 libodoo-oom-perl (0.44) trixie; urgency=medium
 
   * Specified: verify-44, discuss-44, import-44, sbom-44.
+  * discuss-44: `discuss.channel_create`, `discuss.members`, `discuss.pin` and
+    `discuss.leave` (16, 18 and 19; 16 has no pinned messages and refuses the pin
+    by name); the channel models have behaviour files (`mail.channel` 16,
+    `discuss.channel` 17 from source, 18, 19), so `core.action` lists
+    `add_members`, `action_unfollow`, `set_message_pin` and the rest and a
+    channel create names the member rows Odoo makes; a plan change with
+    `id_ref` on a `call` is documented and its journal entry carries the id
+    (filing 2026-10-28).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 04 Nov 2026 16:00:00 +0000
 

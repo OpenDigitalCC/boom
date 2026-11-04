@@ -696,6 +696,34 @@ rows:
     18: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 18 (demo18 and hr18, three stamped users): a message emptied over the web route as its author and as an administrator, 404 for anyone else, the record stays holding only Odoo's edited marker, which counts as empty" }
     19: { grade: live, evidence: "t/64-discuss-live.t 2026-10-17: 77/77 on 19 (demo19, three stamped users): a message emptied over the web route as its author and as an administrator, 404 for anyone else, the record stays holding only Odoo's edited marker, which counts as empty; Odoo also clears the parent" }
     20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/discuss/20.yaml)" }
+  - name: discuss.channel_create
+    kind: operation
+    16: { grade: live, evidence: "t/170-discuss44-live.t 2026-11-04: 54/54 on 16 (demo16, stamped channels, one stamped user): a channel and a group made with a login and a partner as members, the creator a member, no message posted, an existing name skipped, the revert unlinks it" }
+    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: not probed on 17 (no profiles/discuss/17.yaml)" }
+    18: { grade: live, evidence: "t/170-discuss44-live.t 2026-11-04: 61/61 on 18 (demo18, stamped channels, one stamped user): a channel and a group made with a login and a partner as members, the creator a member, no message posted, an existing name skipped, the revert unlinks it" }
+    19: { grade: live, evidence: "t/170-discuss44-live.t 2026-11-04: 61/61 on 19 (demo19, stamped channels, one stamped user): a channel and a group made with a login and a partner as members, the creator a member, no message posted, an existing name skipped, the revert unlinks it" }
+    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/discuss/20.yaml)" }
+  - name: discuss.members
+    kind: operation
+    16: { grade: live, evidence: "t/170-discuss44-live.t 2026-11-04: 54/54 on 16 (demo16, stamped channels, one stamped user): add posts the invitation, a partner outside the channel group is refused in Odoo's words, a remove posts nothing, a login adds itself to an open channel, reverts both ways" }
+    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: not probed on 17 (no profiles/discuss/17.yaml)" }
+    18: { grade: live, evidence: "t/170-discuss44-live.t 2026-11-04: 61/61 on 18 (demo18, stamped channels, one stamped user): add posts the invitation (@NAME), a partner with no login joins, a remove posts nothing, a login adds itself to an open channel, reverts both ways" }
+    19: { grade: live, evidence: "t/170-discuss44-live.t 2026-11-04: 61/61 on 19 (demo19, stamped channels, one stamped user): add posts nothing on a channel and the invitation on a group, a remove posts nothing, a login adds itself to an open channel, reverts both ways" }
+    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/discuss/20.yaml)" }
+  - name: discuss.pin
+    kind: operation
+    16: { grade: refused, evidence: "Odoo::Ops::Discuss::Pin refuses by name: Odoo 16 has no pinned messages (no pinned_at, no set_message_pin); t/170-discuss44-live.t 2026-11-04 on 16 reads Odoo's answer to set_message_pin" }
+    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: not probed on 17 (no profiles/discuss/17.yaml)" }
+    18: { grade: live, evidence: "t/170-discuss44-live.t 2026-11-04: 61/61 on 18 (demo18, stamped channels, one stamped user): a message pinned (pinned_at set, one notification posted), skipped when already pinned, the revert unpins and posts nothing" }
+    19: { grade: live, evidence: "t/170-discuss44-live.t 2026-11-04: 61/61 on 19 (demo19, stamped channels, one stamped user): a message pinned (pinned_at set, one notification posted), skipped when already pinned, the revert unpins and posts nothing" }
+    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/discuss/20.yaml)" }
+  - name: discuss.leave
+    kind: operation
+    16: { grade: live, evidence: "t/170-discuss44-live.t 2026-11-04: 54/54 on 16 (demo16, stamped channels, one stamped user): a login leaves an open channel and a group, Odoo posts left the channel, the revert is held irreversible" }
+    17: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: not probed on 17 (no profiles/discuss/17.yaml)" }
+    18: { grade: live, evidence: "t/170-discuss44-live.t 2026-11-04: 61/61 on 18 (demo18, stamped channels, one stamped user): a login leaves an open channel and a group, Odoo posts left the channel, the revert is held irreversible" }
+    19: { grade: live, evidence: "t/170-discuss44-live.t 2026-11-04: 61/61 on 19 (demo19, stamped channels, one stamped user): a login leaves an open channel (nothing posted) and a group (left the channel posted), the revert is held irreversible" }
+    20: { grade: refused, evidence: "Odoo::Ops::Discuss::Common refuses by name: profiles for 16, 18 and 19 only (no profiles/discuss/20.yaml)" }
   - name: helpdesk.teams
     kind: operation
     16: { grade: live, evidence: "t/130-helpdesk-live.t 2026-10-19: 133/133 on 16 (demo16): the teams with their members, SLA flag and calendar" }
