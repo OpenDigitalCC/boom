@@ -64,8 +64,13 @@ for s in 16 18; do
         step "recon $s" "$prefix-recon$s.log" prove -Ilib -It/lib packs/recon/t/20-recon-live.t
 done
 
-step "proof hr18" "$prefix-proofhr18.log" ./scripts/live-proof.sh hr18 "${live_tests[@]}"
-LIVE_AS_ADMIN=1 step "hr18 t/60 as admin" "$prefix-hr18-t60-admin.log" ./scripts/live-proof.sh hr18 t/60-hr-coverage-live.t
+# hr18's test login is managed by the client project; SKIP_HR18=1 leaves its two stages out and says so
+if [[ ${SKIP_HR18:-0} == 1 ]]; then
+    echo "release-proof: proof hr18: skipped (SKIP_HR18=1)"
+else
+    step "proof hr18" "$prefix-proofhr18.log" ./scripts/live-proof.sh hr18 "${live_tests[@]}"
+    LIVE_AS_ADMIN=1 step "hr18 t/60 as admin" "$prefix-hr18-t60-admin.log" ./scripts/live-proof.sh hr18 t/60-hr-coverage-live.t
+fi
 
 ODOO_OOM_LIVE_SHOP=1 ODOO_OOM_LIVE_SHOP_LATENCY=1 ODOO_OOM_OPS_CONF=$cfgdir/ops-shop16.conf ODOO_OOM_SHOP_DIR=$cfgdir \
     step shop16 "$prefix-shop16.log" prove -Ilib -It/lib packs/shop/t/20-shop-live.t packs/shop/t/30-shop-latency-live.t
