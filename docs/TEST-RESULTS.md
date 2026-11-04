@@ -2764,3 +2764,17 @@ Findings: (1) 19's `hr.employee` lists `version_ids` as required with no default
 (one version after the create), so `core.make` now leaves it for Odoo, found by a many2one to the same comodel that other fields are `related` to. (2) The loud assignee
 write was accepted on both series (the acting login has an email), so the control posts one message. (3) A skipped or repeated local time cannot be told apart by
 core Perl without a tz database call per candidate; `DateTime::TimeZone` is used (new Depends).
+## verify-44: verified means the after-image holds what was asked (2026-11-04)
+
+Offline, `./scripts/run-tests.sh --summary`: 189 files, 14,257 tests, green. New `t/167-verify44.t` (41 checks: scalars, many2one,
+many2many add, remove, replace and clear, normalised floats, trimmed text, fields named as unchecked, a create with `readback`, `core.user` groups that
+Odoo drops, and the `base_user_role` plan note). The fake gains `drop_writes` (a written value dropped inside the same write).
+
+Live, `./scripts/live-proof.sh 16|18 t/168-verify44-live.t`, 2026-11-04: 11 checks each, all pass. A stamped login given `base.group_partner_manager` and
+then losing it through `core.user`: `done 1, verified 1, not verified 0` for each, and the group read from Odoo agrees. Regression, the same day on 16 and 18:
+t/35, t/36, t/54, t/65-core-one-record, t/84, t/97, t/98, t/99-integration, t/112, t/160, t/162, t/164, t/166 and t/168 pass (430 checks on 16, 402 on 18)
+with the new comparison in the Runner.
+
+Findings: (1) `core.user` `groups` read back only the record id (`readback => []`), so its `verified` never said anything about the groups; it now reads
+`groups_id` (`group_ids` on 19). (2) `base_user_role` is on neither instance here, so the dropped group is proved offline only; the filing's hr18 case was
+not re-run (hr18 is not written to). (3) A float is compared to the places Odoo returned, since `fields_get` here does not ask for `digits`.

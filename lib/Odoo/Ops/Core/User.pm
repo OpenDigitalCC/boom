@@ -14,6 +14,7 @@ use Odoo::Commands qw(x2m_set);
 use Odoo::Error;
 use Odoo::Ops;
 use Odoo::Ops::Credential;
+use Odoo::Ops::Modules;
 use Odoo::Ops::Quiet qw(quiet_context);
 use Odoo::Ops::ResetForm;
 use Odoo::Ops::Rows;
@@ -224,6 +225,7 @@ sub read_scope ($class) {
         'res.users.apikeys' => ['search_read'],
         'res.users.log'   => ['search_count'],
         'hr.employee'     => ['search_read'],
+        'res.users.role.line' => ['search_read'],
     };
 }
 
@@ -363,8 +365,13 @@ sub _plan_row ($self, $plan, $row, $have) {
         my %held = map { $_ => 1 } @{ $cur->{$gf} // [] };
         my @cmd  = ( ( map { [ 4, $_, 0 ] } grep { !$held{$_} } @add ), ( map { [ 3, $_, 0 ] } grep { $held{$_} } @rm ) );
         return $plan->add( bucket => 'unchanged', action => 'skip', id => $cur->{id}, key => $key, reason => 'groups already as asked' ) if !@cmd;
+        # the groups are read back and held to what was asked; the names are for the words that say which did not take
+        my %names = (map { $_ => $self->{group_name}{$_} } grep { defined $self->{group_name}{$_} } @add, @rm );
+        if ( my $roles = $self->_enabled_roles( $cur->{id} ) ) {
+            $plan->note( "$key: $login holds $roles enabled role line" . ( $roles == 1 ? '' : 's' ) . "; with base_user_role installed the user's groups come from the roles, a group added directly is reset by the module's write (the apply then reports it not verified); change the role, or add the group to it" );
+        }
         return $plan->add( bucket => 'groups', action => 'write', model => 'res.users', id => $cur->{id}, key => $key,
-            vals => { $gf => \@cmd }, before => { $gf => $cur->{$gf} }, readback => [] );
+            vals => { $gf => \@cmd }, before => { $gf => $cur->{$gf} }, readback => [$gf], ( %names ? ( names => { $gf => { %names } } ) : () ) );
     }
     if ( $action eq 'reset' ) {
         my $email = _s( $cur->{email} );
@@ -791,7 +798,18 @@ sub _group_id ($self, $xmlid) {
             [ [ 'module', '=', $module ], [ 'name', '=', $name ], [ 'model', '=', 'res.groups' ] ], ['res_id'] );
         $id = 0 + $rows->[0]{res_id} if @$rows == 1;
     }
+    $self->{group_name}{$id} = $xmlid if defined $id;
     return $self->{group_cache}{$xmlid} = $id;
+}
+
+# How many enabled role lines a user holds when OCA base_user_role is installed, else 0 (also 0 when the module
+# list cannot be read: nothing is claimed about a module that cannot be told). The module resets a user's groups
+# from the roles inside every write, so a direct group change on such a user does not stay.
+sub _enabled_roles ($self, $uid) {
+    my $mods = Odoo::Ops::Modules->installed( $self->ctx );
+    return 0 if !$mods || !$mods->{base_user_role};
+    my $rows = eval { $self->model('res.users.role.line')->search_read( [ [ 'user_id', '=', $uid ], [ 'is_enabled', '=', JSON::PP::true ] ], ['id'] ) };
+    return scalar @{ $rows // [] };
 }
 
 # --- apply of the custom changes --------------------------------------------
