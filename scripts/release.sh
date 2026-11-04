@@ -1,7 +1,7 @@
 #!/bin/bash
 # Close the changelog's top entry (UNRELEASED -> trixie), set every module's
 # $VERSION to that version, build the three debs into dist/ and prove them in a
-# clean container. Commit afterwards by hand ("Package <V>").
+# clean container, then write dist/sbom-<V>.json (scripts/sbom.sh). Commit afterwards by hand ("Package <V>").
 # Usage: release.sh            (version from debian/changelog line 1)
 set -euo pipefail
 
@@ -43,4 +43,5 @@ fi
 
 ./scripts/build-deb.sh
 ./scripts/check-deb.sh
+./scripts/sbom.sh
 echo "release: $V built and checked; now write tmp/commit-msg.txt and run ./scripts/commit.sh"

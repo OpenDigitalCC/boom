@@ -9,6 +9,7 @@ use File::Basename qw(dirname);
 use File::Spec;
 use JSON::PP ();
 use Odoo::JSON ();
+use Odoo::Ops::Input ();
 use Math::BigFloat;
 use Template;
 use Text::CSV_XS;
@@ -461,6 +462,7 @@ handle for a C<dbi> reader (see below), used instead of connecting.
 =cut
 
 sub load ($class, $path, %opts) {
+    Odoo::Ops::Input->check_file( $path, 'mapping' );
     my $m = eval { YAML::PP->new( schema => ['Core'] )->load_file($path) }
         or Odoo::Error->throw( kind => 'usage', message => "cannot load mapping $path: $@", fix => 'check the path exists and this user can read it' );
     for my $req (qw(source target reader fields)) {
@@ -523,6 +525,7 @@ sub rows ($self) {
 sub _overrides ($self) {
     my $file = $self->{mapping}{overrides} or return {};
     my $path = $self->_abs($file);
+    Odoo::Ops::Input->check_file( $path, 'mapping overrides' );
     my $o = eval { YAML::PP->new( schema => ['Core'] )->load_file($path) } // {};
     Odoo::Error->throw( kind => 'usage', message => "cannot load overrides $path: $@", fix => 'check the path exists and this user can read it' ) if $@;
     Odoo::Error->throw( kind => 'usage', message => "overrides $path must map keys to entries", fix => 'correct the mapping file the message names (oom-ops mapping-skeleton shows the shape)' )
@@ -571,6 +574,7 @@ sub _read_json_dir ($self, $r, $dir) {
 }
 
 sub _read_jsonl ($self, $r, $file) {
+    Odoo::Ops::Input->check_file( $file, 'source reader' );
     open my $fh, '<:raw', $file or Odoo::Error->throw( kind => 'usage', message => "cannot read $file: $!", fix => 'check the path exists and this user can read it' );
     my @out;
     while ( my $line = <$fh> ) {
@@ -584,6 +588,7 @@ sub _read_jsonl ($self, $r, $file) {
 }
 
 sub _read_csv ($self, $r, $file) {
+    Odoo::Ops::Input->check_file( $file, 'source reader' );
     my $csv = Text::CSV_XS->new( { binary => 1, auto_diag => 0, sep_char => $r->{sep} // ',' } );
     open my $fh, '<:encoding(UTF-8)', $file
         or Odoo::Error->throw( kind => 'usage', message => "cannot read $file: $!", fix => 'check the path exists and this user can read it' );
@@ -722,6 +727,7 @@ sub _credential_path ($self, $name, $ext = 'dsn') {
 }
 
 sub _read_json ($file) {
+    Odoo::Ops::Input->check_file( $file, 'source reader' );
     open my $fh, '<:raw', $file or Odoo::Error->throw( kind => 'usage', message => "cannot read $file: $!", fix => 'check the path exists and this user can read it' );
     my $raw = do { local $/; <$fh> };
     close $fh;

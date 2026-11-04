@@ -8,6 +8,7 @@ no warnings 'experimental::signatures';
 use Digest::SHA ();
 use JSON::PP ();
 use Odoo::JSON ();
+use Odoo::Ops::Input ();
 
 use File::Basename ();
 use File::Spec ();
@@ -446,10 +447,9 @@ sub save ($self, $path) {
 }
 
 sub load ($class, $path) {
-    open my $fh, '<', $path
-        or Odoo::Error->throw( kind => 'config', message => "cannot read plan $path: $!" );
-    my $raw = do { local $/; <$fh> };
-    close $fh;
+    Odoo::Ops::Input->check_file( $path, 'plan' );
+    -r $path or Odoo::Error->throw( kind => 'config', message => "cannot read plan $path: $!" );
+    my $raw = Odoo::Ops::Input->slurp( $path, 'plan' );
     my $h = eval { Odoo::Ops::json()->decode($raw) }
         or Odoo::Error->throw( kind => 'config', message => "plan $path is not valid JSON" );
     my $plan = $class->from_hash($h);
