@@ -1201,6 +1201,10 @@ sub revert_plan ($class, $ctx, $journal_path, %o) {
             );
             $scope{ $c->{model} }{$_} = 1 for qw(read write);
         }
+        elsif ( $c->{action} eq 'call' && ( $c->{method} // '' ) eq 'message_post' ) {
+            # the message_post of a thread: the message it made is emptied the way discuss.delete does it
+            $class->_revert_post( $ctx, $plan, $c, $c->{returned}, \%scope );
+        }
         elsif ( $c->{action} eq 'custom' ) {
             my ( $undo, $why, $handler ) = $class->_undo_custom($c);
             # what the action made is named on the revert's line; the revert never plans a change to it
@@ -1260,6 +1264,46 @@ sub revert_plan ($class, $ctx, $journal_path, %o) {
         if %{ $inbound->{unknown} };
     $plan->set_scope($ps);
     return $plan->finalize;
+}
+
+# The inverse of a message_post: the message it made (the id the journal holds as the method's return value) is
+# emptied by discuss.delete, planned as this login, so a message Odoo would refuse is held with the reason
+# (not-author, series) before anything is sent. A journal that did not record the id holds as irreversible.
+sub _revert_post ($class, $ctx, $plan, $c, $ret, $scope) {
+    my @ids = _returned_ids($ret);
+    my $on  = "$c->{model}" . ( defined $c->{id} ? " $c->{id}" : '' );
+    if ( @ids != 1 ) {
+        $plan->add(
+            bucket => 'irreversible', action => 'hold', model => $c->{model},
+            of_seq => $c->{seq}, undoes => $c->{seq},
+            reason => "message_post on $on: the journal did not record the id of the message it made (a run from before 0.45), so there is no message to take back by id",
+        );
+        return;
+    }
+    my $mid = $ids[0];
+    require Odoo::Ops::Discuss::Delete;
+    my $dp = eval { Odoo::Ops::Discuss::Delete->new( ctx => $ctx, params => { message => $mid } )->run };
+    if ( my $e = $@ ) {
+        die $e if !( blessed($e) && $e->isa('Odoo::Error') && ( $e->kind // '' ) eq 'refused' );
+        $plan->add( bucket => ( $e->code // 'series' ), action => 'hold', model => $c->{model}, of_seq => $c->{seq}, undoes => $c->{seq},
+            reason => "message_post on $on made message $mid: " . $e->message );
+        return;
+    }
+    my %ch = %{ $dp->changes->[0] };
+    my $why = "undo message_post on $on: message $mid is emptied the way Odoo's client empties a note (the record stays, with its body removed)";
+    if ( $ch{action} eq 'custom' ) {
+        %ch = ( %ch, bucket => 'undo-post', key => "undo:message:$mid", unmakes => 1, reason => $why, of_seq => $c->{seq}, undoes => $c->{seq} );
+        $plan->add(%ch);
+        my $op = bless { ctx => $ctx, params => {} }, 'Odoo::Ops::Discuss::Delete';
+        my $hs = $op->scope_for('apply');
+        for my $m ( keys %$hs ) { $scope->{$m}{$_} = 1 for @{ $hs->{$m} } }
+        return;
+    }
+    $plan->add(
+        bucket => ( $ch{action} eq 'skip' ? 'undo-post' : $ch{bucket} ), action => $ch{action}, model => $c->{model}, id => $mid,
+        of_seq => $c->{seq}, undoes => $c->{seq}, reason => "message_post on $on made message $mid: " . ( $ch{reason} // '' ),
+    );
+    return;
 }
 
 # The reason a restored value would be refused by Odoo, from the behaviour file's guards: the file says which write

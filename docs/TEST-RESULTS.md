@@ -2799,3 +2799,24 @@ on every channel type; 19 only on a group or a chat. (4) 16 has no pinned messag
 member row's unlink, which Odoo allows for an administrator and for the row's own login. (6) A journal entry of a `call` change with `id_ref` carried no id; the runner now
 records the id it resolved. (7) The `id_ref` of a `call` (and a `write`) was documented nowhere; it is now in the `Odoo::Ops::Plan` POD and `docs/OPS.md`. 17 not probed; 19 was probed
 beyond the 16 and 18 the spec asked for.
+
+## chatter-45: a note a run posted can be taken back (2026-11-07)
+
+Offline, `./scripts/run-tests.sh --summary`: 196 files, 14,443 tests, green. New `t/174-chatter45.t` (28 checks each on the discuss fixture as 16, 18 and 19: the author
+empties a note on a record, the plan's line, the read-back, the revert of a `message_post` call, a journal without the message id, `not-author`, the administrator's
+exception, a comment held `series` on 16 and emptied on 18 and 19, a channel message planned as before). The test numbers 171 and 172 of the specification were taken
+by import-44, so the files are 174 and 175.
+
+Live, `./scripts/live-proof.sh 16|18|19 t/175-chatter45-live.t`, 2026-11-07: 31 checks on 16, 30 on 18, 30 on 19, all pass. A stamped partner takes notes through
+`message_post` (an operation that plans the call, `test.postnote`): the administrator's note is emptied by `discuss.delete` (record named, body reads empty, the message
+record stays, a second plan finds it empty, the revert of the delete holds); a second note is emptied by `oom-ops revert` of the post (`undo-post`); a stamped internal user
+with the contact-creation group is held `not-author` on the administrator's note and empties and reverts its own; a comment is held `series` on 16 (and the route itself
+answers `Only logged notes can have their content updated`) and emptied on 18 and 19. Regression the same day: `t/64-discuss-live.t`, `t/170-discuss44-live.t` on 16
+and 18, `t/162-revert43-live.t` on 18.
+
+Findings: (1) 16 empties a logged note only; 17 (source), 18 and 19 empty a comment of any subtype. (2) `message_post` answers an integer on 16 and 18 and a list of one id on
+19; the journal of a `call` keeps either. (3) A login without the Administration/Access Rights group cannot read `ir.model.data` on 16, so the note subtype is resolved with
+`check_object_reference`. (4) `mail.message.tracking_value_ids` is not in a non-administrator's `fields_get` (16), so the profile does not map it; Odoo's tracking refusal is left to
+Odoo. (5) An internal user with no further group cannot post on a partner (16: no write on `res.partner`; 18 and 19: no create on the message), so the live test grants the stamped
+login `base.group_partner_manager`. (6) A revert is planned by the login that applied the run or an administrator, so `not-author` in a revert's plan arises for an administrator-only
+rule on a note another login wrote; the plain case is the direct `discuss.delete`. 17 not probed.
