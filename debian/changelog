@@ -1,3 +1,9 @@
+libodoo-oom-perl (0.45) trixie; urgency=medium
+
+  * Specified: chatter-45.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 07 Nov 2026 12:00:00 +0000
+
 libodoo-oom-perl (0.44) trixie; urgency=medium
 
   * Specified: verify-44, discuss-44, import-44, sbom-44.
