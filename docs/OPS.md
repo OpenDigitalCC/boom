@@ -153,7 +153,7 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   The runner resolves both once the create is done, and a `call` or a `custom` change then runs on the new id; the journal entry
   of the later change carries the id it resolved. A name no earlier change makes is refused when the change is added (`usage`,
   `id_ref 'name' is not created by an earlier change`). A `call` has no inverse, so a revert unlinks the create and holds the
-  call `irreversible`. One plan that makes a channel and adds two members to it:
+  call `irreversible` (a `message_post` is the exception; see Discuss). One plan that makes a channel and adds two members to it:
 
         my $plan = Odoo::Ops::Plan->new( op => 'mine', instance => $ctx->instance );
         $plan->add( bucket => 'make', action => 'create', model => 'discuss.channel', ref => 'chan', key => 'chan',
@@ -4126,6 +4126,26 @@ user who can reach the channel, which is why that path is not used. The
 revert of a delete is held `irreversible` (the text and files are gone for good);
 the revert of a post is a `discuss.delete` of the message it made, and its plan
 says what Odoo leaves.
+
+`discuss.delete` also empties a note on a record's chatter (a message whose `model` is a
+record's model, not the channel's): the same route, so the record's history shows the note
+removed. The plan names the record (`model`, id and the name Odoo keeps on the message), the
+author, the subtype and the date, and says the delete has no revert. Odoo's rule by series
+(`behaviours/mail.message/`): 16 empties a comment of subtype Note only (a comment people
+are mailed is refused: `Only logged notes can have their content updated on model 'M'`);
+17, 18 and 19 empty a comment of any subtype; none empties a message with tracking values or
+one that is not a `comment`; on every series the route answers 404 unless the login wrote the
+message or is an administrator. The plan holds what it can say beforehand: `not-author` when
+the author is not the login and the login is no administrator (naming the author), and
+`series` on 16 for a comment that is not a note (Odoo's words, the subtype named). The
+read-back proves the body is empty (Odoo's edited marker alone on 18 and 19).
+
+The revert of a `call` change whose method is `message_post` is the same `discuss.delete`: the
+journal keeps what the call returned (the message id on 16 and 18, a list of one id on 19), and
+`oom-ops revert` plans the delete of that message as the login that reverts, so a note the login
+may not empty is held (`not-author`, `series`) in the revert's plan. A journal that holds no
+message id (a `call` journalled by a version that did not keep a return value) is held
+`irreversible`, saying the id was not recorded. The message record stays, emptied.
 
 The two web routes need a web session as the login. A config with
 `credential = password` (or a session the caller carries) has one. A config with

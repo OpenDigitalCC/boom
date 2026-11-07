@@ -1,0 +1,16 @@
+# mail.message, Odoo 18. Emptying a message the way Odoo's client does (discuss.delete on a record's chatter, and the revert of a message_post).
+# Evidence grade for this file: live 2026-11-07; source 18.0 mail controllers/thread.py mail_message_update_content (_get_with_access create, _is_message_editable) and mail_thread._check_can_update_message_content.
+# message_post answers the new message's id (a bare id), which a journal keeps as the change's returned value (live 2026-11-07).
+model: mail.message
+series: 18
+module: mail
+routes:
+  empty_message:
+    via: /mail/message/update_content
+    why: "Odoo's client empties a message at this web route; _message_update_content is private. Who: the login needs create access to the message (write or create on the record) and must be the message's author or an administrator, else the route answers 404 Not Found. What: a comment (message_type comment) without tracking values, of any subtype (a note and a comment alike). Result: the body is Odoo's edited marker (a span with no text) once emptied, attachments deleted, the record stays."
+    evidence: "source 18.0 mail controllers/thread.py mail_message_update_content (_get_with_access create, _is_message_editable) and mail_thread._check_can_update_message_content; live 2026-11-07 t/175-chatter45-live.t on 18"
+effects:
+- 'on': write
+  fields: [body]
+  effect: "A write of body over RPC changes the text without the checks of the route (the author or an administrator; a comment (message_type comment) without tracking values, of any subtype (a note and a comment alike)); discuss.delete empties a message by the route so the record's history shows it removed."
+  evidence: "source 18.0 mail controllers/thread.py mail_message_update_content (_get_with_access create, _is_message_editable) and mail_thread._check_can_update_message_content; live 2026-11-07 t/175-chatter45-live.t on 18"

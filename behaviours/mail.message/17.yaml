@@ -1,0 +1,16 @@
+# mail.message, Odoo 17. Emptying a message the way Odoo's client does (discuss.delete on a record's chatter, and the revert of a message_post).
+# Evidence grade for this file: not probed; source 17.0 mail controllers/thread.py mail_message_update_content and mail_thread._check_can_update_message_content.
+# message_post answers the new message's id (a bare id), which a journal keeps as the change's returned value (live 2026-11-07).
+model: mail.message
+series: 17
+module: mail
+routes:
+  empty_message:
+    via: /mail/message/update_content
+    why: "Odoo's client empties a message at this web route; _message_update_content is private. Who: the route answers 404 unless the login is the message's author or an administrator. What: a comment (message_type comment) without tracking values, of any subtype (no logged-note subtype check). Result: the body is Odoo's edited marker (a span with no text) once emptied, attachments deleted, the record stays."
+    evidence: "source 17.0 mail controllers/thread.py mail_message_update_content and mail_thread._check_can_update_message_content; not probed (the cluster's 17 instance shares the host's one spare name with 18)"
+effects:
+- 'on': write
+  fields: [body]
+  effect: "A write of body over RPC changes the text without the checks of the route (the author or an administrator; a comment (message_type comment) without tracking values, of any subtype (no logged-note subtype check)); discuss.delete empties a message by the route so the record's history shows it removed."
+  evidence: "source 17.0 mail controllers/thread.py mail_message_update_content and mail_thread._check_can_update_message_content; not probed (the cluster's 17 instance shares the host's one spare name with 18)"

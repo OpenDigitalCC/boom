@@ -289,7 +289,7 @@ my $posted;
         return $pl->changes->[0]{reason};
     };
     like( $held->( 'ann', 'unknown-message', message => 999 ), qr/message 999/, 'unknown message' );
-    like( $held->( 'ann', 'not-a-channel-message', message => 51 ), qr/not on a channel/, 'a record\'s chatter is not this operation\'s' );
+    like( $held->( 'ann', 'series', message => 51 ), qr/Only logged notes can have their content updated on model 'res.partner'/, 'a comment on a record\'s chatter is held on 16, in Odoo\'s words' );
 
     my $plan = run_op( $fake, 'ann', 'discuss.delete', message => 2 );
     my $c = change($plan);

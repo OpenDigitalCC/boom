@@ -48,6 +48,8 @@ sub _fields ($CH, $MEM, $series = 16) {
         'ir.attachment' => { name => $c->(), datas => $c->(), res_model => $c->(), res_id => { type => 'integer' }, mimetype => $c->(),
             file_size => { type => 'integer' }, checksum => $c->() },
         'ir.model'      => { model => $c->(), transient => { type => 'boolean' } },
+        'ir.model.data' => { module => $c->(), name => $c->(), model => $c->(), res_id => { type => 'integer' } },
+        'mail.message.subtype' => { name => $c->(), display_name => $c->() },
         $CH  => { name => $c->(), channel_type => $c->(), member_count => { type => 'integer' }, active => { type => 'boolean' },
             description => { type => 'text', store => 1 }, channel_partner_ids => { type => 'many2many', relation => 'res.partner' } },
         $MEM => {
@@ -61,6 +63,8 @@ sub _fields ($CH, $MEM, $series = 16) {
             date => { type => 'datetime' }, body => { type => 'html', store => 1 }, parent_id => { type => 'many2one', relation => 'mail.message' },
             attachment_ids => { type => 'many2many', relation => 'ir.attachment' }, partner_ids => { type => 'many2many', relation => 'res.partner' },
             message_type => $c->(), create_uid => { type => 'many2one', relation => 'res.users' }, display_name => $c->(),
+            subtype_id => { type => 'many2one', relation => 'mail.message.subtype' },
+            record_name => $c->(),
             ( $series >= 17 ? ( pinned_at => { type => 'datetime' } ) : () ),
         },
     );
@@ -72,6 +76,13 @@ sub new ($class, %args) {
     my $CH  = $series >= 18 ? 'discuss.channel'        : 'mail.channel';
     my $MEM = $series >= 18 ? 'discuss.channel.member' : 'mail.channel.member';
     my %methods = (
+        "ir.model.data.check_object_reference" => sub ( $fake, $margs, $kw ) {
+            my ( $row ) = grep { $_->{module} eq $margs->[0] && $_->{name} eq $margs->[1] } values %{ $fake->{data}{'ir.model.data'} };
+            return $row ? [ $row->{model}, $row->{res_id} ] : _fault( 'ValueError', "External ID not found: $margs->[0].$margs->[1]" );
+        },
+        "res.users.has_group" => sub ( $fake, $margs, $kw ) { $fake->{admins}{ $fake->{caller_uid} } ? 1 : 0 },
+        # a record with a chatter (mail.thread): res.partner
+        'res.partner.message_post' => sub ( $fake, $margs, $kw ) { $fake->_post_on_record( 'res.partner', $margs->[0][0], $kw ) },
         "$CH.message_post" => sub ( $fake, $margs, $kw ) { $fake->_post( $margs->[0][0], $kw ) },
         "$CH.create"       => sub ( $fake, $margs, $kw ) { $fake->_create_channel( $margs->[0] ) },
         "$CH.add_members"  => sub ( $fake, $margs, $kw ) { $fake->_add_members( $margs->[0][0], $kw ) },
@@ -97,6 +108,8 @@ sub new ($class, %args) {
                 map { { id => $_->[0], channel_id => $_->[1], partner_id => $_->[2], seen_message_id => $_->[3], message_unread_counter => 0 } }
                 ( [ 1, 1, 101, 2 ], [ 2, 1, 102, 3 ], [ 3, 2, 101, undef ], [ 4, 2, 102, undef ] )
             ],
+            'mail.message.subtype' => [ { id => 1, name => 'Discussions', display_name => 'Discussions' }, { id => 2, name => 'Note', display_name => 'Note' } ],
+            'ir.model.data' => [ { id => 1, module => 'mail', name => 'mt_comment', model => 'mail.message.subtype', res_id => 1 }, { id => 2, module => 'mail', name => 'mt_note', model => 'mail.message.subtype', res_id => 2 } ],
             'ir.attachment' => [ { id => 1, name => 'count.txt', res_model => $CH, res_id => 1, datas => 'aGVsbG8=' } ],
             'mail.message' => [
                 { id => 1, model => $CH, res_id => 1, author_id => 101, date => '2026-10-17 09:00:00', body => '<p>Count starts at nine</p>', message_type => 'comment', attachment_ids => [], partner_ids => [] },
@@ -251,6 +264,19 @@ sub _post ( $self, $cid, $kw ) {
     return $self->{series} >= 19 ? [$id] : $id;    # 19 answers the recordset as a list of ids
 }
 
+# message_post on a record (mail.thread): a comment by default, a note when subtype_xmlid says mail.mt_note; answers the id (19 a list)
+sub _post_on_record ( $self, $model, $rid, $kw ) {
+    my $rec = $self->{data}{$model}{$rid} or _fault( 'MissingError', "$model $rid gone" );
+    my $pid = $self->partner_of( $self->{caller_uid} );
+    my $x = $kw->{subtype_xmlid} // 'mail.mt_comment';
+    my $id = $self->insert( 'mail.message', {
+        model => $model, res_id => $rid, author_id => $pid, date => '2026-10-17 11:00:00', record_name => $rec->{name},
+        body => $kw->{body} // '', message_type => $kw->{message_type} // 'notification',
+        subtype_id => ( $x eq 'mail.mt_note' ? 2 : 1 ), attachment_ids => [], partner_ids => [],
+    } );
+    return $self->{series} >= 19 ? [$id] : $id;
+}
+
 # the web routes of Odoo's own client, as the user whose session this is
 sub route ( $self, $path, $params, $uid ) {
     my $pid = $self->partner_of($uid);
@@ -277,7 +303,14 @@ sub route ( $self, $path, $params, $uid ) {
         _fault( 'TypeError', 'mail_message_update_content() got an unexpected keyword argument \'body\'' ) if $s >= 19 && exists $params->{body};
         my $msg = $self->{data}{'mail.message'}{ $params->{message_id} } or $not_found->();
         $not_found->() if $msg->{author_id} != $pid && !$self->{admins}{$uid};
+        if ( $msg->{model} ne $self->{CH} ) {
+            _fault( 'UserError', "Only logged notes can have their content updated on model '$msg->{model}'" ) if $s == 16 && ( $msg->{subtype_id} // 0 ) != 2;
+            _fault( 'UserError', 'Messages with tracking values cannot be modified' ) if @{ $msg->{tracking_value_ids} // [] };
+            _fault( 'UserError', 'Only messages type comment can have their content updated' ) if $msg->{message_type} ne 'comment';
+        }
+        else {
         _fault( 'UserError', "Only messages type comment can have their content updated on model '$self->{CH}'" ) if $msg->{message_type} ne 'comment';
+        }
         delete $self->{data}{'ir.attachment'}{$_} for @{ $msg->{attachment_ids} };
         # 18 and 19 leave Odoo's edited marker where the body was; 19 also clears the parent
         $msg->{body} = $s >= 18 ? '<span class="o-mail-Message-edited"></span>' : '';

@@ -190,7 +190,7 @@ sub web_call ( $client, $path, $params ) {
         if ( blessed($err) && $err->isa('Odoo::Error') && $err->kind eq 'fault' && ( $err->message // '' ) =~ /\b404\b/ ) {
             Odoo::Error->throw(
                 kind        => 'fault',
-                message     => $err->message . "\nOdoo's route answers 404 Not Found when the login is no member of the channel, "
+                message     => $err->message . "\nOdoo's route answers 404 Not Found when the login can reach neither the channel nor the record, "
                     . 'or when it did not write the message and is no administrator',
                 fault_class => $err->fault_class,
                 code        => $err->code,
@@ -265,7 +265,7 @@ sub message_row ( $op, $message_id ) {
     my $p = $op->profile;
     my $f = sub ($lf) { $p->field( message => $lf ) };
     my $rows = $op->model('message')->search_read( [ [ 'id', '=', 0 + $message_id ] ],
-        [ map { $f->($_) } qw(model res_id author body parent attachments type) ] );
+        [ map { $f->($_) } qw(model res_id author date body parent attachments type subtype record) ] );
     return undef if !@$rows;
     my $r = $rows->[0];
     return {
@@ -277,7 +277,30 @@ sub message_row ( $op, $message_id ) {
         parent      => id_of( $r->{ $f->('parent') } ),
         attachments => [ @{ $r->{ $f->('attachments') } // [] } ],
         type        => $r->{ $f->('type') },
+        model       => $r->{ $f->('model') },
+        res_id      => $r->{ $f->('res_id') },
+        date        => $r->{ $f->('date') },
+        subtype     => id_of( $r->{ $f->('subtype') } ),
+        subtype_name => name_of( $r->{ $f->('subtype') } ),
+        record      => $r->{ $f->('record') },
     };
+}
+
+=head2 note_subtype($op)
+
+The id of Odoo's logged-note subtype (C<mail.mt_note>) when the series empties
+only notes (the profile's C<edit_subtype>), or undef. It is read from
+C<ir.model.data.check_object_reference> by its external id.
+
+=cut
+
+sub note_subtype ($op) {
+    my $x = $op->profile->action('edit_subtype');
+    return undef if !length $x;
+    my ( $mod, $name ) = split /\./, $x, 2;
+    # check_object_reference is a public method any internal login may call; a read of ir.model.data is for administrators
+    my $ref = eval { $op->client->execute_kw( 'ir.model.data', 'check_object_reference', [ $mod, $name ] ) };
+    return ref $ref eq 'ARRAY' ? $ref->[1] : undef;
 }
 
 =head2 people($op, \@given)

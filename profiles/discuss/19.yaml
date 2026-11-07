@@ -25,6 +25,7 @@ actions:
   pin_message: set_message_pin                   # public, on the channel: ( message_id, pinned )
   empty_route: /mail/message/update_content         # JSON-RPC; the author or an administrator
   empty_shape: update_data
+  edit_subtype: ''                              # 17 to 19 empty a comment of any subtype (message_type comment, no tracking values)
 models:
   channel:
     model: discuss.channel
@@ -56,6 +57,8 @@ models:
       mentions: partner_ids
       pinned: pinned_at               # set while the message is pinned
       type: message_type              # comment | notification | user_notification | email ...
+      subtype: subtype_id             # mail.mt_note for a logged note, mail.mt_comment for a message people send
+      record: record_name             # the name of the record the message is on
   attachment:
     model: ir.attachment
     fields:

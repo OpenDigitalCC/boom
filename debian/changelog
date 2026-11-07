@@ -1,6 +1,14 @@
 libodoo-oom-perl (0.45) trixie; urgency=medium
 
   * Specified: chatter-45.
+  * chatter-45: `discuss.delete` empties a note on a record's chatter the way Odoo's client
+    does (the plan names the record, author, subtype and date, and says it has no revert);
+    it holds `not-author` (the author is not the login and the login is no administrator) and,
+    on 16, `series` (a comment that is not a logged note); 17 to 19 empty a comment of any
+    subtype. `oom-ops revert` gives a `call` of `message_post` its inverse, a `discuss.delete`
+    of the message the call returned, planned as the login that reverts; a journal with no
+    message id holds, saying so. Behaviour files `behaviours/mail.message/16..19.yaml` record
+    the route's rule by series; the discuss profiles name the message's `subtype` and `record`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Sat, 07 Nov 2026 12:00:00 +0000
 
