@@ -24,6 +24,7 @@ actions:
   pin_message: ''                                # 16 has no pinned messages (no pinned_at, no set_message_pin)
   empty_route: /mail/message/update_content         # JSON-RPC; message_id, body, attachment_ids; the author or an administrator
   empty_shape: flat
+  edit_subtype: mail.mt_note                  # 16 empties only a logged note (subtype mt_note); a comment is refused in Odoo's words
 models:
   channel:
     model: mail.channel
@@ -54,6 +55,8 @@ models:
       attachments: attachment_ids
       mentions: partner_ids
       type: message_type              # comment | notification | user_notification | email ...
+      subtype: subtype_id             # mail.mt_note for a logged note, mail.mt_comment for a message people send
+      record: record_name             # the name of the record the message is on
   attachment:
     model: ir.attachment
     fields:

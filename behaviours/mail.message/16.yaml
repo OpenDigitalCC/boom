@@ -1,0 +1,16 @@
+# mail.message, Odoo 16. Emptying a message the way Odoo's client does (discuss.delete on a record's chatter, and the revert of a message_post).
+# Evidence grade for this file: live 2026-11-07; source 16.0 mail controllers/discuss.py mail_message_update_content, mail_thread._check_can_update_message_content and mail_message._compute_is_current_user_or_guest_author.
+# message_post answers the new message's id (a bare id), which a journal keeps as the change's returned value (live 2026-11-07).
+model: mail.message
+series: 16
+module: mail
+routes:
+  empty_message:
+    via: /mail/message/update_content
+    why: "Odoo's client empties a message at this web route; _message_update_content is private. Who: the route answers 404 unless the login is the message's author (author_id is the login's partner) or an administrator (_is_admin). What: a logged note only: the message's subtype must be mail.mt_note (a comment with subtype mail.mt_comment is refused: Only logged notes can have their content updated on model MODEL), it must have no tracking values (Messages with tracking values cannot be modified) and be of message_type comment (Only messages type comment can have their content updated). Result: body '' and the attachments deleted; the record stays."
+    evidence: "source 16.0 mail controllers/discuss.py mail_message_update_content, mail_thread._check_can_update_message_content and mail_message._compute_is_current_user_or_guest_author; live 2026-11-07 t/175-chatter45-live.t on 16"
+effects:
+- 'on': write
+  fields: [body]
+  effect: "A write of body over RPC changes the text without the checks of the route (the author or an administrator; a logged note only: the message's subtype must be mail.mt_note (a comment with subtype mail.mt_comment is refused: Only logged notes can have their content updated on model MODEL), it must have no tracking values (Messages with tracking values cannot be modified) and be of message_type comment (Only messages type comment can have their content updated)); discuss.delete empties a message by the route so the record's history shows it removed."
+  evidence: "source 16.0 mail controllers/discuss.py mail_message_update_content, mail_thread._check_can_update_message_content and mail_message._compute_is_current_user_or_guest_author; live 2026-11-07 t/175-chatter45-live.t on 16"
