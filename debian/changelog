@@ -1,3 +1,9 @@
+libodoo-oom-perl (0.46) trixie; urgency=medium
+
+  * Specified: configure-46, delete-46.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 17 Nov 2026 12:00:00 +0000
+
 libodoo-oom-perl (0.45) trixie; urgency=medium
 
   * Specified: chatter-45.
