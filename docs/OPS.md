@@ -1150,7 +1150,9 @@ with none is held `no-country`, naming it). On 17 to 19 the call is
 the method is not `.model`, so over RPC its first argument is the record
 ids, and a code placed there is what Odoo answered with
 `missing 1 required positional argument: 'template_code'`. On 16 the generic
-chart is the module `l10n_generic_coa`, installed as before. The chart row is
+chart is the module `l10n_generic_coa`, installed as before, and it is the
+only chart 16 gives: any other `chart:` value is refused there (a country's
+chart on 16 is its `l10n_` module, through `modules.install`). The chart row is
 planned after the company write, so a `country` set in the same file is the
 one used. The read-back proves the company's chart field is set and that the
 company has at least one `account.journal`; the journal count is in the

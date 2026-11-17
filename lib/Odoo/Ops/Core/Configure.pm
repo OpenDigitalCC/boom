@@ -560,7 +560,13 @@ sub _plan_chart ($self, $plan, $cf, $cid, $cur, $v, $new_country) {
         }
         else { $vals{code} = $v eq 'generic' ? 'generic_coa' : "$v" }
     }
-    else { @calls = ( [ 'ir.module.module', 'search' ], [ 'ir.module.module', 'button_immediate_install' ] ) }
+    else {
+        # 16 has one chart to give, the generic module; a country or a template code would be installed as generic
+        # without a word, so it is refused instead
+        Odoo::Error->throw( kind => 'usage', message => "company: chart '$v' is not available on 16, which loads only the generic chart (the module l10n_generic_coa)",
+            fix => 'use chart: generic, or install the country\'s l10n module through modules.install' ) if $v ne 'generic';
+        @calls = ( [ 'ir.module.module', 'search' ], [ 'ir.module.module', 'button_immediate_install' ] );
+    }
     $plan->add( bucket => 'chart', action => 'custom', model => 'account.chart.template', handler => $self->op_name,
         kind => 'chart', key => 'company:chart', id => $cid, vals => \%vals,
         calls => [ @calls, [ 'res.company', 'read' ], [ 'account.journal', 'search_count' ] ],

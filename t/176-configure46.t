@@ -121,6 +121,13 @@ sub by_key ($plan) { return { map { $_->{key} => $_ } @{ $plan->changes } } }
     is( $fake->record( 'ir.module.module', 1 )->{state}, 'installed', 'module installed' );
 }
 
+# 16 gives only the generic chart: another value is refused, never installed as generic without a word
+for my $v (qw(be country)) {
+    my $fake = make_fake( 16, [ [ 1, 'Main Co', 5 ] ], [] );
+    my $e    = caught { run_op( $fake, "company:\n  chart: $v\n" ) };
+    like( "$e", qr/chart '\Q$v\E' is not available on 16/, "16 refuses chart: $v" );
+}
+
 # --- K-1: chart: country ------------------------------------------------------------------------
 {
     my @calls;

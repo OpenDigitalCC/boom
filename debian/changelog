@@ -24,6 +24,8 @@ libodoo-oom-perl (0.46) trixie; urgency=medium
     revert holds each change, naming the journal entry that keeps the before-image. The first
     rules: draft payslips and payslip batches (18), draft mailings (16, 18) and timesheet lines
     on a sheet in `new` or `draft` (18).
+  * configure-46 (review): on 16 a `chart:` value other than `generic` is refused; it
+    was installed as the generic chart without a word.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 17 Nov 2026 12:00:00 +0000
 
