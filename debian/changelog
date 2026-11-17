@@ -12,6 +12,18 @@ libodoo-oom-perl (0.46) trixie; urgency=medium
     `settings` section that would write a company the file did not name (settings act on the
     signed-in user's company). A company rename heads the plan as a note. `try_loading` is listed
     for `core.action` in `behaviours/account.chart.template/17..19.yaml` (16 as a records entry).
+  * delete-46: `core.delete` removes named records of a model whose behaviour file carries a
+    `delete:` rule (`states`, `noun`, `parent`, `evidence`; a subset of `unlink_requires`),
+    through Odoo's own `unlink`, as one call on the ids together. The plan names each record,
+    the records Odoo deletes with it (every stored many2one with `on_delete = cascade`, three
+    levels), its attachments and messages, and the records that stay and lose their link; the
+    before-image is a full read of the stored fields (a binary field by name and byte length).
+    A model with no rule is refused `not-deletable`; more than 20 records without `marker` is
+    refused `too-many`; `marker` holds a record whose name lacks it. Holds: `unknown-record`,
+    `not-deletable-state`, `no-marker`, `cascade-state`, `cascade-deep`. There is no revert: a
+    revert holds each change, naming the journal entry that keeps the before-image. The first
+    rules: draft payslips and payslip batches (18), draft mailings (16, 18) and timesheet lines
+    on a sheet in `new` or `draft` (18).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 17 Nov 2026 12:00:00 +0000
 

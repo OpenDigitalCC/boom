@@ -2846,3 +2846,30 @@ required positional argument`; `_load` raises `Only administrators can install c
 four positional arguments), reporting the journals and accounts made. (4) On 16 the chart for a second company cannot be loaded by configure: the module path only reaches a company
 that exists without a chart when the module is installed (unchanged, outside this piece). (5) The `ldap` section's company still defaults to the first company; it is its own explicit
 `company:` per entry. 17 not probed (not reachable on this host).
+
+## delete-46: core.delete, a general delete with guard rails (2026-11-17)
+
+Offline, `./scripts/run-tests.sh --summary`: 198 files, 14,549 tests, green. New `t/178-delete46.t` (94 checks on the fake as an 18 and as a 16): the `delete:` behaviour key and its
+checks (shape, evidence, subset of `unlink_requires`, a parent rule), the refusals (`not-deletable` naming the deletable models, `too-many` at 21 without a marker, a usage
+error for an empty marker), the holds (`unknown-record`, `not-deletable-state`, `no-marker` case-sensitive, `cascade-state`, `cascade-deep` with the path), the cascade named from
+`ir.model.fields` (lines, attachments, messages; a set-null record named as staying), the before-image with a binary field as name and length only (its content is nowhere in the plan),
+one `unlink` call for the set, the journal's full read, a fault in Odoo's words with nothing deleted, and a revert that holds each change naming the record and the journal entry.
+
+Live, `./scripts/live-proof.sh 16|18 t/179-delete46-live.t`, 2026-11-17: 9 checks on 16 and 9 on 18, all pass. A model with no `delete:` key (`res.partner`) is refused
+`not-deletable`, naming the series and the models deletable on it, and the stamped partner is untouched; a stamped draft mailing is planned and deleted by `core.delete` and read back
+absent (verified); a second stamped mailing is held `no-marker` for a marker its subject lacks. On the plain 19 the same file ran 4 checks (the refusal; no mailing rule for 19).
+
+**Not run: the hr18 part of `t/179-delete46-live.t`** (the payslip batch and its two draft payslips, a computed payslip held `not-deletable-state`, a draft payslip deleted with its
+lines named, the timesheet line on a sheet waiting for review). The key login `td34-hr18-test` stopped authenticating on 2026-11-17 (`oom-ops run core.whoami --conf tmp/ops-hr18-key.conf`:
+authentication failed, Odoo answered false); the administrator password config answers, but using it for this run was refused, so the file has not run on hr18. The payroll and timesheet
+rules in the behaviour files are written from the OCA source and proved offline only, and say so in their `evidence`. The file skips those blocks where `payroll` and `hr_contract`
+are not installed (the plain 16, 18 and 19).
+
+Findings, from the OCA 18.0 source on the cluster (`odoo-cluster/custom/odoo18`): (1) `hr.payslip.line`, `hr.payslip.worked_days` and `hr.payslip.input` point at the payslip with
+`ondelete="cascade"`, so a payslip takes its lines with it. (2) `hr.payslip.payslip_run_id` has no `ondelete` (set null): deleting a payslip batch does NOT delete its payslips, they stay with the
+link cleared, so the plan of a batch says its payslips stay, and the two payslips are deleted by their own call. (3) `hr.payslip.run` has no `unlink` override, so Odoo deletes a batch in any state;
+`core.delete` limits it to `draft` by the owner's ruling. (4) `hr.payslip.unlink` refuses a state outside draft and cancelled; the custom `payroll_posted_lock` adds a refusal for a posted-locked
+payslip, passed through in Odoo's words. (5) `hr_timesheet.sheet.state` is `new`, `draft`, `confirm` (Waiting Review) or `done` (Approved); `account.analytic.line.unlink` calls `_check_state`,
+which refuses a line whose sheet is in `confirm` or `done` (`You cannot modify an entry in a confirmed timesheet sheet`) and does not look at a line on no sheet; `sheet_id` has no `ondelete`.
+So the timesheet rule lets `new` and `draft` go (not only "not done"). (6) The journal of a `custom` change keeps `returned` and not `after`; the delete's evidence is `returned.says` and the verified
+count of the result. (7) Without a marker `core.delete` refuses more than 20 records as a whole, before any read. 17 not probed; 19 has no deletable model.

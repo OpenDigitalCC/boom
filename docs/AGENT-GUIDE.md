@@ -87,7 +87,6 @@ Where ids appear. The ids Odoo gave to what you made are in the `created` block 
 `apply` stops at the first failed change; the rest are `not_attempted` and the exit code is 3. `oom-ops resume --journal J` plans the rest. A failed change is not retried by running `apply` again: a run applies once. A caller that may send a request twice (an offline queue flushing on reconnect, a retried job) gives its own key, `--idem KEY` on `run`, `apply` and `approve` (`idem => KEY` in the library and the daemon): the same key with the same operation and parameters is answered with the first run, its plan while it is open and its result once applied (`repeat: 1`, nothing sent to Odoo again), and with another operation or other parameters it is `refused/idem-mismatch`; the key guards the request and says nothing about Odoo's data, so a record made outside OOM is not found by it and `unique_by` is still the guard on a field. Keep a key at least as long as you may retry: `runs close`, `withdraw` and removing the run free it.
 
 ## Machine-readable output
-
 `--json` prints one JSON object on stdout, strict JSON in UTF-8 (control characters escaped, the `html` strings included, so a program's own parser reads it without a relaxed mode); the hints and the `report:` lines go to stderr, so stdout parses. `run` of a write:
 
 ```bash
@@ -132,7 +131,6 @@ any command that fails        nothing; --json: { "error": ... }               'o
 ```
 
 ## The run registry
-
 Every `run`, `apply`, `revert` is a folder under the config's `runs_dir`, with `run.json`, `plan.json`, the approval, `journal.jsonl` and `result.json`. It is the memory you can rely on between calls: a plan path or a run id found there is still good until it expires (24 hours after planning, or `plan_ttl` seconds). Two plans of one operation made in the same second get ids that differ by a suffix: the second is `20261016113855-core.import-2`. A value over 64 KiB (`blob_min`) and every `datas` or `raw` of an `ir.attachment` is kept once in the run's `blobs/<sha256>` (0600), and the plan and journal hold `{ "blob": "sha256:...", "bytes": N, "type": "base64" }` in its place: `apply` reads it back and refuses a missing or changed one (`refused/blob`), `oom-ops show` lists the digests and sizes, and `runs close --purge` or removing the run folder removes them. The copy at rest is what lets an approved plan be applied later; a caller that wants none uses `approval = none` and removes the run after the apply.
 
 ```bash
@@ -487,8 +485,10 @@ refused/input-too-large  a rows, mapping or plan file, or a JSON/CSV value, is o
 transport/session-lost  core.report: the web session was lost, and opening it again did not help  the server needs a sticky session cookie or a shared session directory
 fault/second-factor-required  a session sign-in: the password was right and the user has two-factor on  ask the person for their Odoo authenticator code, then Odoo::Transport::Session complete_totp (OPS.md, two-factor sign-in)
 hold/already        sale.confirm and the other state operations, core.archive, core.unarchive: the record is in the target state already  none: nothing to do
-hold/unknown-record core.archive, core.unarchive, core.action or core.wizard: no record has that id or field value  core.read finds it (archived=1 for an inactive one)
+hold/unknown-record core.archive, core.unarchive, core.action, core.wizard or core.delete: no record has that id or field value  core.read finds it (archived=1 for an inactive one)
 hold/no-active-field  core.archive or core.unarchive: the model has no active field  none: the model cannot be archived
+refused/not-deletable  core.delete: the model has no delete rule in its behaviour file on this series (the message names the models that have one)  a model is deletable only when its file says so; core.archive keeps the record
+refused/too-many   core.delete: more than 20 records named and no marker; its holds are not-deletable-state, no-marker, cascade-state, cascade-deep  deleting has no revert: name a marker (--set marker=TEXT) or split the call
 refused/exists      core.report, core.fetch, core.skeleton: the file exists and overwrite is not set  pass --set overwrite=1
 hold/state          a state operation: Odoo does not allow that transition from the record's state (the reason names the states and the operation that gets there)  run the operation the reason names, then plan again
 hold/tag-not-allowed  prepare, mailing.subscribe: the contacts file names a tag that does not exist and Odoo's access check says this user may not create partner tags  make the tag first with a config that may (7.3), or leave the tags column empty

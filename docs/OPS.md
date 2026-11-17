@@ -906,6 +906,7 @@ When the key has expired, or the login is archived, or the key was deleted, the 
 | `core.skeleton` | read | a commented Source mapping for a model (`oom-ops skeleton`), as text or written to a file |
 | `core.archive` | write | records of any model archived through Odoo's own `action_archive` (see "Archiving and reading back"); `mailing.archive` is the mailing's own |
 | `core.unarchive` | write | the mirror: archived records brought back through `action_unarchive` |
+| `core.delete` | write | named records of a model whose behaviour file has a `delete:` rule, removed through Odoo's own `unlink` in the states the rule names, with the cascade named; no revert (see "Deleting records") |
 | `core.action` | write | one of Odoo's own methods (a button's action) called on records of any model, as the model's behaviour file lists it; the state before and after and Odoo's answer reported (see "Odoo's own actions") |
 | `core.wizard` | write | what a button's wizard does: the transient record created with values and the button's context, its method called, the target records read back |
 | `core.read` | read | records of any model read back (`search_read`), a many2one as id and label; the plain read, which an import's `--check` is not |
@@ -2364,6 +2365,46 @@ signal of "Data cache", which also says what `cached`, `age`, `checked` and
 
 Series: probed live on 16, 18 and 19 (`t/50-core-archive-read-live.t`,
 2026-10-16); 17 not probed.
+
+## Deleting records (`core.delete`)
+
+`core.delete` removes named records of a model whose behaviour file says they may be removed, in the states it names, through Odoo's own `unlink`. There is no
+revert: Odoo removes the records and what cascades from them, and a delete is the one change `oom-ops revert` cannot take back.
+
+    oom-ops run core.delete --conf C --set model=hr.payslip --set ids=41,42 --set marker="TEST COPY"
+    oom-ops run core.delete --conf C --set model=mailing.mailing --set ids=9
+
+What may be deleted is a behaviour fact, in a `delete:` key of `behaviours/<model>/<series>.yaml`, distinct from `unlink_requires` (what Odoo allows): `states` (the
+values of the state field in which a record may go), `noun`, `evidence`, and an optional `parent` (a many2one: the parent's state is read instead, so a timesheet line is
+judged by its sheet, and a line on no sheet may go). The file is refused (`config`, naming the file) when `states` are not among `unlink_requires` states for the same
+rule. The shipped rules: `hr.payslip` and `hr.payslip.run` in `draft` (18), `mailing.mailing` in `draft` (16, 18) and `account.analytic.line` on a sheet in `new` or `draft`
+(18; where `hr_timesheet_sheet` is not installed the line has no `sheet_id` and no rule applies). A model with no `delete:` key is refused `refused/not-deletable`, naming
+the series and the models that are deletable on it.
+
+With `marker`, every record's display name must contain it (case-sensitive), else the record is held `no-marker`: the guard that makes clearing test leftovers safe by
+construction. Without it, more than 20 records in one call is refused `refused/too-many` as a whole, with a fix line saying to name a marker or split the call.
+
+The plan names each record and what Odoo does beside it. The line reads `hr.payslip 41 (TEST COPY a): deleted for good through Odoo's unlink; deleted with it: 6
+hr.payslip.line (101, 102, ...); goes with it: 1 attachment and 2 messages; stays: ...; it has no revert`. The records that go with it are read from `ir.model.fields`:
+every many2one that points at the record's model with `on_delete = cascade`, named by model, id and display name in `vals.cascade` and counted, to three levels. The
+attachments (`ir.attachment` by `res_model` and `res_id`) and messages (`mail.message` by `model` and `res_id`) of each record are counted. A record that points at it
+with `on_delete = set null` stays and loses its link, and the plan says so: deleting a payslip batch leaves its payslips (`hr.payslip.payslip_run_id` has no `ondelete`),
+named in `vals.stays`. A reference Odoo restricts is left to Odoo (its refusal comes at apply).
+
+The before-image of each change is a full read of the record's stored fields, kept in the journal; a binary field is recorded by name and byte length in `vals.binary`
+and its content is never read into the plan or the journal. A field this login may not read is named in a plan note.
+
+The holds:
+
+- `unknown-record`: no record has that id;
+- `not-deletable-state`: the record's state (or its parent's) is outside `delete.states`; the reason names the record, the state and the allowed states;
+- `no-marker`: a marker was given and the record's name does not contain it;
+- `cascade-state`: a record Odoo would delete with it is in a state its own model cannot be deleted from (its `unlink_requires`), so Odoo would refuse the whole unlink;
+- `cascade-deep`: Odoo would delete records more than three levels below it; the reason names the path.
+
+Apply is one `unlink` call on the ids that go, so Odoo's own checks see the set; a refusal (a payslip Odoo will not delete, a posted-locked payslip) is a `fault`
+carrying Odoo's message as Odoo gave it, the run stops and nothing is deleted. Each id is read back as gone. A revert holds each change `irreversible`, naming the
+record and the journal entry whose `before` keeps what was read first. A journal that ended with the answer unknown is settled by the record's absence on resume.
 
 ## Grouped reads (`core.group`)
 
