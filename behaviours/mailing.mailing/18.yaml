@@ -39,6 +39,10 @@ effects:
     fields: [active]
     effect: active false archives the mailing (proved on a done mailing); it keeps its traces and counters and drops out of the default searches, including the queue cron's, so an archived in_queue mailing is not sent
     evidence: "source 18.0 mailing.py (active, tracking); live 2026-10-20 (t/85 on demo18, a done mailing archived and restored, five traces kept)"
+delete:
+  states: [draft]
+  noun: mailing
+  evidence: "source 18.0 mass_mailing mailing.py (no unlink restriction; mailing.trace.mass_mailing_id is ondelete cascade, so a sent mailing would lose its traces, which is why only a draft goes); the same rule as mailing.delete; live 2026-11-17 t/179-delete46-live.t on demo18"
 routes:
   test_send:
     via: mailing.mailing.test.send_mail_test

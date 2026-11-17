@@ -74,6 +74,12 @@ series, so every operation on that model inherits it:
       state: [draft, sent, cancel]
       noun: order                      # what the parent is called
 
+    delete:                            # what OOM's core.delete may remove (a subset of what Odoo allows)
+      states: [draft]                  # the state field's values in which a record may be deleted
+      noun: payslip                    # for messages
+      parent: sheet_id                 # optional: the parent's state is read instead (a line)
+      evidence: source 18.0 ...; live ...
+
     invariants:                        # checked around an apply that writes the model, see L<Odoo::Ops::Invariant>
       - name: probability-manual
         pack: crm                      # optional: only an operation of this pack is judged by it
@@ -195,6 +201,23 @@ sub from_file ($class, $path) {
         $bad->('needs the message Odoo gives') if ref $g->{message} || !length( $g->{message} // '' );
         $bad->('needs evidence') if !length( $g->{evidence} // '' );
     }
+    if ( exists $d->{delete} ) {
+        my $x = $d->{delete};
+        my $bad = sub ($m) { Odoo::Error->throw( kind => 'config', message => "behaviour $path: delete $m" ) };
+        $bad->('must be a map with states, noun and evidence') if ref $x ne 'HASH';
+        $bad->('needs a states list of state values') if ref $x->{states} ne 'ARRAY' || !@{ $x->{states} } || grep { ref || !length( $_ // '' ) } @{ $x->{states} };
+        $bad->('noun must be a word for the record') if exists $x->{noun} && ( ref $x->{noun} || !length( $x->{noun} // '' ) );
+        $bad->('parent must be a field name') if exists $x->{parent} && ( ref $x->{parent} || ( $x->{parent} // '' ) !~ /\A\w+\z/ );
+        $bad->('needs evidence (what shows Odoo lets these records go in these states)') if ref $x->{evidence} || !length( $x->{evidence} // '' );
+        # OOM may remove less than Odoo allows, never more: the same rule (own state, or the same parent) must be a subset
+        if ( my $u = $d->{unlink_requires} ) {
+            if ( ( $u->{parent} // '' ) eq ( $x->{parent} // '' ) && ref $u->{state} eq 'ARRAY' ) {
+                my %odoo = map { $_ => 1 } @{ $u->{state} };
+                my @over = grep { !$odoo{$_} } @{ $x->{states} };
+                $bad->( 'states ' . join( ', ', @over ) . ' are not in unlink_requires states (' . join( ', ', @{ $u->{state} } ) . '): OOM may delete only what Odoo allows' ) if @over;
+            }
+        }
+    }
     if ( my $u = $d->{unlink_requires} ) {
         Odoo::Error->throw( kind => 'config', message => "behaviour $path: unlink_requires needs a state list" )
             if ref $u ne 'HASH' || ref $u->{state} ne 'ARRAY' || !@{ $u->{state} };
@@ -204,7 +227,7 @@ sub from_file ($class, $path) {
     return bless {
         model => $d->{model}, series => 0 + $d->{series}, effects => \@effects,
         routes => $d->{routes} // {}, probes => $d->{probes} // [], invariants => $d->{invariants} // [],
-        state => $d->{state}, unlink_requires => $d->{unlink_requires}, volatile => $d->{volatile} // [],
+        state => $d->{state}, unlink_requires => $d->{unlink_requires}, delete => $d->{delete}, volatile => $d->{volatile} // [],
         module => $d->{module}, actions => $actions, wizards => $wizards, guards => $d->{guards} // [],
         warnings => [], path => $path,
     }, $class;
@@ -244,6 +267,24 @@ sub state_rule      ($self) { $self->{state} && $self->{state}{written_by} eq 'a
 sub action_driven   ($self) { $self->state_rule ? 1 : 0 }
 sub unlink_requires ($self) { $self->{unlink_requires} }
 sub volatile        ($self) { @{ $self->{volatile} // [] } }
+
+=head2 delete_rule
+
+The file's C<delete> block, what L<Odoo::Ops::Core::Delete> may remove, or undef
+(a model with no C<delete> key is not deletable by OOM). It is distinct from
+C<unlink_requires>, which says what Odoo allows: C<delete> says what OOM permits
+and its C<states> must be among the C<unlink_requires> states where the file has
+both for the same record (own state, or the same C<parent>).
+
+    delete:
+      states: [draft]       # values of the state field (state.field, else state) in which a record may be deleted
+      noun: payslip         # for messages
+      parent: sheet_id      # optional: a line is judged by its parent's state; a record with no parent may go
+      evidence: ...         # required
+
+=cut
+
+sub delete_rule     ($self) { $self->{delete} }
 sub parent_field    ($self) { $self->{unlink_requires} && $self->{unlink_requires}{parent} }
 
 =head2 state_fields

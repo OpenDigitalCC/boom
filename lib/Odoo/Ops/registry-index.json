@@ -25,7 +25,7 @@
          }
       },
       "Odoo::Ops::Core" : {
-         "files" : "Access.pm,Action.pm,ActionCommon.pm,Archive.pm,Attach.pm,Check.pm,Configure.pm,Credential.pm,Doctor.pm,Fetch.pm,Get.pm,Group.pm,HasGroups.pm,Import.pm,Mail.pm,Make.pm,OneRecord.pm,Read.pm,ReadContext.pm,Report.pm,Reports.pm,Rights.pm,Set.pm,Skeleton.pm,Unarchive.pm,User.pm,Whoami.pm,Wizard.pm",
+         "files" : "Access.pm,Action.pm,ActionCommon.pm,Archive.pm,Attach.pm,Check.pm,Configure.pm,Credential.pm,Delete.pm,Doctor.pm,Fetch.pm,Get.pm,Group.pm,HasGroups.pm,Import.pm,Mail.pm,Make.pm,OneRecord.pm,Read.pm,ReadContext.pm,Report.pm,Reports.pm,Rights.pm,Set.pm,Skeleton.pm,Unarchive.pm,User.pm,Whoami.pm,Wizard.pm",
          "ops" : {
             "core.access" : "Odoo::Ops::Core::Access",
             "core.action" : "Odoo::Ops::Core::Action",
@@ -34,6 +34,7 @@
             "core.check" : "Odoo::Ops::Core::Check",
             "core.configure" : "Odoo::Ops::Core::Configure",
             "core.credential" : "Odoo::Ops::Core::Credential",
+            "core.delete" : "Odoo::Ops::Core::Delete",
             "core.doctor" : "Odoo::Ops::Core::Doctor",
             "core.fetch" : "Odoo::Ops::Core::Fetch",
             "core.get" : "Odoo::Ops::Core::Get",

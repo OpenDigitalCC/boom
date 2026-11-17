@@ -59,6 +59,13 @@ rows:
     18: { grade: live, evidence: "t/65-core-credential-live.t 2026-10-17: 47 of 47 on 18 and 47 of 47 on hr18 (as 16)" }
     19: { grade: live, evidence: "t/65-core-credential-live.t 2026-10-17: 47 of 47 on 19 (as 16; the enable code goes in the call's context)" }
     20: { grade: not-probed }
+  - name: core.delete
+    kind: operation
+    16: { grade: live, evidence: "t/179-delete46-live.t 2026-11-17: 9/9 on 16 (a stamped draft mailing planned and deleted by core.delete, read back absent; a model with no delete key refused not-deletable; a marker the subject lacks held no-marker); the payslip and timesheet rules are 18 only" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/179-delete46-live.t 2026-11-17: 9/9 on the plain demo18 (the draft mailing and the refusal as on 16); the payslip, payslip batch and timesheet line rules are written from the OCA source and proved offline (t/178-delete46.t) only: the hr18 run of t/179 did not happen, the stamped login's key no longer authenticates" }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
   - name: core.doctor
     kind: operation
     16: { grade: live, evidence: "oom-ops doctor, 2026-10-13: run on 16 (exit 1, 2 warnings) and on 19 (exit 1, 1 warning); 18 not run, 17 unreachable" }
