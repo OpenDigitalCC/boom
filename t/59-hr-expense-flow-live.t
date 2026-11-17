@@ -10,7 +10,7 @@ use lib 't/lib';
 use File::Spec;
 use File::Basename ();
 
-# The expense flow and the payroll accounting of docs/specs/actions-3.md live, on the screenshot demo hr18 (Odoo 18 with the
+# The expense flow and the payroll accounting of docs/specs/actions-3.md live, on the OOM-owned HR instance oomhr18 (Odoo 18 with the
 # OCA modules hr_expense_payment, _invoice, _advance_clearing, _petty_cash, _exception, _cancel, _tier_validation, base_exception,
 # base_tier_validation, hr_payroll_document and payroll_account). Every record is made here under the stamp hx1-1017 and taken
 # away at the end (reset, cancelled, deleted, or archived with a LEFT line); no existing record is touched. FACT lines are what
@@ -188,7 +188,7 @@ push @partners, $_->[0] for grep { ref } rd( 'hr.employee', $emp, 'work_contact_
 my $prod = rpc( 'product.product', 'search', [ [ [ 'can_be_expensed', '=', 1 ] ] ], { limit => 1 } )->[0];
 ok( $emp && $prod, "seeded under stamp $tag" );
 
-# The ops login of hr18 reads exception rules and petty cash holders but may not make them. A user under the stamp holds the
+# The ops login of oomhr18 reads exception rules and petty cash holders but may not make them. A user under the stamp holds the
 # groups that may (exception manager; accounting features), makes those records and takes them away; the reports and the actions are
 # the ops login's.
 my $opconf = File::Spec->catfile( File::Basename::dirname($conf_path), 'ops-hx1op.conf' );
@@ -521,7 +521,7 @@ if ($POSTS) {
     }
 }
 
-# ---- advances: the advance product has no account on hr18, so Odoo refuses an advance expense -----------------------------------
+# ---- advances: the advance product has no account on oomhr18, so Odoo refuses an advance expense -----------------------------------
 {
     my $adv = rpc( 'ir.model.data', 'search_read', [ [ [ 'module', '=', 'hr_expense_advance_clearing' ], [ 'name', '=', 'product_emp_advance' ] ] ], { fields => ['res_id'] } )->[0];
     my $e = refused { mk( 'hr.expense', { name => "$tag advance", employee_id => $emp, product_id => $adv->{res_id}, advance => $T, total_amount_currency => 50, payment_mode => 'own_account' } ) };
@@ -581,34 +581,20 @@ if ($POSTS) {
     is( failed($cx), 1, 'action_payslip_cancel of a done payslip: Odoo refuses' );
     fact( 'hr.payslip action_payslip_cancel of a done payslip (payroll_account)', failmsg($cx) );
     ok( !gone( 'account.move', $p->{move_id}[0] ), '... the refusal rolled the removal of the entry back: the entry is still there' ) if $p->{move_id};
-    # hr18 holds four global record rules that lock a done payslip with an entry (ir.rule 477 to 480, made by hand: instance
-    # configuration, not the payroll module); an instance with them refuses action_payslip_draft, one without takes it
-    my $locked = eval {
-        scalar @{ rpc( 'ir.rule', 'search', [ [ [ 'model_id.model', '=', 'hr.payslip' ], [ 'global', '=', $T ], [ 'perm_write', '=', $T ], [ 'domain_force', 'like', 'move_id' ] ] ] ) }
-    } ? 1 : 0;
-    fact( 'record rules that lock a done payslip with an entry', $locked ? 'present on this instance' : 'none on this instance' );
+    # the revert of a done payslip runs action_payslip_draft: payroll_account takes the entry away with the state change, Odoo's own
+    # behaviour on an instance with no record rules of its own (OOM's instance makes none: an instance that locks a done payslip
+    # with an entry by record rules is that instance's configuration, which this test no longer asserts)
     my ( $rp, $rr ) = revert($dn);
     like( join( ' ', map { $_->{line} // '' } @{ $rp->changes } ), qr/this payslip has a journal entry \(move_id\)\..*not the payroll module/, 'the revert plan says a payslip with an entry may be refused by the instance\'s rules' );
-    if ($locked) {
-        is( failed($rr), 1, 'the revert of action_payslip_done: this instance\'s record rules refuse action_payslip_draft' );
-        like( failmsg($rr), qr/not allowed|security restrictions|access/i, '... as an access error' );
-        fact( 'action_payslip_draft of a done payslip with an entry (record rules)', failmsg($rr) );
-        is( st( 'hr.payslip', $ps ), 'done', '... the payslip stays done' );
-        ok( !gone( 'account.move', $p->{move_id}[0] ), '... with its entry' ) if $p->{move_id};
-        push @left, "hr.payslip $ps (done, with its entry: the instance's record rules lock it)";
-        diag 'the cancel of the draft payslip is not run: the instance locks a done payslip with an entry';
-    }
-    else {
-        is( st( 'hr.payslip', $ps ), 'draft', 'the revert of action_payslip_done ran action_payslip_draft' );
-        my $after = rd( 'hr.payslip', $ps, 'move_id' );
-        fact( 'move_id after action_payslip_draft', $json->encode($after) );
-        like( join( ' ', map { $_->{reason} // '' } @{ $rp->changes } ), qr/\S/, 'the revert plan of the done payslip has a reason' );
-        my ( undef, $cx2 ) = act( 'hr.payslip', $ps, 'action_payslip_cancel' );
-        ok( $cx2->ok, 'action_payslip_cancel of a draft payslip applied' ) or diag failmsg($cx2);
-        fact( 'hr.payslip action_payslip_cancel (payroll_account)', $cx2->ok ? says($cx2) : failmsg($cx2) );
-        fact( 'the payslip after the cancel', $json->encode( rd( 'hr.payslip', $ps, 'state', 'move_id' ) ) );
-        ok( gone( 'account.move', $p->{move_id}[0] ), 'the cancel took the payslip\'s entry away (payroll_account)' ) if $p->{move_id};
-    }
+    is( st( 'hr.payslip', $ps ), 'draft', 'the revert of action_payslip_done ran action_payslip_draft' );
+    my $after = rd( 'hr.payslip', $ps, 'move_id' );
+    fact( 'move_id after action_payslip_draft', $json->encode($after) );
+    like( join( ' ', map { $_->{reason} // '' } @{ $rp->changes } ), qr/\S/, 'the revert plan of the done payslip has a reason' );
+    my ( undef, $cx2 ) = act( 'hr.payslip', $ps, 'action_payslip_cancel' );
+    ok( $cx2->ok, 'action_payslip_cancel of a draft payslip applied' ) or diag failmsg($cx2);
+    fact( 'hr.payslip action_payslip_cancel (payroll_account)', $cx2->ok ? says($cx2) : failmsg($cx2) );
+    fact( 'the payslip after the cancel', $json->encode( rd( 'hr.payslip', $ps, 'state', 'move_id' ) ) );
+    ok( gone( 'account.move', $p->{move_id}[0] ), 'the cancel took the payslip\'s entry away (payroll_account)' ) if $p->{move_id};
 }
 
 # ---- hr_payroll_document: the send wizard --------------------------------------------------------------------------------------

@@ -19,7 +19,7 @@ use Odoo::Ops::Runs;
 # group when none is named; see Odoo::Test::MailOperator, of which this is
 # the same helper with the groups and a label as options), for a live test
 # that needs a right the ops login has not: t/59 makes it an exception
-# manager, because the ops login of hr18 may read exception rules but not
+# manager, because the ops login of oomhr18 may read exception rules but not
 # create them. Made
 # through core.user under the caller's stamp, given a password from a 0600
 # file under tmp/ of the working tree, and written as a config copy

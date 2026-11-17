@@ -9,7 +9,7 @@ use JSON::PP ();
 use MIME::Base64 qw(encode_base64);
 
 # HR coverage on 18 (docs/specs/actions-3.md, part B): the contract, public holiday, resource booking, timer, autodraft
-# and attendance rows of the table, and the functions not yet tried, on the screenshot demo hr18. Every record is made
+# and attendance rows of the table, and the functions not yet tried, on the OOM-owned HR instance oomhr18. Every record is made
 # here under the stamp hx2-1017 and taken away at the end (reverted, deleted, or archived with a LEFT line); no existing
 # record is touched. The two settings core.configure changes are read first and set back. FACT lines are what the run
 # saw, for MAPPER-SPEC and TEST-RESULTS.
@@ -348,7 +348,7 @@ sub param_now ($key) { my $r = sr( 'ir.config_parameter', [ [ 'key', '=', $key ]
     like( says($sw), qr/Odoo answered with a window: hr\.timesheet\.switch \(form\); it is a wizard: use core\.wizard/, 'button_start_work answers with the timer wizard window' );
     fact( 'project.task button_start_work', says($sw) );
 
-    # a timer is started by the wizard. The acting user's employee has two placeholder timers on hr18 already, so
+    # a timer is started by the wizard. The acting user's employee has two placeholder timers on oomhr18 already, so
     # Odoo's search for "the" running timer refuses; running_timer_id given as false skips the search
     my $others = scalar @{ sr( 'account.analytic.line', [ [ 'date_time', '!=', $F ], [ 'unit_amount', '=', 0 ], [ 'employee_id', '=', $acting ], [ 'project_id', '!=', $F ] ], 'id' ) };
     my $vals = { name => "$tag timer", project_id => $proj, task_id => $task, date_time => '2031-03-04 15:00:00' };
@@ -358,7 +358,7 @@ sub param_now ($key) { my $r = sr( 'ir.config_parameter', [ [ 'key', '=', $key ]
         like( failmsg($bad), qr/running timers found\. Cannot know which one to stop/, '... in its own words' );
         fact( 'hr.timesheet.switch with several running timers', failmsg($bad) );
     }
-    # with no line to copy, hr_timesheet_time_control_begin_end (installed on hr18) breaks the wizard's own default_get
+    # with no line to copy, hr_timesheet_time_control_begin_end (installed on oomhr18) breaks the wizard's own default_get
     if ( installed('hr_timesheet_time_control_begin_end') ) {
         my $nolines = apply( run_op( 'core.wizard', model => 'hr.timesheet.switch', for => 'project.task', records => $task, method => 'action_switch', values => { %$vals, running_timer_id => $F } ) );
         is( counts($nolines)->{failed}, 1, 'the wizard with no line to copy: Odoo refuses' );

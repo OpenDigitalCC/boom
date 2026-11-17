@@ -1,6 +1,10 @@
 libodoo-oom-perl (0.46) trixie; urgency=medium
 
   * Specified: configure-46, delete-46, hrlab-46.
+  * hrlab-46: the HR live and release stages run on `oomhr18.localhost`, an Odoo 18 OOM owns (made fresh,
+    no demo data, the HR and payroll modules); `live-proof.sh` and `release-proof.sh` name it, `SKIP_HR18`
+    is gone, and no script or test names a client instance. The payslip record-rule branch of
+    `t/59-hr-expense-flow-live.t` (a done payslip locked by hand-made rules of the old instance) is dropped.
   * configure-46: `core.configure` loads a chart on 17 to 19 through `account.chart.template`
     `try_loading` called as Odoo's RPC needs it (an empty id list first, then the template code,
     `company` and `install_demo` as keywords); it had put the code in the id slot and Odoo answered

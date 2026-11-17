@@ -19,7 +19,7 @@ use File::Temp qw(tempdir);
 our @EXPORT_OK = qw(reset_user catcher_link rebase mail_cleanup remove_user);
 
 # A mail server made for a run is registered the moment it exists and unlinked at exit, so a die, a skip or a failed
-# assertion still removes it (one left behind sent a project load's 325 mails to the catcher on hr18).
+# assertion still removes it (one left behind sent a project load's 325 mails to the catcher on oomhr18).
 my @SERVERS;
 END { local ( $@, $? ); _drop($_) for reverse @SERVERS }
 

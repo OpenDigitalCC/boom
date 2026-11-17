@@ -8,7 +8,7 @@ use File::Temp qw(tempdir);
 use JSON::PP ();
 
 # delete-46 live (docs/specs/delete-46.md): core.delete on a disposable Odoo. Under a fresh stamp:
-#   hr18 (payroll, hr_timesheet_sheet): a payslip batch with two draft payslips named with a fresh marker; the plan of the batch
+#   oomhr18 (payroll, hr_timesheet_sheet): a payslip batch with two draft payslips named with a fresh marker; the plan of the batch
 #     says its payslips stay (payslip_run_id has no ondelete) and apply deletes only the batch; a computed payslip (verify) is
 #     held not-deletable-state; a draft payslip with lines is deleted with its lines named by the plan; a model with no delete key
 #     is refused; a timesheet line on a sheet waiting for review is held and Odoo's own refusal is read, then the sheet goes back

@@ -7,7 +7,7 @@ use File::Temp qw(tempdir);
 use JSON::PP ();
 use MIME::Base64 qw(decode_base64);
 
-# params-2 live (docs/specs/params-2.md) on a disposable Odoo (16, 18, 19, hr18): under a fresh
+# params-2 live (docs/specs/params-2.md) on a disposable Odoo (16, 18, 19, oomhr18): under a fresh
 # stamp, core.make makes a quotation with two lines from a lines.order_line rows parameter, the
 # lines are read back, core.report renders the quotation inline (the bytes start %PDF and match
 # what a file write holds), a line the comodel does not have is refused by row and key, and the

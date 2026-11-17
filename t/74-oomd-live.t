@@ -8,7 +8,7 @@ use Time::HiRes ();
 use File::Path qw(make_path);
 use lib 't/lib';
 
-# oomd live (docs/specs/oomd-1.md) on a disposable Odoo (16, 18, 19, hr18): a read, and a plan, approval, apply and
+# oomd live (docs/specs/oomd-1.md) on a disposable Odoo (16, 18, 19, oomhr18): a read, and a plan, approval, apply and
 # revert, through a daemon under the stamp od1-1018; the same read through oom-ops --daemon and in-process; a person's
 # session id as the credential; two daemons on the instance at once, where the stale-plan check arbitrates; the log
 # and the cache hold no key, session id or value. The stamp's records are removed at the end. FACT lines are what the

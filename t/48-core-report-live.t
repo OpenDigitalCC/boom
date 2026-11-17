@@ -498,7 +498,7 @@ SKIP: {
         diag "doctor on $series: $d->{summary}{text}";
     }
     else {
-        # 16 and 18 are covered; an instance without mass_mailing (hr18) still says so first, as information
+        # 16 and 18 are covered; an instance without mass_mailing (oomhr18) still says so first, as information
         if ( ( $k{'profile.mailing'}{detail} // '' ) =~ /^not applicable here: module mass_mailing is not installed/ ) {
             is( $k{'profile.mailing'}{status}, 'info', "doctor on $series without mass_mailing: profile.mailing is information, saying why" );
         }

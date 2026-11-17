@@ -193,7 +193,7 @@ sub not_applicable ( $e, $re, $what ) {
     close $kf;
     chmod 0600, "$tmp/key";
     open my $cf, '>', $conf or die;
-    print {$cf} "url = https://odoo.example\ndb = hr18\nlogin = tester\napi_key_file = $tmp/key\nruns_dir = $tmp/runs\n";
+    print {$cf} "url = https://odoo.example\ndb = hrdb\nlogin = tester\napi_key_file = $tmp/key\nruns_dir = $tmp/runs\n";
     close $cf;
     local $ENV{OOM_OPS_TEST_TRANSPORT} = 'Odoo::Test::ModulesFake';
     local $ENV{PERL5LIB} = join ':', 'lib', 't/lib', grep { defined } $ENV{PERL5LIB};

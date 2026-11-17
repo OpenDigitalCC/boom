@@ -8,7 +8,7 @@ use File::Temp qw(tempdir);
 use JSON::PP ();
 
 # core.action and core.wizard live (docs/specs/actions-1.md), with the HR behaviour files of Odoo 18, on the
-# screenshot demo hr18 and, for the one check that needs a missing module, on a plain 18. Every record is made here
+# the OOM-owned HR instance oomhr18 and, for the one check that needs a missing module, on a plain 18. Every record is made here
 # under the stamp act-1016 and taken away at the end (reverted, cancelled, deleted, or archived with a LEFT line);
 # no existing record is touched. FACT lines are what the run saw, for MAPPER-SPEC and TEST-RESULTS.
 #
@@ -341,7 +341,7 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
     ok( $s2->ok, 'action_approve_expense_sheets applied' ) or diag failmsg($s2);
     {
         my @mv = of_model( madeof($s2), 'account.move' );
-        # core hr_expense makes the draft vendor bill at approve; the OCA hr_expense_invoice module, installed on hr18, leaves it to the post
+        # core hr_expense makes the draft vendor bill at approve; the OCA hr_expense_invoice module, installed on oomhr18, leaves it to the post
         if ( installed('hr_expense_invoice') ) { is( scalar @mv, 0, 'action_approve_expense_sheets: hr_expense_invoice leaves the journal entry to the post, so none is reported' ) or diag explain madeof($s2) }
         else { ok( scalar(@mv) >= 1, 'action_approve_expense_sheets: the draft journal entry Odoo made is named' ) }
         my $ids = rd( 'hr.expense.sheet', $sheet, 'account_move_ids' )->{account_move_ids};

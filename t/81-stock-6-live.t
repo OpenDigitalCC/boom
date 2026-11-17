@@ -62,7 +62,7 @@ sub failed_lines ($res) { open my $jf, '<', $res->to_hash->{journal} or die; ret
 sub caught :prototype(&) ($code) { my $r = eval { $code->(); 1 }; return $r ? undef : $@ }
 
 # the checks read and seed through the context, one call at a time under a scope of that one method, so a
-# key config and a password config (hr18) are driven the same way
+# key config and a password config (oomhr18) are driven the same way
 my $ctx0 = ctx();
 my $odoo = LiveClient->new($ctx0);
 my $series = $odoo->server_series;
