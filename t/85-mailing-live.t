@@ -277,6 +277,11 @@ if ($S16) {
     $norm =~ s{href="https?://[^"]*/r/[^"/]+/m/\d+"}{href="LINK"}g;
     ( my $mine = $after->{html} ) =~ s{href="https?://[^"]*/mailing/$mid/confirm_unsubscribe[^"]*"}{href="UNSUB"}g;
     $mine =~ s{href="https://example\.com/autumn"}{href="LINK"}g;
+    # attribute order carries no meaning and Odoo's two renderings differ in it (the xmlns attributes of <html> came out
+    # in another order on 17 November): each start tag's attributes are sorted before the comparison
+    for ( $norm, $mine ) {
+        s{<([A-Za-z][\w:-]*)((?:\s+[^\s=/>]+="[^"]*")+)(\s*/?)>}{ my ( $t, $a, $e ) = ( $1, $2, $3 ); '<' . $t . join( '', map { " $_" } sort $a =~ /([^\s=\/>]+="[^"]*")/g ) . $e . '>' }ge;
+    }
     s/\s+//g for $norm, $mine;
     is( $mine, $norm, 'the previewed HTML is the sent HTML but for the unsubscribe token, the tracked links and the tracking image' );
     my ($sent_unsub) = $sent =~ m{href="(https?://[^"]*/mailing/$mid/confirm_unsubscribe[^"]*)"};
