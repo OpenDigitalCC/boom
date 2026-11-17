@@ -9,11 +9,12 @@ params:
 settings:
   group_multi_currency: true
 company:
+  company: Example Ltd        # the company this block acts on (a name or an id); needed with more than one company
   name: Example Ltd
   email: hello@example.com
   country: GB
   currency: GBP
-  chart: generic
+  chart: generic              # or country (Odoo chooses from the company's country), or a template code such as be
 users:
   - login: ops@example.com
     name: Operations

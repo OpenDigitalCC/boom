@@ -1,6 +1,17 @@
 libodoo-oom-perl (0.46) trixie; urgency=medium
 
   * Specified: configure-46, delete-46.
+  * configure-46: `core.configure` loads a chart on 17 to 19 through `account.chart.template`
+    `try_loading` called as Odoo's RPC needs it (an empty id list first, then the template code,
+    `company` and `install_demo` as keywords); it had put the code in the id slot and Odoo answered
+    `missing 1 required positional argument: 'template_code'`. `chart:` is `generic`, `country`
+    (no code: Odoo chooses from the company's country, which the plan names; a company with none
+    is held `no-country`) or a template code. The read-back counts the company's journals. The
+    company block takes `company:` (a name or an id) and acts on that company only; with several
+    companies and none named it is refused `refused/company-ambiguous`, naming them, and so is a
+    `settings` section that would write a company the file did not name (settings act on the
+    signed-in user's company). A company rename heads the plan as a note. `try_loading` is listed
+    for `core.action` in `behaviours/account.chart.template/17..19.yaml` (16 as a records entry).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 17 Nov 2026 12:00:00 +0000
 
