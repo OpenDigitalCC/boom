@@ -1122,6 +1122,50 @@ in the plan or the journal, and a second run plans `unchanged`. Holds:
 An LDAP host that does not answer is not an error: Odoo stores the
 record and tries the host at login.
 
+The `company` block acts on one company, and the file says which:
+
+    company:
+      company: Example Branch Ltd     # a name or an id; the one company of a one-company instance when absent
+      country: BE
+      chart: country                  # generic | country | a template code (us, be, fr...)
+
+The plan reads and writes that company and no other, and never switches
+the signed-in user's company to reach it. With one company on the
+instance the key may be left out; with several, a block that names none
+is refused `refused/company-ambiguous`, naming the companies (name and id)
+and saying to add `company:`. A name that matches no company is
+`unknown-record`; a name that matches two is `usage`. `res.config.settings`
+acts on the signed-in user's own company and cannot be pointed at another,
+so on an instance with several companies the `settings` section is refused
+`company-ambiguous` unless the block names the user's own company; the
+message says whose company the settings would have written.
+
+`chart` values: `generic` loads `generic_coa`; any other value is a template
+code passed to Odoo as it is; `country` passes no code, and Odoo chooses the
+template from the company's country, which the plan names (the country the
+block sets in the same file, or else the one the company holds; a company
+with none is held `no-country`, naming it). On 17 to 19 the call is
+`account.chart.template.try_loading([], code, company=<id>, install_demo=false)`:
+the method is not `.model`, so over RPC its first argument is the record
+ids, and a code placed there is what Odoo answered with
+`missing 1 required positional argument: 'template_code'`. On 16 the generic
+chart is the module `l10n_generic_coa`, installed as before. The chart row is
+planned after the company write, so a `country` set in the same file is the
+one used. The read-back proves the company's chart field is set and that the
+company has at least one `account.journal`; the journal count is in the
+change's `returned` block. Odoo itself loads a country's own chart when a
+company is made with that country (and on 18, when a company is given one),
+so a company that has a country with a localisation usually has its chart
+already, and the row is `unchanged`; `account.chart.template` `try_loading` is
+also listed as an action (`behaviours/account.chart.template/17..19.yaml`),
+for an instance where configure is not wanted:
+`oom-ops run core.action --set model=account.chart.template --set method=try_loading --set args='[[],"generic_coa",<company id>,false]'`.
+It needs an administrator and has no revert.
+
+A plan whose company write changes `name` says so in its first note
+(`renames company id N: 'old' becomes 'new'`), so a rename is not read only
+out of the field diff.
+
 ## Loading records (`core.import`)
 
 Records already in a model's own field names, keyed, planned as the

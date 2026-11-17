@@ -1,0 +1,12 @@
+# account.chart.template, Odoo 16 (account). Read from the 16.0 source (addons/account/models/chart_template.py, try_loading).
+# On 16 a chart template is a record and try_loading is called on it, so it is an ordinary on: records entry: the ids are the
+# template, the arguments after them are the company and install_demo. core.configure does not use it on 16 (its generic
+# chart is the module l10n_generic_coa, installed through ir.module.module); the entry is for an instance where configure is
+# not wanted.
+model: account.chart.template
+series: 16
+module: account
+actions:
+- method: try_loading
+  note: 'arguments after the template id: the company (an id) and install_demo (true or false; 16 defaults it to true, so pass false unless demo data is wanted). The chart is loaded only when the company has no chart and no accounting entries; otherwise the call does nothing and says nothing. Needs the rights to create accounts and journals (an administrator). Not revertable: Odoo has no unload'
+  evidence: 'source 16.0 account chart_template.try_loading(self, company=False, install_demo=True) on the template record; not run through core.action'

@@ -36,12 +36,13 @@ configured (administrator) user.
       mail.catchall.domain: example.com
     settings:                       # res.config.settings, as the Settings page
       group_multi_currency: true
-    company:                        # the configured user's company
+    company:                        # the company the block acts on
+      company: ACME Ltd             # a name or an id; needed with more than one company
       name: ACME Ltd
       email: hello@acme.example
       country: GB                   # ISO code
       currency: GBP                 # code
-      chart: generic                # load the generic chart if none (series-aware)
+      chart: generic                # generic | country | a template code (us, be, fr...); loaded if none
     users:
       - login: jane@acme.example
         name: Jane Doe
@@ -112,6 +113,47 @@ an error; Odoo stores the record and checks the host at login.
 
 =back
 
+One addition in 0.46: the company block names its company and loads the
+chart through the 17 to 19 call.
+
+=over 4
+
+=item company
+
+C<company:> inside the block is a name or an id of the company the block
+reads and writes; no other company is touched. Absent, a one-company
+instance acts on that company; with several the plan is refused,
+C<refused/company-ambiguous>, naming them (name and id), and the fix says to
+add C<company:>. A name that matches no company is C<refused/unknown-record>,
+more than one is C<usage>. The signed-in user's own company is never taken for
+the answer, and it is never switched. C<res.config.settings> acts on the
+signed-in user's company and cannot be pointed at another, so on an instance
+with several companies the C<settings> section is refused
+C<company-ambiguous> unless the block names the user's own company; the
+message names both.
+
+=item chart
+
+C<generic> loads C<generic_coa>; any other value is passed through as the
+template code (C<us>, C<be>, C<fr>...); C<country> passes no code, so Odoo
+chooses the template from the company's country and the plan names that country
+(the one the block sets, or else the one the company holds; a company with none
+is held C<no-country>, naming it). On 17 to 19 the call is
+C<account.chart.template.try_loading([], code, company=, install_demo=false)>:
+the method is not C<@api.model>, so the first argument over RPC is the record
+ids, empty. On 16 the generic chart is the module C<l10n_generic_coa>, as before.
+The read-back proves the company's chart field is set and that it has at least
+one C<account.journal>; the result carries the count (C<returned.journals>). The
+chart row is planned after the company write, so a C<country> given in the
+same block is the one used.
+
+=item rename
+
+A plan whose company write changes C<name> says so in its first notes line
+(old and new name, and the company id), not only in the field diff.
+
+=back
+
 =cut
 
 sub op_name ($class) { 'core.configure' }
@@ -144,6 +186,7 @@ sub holds ($class) {
         { name => 'unknown-template', meaning => 'the LDAP user template login does not exist (archived users included)' },
         { name => 'unknown-company', meaning => 'no single company has that name' },
         { name => 'ambiguous', meaning => 'two LDAP entries share the company and host' },
+        { name => 'no-country', meaning => 'chart: country, and the company holds no country for Odoo to choose a chart from' },
         { name => 'currency-locked', meaning => 'the company has accounting entries, so Odoo will not change its currency' },
     ];
 }
@@ -159,12 +202,13 @@ sub read_scope ($class) {
         'res.users'           => [qw(search_read read)],
         'res.groups'          => ['search_read'],
         'ir.model.data'       => ['search_read'],
-        'res.country'         => ['search_read'],
+        'res.country'         => [qw(search_read read)],
         'res.currency'        => [qw(search_read write)],
         'res.lang'            => [qw(search_read read)],
         'res.config.settings' => [qw(default_get fields_get onchange)],
         'account.chart.template' => ['search_read'],
         'account.move.line'      => ['search_count'],
+        'account.journal'        => ['search_count'],
     };
 }
 sub write_scope ($class) {
@@ -185,7 +229,10 @@ sub plan ($self) {
     my $n    = 0;
     $n += $self->_plan_modules( $plan, $want->{modules} )  if $want->{modules};
     $n += $self->_plan_params( $plan, $want->{params} )    if $want->{params};
-    $n += $self->_plan_settings( $plan, $want->{settings} ) if $want->{settings};
+    if ( $want->{settings} ) {
+        $self->_check_settings_company($want);
+        $n += $self->_plan_settings( $plan, $want->{settings} );
+    }
     $n += $self->_plan_company( $plan, $want->{company} )  if $want->{company};
     $n += $self->_plan_users( $plan, $want->{users} )      if $want->{users};
     $n += $self->_plan_languages( $plan, $want->{languages} ) if $want->{languages};
@@ -434,15 +481,14 @@ my %COMPANY_PLAIN = map { $_ => 1 } qw(name email phone website vat street stree
 
 sub _plan_company ($self, $plan, $spec) {
     Odoo::Error->throw( kind => 'usage', message => 'company must be a map', fix => 'correct the parameter or the file the message names, then plan again' ) if ref $spec ne 'HASH';
-    my $client  = $self->client;
-    my $cmp     = $client->model('res.users')->read_one( $client->uid, ['company_id'] )->{company_id};
-    my $cid     = ref $cmp eq 'ARRAY' ? $cmp->[0] : $client->model('res.company')->search_read( [], ['id'], limit => 1 )->[0]{id};
+    my ($cid)   = $self->_target_company($spec);
     my $company = $self->model('res.company');
     my $cf      = $company->fields;
     my @read    = ( keys %COMPANY_PLAIN, 'country_id', 'currency_id', ( $cf->{chart_template} ? 'chart_template' : 'chart_template_id' ) );
     my $cur     = $company->read_one( $cid, [ grep { $cf->{$_} } @read ] );
-    my ( %set, %before, $n );
+    my ( %set, %before, $n, $chart );
     for my $k ( sort keys %$spec ) {
+        next if $k eq 'company';    # which company the block acts on, read above
         $n++;
         my $v = $spec->{$k};
         if ( $COMPANY_PLAIN{$k} ) {
@@ -469,30 +515,113 @@ sub _plan_company ($self, $plan, $spec) {
             }
         }
         elsif ( $k eq 'chart' ) {
-            my $have = $cf->{chart_template} ? $cur->{chart_template} : $cur->{chart_template_id};
-            if ( !$have ) {
-                $plan->add( bucket => 'chart', action => 'custom', model => 'account.chart.template', handler => $self->op_name,
-                    kind => 'chart', key => 'company:chart', vals => { chart => $v, company_id => $cid, field => ( $cf->{chart_template} ? 'chart_template' : 'chart_template_id' ) },
-                    calls => [ ( $cf->{chart_template} ? ( [ 'account.chart.template', 'try_loading' ] ) : ( [ 'ir.module.module', 'search' ], [ 'ir.module.module', 'button_immediate_install' ] ) ), [ 'res.company', 'read' ] ],
-                    reason => 'loads the chart of accounts for a company without one; not revertable' );
-            }
-            else { $plan->add( bucket => 'unchanged', action => 'skip', id => $cid, key => 'company:chart' ) }
-            $n--;    # counted below as its own row
-            $n++;
-            next;
+            # planned after the company write below: a chart by country reads the country this block sets
+            $chart = $v;
         }
         else { Odoo::Error->throw( kind => 'usage', message => "company: unknown field '$k'" ) }
     }
-    my $rows = grep { $_ ne 'chart' && $_ ne 'currency' } keys %$spec;
+    my $rows = grep { $_ ne 'chart' && $_ ne 'currency' && $_ ne 'company' } keys %$spec;
     if ($rows) {
         if (%set) {
+            # a rename is the one company change that moves every heading and report: the headline says it
+            $plan->note( "renames company id $cid: '" . ( $cur->{name} // '' ) . "' becomes '$set{name}'" ) if exists $set{name};
             $plan->add( bucket => 'company', action => 'write', model => 'res.company', id => $cid, key => 'company',
                 vals => \%set, before => \%before );
         }
         else { $plan->add( bucket => 'unchanged', action => 'skip', id => $cid, key => 'company' ) }
     }
+    $self->_plan_chart( $plan, $cf, $cid, $cur, $chart, $set{country_id} ) if defined $chart;
     # one row for the company fields together, one each for chart and currency
     return ( $rows ? 1 : 0 ) + ( exists $spec->{chart} ? 1 : 0 ) + ( exists $spec->{currency} ? 1 : 0 );
+}
+
+# The chart row. 17 to 19: account.chart.template try_loading is a plain method (not @api.model), so over RPC its
+# first argument is the record ids (none) and the template code follows; a false code makes Odoo guess the template
+# from the company's country, so the plan reads that country and says it. 16 has no such call: its generic chart is
+# a module, installed here as before.
+sub _plan_chart ($self, $plan, $cf, $cid, $cur, $v, $new_country) {
+    my $field = $cf->{chart_template} ? 'chart_template' : 'chart_template_id';
+    if ( $cur->{$field} ) { $plan->add( bucket => 'unchanged', action => 'skip', id => $cid, key => 'company:chart' ); return }
+    my %vals = ( chart => $v, company_id => $cid, field => $field );
+    my @calls;
+    my $says = "loads the chart of accounts for a company without one; not revertable";
+    if ( $field eq 'chart_template' ) {
+        @calls = ( [ 'account.chart.template', 'try_loading' ] );
+        if ( $v eq 'country' ) {
+            my $cc = defined $new_country ? $new_country : ( ref $cur->{country_id} eq 'ARRAY' ? $cur->{country_id}[0] : $cur->{country_id} );
+            if ( !$cc ) {
+                $plan->add( bucket => 'no-country', action => 'hold', key => 'company:chart',
+                    reason => "company '" . ( $cur->{name} // '' ) . "' holds no country, so Odoo has none to choose a chart from; set country: or name a template code" );
+                return;
+            }
+            my $c = $self->model('res.country')->read_one( $cc, [ 'name', 'code' ] );
+            $vals{by_country} = 1;
+            $says = "loads the chart of accounts Odoo chooses for the company's country, $c->{name} ($c->{code}); not revertable";
+        }
+        else { $vals{code} = $v eq 'generic' ? 'generic_coa' : "$v" }
+    }
+    else { @calls = ( [ 'ir.module.module', 'search' ], [ 'ir.module.module', 'button_immediate_install' ] ) }
+    $plan->add( bucket => 'chart', action => 'custom', model => 'account.chart.template', handler => $self->op_name,
+        kind => 'chart', key => 'company:chart', id => $cid, vals => \%vals,
+        calls => [ @calls, [ 'res.company', 'read' ], [ 'account.journal', 'search_count' ] ],
+        reason => $says );
+}
+
+# Which company this configure acts on. The block's `company:` key names it (a name, or an id); absent, the one
+# company of a one-company instance. With several companies and no key it refuses, naming them: the signed-in user's
+# company is never taken for the answer. Returns ( id, name ).
+sub _target_company ($self, $spec) {
+    return @{ $self->{_target} } if $self->{_target};
+    my $co   = $self->model('res.company');
+    my $want = ref $spec eq 'HASH' ? $spec->{company} : undef;
+    Odoo::Error->throw( kind => 'usage', message => 'company: the company key is a name or an id', fix => 'correct the parameter or the file the message names, then plan again' ) if ref $want;
+    my $id;
+    if ( defined $want && length $want ) {
+        if ( $want =~ /\A\d+\z/ ) {
+            my $rows = $co->search_read( [ [ 'id', '=', 0 + $want ] ], ['id'] );
+            $id = $rows->[0]{id} if @$rows;
+        }
+        $id //= $self->_lookup( 'res.company', 'name', "$want", 'company' );
+    }
+    else {
+        my $all = $co->search_read( [], [ 'id', 'name' ], order => 'id' );
+        Odoo::Error->throw( kind => 'usage', message => 'the instance has no company' ) if !@$all;
+        if ( @$all > 1 ) {
+            Odoo::Error->throw( kind => 'refused', code => 'company-ambiguous',
+                message => 'the instance has ' . scalar(@$all) . ' companies (' . _company_list($all) . ') and the file names none',
+                fix => 'add company: <name or id> to the company block, naming the company it acts on' );
+        }
+        $id = $all->[0]{id};
+    }
+    my $name = $co->read_one( $id, ['name'] )->{name};
+    $self->{_target} = [ $id, $name ];
+    return ( $id, $name );
+}
+
+sub _company_list ($rows) { join ', ', map { "$_->{name} (id $_->{id})" } @$rows }
+
+# res.config.settings acts on the signed-in user's own company and cannot be pointed at another (switching the user's
+# company to reach one is not done here). On a one-company instance there is nothing to choose; on several, the file
+# must name a company, and it must be the user's own, or the settings section would write a company the file did not
+# name.
+sub _check_settings_company ($self, $want) {
+    my $co  = $self->model('res.company');
+    my $all = $co->search_read( [], [ 'id', 'name' ], order => 'id' );
+    return if @$all < 2;
+    my $client = $self->client;
+    my $mine   = $client->model('res.users')->read_one( $client->uid, ['company_id'] )->{company_id};
+    my $mid    = ref $mine eq 'ARRAY' ? $mine->[0] : $mine;
+    my ($mrow) = grep { $_->{id} == ( $mid // 0 ) } @$all;
+    my $mname  = $mrow ? "$mrow->{name} (id $mrow->{id})" : 'none';
+    my $spec   = ref $want->{company} eq 'HASH' ? $want->{company} : {};
+    my $named  = defined $spec->{company} && length $spec->{company};
+    my ($cid, $cname) = $named ? $self->_target_company($spec) : ();
+    return if $named && $cid == ( $mid // 0 );
+    my $why = $named
+        ? "settings act on the signed-in user's company, $mname, and the file names company $cname (id $cid)"
+        : 'settings act on the signed-in user\'s company, ' . $mname . ', the instance has ' . scalar(@$all) . ' companies (' . _company_list($all) . ') and the file names none';
+    Odoo::Error->throw( kind => 'refused', code => 'company-ambiguous', message => $why,
+        fix => 'settings cannot be pointed at another company: sign in as a user whose company it is, and name that company in company: (or move the settings to a file for that login)' );
 }
 
 # journal items of the company, or 0 when accounting is not installed
@@ -615,7 +744,8 @@ sub apply_custom ($class, $client, $c) {
     if ( $kind eq 'chart' ) {
         my $v = $c->{vals};
         if ( $v->{field} eq 'chart_template' ) {
-            $client->model('account.chart.template')->call( 'try_loading', [ $v->{chart} eq 'generic' ? 'generic_coa' : $v->{chart} ],
+            # the first argument is the record ids (none): try_loading is not @api.model; a false code is "guess from the country"
+            $client->model('account.chart.template')->call( 'try_loading', [ [], ( $v->{by_country} ? JSON::PP::false : $v->{code} ) ],
                 company => $v->{company_id}, install_demo => JSON::PP::false );
         }
         else {
@@ -623,8 +753,11 @@ sub apply_custom ($class, $client, $c) {
             my $mod = $client->model('ir.module.module')->search( [ [ 'name', '=', 'l10n_generic_coa' ], [ 'state', '!=', 'installed' ] ], limit => 1 );
             $client->model('ir.module.module')->call( 'button_immediate_install', [$mod] ) if @$mod;
         }
-        my $after = $client->model('res.company')->read_one( $v->{company_id}, [ $v->{field} ] );
-        return { id => $v->{company_id}, after => ( $after->{ $v->{field} } ? $after : undef ) };
+        # loaded means the company's chart is set and it has journals, not only the field
+        my $after    = $client->model('res.company')->read_one( $v->{company_id}, [ $v->{field} ] );
+        my $journals = $client->model('account.journal')->count( [ [ 'company_id', '=', $v->{company_id} ] ] );
+        return { id => $v->{company_id}, after => ( $after->{ $v->{field} } && $journals ? $after : undef ),
+            returned => { journals => $journals, chart => ( $after->{ $v->{field} } || undef ) } };
     }
     if ( $kind eq 'lang' ) {
         my $w  = $client->model('base.language.install');

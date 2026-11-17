@@ -1,0 +1,26 @@
+# account.chart.template, Odoo 17 (account). Read from the 17.0 source (addons/account/models/chart_template.py, try_loading
+# and _load). try_loading is a plain method of the model, not @api.model, so over RPC its first positional argument is the
+# record ids: an empty list comes first and the template code after it. It is listed on: model with all four arguments,
+# because core.action sends the arguments as given and no keyword. core.configure loads a chart through the same call
+# (company: chart:), which is the usual way; this entry is for an instance where configure is not wanted.
+model: account.chart.template
+series: 17
+module: account
+actions:
+- method: try_loading
+  on: model
+  params:
+  - name: ids
+    type: json
+  - name: template_code
+    type: json
+  - name: company
+    type: int
+  - name: install_demo
+    type: bool
+  note: 'arguments: [] (the empty id list, always), the template code (a string such as generic_coa, us, be, fr, or false to let Odoo choose from the company''s country), the company id, install_demo (true or false; 17 defaults it to true, so pass false unless demo data is wanted). Needs an administrator: _load raises "Only administrators can install chart templates" for anyone else. Not revertable: the chart, its accounts, taxes and journals are made and Odoo has no unload. A falsy company returns at once and does nothing; 17 has no force_create. The company is read from the id, so the template code applies to that company whichever company the signed-in user holds'
+  creates:
+  - model: account.journal
+  - model: account.account
+  creates_evidence: 'source 17.0 chart_template.py _load (journals and accounts of the template are created for the company); not probed (17 is not reachable on this host)'
+  evidence: 'source 17.0 account chart_template.try_loading(self, template_code, company, install_demo=True), no decorator; _load: "Only administrators can install chart templates"; not probed (17 is not reachable on this host)'

@@ -407,7 +407,6 @@ oom-ops apply --conf $C --plan $P
 oom-ops: refused/stale: plan is stale: live data differs from the before-image of change(s) 1 (mailing.mailing 545: reply_to: "Administrator" <admin@example.com> -> b@g10-1016.example.com) - re-plan
 fix: plan again (oom-ops run): the record changed between planning and applying
 ```
-
 ```text
 kind/code           meaning                                         what to do
 refused/stale       the record changed after the plan; the message names the fields (old -> new)  plan again, read the new plan, approve that one (a re-plan, never a retry of the same plan)
@@ -477,8 +476,9 @@ refused/unknown-list  no list has that id or name                   oom-ops run 
 refused/unknown-contact  no contact has that id or email            oom-ops run mailing.contacts lists them
 refused/unknown-tag  no CRM or helpdesk tag has that name                       name one that exists; crm.tag makes one
 refused/unknown-product  stock.net: no product has that default_code  name a product that exists
-refused/unknown-lot  stock.net: no lot has that name                name a lot that exists
+refused/unknown-lot  stock.net: no lot has that name  name a lot that exists
 refused/unknown-record  core.configure, core.report or helpdesk.*: a named record, group, id, ticket, team, stage, user or partner does not exist  name one that exists on the instance
+refused/company-ambiguous  core.configure: several companies and the company block names none, or settings would write a company the file did not name  add company: <name or id> (settings act on the signed-in user's company only)
 refused/needs-session  core.report render, and core.credential's two-factor actions, need a web session, and the connection has none  credential = password with login and password_file, or source=attachment for a report
 refused/unknown-report  core.report: no report has that report_name or xml id  oom-ops run core.reports lists them
 refused/no-stored-copy  core.report: source=attachment, and the report has no attachment expression or the record holds no attachment (the message says which)  source=render, or source=auto

@@ -36,6 +36,7 @@ my %fields = (
     'res.config.settings' => { group_multi_currency => { type => 'boolean' }, company_share_partner => { type => 'boolean' } },
     'account.chart.template' => { name => $c->() },
     'account.move.line'      => { company_id => { type => 'many2one', relation => 'res.company' } },
+    'account.journal'        => { name => $c->(), company_id => { type => 'many2one', relation => 'res.company' } },
     'base.language.install'  => { lang_ids => { type => 'many2many', relation => 'res.lang' } },
     'res.company.ldap'       => { company => { type => 'many2one', relation => 'res.company' }, ldap_server => $c->(), ldap_server_port => { type => 'integer' },
         ldap_base => $c->(), ldap_filter => $c->(), ldap_binddn => $c->(), ldap_password => $c->(), create_user => { type => 'boolean' },
@@ -56,6 +57,7 @@ sub make_fake () {
         'res.lang'            => [ { id => 1, code => 'en_US', active => 1 }, { id => 4, code => 'fr_FR', active => 0 } ],
         'account.chart.template' => [],
         'account.move.line'      => [],
+        'account.journal'        => [],
         'res.company.ldap'       => [],
     } );
     $f->{update_list_calls} = 0;
@@ -76,7 +78,8 @@ sub make_fake () {
         return 1;
     };
     $f->{methods}{'account.chart.template.try_loading'} = sub ($fk, $args, $kw) {
-        $fk->record( 'res.company', $kw->{company} )->{chart_template} = $args->[0];
+        $fk->record( 'res.company', $kw->{company} )->{chart_template} = $args->[1];
+        $fk->insert( 'account.journal', { name => 'Sales', company_id => $kw->{company} } );
         return 1;
     };
     $f->{methods}{'base.language.install.lang_install'} = sub ($fk, $args, $kw) {

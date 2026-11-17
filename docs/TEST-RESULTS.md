@@ -2820,3 +2820,29 @@ Findings: (1) 16 empties a logged note only; 17 (source), 18 and 19 empty a comm
 Odoo. (5) An internal user with no further group cannot post on a partner (16: no write on `res.partner`; 18 and 19: no create on the message), so the live test grants the stamped
 login `base.group_partner_manager`. (6) A revert is planned by the login that applied the run or an administrator, so `not-author` in a revert's plan arises for an administrator-only
 rule on a note another login wrote; the plain case is the direct `discuss.delete`. 17 not probed.
+
+## configure-46: a chart of accounts on 17 to 19, for a named company (2026-11-17)
+
+Offline, `./scripts/run-tests.sh --summary`: 198 files, 14,488 tests, green. New `t/176-configure46.t` (43 checks on the fake: the call shape on 18 and 19 and the 16
+module path, `country` with and without a country and with the country set in the same block, two companies with and without `company:` by name and by id,
+`company-ambiguous`, `unknown-record`, settings refused and allowed, a rename as the first note, the journal count in the read-back). `t/16-core-configure.t` and
+`t/60-hr-coverage.t` follow the new call (the fake takes the code from the second argument) and the company read the settings check makes.
+
+Live, `./scripts/live-proof.sh 16|18|19 t/177-configure46-live.t`, 2026-11-17: 13 checks on 16, 33 on 18, 33 on 19, all pass. A stamped company made with `core.make`
+(Nauru, which has no localisation, so Odoo loads no chart) is configured by name: `chart: generic` loads `generic_coa` through `try_loading([], 'generic_coa', company=)`,
+the company has journals, the first company has the same count as before, a second run naming the company by id is `unchanged`; a plan with no `company:` on the
+instance of several is refused `company-ambiguous` naming the stamped company, so is a `settings` section alone, and so is one that names another company than the signed-in
+user's; a name matching nothing is `unknown-record`; a stamped company with Belgium and no chart (made with the key Odoo sets while loading a chart) is planned `chart: country`
+with the plan naming Belgium, loads `be_comp` and its journals; a company with no country is held `no-country` naming it; a company given Belgium and `chart: country` in one
+file ends with the chart and journals; a rename heads the plan; `core.action` `account.chart.template` `try_loading` with `[[], "generic_coa", <company>, false]` loads the chart
+(journals and accounts reported as made). On 16 the module path is planned (no `try_loading`), the plan acts on the named company, and the refusals, the rename note and the
+settings rule hold. The stamped companies stay (a company with accounting cannot always be removed); names carry the stamp.
+
+Findings: (1) Odoo loads a country's own chart when a company is created with a country that has a localisation (18: BE gave `be_comp` and 8 journals at once; 19: 7
+journals), and on 18, when a country is written to a company that has none (19 does not), so a company "with no chart" is one with no country or a country with only the generic
+chart; `chart: country` on 18 with a country in the same file therefore plans a chart row, the country write loads the chart, and the following `try_loading` runs over it and
+ends with the chart and journals, no error. (2) `account.chart.template.try_loading` is not `@api.model` on 17, 18 and 19 (source), so the code in the ids slot is Odoo's `missing 1
+required positional argument`; `_load` raises `Only administrators can install chart templates`. (3) `core.action` carries the call with no new machinery (a model-level entry with
+four positional arguments), reporting the journals and accounts made. (4) On 16 the chart for a second company cannot be loaded by configure: the module path only reaches a company
+that exists without a chart when the module is installed (unchanged, outside this piece). (5) The `ldap` section's company still defaults to the first company; it is its own explicit
+`company:` per entry. 17 not probed (not reachable on this host).

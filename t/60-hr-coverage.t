@@ -195,8 +195,9 @@ like( $e->message, qr/module hr_contract_renew is not installed/, '... the renew
     my $company_has = 1;
     my $cf = Odoo::Test::FakeOdoo->new( fields => {
             'ir.module.module'    => { name => $f->(), state => $f->() },
+            'res.company'         => { name => $f->() },
             'res.config.settings' => { timesheet_sheets_autodraft => { type => 'boolean' }, hr_employee_self_edit => { type => 'boolean' } },
-        }, records => { 'ir.module.module' => [] } );
+        }, records => { 'ir.module.module' => [], 'res.company' => [ { id => 1, name => 'Only Co' } ] } );
     my @calls;
     # default_get leaves out the field that is related to the company; onchange computes it from the company
     $cf->{methods}{'res.config.settings.default_get'} = sub ( $fk, $a, $kw ) { push @calls, 'default_get'; return { map { $_ => 0 } grep { $_ ne 'timesheet_sheets_autodraft' } @{ $a->[0] } } };
