@@ -1,6 +1,6 @@
 libodoo-oom-perl (0.46) trixie; urgency=medium
 
-  * Specified: configure-46, delete-46.
+  * Specified: configure-46, delete-46, hrlab-46.
   * configure-46: `core.configure` loads a chart on 17 to 19 through `account.chart.template`
     `try_loading` called as Odoo's RPC needs it (an empty id list first, then the template code,
     `company` and `install_demo` as keywords); it had put the code in the id slot and Odoo answered
