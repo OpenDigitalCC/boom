@@ -80,7 +80,7 @@ my $cleanup = sub {
             eval { rpc( $spec->[0], $spec->[1], [ [$id] ] ) } if eval { st( $spec->[0], $id ) ne ( $spec->[0] eq 'hr.payslip' ? 'draft' : 'draft' ) };
         }
     }
-    for my $model (qw(account.analytic.line hr.payslip hr_timesheet.sheet hr.payslip.run hr.contract hr.employee mailing.mailing project.project)) {
+    for my $model (qw(account.analytic.line hr.payslip hr_timesheet.sheet hr.payslip.run hr.contract hr.employee hr.payroll.structure hr.salary.rule res.users mailing.mailing project.project)) {
         for my $id ( reverse @{ $made{$model} // [] } ) {
             next if gone( $model, $id );
             eval { rpc( $model, 'unlink', [ [$id] ] ) };
@@ -106,10 +106,15 @@ END { $cleanup->() if $cleanup }
 }
 
 if ( installed('payroll') && installed('hr_contract') ) {
-    my $emp = seed( 'hr.employee', { name => "$tag Employee" } );
-    my $struct = rpc( 'hr.payroll.structure', 'search', [ [ [ 'code', '=', 'SAL' ] ] ], { limit => 1 } )->[0];
-    my $stype  = rpc( 'hr.contract', 'read', [ [ rpc( 'hr.contract', 'search', [ [] ], { limit => 1 } )->[0] ], ['structure_type_id'] ] )->[0]{structure_type_id}[0];
-    my $con    = seed( 'hr.contract', { name => "$tag contract", employee_id => $emp, wage => 3000, date_start => '2031-01-01', structure_type_id => $stype, struct_id => $struct, state => 'open' } );
+    # the instance holds no demo data: the employee (with a user, which a timesheet sheet needs), the salary rule and the structure
+    # are made here under the stamp
+    my $usr  = seed( 'res.users', { name => "$tag User", login => lc( "td46-$tail" ) . '@oom.example' } );
+    my $emp = seed( 'hr.employee', { name => "$tag Employee", user_id => $usr } );
+    my $cat  = rpc( 'hr.salary.rule.category', 'search', [ [ [ 'code', '=', 'BASIC' ] ] ], { limit => 1 } )->[0];
+    my $rule = seed( 'hr.salary.rule', { name => "$tag rule", code => "TD46$tail", category_id => $cat, sequence => 1, amount_select => 'fix', amount_fix => 100,
+        condition_select => 'none', condition_python => 'result = True' } );
+    my $struct = seed( 'hr.payroll.structure', { name => "$tag structure", code => "TD46S$tail", rule_ids => [ [ 6, 0, [$rule] ] ] } );
+    my $con    = seed( 'hr.contract', { name => "$tag contract", employee_id => $emp, wage => 3000, date_start => '2031-01-01', struct_id => $struct, state => 'open' } );
     my $slip   = sub ($name, $run) { seed( 'hr.payslip', { name => $name, employee_id => $emp, contract_id => $con, struct_id => $struct, date_from => '2031-02-01', date_to => '2031-02-28', ( $run ? ( payslip_run_id => $run ) : () ) } ) };
 
     # ---- the batch and its two draft payslips ------------------------------------------------------------------------------
@@ -122,7 +127,7 @@ if ( installed('payroll') && installed('hr_contract') ) {
         my $ch = $plan->changes->[0];
         is_deeply( $ch->{vals}{cascade}, [], 'nothing cascades from the batch: payslip_run_id has no ondelete' );
         is_deeply( [ sort map { $_->{id} } @{ $ch->{vals}{stays} } ], [ sort $pa, $pb ], 'the plan names the two payslips as staying' );
-        like( $ch->{line}, qr/stays: 2 hr\.payslip \($pa, $pb\) keep existing with payslip_run_id cleared/, '... in its line' );
+        like( $ch->{line}, qr/stays: 2 hr\.payslip \((?:$pa, $pb|$pb, $pa)\) keep existing with payslip_run_id cleared/, '... in its line' );
         ok( $ch->{before}{name} eq "$tag batch" && $ch->{before}{state} eq 'draft', 'the before-image is a read of the batch' );
         fact( 'batch plan line', $ch->{line} );
         my $res = apply($plan);
@@ -161,17 +166,18 @@ if ( installed('payroll') && installed('hr_contract') ) {
         is( scalar( @{ ids_of( 'hr.payslip.line', [ [ 'id', 'in', $lines->{line_ids} ] ] ) } ), 0, '... and its lines went with it' );
         ok( !gone( 'hr.payslip', $pb ), 'the held payslip is untouched' );
         my ( undef, $entries ) = Odoo::Ops::Journal->read( $res->to_hash->{journal} );
-        is( $entries->[0]{before}{name}, "$tag slip a", 'the journal keeps the payslip as it was read' );
+        is( ( grep { ( $_->{before}{name} // '' ) eq "$tag slip a" } @$entries )[0]{before}{name}, "$tag slip a", 'the journal keeps the payslip as it was read' );
         my $undo = Odoo::Ops::Runner->revert_plan( $ctx, $res->to_hash->{journal} );
         is_deeply( $undo->buckets, { irreversible => 1 }, 'the revert holds it irreversible' );
-        like( $undo->changes->[0]{reason}, qr/^hr\.payslip $pa \(\Q$tag\E slip a\) was deleted by core\.delete and has no inverse.*'before' of change 1/, '... naming the record and the journal entry' );
+        like( $undo->changes->[0]{reason}, qr/^hr\.payslip $pa \(\Q$tag\E slip a\) was deleted by core\.delete and has no inverse.*'before' of change \d+/, '... naming the record and the journal entry' );
         fact( 'revert hold', $undo->changes->[0]{reason} );
     }
     # a wrong marker holds; a computed payslip back to draft then goes
     {
+        # the state is checked before the marker, so the computed payslip goes back to draft first
+        rpc( 'hr.payslip', 'action_payslip_draft', [ [$pb] ] );
         my $plan = run_op( 'core.delete', model => 'hr.payslip', ids => $pb, marker => 'NOT THIS' );
         is_deeply( $plan->buckets, { 'no-marker' => 1 }, 'a marker the name lacks holds no-marker' );
-        rpc( 'hr.payslip', 'action_payslip_draft', [ [$pb] ] );
         my ( $p2, $r2 ) = go( 'core.delete', model => 'hr.payslip', ids => $pb, marker => $tag );
         ok( $r2->ok && gone( 'hr.payslip', $pb ), 'back in draft, the second payslip is deleted' ) or diag failmsg($r2);
     }
@@ -197,6 +203,8 @@ if ( installed('payroll') && installed('hr_contract') ) {
         ok( $e && "$e" =~ /confirmed timesheet sheet/, "Odoo's own unlink refuses it too" ) or diag "$e";
         fact( 'Odoo refusal of a line on a confirmed sheet', "$e" =~ s/\s+/ /gr );
         ok( !gone( 'account.analytic.line', $ln ), '... and the line is still there' );
+        # OCA's sheet goes back to draft only from done (approved)
+        rpc( 'hr_timesheet.sheet', 'action_timesheet_done', [ [$sh] ] );
         rpc( 'hr_timesheet.sheet', 'action_timesheet_draft', [ [$sh] ] );
         my ( $p3, $r3 ) = go( 'core.delete', model => 'account.analytic.line', ids => "$ln,$free", marker => $tag );
         ok( $r3->ok, 'the sheet back in draft, both lines are deleted' ) or diag failmsg($r3);

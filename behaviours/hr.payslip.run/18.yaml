@@ -12,7 +12,7 @@ state:
 delete:
   states: [draft]
   noun: payslip batch
-  evidence: 'source OCA payroll hr_payslip_run (no unlink override: Odoo deletes a batch in any state; core.delete takes draft only, as the owner ruled on 2026-11-17); hr_payslip.payslip_run_id has no ondelete, so the batch''s payslips are NOT deleted with it: they stay, with the link cleared (set null); not run live: the key of the stamped hr18 login no longer authenticates (2026-11-17), so t/179-delete46-live.t has not run on hr18; the behaviour is from the source and the offline suite (t/178-delete46.t)'
+  evidence: 'source OCA payroll hr_payslip_run (no unlink override: Odoo deletes a batch in any state; core.delete takes draft only, as the owner ruled on 2026-11-17); hr_payslip.payslip_run_id has no ondelete, so the batch''s payslips are NOT deleted with it: they stay, with the link cleared (set null); run live on oomhr18 (Odoo 18, 2026-11-17, t/179-delete46-live.t, 48 checks): a draft batch with two payslips is deleted, the two payslips stay with payslip_run_id cleared, the plan names them as staying; offline t/178-delete46.t'
 actions:
 - method: close_payslip_run
   to: [close]

@@ -18,7 +18,7 @@ unlink_requires:
 delete:
   states: [draft]
   noun: payslip
-  evidence: 'source OCA payroll hr_payslip.unlink (Odoo refuses a payslip that is not draft or cancelled; core.delete takes draft only, as the owner ruled on 2026-11-17); the lines, worked days and input lines are ondelete cascade (hr_payslip_line, hr_payslip_worked_days, hr_payslip_input), the batch link payslip_run_id is not (set null); payroll_posted_lock refuses a payslip whose entry is posted, in its own words, which core.delete passes on; not run live: the key of the stamped hr18 login no longer authenticates (2026-11-17), so t/179-delete46-live.t has not run on hr18; the behaviour is from the source and the offline suite (t/178-delete46.t)'
+  evidence: 'source OCA payroll hr_payslip.unlink (Odoo refuses a payslip that is not draft or cancelled; core.delete takes draft only, as the owner ruled on 2026-11-17); the lines, worked days and input lines are ondelete cascade (hr_payslip_line, hr_payslip_worked_days, hr_payslip_input), the batch link payslip_run_id is not (set null); payroll_posted_lock refuses a payslip whose entry is posted, in its own words, which core.delete passes on; run live on oomhr18 (Odoo 18, 2026-11-17, t/179-delete46-live.t, 48 checks): a computed payslip (state verify) is held not-deletable-state, a draft one is deleted with its lines, worked days and input lines named in the plan and gone after, and the revert holds irreversible; offline t/178-delete46.t'
 actions:
 - method: compute_sheet
   creates:

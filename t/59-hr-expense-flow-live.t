@@ -541,7 +541,7 @@ if ($POSTS) {
     my $rule = seed( 'hr.salary.rule', { name => "$tag rule", code => "HX1B", category_id => $cat, sequence => 1, amount_select => 'fix', amount_fix => 100,
         condition_select => 'none', condition_python => 'result = True', account_debit => $dr, account_credit => $cr } );
     my $struct = seed( 'hr.payroll.structure', { name => "$tag structure", code => "HX1S$tail", rule_ids => [ [ 6, 0, [$rule] ] ] } );
-    my $stype  = rpc( 'hr.contract', 'read', [ [ rpc( 'hr.contract', 'search', [ [] ], { limit => 1 } )->[0] ], ['structure_type_id'] ] )->[0]{structure_type_id}[0];
+    my $stype  = rpc( 'hr.payroll.structure.type', 'search', [ [] ], { limit => 1 } )->[0] // do { my $t = rpc( 'hr.payroll.structure.type', 'create', [ { name => "$tag type" } ] ); ref $t ? $t->[0] : $t };
     my $misc   = rpc( 'account.journal', 'search', [ [ [ 'code', '=', 'MISC' ] ] ], { limit => 1 } )->[0];
     my $con    = seed( 'hr.contract', { name => "$tag contract", employee_id => $emp, wage => 3000, date_start => '2031-01-01', structure_type_id => $stype,
         struct_id => $struct, journal_id => $misc, state => 'open' } );

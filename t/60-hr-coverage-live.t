@@ -159,7 +159,7 @@ ok( $acting, 'the acting user has an employee of its own (the timers run as it)'
 
 # ---- Contracts ----------------------------------------------------------------------------------------------------------
 {
-    my $stype = rpc( 'hr.contract', 'read', [ [ rpc( 'hr.contract', 'search', [ [] ], { limit => 1 } )->[0] ], ['structure_type_id'] ] )->[0]{structure_type_id}[0];
+    my $stype = rpc( 'hr.payroll.structure.type', 'search', [ [] ], { limit => 1 } )->[0] // do { my $t = rpc( 'hr.payroll.structure.type', 'create', [ { name => "$tag type" } ] ); ref $t ? $t->[0] : $t };
     my ( $ip, $ir ) = imp( 'hr.contract', ['name'],
         [ { name => "$tag contract", employee_id => "$tag Employee", wage => 3000, date_start => '2031-01-01', structure_type_id => $stype, state => 'open' } ],
         lookup => { employee_id => 'name', structure_type_id => 'id' } );
@@ -331,7 +331,7 @@ sub setcfg (%kv) {
     for my $k ( keys %kv ) { $settings_was{$k} //= setting_now($k) }
     my $file = "$setdir/settings-" . ++$main::cfgn . '.yaml';
     open my $fh, '>', $file or die "$file: $!";
-    print $fh "settings:\n", map { "  $_: " . ( $kv{$_} ? 'true' : 'false' ) . "\n" } sort keys %kv;
+    print $fh "company:\n  company: 1\nsettings:\n", map { "  $_: " . ( $kv{$_} ? 'true' : 'false' ) . "\n" } sort keys %kv;
     close $fh;
     return go( 'core.configure', file => $file );
 }
@@ -461,17 +461,17 @@ sub param_now ($key) { my $r = sr( 'ir.config_parameter', [ [ 'key', '=', $key ]
     is( scalar @{ sr( 'hr_timesheet.sheet', [ [ 'employee_id', '=', $emp ] ], 'id' ) }, 0, '... none for the employee' );
 
     # the setting through core.configure: plan, apply, read back; put back below
-    my $cp = do { my $f = "$setdir/plan-only.yaml"; open my $fh, '>', $f or die; print $fh "settings:\n  timesheet_sheets_autodraft: true\n"; close $fh; run_op( 'core.configure', file => $f ) };
+    my $cp = do { my $f = "$setdir/plan-only.yaml"; open my $fh, '>', $f or die; print $fh "company:\n  company: 1\nsettings:\n  timesheet_sheets_autodraft: true\n"; close $fh; run_op( 'core.configure', file => $f ) };
     is_deeply( $cp->buckets, { settings => 1 }, 'core.configure plans one settings change' );
     my ( undef, $on ) = setcfg( timesheet_sheets_autodraft => 1 );
     ok( $on->ok, 'core.configure applied timesheet_sheets_autodraft: true' ) or diag failmsg($on);
     is( rd( 'res.company', 1, 'timesheet_sheets_autodraft' )->{timesheet_sheets_autodraft} ? 1 : 0, 1, '... the company reads it on' );
     # a field related to the company is left out of default_get: the plan reads it from the company all the same
     my $offf = "$setdir/off.yaml";
-    { open my $fh, '>', $offf or die; print $fh "settings:\n  timesheet_sheets_autodraft: false\n"; close $fh }
+    { open my $fh, '>', $offf or die; print $fh "company:\n  company: 1\nsettings:\n  timesheet_sheets_autodraft: false\n"; close $fh }
     is_deeply( run_op( 'core.configure', file => $offf )->buckets, { settings => 1 }, 'core.configure plans the change to off while the company has it on (not unchanged)' );
     my $onf = "$setdir/on.yaml";
-    { open my $fh, '>', $onf or die; print $fh "settings:\n  timesheet_sheets_autodraft: true\n"; close $fh }
+    { open my $fh, '>', $onf or die; print $fh "company:\n  company: 1\nsettings:\n  timesheet_sheets_autodraft: true\n"; close $fh }
     is_deeply( run_op( 'core.configure', file => $onf )->buckets, { unchanged => 1 }, '... and the change to on is unchanged' );
     my ( $p1, $r1 ) = go( 'core.action', model => 'account.analytic.line', records => join( ',', @ln ), method => 'action_autodraft_timesheet_sheets' );
     like( planline($p1), qr/creates: hr_timesheet\.sheet$/, 'the plan line says which model is looked in' );
@@ -643,9 +643,10 @@ sub param_now ($key) { my $r = sr( 'ir.config_parameter', [ [ 'key', '=', $key ]
 
 # ---- recruitment skills and survey -----------------------------------------------------------------------------------------
 {
-    my $stype  = 3;
-    my $skill  = rpc( 'hr.skill', 'search', [ [ [ 'name', '=', 'Accounting' ] ] ], { limit => 1 } )->[0];
-    my $level  = rpc( 'hr.skill.level', 'search', [ [ [ 'skill_type_id', '=', $stype ] ] ], { limit => 1 } )->[0];
+    # the instance holds no demo skills: a skill type, a skill and a level are made under the stamp
+    my $stype  = seed( 'hr.skill.type', { name => "$tag skill type" } );
+    my $skill  = seed( 'hr.skill', { name => "$tag skill", skill_type_id => $stype } );
+    my $level  = seed( 'hr.skill.level', { name => "$tag level", skill_type_id => $stype, level_progress => 50 } );
     my ( $cp, $cr ) = imp( 'hr.candidate', ['partner_name'], [ { partner_name => "$tag Candidate", email_from => "hx2-1017-cand-$tail\@example.invalid" } ] );
     ok( $cr->ok && $cp->buckets->{create}, 'core.import made a candidate' ) or diag failmsg($cr);
     my ($cand) = map { $_->{id} } @{ sr( 'hr.candidate', [ [ 'partner_name', '=', "$tag Candidate" ] ], 'id', 'partner_id' ) };

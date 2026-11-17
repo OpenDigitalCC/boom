@@ -39,4 +39,4 @@ A test that passed on hr18 only because of that instance's own configuration or 
 
 # Finish condition
 
-As in `docs/specs/README.md`, plus: `grep -rn hr18 scripts/ t/ packs/*/t/` finds nothing; `./scripts/release-proof.sh` ends `release-proof: PASS` with no skipped stage. If a stage fails for a reason outside this piece, report it with its log path and leave it.
+As in `docs/specs/README.md`, plus: `grep -rnw hr18 scripts/ t/ packs/*/t/` finds nothing (whole word: `oomhr18` contains the string); `./scripts/release-proof.sh` ends `release-proof: PASS` with no skipped stage. If a stage fails for a reason outside this piece, report it with its log path and leave it.
