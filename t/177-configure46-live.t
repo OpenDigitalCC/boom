@@ -182,6 +182,6 @@ for my $id ( reverse @made ) {
     my $ok = eval { rpc( 'res.company', 'write', [ [$id], { active => JSON::PP::false } ] ); 1 };
     ok( $ok, "clean-up: company $id archived where Odoo kept it" ) or diag "$@";
 }
-is( scalar @{ sr( 'res.company', [ [ 'name', '=like', "$stamp%" ] ] ) }, 0, 'clean-up: no stamped company is left active' );
+is( scalar @{ sr( 'res.company', [ [ 'name', '=like', "$stamp%" ], [ 'active', '=', JSON::PP::true ] ] ) }, 0, 'clean-up: no stamped company is left active' );
 
 done_testing;
