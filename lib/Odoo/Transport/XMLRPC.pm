@@ -75,8 +75,46 @@ sub call ($self, $service, $method, @params) {
     Odoo::Transport::refuse_by_policy($res, "xmlrpc $service.$method");
     die Odoo::Transport::transport_error( $res, "xmlrpc $service.$method", idempotent => $idem ) if !$res->{success};
     my $out = eval { decode_response($res->{content}) };
-    die Odoo::Transport::answered_unusably( $@, idempotent => $idem ) if $@;
+    if ( my $err = $@ ) {
+        # Odoo commits the call, then cannot marshal its None answer: the call ran, and
+        # JSON-RPC answers null for it. A read that answers nothing stays an error.
+        if ( $service eq 'object' && $method eq 'execute_kw' && !$idem && none_unmarshalled($err) ) {
+            $self->{answer} = 'none-unmarshalled';
+            return undef;
+        }
+        die Odoo::Transport::answered_unusably( $err, idempotent => $idem );
+    }
     return $out;
+}
+
+=head2 take_answer
+
+Returns, and clears, the mark the last call left: C<none-unmarshalled> when
+Odoo ran the method and then could not marshal its C<None> answer over
+XML-RPC, else undef. This is a side channel on the transport object, so the
+value C<call> returns is the same as JSON-RPC's for the same method and other
+callers see no change; L<Odoo::Client> reads it once after each call.
+
+=head2 none_unmarshalled($error)
+
+True for the fault Odoo raises when it has committed a call and then cannot
+serialise a C<None> answer with C<allow_none> off (OCB 16.0 and 18.0:
+C<service/model.py> commits in C<retrying>, then C<controllers/rpc.py>
+marshals the answer). The fault text is exactly C<cannot marshal None unless
+allow_none is enabled>, alone or as the last line of the traceback Odoo puts
+in C<faultString>; nothing broader matches. C<call> treats it as done, with
+no answer, only for C<object> C<execute_kw> of a method that is not a read.
+
+=cut
+
+sub take_answer ($self) { return delete $self->{answer} }
+
+sub none_unmarshalled ($err) {
+    return 0 if !( blessed($err) && $err->isa('Odoo::Error') && $err->kind eq 'fault' );
+    for my $text ( $err->message, $err->code ) {
+        return 1 if defined $text && !ref $text && $text =~ /(?:\A|\n)(?:TypeError: )?cannot marshal None unless allow_none is enabled\s*\z/;
+    }
+    return 0;
 }
 
 #--- request encoding ---------------------------------------------------------

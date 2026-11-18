@@ -728,7 +728,14 @@ sub _call ($self, $service, $method, @args) {
         sleep $delay if $delay;
         my $result;
         my $ok = eval { $result = $self->{transport}->call($service, $method, @args); 1 };
-        return $result if $ok;
+        if ($ok) {
+            # a transport that marks an answer (XML-RPC: the call ran, Odoo could not marshal None)
+            # leaves it for the caller that cares, the Runner; a marked call is never made again
+            my $t = $self->{transport};    # a guard wraps the wire: walk down to the transport that marks
+            $t = $t->inner_transport while blessed($t) && !$t->can('take_answer') && $t->can('inner_transport');
+            if ( blessed($t) && $t->can('take_answer') && ( my $mark = $t->take_answer ) ) { $self->{answer} = $mark }
+            return $result;
+        }
         $last = $@;
         die $last
             if !(blessed($last) && $last->isa('Odoo::Error') && $last->is_transport);
