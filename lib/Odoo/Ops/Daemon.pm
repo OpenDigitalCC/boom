@@ -1010,6 +1010,7 @@ sub _health ($self) {
         uptime    => time - $self->{t0},
         instance  => { url => ( $c->get('url') =~ s{/+\z}{}r ), db => $c->get('db') },
         socket    => $self->{paths}{socket},
+        field_policy => $c->get('field_policy'),
         workers   => { total => scalar @w, busy => scalar( grep { $_->{busy} } @w ), idle => scalar( grep { !$_->{busy} } @w ),
             pids => [ sort { $a <=> $b } map { $_->{pid} } @w ], max_requests => $self->{conf}{max_requests} },
         requests  => { %{ $self->{stats} } },

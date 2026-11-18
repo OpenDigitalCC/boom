@@ -17,6 +17,14 @@ libodoo-oom-perl (0.47) trixie; urgency=medium
     `oom-ops run core.quality` prints one finding per line and `clean` or the count. The fake no
     longer lets a many2one label read create the missing record. Live on 16 and 18 (`t/181`).
 
+  * fieldpolicy-47: a config may name `field_policy = <file>` (YAML, mode 0600 or 0640): fields OOM never reads and reports `core.report`
+    refuses. `Odoo::Client` checks it in `execute_kw`, before anything is sent, fail-closed and for every call: reads (a missing
+    field list is filled in with the allowed fields, never "all"), domains (dotted paths hop by hop), grouping and aggregates,
+    `export_data`, `create` and `write`; refusal `refused/field-denied` naming model, field, method and file, never a value.
+    `core.make` asks the policy at plan time, `core.report` refuses a named report, and the daemon client refuses a daemon that
+    does not hold the same policy. `Odoo::Client::denied_fields` lets an operation skip the denied fields.
+  * fieldpolicy-47: `oom-ops doctor` prints `config.field_policy` and a `posture` line (writes, write operations by namespace, actor,
+    policy, transport, TLS).
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 18 Nov 2026 12:00:00 +0000
 
 libodoo-oom-perl (0.46) trixie; urgency=medium

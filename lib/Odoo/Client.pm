@@ -175,6 +175,7 @@ sub new ($class, %args) {
         # a program that holds a login which may read ir.model.fields reads the state for every other login
         stamp_source => $args{stamp_source},
         stamp_source_name => $args{stamp_source_name},
+        field_policy => $args{field_policy},
         now     => $args{now} // sub { time },
         # a remembered uid or field list is for a key that says who is calling
         keyed   => ( defined $key && $key ne '' && !$sessioned ) ? 1 : 0,
@@ -222,6 +223,73 @@ sub _read_key_file ($path) {
     close $fh;
     chomp $key if defined $key;
     return $key;
+}
+
+=head2 Field policy
+
+With C<field_policy> (an L<Odoo::FieldPolicy>; L<Odoo::Ops::Context> passes the config's) every
+C<execute_kw> is checked before the transport is called, so no operation and no generic call goes
+round it. It is fail-closed and refuses (C<refused>, code C<field-denied>, naming the model, the
+field, the method and the policy file, never a value):
+
+=over
+
+=item * C<read>, C<search_read>, C<search_fetch>, C<fetch>, C<web_read>, C<web_search_read> naming a denied field (a
+C<specification> is checked key by key, nested ones included); with no field list the model's
+field names minus the denied ones are asked for, never "all fields";
+
+=item * a domain anywhere (the first argument of C<search>, C<search_count>, C<search_read>,
+C<read_group>, C<formatted_read_group>, C<web_read_group>, C<web_search_read>, and the C<domain>
+keyword of any call) with a leaf on a denied field, a dotted path checked hop by hop, an C<any>
+sub-domain checked on its comodel; a leaf on C<id> is never denied; an C<order> naming a denied field;
+
+=item * C<read_group>, C<formatted_read_group>, C<web_read_group> grouping or aggregating a denied field
+(C<read_group> with no field list sums only the numeric fields that are not denied);
+
+=item * C<export_data> and C<onchange> on a model that has any denied field (C<onchange> returns field values under a spec that is not read, so it is refused);
+
+=item * C<create> and C<write> with a denied field in the values (the commands of a one2many or
+many2many are checked against the comodel).
+
+=back
+
+C<name_search> is allowed: it returns display names, which the policy does not cover. Every other
+method passes, because OOM cannot know what an arbitrary method returns: the behaviour files
+(C<behaviours/>) are the list of the methods OOM calls. C<fields_get> metadata (names and types) is
+not a value and is never refused.
+
+=head2 denied_fields($model)
+
+The fields of C<$model> the policy denies, as a list of names (the patterns when the model's
+fields cannot be read); empty with no policy. An operation that chooses fields for itself skips these
+instead of being refused.
+
+=head2 field_policy
+
+The L<Odoo::FieldPolicy> of this client, or undef.
+
+=cut
+
+sub field_policy ($self) { $self->{field_policy} }
+
+=head2 check_policy($model, $method, \@args, \%kwargs)
+
+Asks the field policy about a call without making it (a plan that has no read to be refused by, such as
+a create, asks at plan time); dies as C<execute_kw> would, returns nothing. A client with no policy
+accepts everything.
+
+=cut
+
+sub check_policy ($self, $model, $method, $args = [], $kwargs = {}) {
+    $self->{field_policy}->enforce( $self, $model, $method, $args, $kwargs ) if $self->{field_policy};
+    return;
+}
+
+sub denied_fields ($self, $model) {
+    my $p = $self->{field_policy} or return ();
+    my $f = eval { $self->model($model)->fields };
+    return @{ $p->denied($model) } if ref $f ne 'HASH';
+    return sort grep { $p->is_denied( $model, $_ ) } keys %$f;
 }
 
 sub url       ($self) { $self->{url} }
@@ -502,6 +570,8 @@ sub whoami ($self) {
 }
 
 sub execute_kw ($self, $model, $method, $args = [], $kwargs = {}) {
+    # the field policy is checked before anything is sent, here, where every call passes
+    ( $args, $kwargs ) = $self->{field_policy}->enforce( $self, $model, $method, $args, $kwargs ) if $self->{field_policy};
     my %kw  = %$kwargs;
     my %ctx = (%{ $self->{context} }, %{ delete($kw{context}) // {} });
     $kw{context} = \%ctx if %ctx;

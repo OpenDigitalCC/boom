@@ -897,7 +897,7 @@ sub _mint ($class, $client, $login, $pw, $series, $c) {
     Odoo::Transport::Session::require_signed_in( $web, $web->authenticate( $client->db, $login, $pw ) );
     my $guard = $client->transport;
     my $t     = $guard->can('derive') ? $guard->derive( $web, login => $login ) : $web;
-    my $as    = Odoo::Client->new( url => $client->url, db => $client->db, transport => $t, retries => [0] );
+    my $as    = Odoo::Client->new( url => $client->url, db => $client->db, transport => $t, retries => [0], field_policy => $client->field_policy );
     my $key   = eval {
         my $desc = $as->model('res.users.apikeys.description');
         my %vals = ( name => $c->{description} // 'oom' );
@@ -996,7 +996,7 @@ sub _totp_off ($class, $client, $c) {
     }
     my $guard  = $client->transport;
     my $t      = $guard->can('derive') ? $guard->derive( $web, login => $client->login ) : $web;
-    my $as     = Odoo::Client->new( url => $client->url, db => $client->db, transport => $t, retries => [0] );
+    my $as     = Odoo::Client->new( url => $client->url, db => $client->db, transport => $t, retries => [0], field_policy => $client->field_policy );
     eval {
         my $act = $as->model('res.users')->call( 'action_totp_disable', [ [ $c->{id} ] ] );
         $class->_identity_check( $as, $act, $client->own_secret, $series );
@@ -1012,7 +1012,7 @@ sub _as_user ($class, $client, $login, $pw) {
     Odoo::Transport::Session::require_signed_in( $web, $web->authenticate( $client->db, $login, $pw ) );
     my $guard = $client->transport;
     my $t     = $guard->can('derive') ? $guard->derive( $web, login => $login ) : $web;
-    return ( Odoo::Client->new( url => $client->url, db => $client->db, transport => $t, retries => [0] ), $web );
+    return ( Odoo::Client->new( url => $client->url, db => $client->db, transport => $t, retries => [0], field_policy => $client->field_policy ), $web );
 }
 
 # Odoo answers a method that wants the identity checked with the check
