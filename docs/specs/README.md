@@ -63,7 +63,7 @@ Series facts already known are in `docs/MAPPER-SPEC.md` section 9 - read it befo
 - `docs/OPS.md`: a section (or a paragraph in the existing one) for every new operation or parameter, in the voice of the file.
 - `docs/TEST-RESULTS.md`: an entry per live run, with counts and findings.
 - `docs/MAPPER-SPEC.md` section 9: a row per series fact.
-- `debian/changelog`: a bullet under the open `0.08` entry at the top (append after the existing bullets; do not change the version line).
+- `debian/changelog`: a bullet under the open entry at the top (append after the existing bullets; do not change the version line).
 - POD on every new module in the shape of its neighbours.
 
 # Finish condition

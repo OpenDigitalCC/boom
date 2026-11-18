@@ -1,3 +1,9 @@
+libodoo-oom-perl (0.47) trixie; urgency=medium
+
+  * Specified: quality-47, fieldpolicy-47, marshal-47.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 18 Nov 2026 12:00:00 +0000
+
 libodoo-oom-perl (0.46) trixie; urgency=medium
 
   * Specified: configure-46, delete-46, hrlab-46.
