@@ -227,6 +227,28 @@ sub passes ( $label, $client, $fake, $model, $method, $args, $kw ) {
     passes( 'name_search is allowed', $o, $f, 'res.partner', 'name_search', [ 'Ada' ], {} );
 }
 
+# ---- search_fetch, fetch and onchange (Odoo 17+) ------------------------------------------------------------------
+{
+    my $f = fake();
+    my $o = client_for( $f, $POL );
+    refuses( 'search_fetch names email', $o, $f, 'res.partner', 'search_fetch', [ [], ['name', 'email'] ], {}, 'email' );
+    refuses( 'search_fetch field_names keyword', $o, $f, 'res.partner', 'search_fetch', [ [] ], { field_names => ['ref'] }, 'ref' );
+    refuses( 'search_fetch domain', $o, $f, 'res.partner', 'search_fetch', [ [ [ 'email', '=', 'x' ] ], ['name'] ], {}, 'email' );
+    refuses( 'fetch names ref', $o, $f, 'res.partner', 'fetch', [ [1], ['ref'] ], {}, 'ref' );
+    refuses( 'fetch field_names keyword', $o, $f, 'res.partner', 'fetch', [ [1] ], { field_names => ['email'] }, 'email' );
+    refuses( 'onchange on a model with denied fields', $o, $f, 'res.partner', 'onchange', [ [1], {}, ['name'], { name => '1' } ], {}, 'email' );
+    passes( 'search_fetch allowed', $o, $f, 'res.partner', 'search_fetch', [ [ [ 'name', '=', 'Ada' ] ], ['name'] ], {} );
+    passes( 'fetch allowed', $o, $f, 'res.partner', 'fetch', [ [1], ['name'] ], {} );
+    # the * list gives every model a denied field, so onchange passes only under a policy with none for the model
+    my $ns = client_for( fake(), $POL_NOSTAR );
+    passes( 'onchange on a model with none denied', $ns, $ns->transport, 'res.currency', 'onchange', [ [1], {}, ['name'], {} ], {} );
+    # no list: filled in with allowed names under the right keyword
+    my ($r1) = grep { $_->[6] eq 'search_fetch' } do { eval { $o->execute_kw( 'res.partner', 'search_fetch', [ [] ], {} ) }; reverse @{ $f->object_calls } };
+    ok( $r1 && !grep( { /^(?:email|ref|password)\z/ } @{ $r1->[8]{field_names} // [] } ) && grep( { $_ eq 'name' } @{ $r1->[8]{field_names} // [] } ), 'search_fetch with no list gets the allowed field_names' );
+    my ($r2) = grep { $_->[6] eq 'fetch' } do { eval { $o->execute_kw( 'res.partner', 'fetch', [ [1] ], {} ) }; reverse @{ $f->object_calls } };
+    ok( $r2 && ref $r2->[8]{field_names} eq 'ARRAY' && !grep( { /^(?:email|ref)\z/ } @{ $r2->[8]{field_names} } ), 'fetch with no list gets the allowed field_names' );
+}
+
 # ---- writes -------------------------------------------------------------------------------------------------------
 {
     my $f = fake();

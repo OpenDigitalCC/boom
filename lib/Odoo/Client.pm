@@ -234,7 +234,7 @@ field, the method and the policy file, never a value):
 
 =over
 
-=item * C<read>, C<search_read>, C<web_read>, C<web_search_read> naming a denied field (a
+=item * C<read>, C<search_read>, C<search_fetch>, C<fetch>, C<web_read>, C<web_search_read> naming a denied field (a
 C<specification> is checked key by key, nested ones included); with no field list the model's
 field names minus the denied ones are asked for, never "all fields";
 
@@ -246,7 +246,7 @@ sub-domain checked on its comodel; a leaf on C<id> is never denied; an C<order> 
 =item * C<read_group>, C<formatted_read_group>, C<web_read_group> grouping or aggregating a denied field
 (C<read_group> with no field list sums only the numeric fields that are not denied);
 
-=item * C<export_data> on a model that has any denied field;
+=item * C<export_data> and C<onchange> on a model that has any denied field (C<onchange> returns field values under a spec that is not read, so it is refused);
 
 =item * C<create> and C<write> with a denied field in the values (the commands of a one2many or
 many2many are checked against the comodel).

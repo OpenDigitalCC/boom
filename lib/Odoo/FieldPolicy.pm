@@ -183,10 +183,10 @@ sub _deny_field ($self, $model, $field, $method) {
 
 # ---- the check ---------------------------------------------------------------------------------------------------
 
-my %READ_LIST  = map { $_ => 1 } qw(read search_read);
+my %READ_LIST  = map { $_ => 1 } qw(read search_read search_fetch fetch);
 my %WEB_SPEC   = map { $_ => 1 } qw(web_read web_search_read);
 my %GROUP      = map { $_ => 1 } qw(read_group formatted_read_group web_read_group);
-my %DOMAIN_POS = map { $_ => 1 } qw(search search_count search_read read_group formatted_read_group web_read_group web_search_read);
+my %DOMAIN_POS = map { $_ => 1 } qw(search search_count search_read search_fetch read_group formatted_read_group web_read_group web_search_read);
 
 =head2 enforce($client, $model, $method, \@args, \%kwargs)
 
@@ -214,14 +214,16 @@ sub enforce ($self, $client, $model, $method, $args, $kw) {
     if ( $READ_LIST{$method} ) {
         # read(ids, fields) and search_read(domain, fields): the list is positional or a keyword
         my $slot_pos = 1;
-        my $list = exists $kw->{fields} ? $kw->{fields} : $args->[$slot_pos];
+        # search_fetch and fetch (17+) name their list field_names
+        my $key = $method =~ /fetch\z/ ? 'field_names' : 'fields';
+        my $list = exists $kw->{$key} ? $kw->{$key} : $args->[$slot_pos];
         if ( ref $list eq 'ARRAY' && @$list ) {
             $self->_deny_field( $model, $_, $method ) for grep { defined && !ref } @$list;
         }
         elsif ( $any->($model) ) {
             my @names = $self->_allowed_names( $fields->($model), $model );
             @names = ('id') if !@names;
-            if   ( exists $kw->{fields} || !defined $args->[$slot_pos] ) { $kw->{fields} = \@names }
+            if   ( exists $kw->{$key} || !defined $args->[$slot_pos] ) { $kw->{$key} = \@names }
             else                                                         { $args->[$slot_pos] = \@names }
         }
     }
@@ -235,7 +237,8 @@ sub enforce ($self, $client, $model, $method, $args, $kw) {
     elsif ( $GROUP{$method} ) {
         $self->_grouping( $fields, $model, $method, $args, $kw );
     }
-    elsif ( $method eq 'export_data' ) {
+    elsif ( $method eq 'export_data' || $method eq 'onchange' ) {
+        # onchange returns field values of a record under a spec this check does not read: refused on a model with denied fields
         $self->_refuse( $model, ( $self->denied($model) )->[0] // '*', $method ) if $any->($model);
     }
     elsif ( $method eq 'create' ) {
