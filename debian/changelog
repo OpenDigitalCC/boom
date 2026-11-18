@@ -1,6 +1,16 @@
 libodoo-oom-perl (0.47) trixie; urgency=medium
 
   * Specified: quality-47, fieldpolicy-47, marshal-47.
+  * quality-47: `core.quality` reads one model for before a migration rehearsal and returns counts and
+    record ids only, never a value: `duplicates` (equal after trim, whitespace collapse and case-fold,
+    `mailto:` dropped from an email field; groups named by position), `required` (stored required
+    fields without a `default_get` value, boolean excepted, that are empty), `dangling` (a many2one
+    whose target is missing, the comodel read with `active_test` off so an archived target exists) and
+    `format` (an email with no `@`, two, or a space inside; leading or trailing whitespace). `fields`,
+    `domain`, `archived`, `ids_per_finding` (at most 200) and `batch` take effect; above 200,000 records
+    it is refused `refused/too-large`; a refusal of `read_group` is reported without Odoo's message.
+    `oom-ops run core.quality` prints one finding per line and `clean` or the count. The fake no
+    longer lets a many2one label read create the missing record. Live on 16 and 18 (`t/181`).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 18 Nov 2026 12:00:00 +0000
 

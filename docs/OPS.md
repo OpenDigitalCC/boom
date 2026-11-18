@@ -911,6 +911,7 @@ When the key has expired, or the login is archived, or the key was deleted, the 
 | `core.wizard` | write | what a button's wizard does: the transient record created with values and the button's context, its method called, the target records read back |
 | `core.read` | read | records of any model read back (`search_read`), a many2one as id and label; the plain read, which an import's `--check` is not |
 | `core.get` | read | one record by id with plain parameters, a many2one as id and label (see "One record") |
+| `core.quality` | read | a data-quality read of one model for before a migration rehearsal: duplicates, empty required fields, dangling many2ones and malformed emails or whitespace, as counts and record ids only, never a value (see "Data quality") |
 | `core.set` | write | fields of one record, each `set.<field>` typed from `fields_get`; the plan shows before and after |
 | `core.make` | write | one record created from `set.<field>` pairs; a required field with no default is refused by name |
 | `core.user` | write | users and portal users through Odoo's flows: create, password and API key from files, reset, reset-take (a reset link becomes a password), activate, groups |
@@ -2421,6 +2422,32 @@ record and the journal entry whose `before` keeps what was read first. A journal
 An unknown model or field, an aggregate that is not Odoo's or a granularity on a field that is not a date is a `usage` error naming it; what Odoo itself refuses (a field that cannot be grouped on) comes back in its words. The read scope is the model's `read_group`.
 
 Series 16 and 18 take the same syntax and answer the same row keys. Two differences are met: with no `fields`, Odoo 16 sums every numeric field of the model and 18 sums none, so `core.group` asks for `__count` alone and a row carries the group and its size on both; and `id:count` is read under `id` on 18 and is absent on 16, where `__count` is the size, so read `__count`. Proved live on 16 and 18 by `t/153-acct40-live.t` (2026-10-21), offline by `t/152-core-group-page.t`.
+
+## Data quality (`core.quality`)
+
+`core.quality` is the read to run before a migration rehearsal: it counts what is wrong in one model's records and names the records by id, so a person can open them. It returns counts and record ids only. A value of a client's record (a name, an email, a VAT number) is compared in memory and never reaches the answer, a message, an error or the audit trail; a group of duplicates is named by its position, not by its value. Nothing is written and nothing is fixed.
+
+    oom-ops run core.quality --conf C --set model=res.partner
+    oom-ops run core.quality --conf C --set model=res.partner --set checks=duplicates,format --set fields=email,vat
+    oom-ops run core.quality --conf C --set model=crm.lead --set 'domain=[["type","=","opportunity"]]' --set ids_per_finding=50
+
+`model` is required. `checks` is a comma-separated list of `duplicates`, `required`, `dangling` and `format` (all four by default; another name is a `usage` error naming it). `fields` narrows the fields looked at: without it `duplicates` and `format` look at the model's stored char fields called `email`, `email_from`, `email_normalized`, `vat`, `ref`, `barcode`, `default_code`, `phone`, `mobile` or `login`, and `required` and `dangling` at every stored field of the right kind; a named field the model lacks is a `usage` error naming it. `domain` and `archived` are as in `core.read`: the records checked. `ids_per_finding` (default 20, at most 200) is how many ids a finding lists, and `batch` (default 2000) the records read per page.
+
+`duplicates`
+: per field, the records whose values are equal once trimmed, inner whitespace collapsed and case-folded (an email field also loses a `mailto:` prefix); an empty value is not a duplicate. A finding gives `field`, `groups`, `records` and `sample`: up to `ids_per_finding` groups, largest first, each a list of record ids (capped the same).
+
+`required`
+: per stored field `fields_get` marks required, other than a boolean and any field `default_get` gives a value for, the records where it is empty. A finding gives `field`, `records` and `sample`.
+
+`dangling`
+: per stored many2one, the records that point at a record of the comodel that does not exist. `read_group` by the field gives the ids pointed at; the comodel's `search` with `active_test` off says which exist, so an archived target is not dangling. The comodel is read as the signed-in user: a record that user may not see (a record rule, another company) looks missing, so run it as a user who sees them all. A finding gives `field`, `comodel`, `targets`, `records` and `sample`.
+
+`format`
+: for an email field, a value with no `@`, with more than one or with whitespace inside (kind `email`; a `Name <address>` value is judged on the part in the brackets); for every field checked, a value with leading or trailing whitespace (kind `whitespace`). A finding gives `field`, `kind`, `records` and `sample`.
+
+A value is empty when it is absent, false, the empty string or the text `0`. The answer holds `model`, `series`, `checked` (the records in `domain`), `findings` (each with its `check`), `skipped` (a check with no field of its kind on the model, named with its reason) and `clean`. Above 200,000 records in `domain` it is refused `refused/too-large`, naming the count: narrow `domain` and run it once per slice. Odoo's own refusals come back as Odoo gave them, except a refusal of `read_group`, which is reported by model, field and fault class only, the one call whose message could word a value. `oom-ops run core.quality` prints one finding per line as a JSON object and then `clean` or the number of findings (`--json` prints the whole answer). The read scope is the model's `search_count`, `search_read`, `read_group`, `default_get` and `fields_get`, and for `dangling` the `search` of each many2one's comodel.
+
+It reports and decides nothing: which duplicate is the one to keep, and whether a record with no name is an error, is the caller's. Odoo stores some derived fields (`res.partner.email_normalized`), so a duplicate email shows under both. Proved live on 16 and 18 by `t/181-quality47-live.t` (2026-11-18), offline by `t/180-quality47.t`. A many2one cannot be made to dangle on a live server (Odoo's foreign keys refuse it), so `dangling` is proved offline and, live, asserted to find nothing on `res.partner`.
 
 ## One record (`core.get`, `core.set`, `core.make`)
 

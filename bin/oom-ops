@@ -644,6 +644,7 @@ sub cmd_run () {
     my $out    = $res->{report};
     my $schema = $res->{schema};
     return print_skeleton($out) if $name eq 'core.skeleton' && !$opt->json && ref $out eq 'HASH';
+    return print_quality($out) if $name eq 'core.quality' && !$opt->json && ref $out eq 'HASH';
     my $show = ref $out eq 'HASH' ? { %$out } : $out;
     my $hidden = ref $show eq 'HASH' && exists $show->{fields} && !$schema && !$opt->json ? delete $show->{fields} : undef;
     print ref $show eq 'HASH' ? ordered_json( $show, 'rows' ) : $PRETTY->encode($show);
@@ -653,6 +654,15 @@ sub cmd_run () {
         STDOUT->flush;
         say STDERR 'fields (what each row key means): oom-ops run ' . $name . ' --schema --conf ' . $opt->conf;
     }
+    return 0;
+}
+
+# core.quality as text: one finding per line, as a JSON object, then "clean" or how many findings
+sub print_quality ($out) {
+    my $one = Odoo::JSON->new( canonical => 1, utf8 => 0 );
+    print $one->encode($_) =~ s/\n\z//r, "\n" for @{ $out->{findings} // [] };
+    say $out->{clean} ? 'clean' : scalar( @{ $out->{findings} } ) . ' findings';
+    say STDERR "skipped $_->{check}: $_->{reason}" for @{ $out->{skipped} // [] };
     return 0;
 }
 
