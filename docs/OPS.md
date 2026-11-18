@@ -670,6 +670,15 @@ the same exit code.
 
 ## Configuration
 
+Over `xmlrpc`, a method that answers nothing is done, not failed. Odoo runs an object call in its own transaction, commits it, and only
+then marshals the answer; a method that returns `None` (`button_cancel`, `account.payment` `action_post`) therefore makes its change and
+then the endpoint fails with `cannot marshal None unless allow_none is enabled`. OOM reads that one fault, on `object` `execute_kw` of a
+method that is not a read, as the call having run with no answer (`undef`, as JSON-RPC answers `null`); the call is never made again, and
+the Runner journals the change with `answered: none (over XML-RPC Odoo cannot marshal an empty answer; the call ran)`. The proof is the
+change's read-back (`verify`, or the state the operation reads); a `call` change with neither is reported as not verified, with that
+reason, not as proven. The same fault from a read method, with other text, or from another service stays an error. Commit order read in
+the Odoo source on 16.0 and 18.0 (`docs/MAPPER-SPEC.md` section 9); live proof in `t/185-marshal47-live.t` (`docs/TEST-RESULTS.md`).
+
 `key = value` file (`perldoc Odoo::Ops::Config`); unknown keys are
 refused, so a typo cannot silently change behaviour. `transport` is `jsonrpc` (default), `xmlrpc` or `json2` (Odoo 19
 and later, `/json/2`; the key file must hold an API key, a password is

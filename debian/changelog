@@ -1,6 +1,11 @@
 libodoo-oom-perl (0.47) trixie; urgency=medium
 
   * Specified: quality-47, fieldpolicy-47, marshal-47.
+  * marshal-47: over XML-RPC, the fault `cannot marshal None unless allow_none is enabled` on `object`
+    `execute_kw` of a method that is not a read is the call done with no answer (Odoo commits, then fails to
+    marshal `None`): the transport answers undef and marks it, the client never makes the call again, and the
+    Runner journals `answered: none`, proves the change by its read-back and reports a change with none as
+    not verified. A read, other text, or another service stays an error.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 18 Nov 2026 12:00:00 +0000
 

@@ -29,6 +29,7 @@ use Odoo::Portable;
 
 our %SIDE;    # see _side_before
 
+use constant NONE_ANSWER => 'none (over XML-RPC Odoo cannot marshal an empty answer; the call ran)';
 use constant UNKNOWN_REASON => 'the request was sent and no answer came; Odoo may have made this change';
 
 =head1 NAME
@@ -720,7 +721,18 @@ sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
         my $class = Odoo::Ops::Registry->new->class_for_handler( $c->{handler} );
         # OOM_STRICT_CALLS=1 (the offline suite sets it): the apply may make only the calls the change declared
         local $Odoo::Ops::Guard::DECLARED = $ENV{OOM_STRICT_CALLS} && ref $c->{calls} eq 'ARRAY' ? { map { ( "$_->[0].$_->[1]" => 1 ) } @{ $c->{calls} } } : undef;
+        delete $client->{answer};
         my $out = $class->apply_custom( $client, $c );
+        # XML-RPC and a method that answered None (account.post, core.action): it ran. The handler's own read-back
+        # of the record's state is the proof; a handler that read nothing back leaves the change not verified.
+        if ( ( delete $client->{answer} // '' ) eq 'none-unmarshalled' ) {
+            $entry->{answered} = NONE_ANSWER;
+            # read back means a value read: an after-image of only the record's id (or model and method) proves nothing
+            if ( !( ref $out->{after} eq 'HASH' && grep { !/\A(?:id|model|method)\z/ } keys %{ $out->{after} } ) ) {
+                $entry->{unverified} = "unverified: $c->{model} $c->{handler} ran but Odoo's answer could not be marshalled over XML-RPC, and nothing was read back";
+                $out->{after} = undef;
+            }
+        }
         $entry->{id}       = $out->{id} if defined $out->{id};
         $entry->{returned} = $out->{returned} if exists $out->{returned};
         $entry->{reported} = $out->{reported} if defined $out->{reported};
@@ -732,8 +744,13 @@ sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
         my $ids = $c->{ids} // ( $c->{id} ? [ $c->{id} ] : [] );
         # no verify: the model's state, when its behaviour file names one, is read before and after
         my ( $sfield, $sbefore, $swhy ) = $c->{verify} ? () : $class->_call_state( $ctx, $client, $c->{model}, $ids );
+        delete $client->{answer};    # the mark the transport leaves is this call's own
         my $ret = $client->execute_kw( $c->{model}, $c->{method},
             [ $ids, @{ $c->{args} // [] } ], $c->{kwargs} // {} );
+        # XML-RPC: Odoo committed the call and then could not marshal its None answer. The call ran; the
+        # read-back below is the proof, and without one the change says it is not proven.
+        my $none = ( delete $client->{answer} // '' ) eq 'none-unmarshalled';
+        $entry->{answered} = NONE_ANSWER if $none;
         $entry->{returned} = $ret if !ref $ret || ( ref $ret eq 'ARRAY' && !grep { ref } @$ret );
         # a call that says what it should have produced is read back:
         # verify => { model, fields => { field => expected } }, the ids
@@ -762,6 +779,7 @@ sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
             return $entry->{after} = { ids => [@$ids], $sfield => ( @$ids == 1 ? $now{ $ids->[0] } : \%now ) };
         }
         $entry->{unverified} = $swhy if defined $swhy;
+        $entry->{unverified} = "unverified: $c->{model} $c->{method} ran but Odoo's answer could not be marshalled over XML-RPC, and the call named no verify" if $none && !$c->{verify};
         return undef;
     }
     Odoo::Error->throw( kind => 'usage', message => "cannot apply action '$action'" );
