@@ -122,6 +122,13 @@ rows:
     18: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner made, named, read back and reverted away; a plain crm.lead create faults on the demo18 instance by RPC as well)" }
     19: { grade: live, evidence: "t/65-core-one-record-live.t 2026-10-17: 40/40 on each of 16, 18, 19 and hr18 (a partner and a lead made, named, read back and reverted away; the lead is not judged by the CRM pack's probability-manual)" }
     20: { grade: not-probed }
+  - name: core.quality
+    kind: operation
+    16: { grade: live, evidence: "t/181-quality47-live.t 2026-11-18: 25 checks on 16 (stamped duplicates, malformed email and whitespace found exactly, no value in the answer or the printed output; whole res.partner run)" }
+    17: { grade: not-probed }
+    18: { grade: live, evidence: "t/181-quality47-live.t 2026-11-18: 25 checks on 18 (the same)" }
+    19: { grade: not-probed }
+    20: { grade: not-probed }
   - name: core.read
     kind: operation
     16: { grade: live, evidence: "t/50-core-archive-read-live.t 2026-10-16: 27/27 on 16, 27/27 on 18, 27/27 on 19 (a stamped partner read by domain, ids and fields, a many2one folded to id and label, archived=1, an unknown field and model refused by name)" }

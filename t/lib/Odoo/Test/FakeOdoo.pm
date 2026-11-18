@@ -263,7 +263,7 @@ sub call ($self, $service, $method, @args) {
         return [ map {
             my $k = $_;
             my $val = $k eq '' ? 0
-                : $type =~ /^many2/ ? [ $k, $self->{data}{ $f->{$g}{relation} }{$k}{name} // "#$k" ]
+                : $type =~ /^many2/ ? [ $k, ( $self->{data}{ $f->{$g}{relation} }{$k} // {} )->{name} // "#$k" ]
                 : $k;
             +{ $g => $val, $self->_count_keys( $kw, $g, $n{$k} ) }
         } sort keys %n ];
@@ -389,7 +389,7 @@ sub _read_group_rich ($self, $model, $f, $margs, $kw) {
             }
             elsif ( ( $def->{type} // '' ) eq 'many2one' ) {
                 my $id = ref $v0 eq 'ARRAY' ? $v0->[0] : $v0;
-                $row{ $gi->{name} } = $id ? [ $id, $self->{data}{ $def->{relation} }{$id}{name} // "#$id" ] : JSON::PP::false;
+                $row{ $gi->{name} } = $id ? [ $id, ( $self->{data}{ $def->{relation} }{$id} // {} )->{name} // "#$id" ] : JSON::PP::false;
                 push @dom, [ $gi->{name}, '=', $id || JSON::PP::false ];
             }
             else {
