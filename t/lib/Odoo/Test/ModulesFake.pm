@@ -6,7 +6,7 @@ use warnings;
 use Odoo::Test::FakeOdoo;
 
 # A series 18 server with the HR modules and no mass_mailing, no fleet and no product_expiry,
-# to drive bin/oom-ops (OOM_OPS_TEST_TRANSPORT=Odoo::Test::ModulesFake) the way hr18 is:
+# to drive bin/oom-ops (OOM_OPS_TEST_TRANSPORT=Odoo::Test::ModulesFake) the way oomhr18 is:
 # `list --conf`, `describe --conf` and `matrix --conf` mark what its modules make applicable.
 
 sub context_args {

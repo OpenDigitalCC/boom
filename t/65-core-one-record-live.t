@@ -6,7 +6,7 @@ use Test::More;
 use File::Temp qw(tempdir);
 use JSON::PP ();
 
-# core.get, core.set and core.make live (docs/specs/record-1.md) on a disposable Odoo (16, 18, 19, hr18):
+# core.get, core.set and core.make live (docs/specs/record-1.md) on a disposable Odoo (16, 18, 19, oomhr18):
 # under a fresh stamp a partner is made, read, written (a char, a text, a boolean, a many2one) and read
 # again, each step reverted; then, where crm is installed, a plain lead is made (the lab's O-4 case: no
 # invariant of the CRM pack judges it), moved to another stage and given a priority, read, and reverted.

@@ -6,7 +6,7 @@ use Test::More;
 use JSON::PP ();
 
 # The modules an instance has decide what applies (docs/specs/modules-1.md), live, read-only, on any
-# disposable Odoo: hr18 has no mass_mailing, fleet or product_expiry; 16 and 18 have product_expiry
+# disposable Odoo: oomhr18 has mass_mailing and product_expiry but no fleet
 # and no fleet. The test reads the installed modules itself and expects each answer to follow them:
 #   - doctor: product_expiry absent gives an info line for lot.expiration and no fail; present, no such line;
 #   - core.read of fleet.vehicle: refused not-applicable naming fleet when it is absent;

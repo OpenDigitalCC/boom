@@ -3,7 +3,7 @@
 #
 #   scripts/cache-window.sh LABEL CPUS BLKIO_WEIGHT_OR_DASH [cache-bench.pl options...]
 #
-# Limits the local 18's Odoo container (odoo-cluster-odoo18-a-1, shared by hr18 and demo18) for the
+# Limits the local 18's Odoo container (odoo-cluster-odoo18-a-1, shared by oomhr18 and demo18) for the
 # duration of one cache-bench.pl run, then puts the original limits back. The original limits are
 # read with `docker inspect` first and written to tmp/results/windows.log; the restore is in a trap
 # so it runs if the run dies. The database container and every other container are never touched

@@ -174,7 +174,14 @@ my %made_by;
 $made_by{ $_->{model} }++ for @{ $ra->to_hash->{custom}[0]{returned}{created} // [] };
 fact( 'core.action made', join ', ', map { "$_ x$made_by{$_}" } sort keys %made_by );
 
-# the clean-up: companies with accounting are not always removable; try, keep the stamp in the names
-for my $id ( reverse @made ) { eval { rpc( 'res.company', 'unlink', [ [$id] ] ) } }
+# the clean-up: a company with accounting is not always removable, so one Odoo refuses to unlink is archived, which
+# takes it out of every later count of the instance's companies (a later run sees one company again); the stamp stays
+# in the names
+for my $id ( reverse @made ) {
+    next if eval { rpc( 'res.company', 'unlink', [ [$id] ] ); 1 };
+    my $ok = eval { rpc( 'res.company', 'write', [ [$id], { active => JSON::PP::false } ] ); 1 };
+    ok( $ok, "clean-up: company $id archived where Odoo kept it" ) or diag "$@";
+}
+is( scalar @{ sr( 'res.company', [ [ 'name', '=like', "$stamp%" ], [ 'active', '=', JSON::PP::true ] ] ) }, 0, 'clean-up: no stamped company is left active' );
 
 done_testing;

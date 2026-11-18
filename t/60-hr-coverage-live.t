@@ -9,7 +9,7 @@ use JSON::PP ();
 use MIME::Base64 qw(encode_base64);
 
 # HR coverage on 18 (docs/specs/actions-3.md, part B): the contract, public holiday, resource booking, timer, autodraft
-# and attendance rows of the table, and the functions not yet tried, on the screenshot demo hr18. Every record is made
+# and attendance rows of the table, and the functions not yet tried, on the OOM-owned HR instance oomhr18. Every record is made
 # here under the stamp hx2-1017 and taken away at the end (reverted, deleted, or archived with a LEFT line); no existing
 # record is touched. The two settings core.configure changes are read first and set back. FACT lines are what the run
 # saw, for MAPPER-SPEC and TEST-RESULTS.
@@ -159,7 +159,7 @@ ok( $acting, 'the acting user has an employee of its own (the timers run as it)'
 
 # ---- Contracts ----------------------------------------------------------------------------------------------------------
 {
-    my $stype = rpc( 'hr.contract', 'read', [ [ rpc( 'hr.contract', 'search', [ [] ], { limit => 1 } )->[0] ], ['structure_type_id'] ] )->[0]{structure_type_id}[0];
+    my $stype = rpc( 'hr.payroll.structure.type', 'search', [ [] ], { limit => 1 } )->[0] // do { my $t = rpc( 'hr.payroll.structure.type', 'create', [ { name => "$tag type" } ] ); ref $t ? $t->[0] : $t };
     my ( $ip, $ir ) = imp( 'hr.contract', ['name'],
         [ { name => "$tag contract", employee_id => "$tag Employee", wage => 3000, date_start => '2031-01-01', structure_type_id => $stype, state => 'open' } ],
         lookup => { employee_id => 'name', structure_type_id => 'id' } );
@@ -331,7 +331,7 @@ sub setcfg (%kv) {
     for my $k ( keys %kv ) { $settings_was{$k} //= setting_now($k) }
     my $file = "$setdir/settings-" . ++$main::cfgn . '.yaml';
     open my $fh, '>', $file or die "$file: $!";
-    print $fh "settings:\n", map { "  $_: " . ( $kv{$_} ? 'true' : 'false' ) . "\n" } sort keys %kv;
+    print $fh "company:\n  company: 1\nsettings:\n", map { "  $_: " . ( $kv{$_} ? 'true' : 'false' ) . "\n" } sort keys %kv;
     close $fh;
     return go( 'core.configure', file => $file );
 }
@@ -348,7 +348,7 @@ sub param_now ($key) { my $r = sr( 'ir.config_parameter', [ [ 'key', '=', $key ]
     like( says($sw), qr/Odoo answered with a window: hr\.timesheet\.switch \(form\); it is a wizard: use core\.wizard/, 'button_start_work answers with the timer wizard window' );
     fact( 'project.task button_start_work', says($sw) );
 
-    # a timer is started by the wizard. The acting user's employee has two placeholder timers on hr18 already, so
+    # a timer is started by the wizard. The acting user's employee has two placeholder timers on oomhr18 already, so
     # Odoo's search for "the" running timer refuses; running_timer_id given as false skips the search
     my $others = scalar @{ sr( 'account.analytic.line', [ [ 'date_time', '!=', $F ], [ 'unit_amount', '=', 0 ], [ 'employee_id', '=', $acting ], [ 'project_id', '!=', $F ] ], 'id' ) };
     my $vals = { name => "$tag timer", project_id => $proj, task_id => $task, date_time => '2031-03-04 15:00:00' };
@@ -358,7 +358,7 @@ sub param_now ($key) { my $r = sr( 'ir.config_parameter', [ [ 'key', '=', $key ]
         like( failmsg($bad), qr/running timers found\. Cannot know which one to stop/, '... in its own words' );
         fact( 'hr.timesheet.switch with several running timers', failmsg($bad) );
     }
-    # with no line to copy, hr_timesheet_time_control_begin_end (installed on hr18) breaks the wizard's own default_get
+    # with no line to copy, hr_timesheet_time_control_begin_end (installed on oomhr18) breaks the wizard's own default_get
     if ( installed('hr_timesheet_time_control_begin_end') ) {
         my $nolines = apply( run_op( 'core.wizard', model => 'hr.timesheet.switch', for => 'project.task', records => $task, method => 'action_switch', values => { %$vals, running_timer_id => $F } ) );
         is( counts($nolines)->{failed}, 1, 'the wizard with no line to copy: Odoo refuses' );
@@ -461,17 +461,17 @@ sub param_now ($key) { my $r = sr( 'ir.config_parameter', [ [ 'key', '=', $key ]
     is( scalar @{ sr( 'hr_timesheet.sheet', [ [ 'employee_id', '=', $emp ] ], 'id' ) }, 0, '... none for the employee' );
 
     # the setting through core.configure: plan, apply, read back; put back below
-    my $cp = do { my $f = "$setdir/plan-only.yaml"; open my $fh, '>', $f or die; print $fh "settings:\n  timesheet_sheets_autodraft: true\n"; close $fh; run_op( 'core.configure', file => $f ) };
+    my $cp = do { my $f = "$setdir/plan-only.yaml"; open my $fh, '>', $f or die; print $fh "company:\n  company: 1\nsettings:\n  timesheet_sheets_autodraft: true\n"; close $fh; run_op( 'core.configure', file => $f ) };
     is_deeply( $cp->buckets, { settings => 1 }, 'core.configure plans one settings change' );
     my ( undef, $on ) = setcfg( timesheet_sheets_autodraft => 1 );
     ok( $on->ok, 'core.configure applied timesheet_sheets_autodraft: true' ) or diag failmsg($on);
     is( rd( 'res.company', 1, 'timesheet_sheets_autodraft' )->{timesheet_sheets_autodraft} ? 1 : 0, 1, '... the company reads it on' );
     # a field related to the company is left out of default_get: the plan reads it from the company all the same
     my $offf = "$setdir/off.yaml";
-    { open my $fh, '>', $offf or die; print $fh "settings:\n  timesheet_sheets_autodraft: false\n"; close $fh }
+    { open my $fh, '>', $offf or die; print $fh "company:\n  company: 1\nsettings:\n  timesheet_sheets_autodraft: false\n"; close $fh }
     is_deeply( run_op( 'core.configure', file => $offf )->buckets, { settings => 1 }, 'core.configure plans the change to off while the company has it on (not unchanged)' );
     my $onf = "$setdir/on.yaml";
-    { open my $fh, '>', $onf or die; print $fh "settings:\n  timesheet_sheets_autodraft: true\n"; close $fh }
+    { open my $fh, '>', $onf or die; print $fh "company:\n  company: 1\nsettings:\n  timesheet_sheets_autodraft: true\n"; close $fh }
     is_deeply( run_op( 'core.configure', file => $onf )->buckets, { unchanged => 1 }, '... and the change to on is unchanged' );
     my ( $p1, $r1 ) = go( 'core.action', model => 'account.analytic.line', records => join( ',', @ln ), method => 'action_autodraft_timesheet_sheets' );
     like( planline($p1), qr/creates: hr_timesheet\.sheet$/, 'the plan line says which model is looked in' );
@@ -643,9 +643,10 @@ sub param_now ($key) { my $r = sr( 'ir.config_parameter', [ [ 'key', '=', $key ]
 
 # ---- recruitment skills and survey -----------------------------------------------------------------------------------------
 {
-    my $stype  = 3;
-    my $skill  = rpc( 'hr.skill', 'search', [ [ [ 'name', '=', 'Accounting' ] ] ], { limit => 1 } )->[0];
-    my $level  = rpc( 'hr.skill.level', 'search', [ [ [ 'skill_type_id', '=', $stype ] ] ], { limit => 1 } )->[0];
+    # the instance holds no demo skills: a skill type, a skill and a level are made under the stamp
+    my $stype  = seed( 'hr.skill.type', { name => "$tag skill type" } );
+    my $skill  = seed( 'hr.skill', { name => "$tag skill", skill_type_id => $stype } );
+    my $level  = seed( 'hr.skill.level', { name => "$tag level", skill_type_id => $stype, level_progress => 50 } );
     my ( $cp, $cr ) = imp( 'hr.candidate', ['partner_name'], [ { partner_name => "$tag Candidate", email_from => "hx2-1017-cand-$tail\@example.invalid" } ] );
     ok( $cr->ok && $cp->buckets->{create}, 'core.import made a candidate' ) or diag failmsg($cr);
     my ($cand) = map { $_->{id} } @{ sr( 'hr.candidate', [ [ 'partner_name', '=', "$tag Candidate" ] ], 'id', 'partner_id' ) };

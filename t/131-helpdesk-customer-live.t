@@ -57,7 +57,7 @@ plan skip_all => "the helpdesk pack is probed on 16 and 18, this is $series" if 
 plan skip_all => "set ODOO_OOM_HD_DIR to the directory holding ops-hd$series-{a1,a2,b1,svc}.conf" if grep { !-r "$dir/ops-hd$series-$_.conf" } qw(a1 a2 b1 svc);
 my $mods = { map { $_->{name} => 1 } @{ $odoo->model('ir.module.module')->search_read( [ [ 'state', '=', 'installed' ], [ 'name', 'like', 'helpdesk_mgmt' ] ], ['name'] ) } };
 plan skip_all => 'helpdesk_mgmt, helpdesk_mgmt_sla and helpdesk_mgmt_stage_validation must be installed' if grep { !$mods->{$_} } qw(helpdesk_mgmt helpdesk_mgmt_sla helpdesk_mgmt_stage_validation);
-# the customers' configs must be of this instance (hr18 and demo18 are both series 18): nothing is touched otherwise
+# the customers' configs must be of this instance (oomhr18 and demo18 are both series 18): nothing is touched otherwise
 plan skip_all => "the ops-hd$series-*.conf configs are of another instance than ODOO_OOM_OPS_CONF"
     if grep { my $c = Odoo::Ops::Config->load("$dir/ops-hd$series-$_.conf"); ( $c->get('url') // '' ) ne ( $admin->get('url') // '' ) || ( $c->get('db') // '' ) ne ( $admin->get('db') // '' ) } qw(a1 a2 b1 svc);
 my $tmp = tempdir( 'hd131-XXXX', DIR => $admin->get('runs_dir') // '/tmp', CLEANUP => 0 );

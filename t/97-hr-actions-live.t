@@ -8,7 +8,7 @@ use File::Temp qw(tempdir);
 use JSON::PP ();
 
 # core.action and core.wizard live (docs/specs/actions-1.md), with the HR behaviour files of Odoo 18, on the
-# screenshot demo hr18 and, for the one check that needs a missing module, on a plain 18. Every record is made here
+# the OOM-owned HR instance oomhr18 and, for the one check that needs a missing module, on a plain 18. Every record is made here
 # under the stamp act-1016 and taken away at the end (reverted, cancelled, deleted, or archived with a LEFT line);
 # no existing record is touched. FACT lines are what the run saw, for MAPPER-SPEC and TEST-RESULTS.
 #
@@ -189,8 +189,11 @@ my $user = seed( 'res.users', { name => "$tag User", login => "act-1016-$tail\@e
 rpc( 'hr.employee', 'write', [ [$emp], { user_id => $user } ] );
 my $lt1 = seed( 'hr.leave.type', { name => "$tag Type", leave_validation_type => 'hr', requires_allocation => 'no', request_unit => 'day' } );
 my $lt2 = seed( 'hr.leave.type', { name => "$tag Alloc Type", leave_validation_type => 'hr', requires_allocation => 'yes', allocation_validation_type => 'hr', request_unit => 'day' } );
-my $struct = rpc( 'hr.payroll.structure', 'search', [ [ [ 'code', '=', 'SAL' ] ] ], { limit => 1 } )->[0];
-my $stype  = rpc( 'hr.contract', 'read', [ [ rpc( 'hr.contract', 'search', [ [] ], { limit => 1 } )->[0] ], ['structure_type_id'] ] )->[0]{structure_type_id}[0];
+# the instance holds no demo data: a salary rule and a structure are made under the stamp
+my $cat    = rpc( 'hr.salary.rule.category', 'search', [ [ [ 'code', '=', 'BASIC' ] ] ], { limit => 1 } )->[0];
+my $rule   = seed( 'hr.salary.rule', { name => "$tag rule", code => "ACT" . $tail, category_id => $cat, sequence => 1, amount_select => 'fix', amount_fix => 100, condition_select => 'none', condition_python => 'result = True' } );
+my $struct = seed( 'hr.payroll.structure', { name => "$tag structure", code => "ACTS" . $tail, rule_ids => [ [ 6, 0, [$rule] ] ] } );
+my $stype  = rpc( 'hr.payroll.structure.type', 'search', [ [] ], { limit => 1 } )->[0] // do { my $t = rpc( 'hr.payroll.structure.type', 'create', [ { name => "$tag type" } ] ); ref $t ? $t->[0] : $t };
 my $con    = seed( 'hr.contract', { name => "$tag contract", employee_id => $emp, wage => 3000, date_start => '2031-01-01', structure_type_id => $stype, struct_id => $struct, state => 'open' } );
 ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
 
@@ -341,7 +344,7 @@ ok( $emp && $user && $lt1 && $lt2 && $con, "seeded under stamp $tag" );
     ok( $s2->ok, 'action_approve_expense_sheets applied' ) or diag failmsg($s2);
     {
         my @mv = of_model( madeof($s2), 'account.move' );
-        # core hr_expense makes the draft vendor bill at approve; the OCA hr_expense_invoice module, installed on hr18, leaves it to the post
+        # core hr_expense makes the draft vendor bill at approve; the OCA hr_expense_invoice module, installed on oomhr18, leaves it to the post
         if ( installed('hr_expense_invoice') ) { is( scalar @mv, 0, 'action_approve_expense_sheets: hr_expense_invoice leaves the journal entry to the post, so none is reported' ) or diag explain madeof($s2) }
         else { ok( scalar(@mv) >= 1, 'action_approve_expense_sheets: the draft journal entry Odoo made is named' ) }
         my $ids = rd( 'hr.expense.sheet', $sheet, 'account_move_ids' )->{account_move_ids};

@@ -7,7 +7,7 @@ use File::Temp qw(tempdir);
 use JSON::PP ();
 
 # What Odoo's false is, live (docs/specs/primitives-10.md items 1, 2, 3, 4, 5, 6 and 7), on a
-# disposable Odoo 16, 18 or 19, and on hr18 for the HR half. Everything made carries the stamp
+# disposable Odoo 16, 18 or 19, and on oomhr18 for the HR half. Everything made carries the stamp
 # p10-1016 and is reverted:
 #   - an empty char, html and date reads as null; a real "0" reads as "0";
 #   - a write over empty fields is reverted and the fields read back empty, not "0";
@@ -142,7 +142,7 @@ my ( $dp, $dres ) = revert($cres);
 is( $dres->to_hash->{counts}{failed}, 0, 'the create is reverted' );
 is_deeply( $dres->to_hash->{unlinked}, { 'res.partner' => [$pid] }, 'and the partner is deleted' );
 
-# --- hr18: the HR half ------------------------------------------------------------------------------------------
+# --- oomhr18: the HR half ------------------------------------------------------------------------------------------
 SKIP: {
     my $hr = eval { $odoo->model('hr.employee')->fields } || {};
     skip 'hr.employee is not installed here', 1 if !$hr->{mobile_phone};

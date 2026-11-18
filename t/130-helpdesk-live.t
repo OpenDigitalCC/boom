@@ -531,8 +531,10 @@ SKIP: {
     $odoo->model('res.users')->write( [$svc_uid], { groups_id => [ [ 4, $gx{group_helpdesk_user_team} ] ] } );
     my $seen_after = scalar @{ $so->model('helpdesk.ticket')->search( [ [ 'id', '=', $t3 ] ] ) };
     is( $seen_after, 1, 'a member of a team sees its tickets once a group of the user was written' );
-    diag "record-rule cache on $series: the member saw the team's ticket before the group write: $seen_before; after: $seen_after";
-    is( $seen_before, 0, '... and did not before (the membership is not seen until a group of the user is written)' );
+    # before the write it depends on the worker that answers: one that has the user's rules cached does not see the new
+    # membership, one that has not computes them fresh and does (a pool of several workers gave both, 17 November), so it
+    # is recorded, not asserted; what holds everywhere is that the group write makes every worker see it
+    diag "FACT record-rule cache on $series: the member saw the team's ticket before the group write: $seen_before (depends on the worker's cache); after: $seen_after";
     $odoo->model('helpdesk.ticket')->unlink( [$t3] );
     $odoo->model('helpdesk.ticket.team')->unlink( [$team3] );
     # a ticket the service login makes: its revert closes it

@@ -8,12 +8,12 @@ use File::Temp qw(tempdir);
 use JSON::PP ();
 use lib 't/lib';
 
-# lab-36 O-27 live, on hr18 (Odoo 18 with hr_holidays): a pack's plan cancels a leave through core.wizard's change
+# lab-36 O-27 live, on oomhr18 (Odoo 18 with hr_holidays): a pack's plan cancels a leave through core.wizard's change
 # (hr.holidays.cancel.leave, then action_cancel_leave, as the OOM Lab did by hand), through Odoo::Ops::Pack->wizard, and takes it
 # back through Odoo::Ops::Pack->action (action_reset_confirm); the apply is journalled and read back and the revert plans the
 # behaviour file's undo. One stamped leave is made for the employee of the login the config runs as (Odoo cancels only the
 # acting user's own leave) and removed at the end; nothing else is touched.
-# Run it as the administrator: LIVE_AS_ADMIN=1 ./scripts/live-proof.sh hr18 t/129-pack-compose-live.t
+# Run it as the administrator: LIVE_AS_ADMIN=1 ./scripts/live-proof.sh oomhr18 t/129-pack-compose-live.t
 # Gated twice: an ops config with allow_writes = 1, and ODOO_OOM_LIVE_LAB36=1.
 
 my $conf_path = $ENV{ODOO_OOM_OPS_CONF} // '';

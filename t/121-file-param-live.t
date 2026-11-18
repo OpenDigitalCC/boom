@@ -8,7 +8,7 @@ use File::Path qw(remove_tree);
 use File::Temp qw(tempdir);
 use MIME::Base64 qw(decode_base64);
 
-# docs/specs/file-1.md live, on a disposable Odoo 16, 18 or 19 (and hr18): a 35 KB JPEG made here goes to
+# docs/specs/file-1.md live, on a disposable Odoo 16, 18 or 19 (and oomhr18): a 35 KB JPEG made here goes to
 # core.attach as a file value onto a stamped partner and reads back byte for byte; a discuss.post with one file puts it
 # on a stamped channel; core.make creates a stamped record (an attachment) with a binary field, and core.set replaces
 # it. The plans hold no bytes, and the run folders and the audit hold none. Everything is stamped fl1-1018 and removed.

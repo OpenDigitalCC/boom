@@ -2,7 +2,7 @@
 # Live proof of the mailing pack and the mailshot tool against one local
 # series (the demo instance that tmp/ops-local<S>.conf points at, with the
 # cluster's mail catcher). Usage: live-proof.sh [series] [test files...]
-# A named instance (hr18) uses tmp/ops-<name>-key.conf (an API key of a stamped test login) for the files that
+# A named instance (oomhr18) uses tmp/ops-<name>-key.conf (an API key of a stamped test login) for the files that
 # need a key, and tmp/ops-<name>.conf (a password) as the session config, as ops-session<series>.conf is for the
 # numbered series. Default series 16, default tests t/83 and t/85. Every live gate the
 # mailing and runner tests look for is set here, so the caller sets none.
@@ -19,7 +19,7 @@ if [[ ${1:-} =~ ^[0-9]+$ ]]; then
     series=$1
     shift
 elif [[ ${1:-} =~ ^[a-z]+[0-9]+$ ]]; then
-    # a named instance (hr18): tmp/ops-<name>.conf is a password credential, tmp/ops-<name>-key.conf the key one
+    # a named instance (oomhr18): tmp/ops-<name>.conf is a password credential, tmp/ops-<name>-key.conf the key one
     conf_name=$1
     series=${1##*[a-z]}
     shift

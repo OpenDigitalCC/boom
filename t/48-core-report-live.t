@@ -395,7 +395,7 @@ $prod = $odoo->model('product.product')->create( { name => "OOM Report item $sta
 
 # customer invoice, posted
 SKIP: {
-    my $j = $odoo->model('account.journal')->search( [ [ 'type', '=', 'sale' ] ], limit => 1 );
+    my $j = $odoo->model('account.journal')->search( [ [ 'type', '=', 'sale' ], [ 'company_id', '=', $odoo->model('res.users')->read_one( $odoo->uid, ['company_id'] )->{company_id}[0] ] ], limit => 1 );
     skip "no sales journal on $series: the invoice cannot be posted", 1 if !@$j;
     $inv = $odoo->model('account.move')->create( { move_type => 'out_invoice', partner_id => $partner, journal_id => $j->[0],
         invoice_line_ids => [ [ 0, 0, { name => "OOM $stamp invoice line", quantity => 1, price_unit => 100.0 } ] ] } );
@@ -421,7 +421,7 @@ SKIP: {
 
 # a draft invoice: the stored copy is the draft's (the fourth try-out, item 17)
 SKIP: {
-    my $j = $odoo->model('account.journal')->search( [ [ 'type', '=', 'sale' ] ], limit => 1 );
+    my $j = $odoo->model('account.journal')->search( [ [ 'type', '=', 'sale' ], [ 'company_id', '=', $odoo->model('res.users')->read_one( $odoo->uid, ['company_id'] )->{company_id}[0] ] ], limit => 1 );
     skip "no sales journal on $series", 1 if !@$j;
     my $inv_rep = report_row('account.report_invoice_with_payments');
     skip "the invoice report stores no copy on $series, so a draft's has none to be the draft's", 1 if !$inv_rep || !$inv_rep->{attachment};
@@ -498,7 +498,7 @@ SKIP: {
         diag "doctor on $series: $d->{summary}{text}";
     }
     else {
-        # 16 and 18 are covered; an instance without mass_mailing (hr18) still says so first, as information
+        # 16 and 18 are covered; an instance without mass_mailing (the plain 18 the mailing-less proofs use) still says so first, as information
         if ( ( $k{'profile.mailing'}{detail} // '' ) =~ /^not applicable here: module mass_mailing is not installed/ ) {
             is( $k{'profile.mailing'}{status}, 'info', "doctor on $series without mass_mailing: profile.mailing is information, saying why" );
         }

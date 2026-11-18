@@ -9,5 +9,5 @@ effects:
     evidence: 'source 16.0 mail.alias.mixin and helpdesk_ticket_team._alias_get_creation_values; live 2026-10-19 (survey, demo16: alias_id "Inactive Alias")'
   - on: write
     fields: [user_ids]
-    effect: Odoo's record rules read a user's teams (user.helpdesk_team_ids) and cache the domain; a member added or removed is not seen by that user's rules until a group of the user is written or the server restarts
+    effect: Odoo's record rules read a user's teams (user.helpdesk_team_ids) and cache the domain per worker process; a member added or removed is not seen by that user's rules until a group of the user is written or the server restarts (a worker that has not cached them sees the change at once)
     evidence: 'live 2026-10-19 (survey, demo16: a service login added to a team could not create or read the team''s tickets until its groups were written again)'

@@ -11,7 +11,7 @@ delete:
   parent: sheet_id
   states: [new, draft]
   noun: timesheet sheet
-  evidence: 'source OCA hr_timesheet_sheet account_analytic_line.unlink and _check_state (a line on a sheet whose state is not new or draft is refused: You cannot modify an entry in a confirmed timesheet sheet; a line on no sheet is not looked at, and where hr_timesheet_sheet is not installed the line has no sheet_id and no rule applies); the owner ruled on 2026-11-17 for lines outside a done sheet, and Odoo also refuses a sheet waiting for review (confirm), so only new and draft go; not run live: the key of the stamped hr18 login no longer authenticates (2026-11-17), so t/179-delete46-live.t has not run on hr18; the behaviour is from the source and the offline suite (t/178-delete46.t)'
+  evidence: 'source OCA hr_timesheet_sheet account_analytic_line.unlink and _check_state (a line on a sheet whose state is not new or draft is refused: You cannot modify an entry in a confirmed timesheet sheet; a line on no sheet is not looked at, and where hr_timesheet_sheet is not installed the line has no sheet_id and no rule applies); the owner ruled on 2026-11-17 for lines outside a done sheet, and Odoo also refuses a sheet waiting for review (confirm), so only new and draft go; run live on oomhr18 (Odoo 18, 2026-11-17, t/179-delete46-live.t, 48 checks): a line on a sheet in draft is planned and deleted, the same line on a sheet in confirm is held not-deletable-state and Odoo''s own unlink refuses it too (You cannot modify an entry in a confirmed timesheet sheet), and with the sheet back in draft both the line and a line on no sheet go; offline t/178-delete46.t'
 actions:
 - method: button_end_work
   module: project_timesheet_time_control

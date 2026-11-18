@@ -4418,7 +4418,7 @@ A login in the Helpdesk "User: Team tickets" group, a member of each team it ser
 create and write tickets, post for a customer, attach files. That is the group the service login holds (not "User", which sees
 all tickets): it cannot delete a ticket, and nothing in the pack asks it to. "Personal tickets" is not enough where a ticket's user
 is not the login. Odoo caches a record rule's domain, which reads the user's
-teams, so a member added to a team is not seen by that user's rules until a group of the user is written again (or the server restarts). Proved on 16 and 18 (2026-10-20, `t/130-helpdesk-live.t`): a member added to a team did not see its ticket, and saw it once the same group was added to the user again.
+teams, so a member added to a team is not seen by that user's rules until a group of the user is written again (or the server restarts). Proved on 16 and 18 (2026-10-20, `t/130-helpdesk-live.t`): a member added to a team did not see its ticket, and saw it once the same group was added to the user again. The cache is per worker process: on a pool of several workers a worker that has not cached the user's rules computes them fresh and sees the membership at once (16 and 18, 2026-11-17), so whether the user sees it before the write depends on the worker that answers; after the write every worker does.
 
 Live on 16 and 18 (2026-10-20): `t/130-helpdesk-live.t` (the operator operations) and `t/131-helpdesk-customer-live.t` (the customer
 operations, two companies), gated by `ODOO_OOM_LIVE_HELPDESK=1`, `ODOO_OOM_OPS_CONF` and `ODOO_OOM_HD_DIR` (the directory of the
