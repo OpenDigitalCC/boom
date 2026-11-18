@@ -141,6 +141,7 @@ sub new ($class, %args) {
         ( $cache ? ( cache => $cache, cache_ttl_version => $config->cache_ttl_version, cache_ttl_fields_stamp => $config->cache_ttl_fields_stamp, ( $args{stamp_memory} ? ( stamp_memory => $args{stamp_memory} ) : () ), %stamp ) : () ),
         transport => $guard,
         context   => \%ctx,
+        ( $config->can('field_policy') && $config->field_policy ? ( field_policy => $config->field_policy ) : () ),
         ( $args{retries} ? ( retries => $args{retries} ) : () ),
     );
     $trail->set_uid_source($client) if $trail && !exists $args{trail};

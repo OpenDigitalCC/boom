@@ -164,6 +164,10 @@ sub report ($self) {
 
     my $rep   = $self->_resolve_report( $p{report}, $p{model} );
     my $model = $rep->{model};
+    # a rendered report is not a field read, so the policy names the reports it refuses (docs/OPS.md, Field policy)
+    if ( my $policy = $self->ctx->config->can('field_policy') && $self->ctx->config->field_policy ) {
+        $policy->check_report( 'core.report', $rep->{report_name} );
+    }
     Odoo::Error->throw( kind => 'usage', message => "core.report: report $rep->{report_name} prints $model, not $p{model}" )
         if defined $p{model} && $p{model} ne $model;
     Odoo::Error->throw( kind => 'usage', message => "core.report: report $rep->{report_name} is $rep->{report_type}; format $fmt does not apply to it (core.reports shows each report's type)" )

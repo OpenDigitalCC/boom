@@ -697,7 +697,7 @@ sub probe ($self) {
                 my $no_session = $id && $id->{pending};
                 if ( $no_session ) { eval { $web->destroy }; $id = undef }
                 if ($id) {
-                    my $t = Odoo::Client->new( url => $client->url, db => $client->db, transport => $web, retries => [0] );
+                    my $t = Odoo::Client->new( url => $client->url, db => $client->db, transport => $web, retries => [0], field_policy => $client->field_policy );
                     my $g = eval { $t->session_groups_report( xmlids => 0 ) };
                     my $gn = $g ? scalar @{ $g->{groups} } : undef;
                     $self->_p( "   sign-in: signed in as uid $id->{uid}" . ( $g ? ( $g->{groups_readable} ? ", $gn group(s)" : ', groups not readable' ) : '' ) );
@@ -764,7 +764,7 @@ sub _key_client ($self, $login, $kf) {
     my $c = $self->{config};
     my %http = map { defined $c->get($_) ? ( $_ => $c->get($_) ) : () } qw(url ssl_ca_file);
     return Odoo::Client->new( %http, db => $c->get('db'), login => $login, api_key_file => $kf,
-        transport => $c->get('transport') // 'jsonrpc', retries => [0] );
+        transport => $c->get('transport') // 'jsonrpc', retries => [0], field_policy => $c->field_policy );
 }
 
 # models a role's account is probed on: the file's models, the role's table, and two

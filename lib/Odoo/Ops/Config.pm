@@ -83,6 +83,9 @@ line, C<#> comments, blank lines ignored. Recognised keys:
                           declares acts_for writes with (docs/OPS.md, Acting for a person); it names the
                           same url and db as this config. oomd names it with act_as, a label (default: none)
 
+    field_policy          a YAML file (mode 0600 or 0640) naming fields this config never reads and reports
+                          core.report refuses (docs/OPS.md, Field policy); loaded and checked with the config
+
 An unknown key is refused, so a typo in C<allow_writes> can never
 silently read as "writes off" or "writes on".
 
@@ -98,7 +101,7 @@ my %KNOWN = map { $_ => 1 } qw(
     approval plan_ttl mailcatcher record_reads blob_min
     audit_log audit_syslog audit_syslog_facility audit_level audit_required
     cache cache_dir cache_ttl_version cache_ttl_fields_stamp cache_stamp_conf cache_ttl_session data_cache data_cache_max_mb
-    pack_dirs pack act_as_conf namespaces
+    pack_dirs pack act_as_conf namespaces field_policy
 );
 
 sub load ($class, $path) {
@@ -212,7 +215,13 @@ sub new ($class, %conf) {
     }
     Odoo::Error->throw( kind => q(config), message => 'audit_required needs audit_log or audit_syslog = 1' )
         if ( $conf{audit_required} // 0 ) eq '1' && !defined $conf{audit_log} && ( $conf{audit_syslog} // 0 ) ne '1';
-    return bless {%conf}, $class;
+    my $self = bless {%conf}, $class;
+    # the policy is read and checked now, so a bad file stops the load and nothing connects
+    if ( defined $conf{field_policy} ) {
+        require Odoo::FieldPolicy;
+        $self->{_field_policy} = Odoo::FieldPolicy->load( $conf{field_policy} );
+    }
+    return $self;
 }
 
 # One sentence, said by doctor and by oom-mailshot test, so an agent meets the
@@ -222,6 +231,9 @@ sub no_catcher_sentence ($class) {
 }
 
 sub get ($self, $key) { $self->{$key} }
+
+# the field policy (docs/OPS.md, Field policy): an Odoo::FieldPolicy, or undef when the config has none
+sub field_policy ($self) { $self->{_field_policy} }
 
 sub path ($self) { $self->{_path} }
 

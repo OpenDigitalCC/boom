@@ -697,7 +697,36 @@ asked `inline=1` (default 10485760, 10 MiB); a larger document is
 `max_input_bytes` bounds every file or body an outside party can supply, before any parser sees a byte (default 67108864, 64 MiB; "Bounded input").
  The audit keys (`audit_log`, `audit_syslog`, `audit_syslog_facility`, `audit_level`, `audit_required`) are described under "Audit".
  The cache keys (`cache`, `cache_dir`, `cache_ttl_version`, `cache_ttl_fields_stamp`, `cache_stamp_conf`, `cache_ttl_session`) are described under "Speed" and "oomd", and `data_cache` and `data_cache_max_mb` under "Data cache".
+ `field_policy` (a YAML file of fields the config never reads, mode 0600 or 0640) is described under "Field policy".
  The pack keys (`pack_dirs`, `pack`) are described under "Packs". `namespaces` (a comma list of extra operation namespaces, as `ODOO_OPS_NAMESPACES` gives them; the registry reads the config's, then the environment's) is described under "oomd", "Reloading". `act_as_conf` names the service credential of an operation that acts for a person, described under "Acting for a person". The keys of a daemon's config (`workers`, `max_requests`, `shutdown_deadline`, `socket`, `log`, `credentials`, `act_as`) are described under "oomd".
+
+## Field policy (`field_policy`)
+
+A config can name fields that OOM never reads. `field_policy = <path>` points at a YAML file of mode 0600 or 0640 (any other mode is a `config` error naming the file and the mode):
+
+```yaml
+deny:
+  hr.employee: [identification_id, ssnid, passport_id, private_street, private_email, bank_account_id]
+  hr.payslip.line: [amount, total]
+  "*": [password, api_key]       # every model
+reports: [hr_payroll.report_payslip]
+```
+
+A model name is exact and `*` is every model. A field name is exact; a trailing `*` is a prefix (`private_*` matches `private_street`). `id` is never denied. `reports` names reports `core.report` refuses. Anything else in the file (a key other than `deny` and `reports`, a model that is not a string, a field list that is not a list of strings) is a `config` error naming the file and the line, and nothing connects. A config without the key has no policy and behaves as it always did. `oom-ops doctor` reports the file under `config.field_policy`.
+
+The check sits in `Odoo::Client::execute_kw`, before the transport is called, so no operation and no generic call goes round it, in process or in `oomd` (the daemon's workers build their clients from the same config). It is fail-closed. It refuses with `refused/field-denied`, naming the model, the field, the method and the policy file, never a value, before anything is sent:
+
+- `read`, `search_read`, `web_read` and `web_search_read` naming a denied field (a `specification` is checked key by key, nested ones included). With no field list, or an empty one, the model's field names minus the denied ones are asked for: Odoo is never asked for "all fields". A policy that denies every field leaves `id`.
+- A domain anywhere: the first argument of `search`, `search_count`, `search_read`, `read_group`, `formatted_read_group`, `web_read_group` and `web_search_read`, and the `domain` keyword of any call, leaf by leaf (`|`, `&` and `!` skipped). A dotted path is checked hop by hop through the relations in `fields_get`, against the deny list of each hop's model, and an `any` sub-domain against its comodel. An `order` naming a denied field is refused too.
+- `read_group`, `formatted_read_group` and `web_read_group` grouping or aggregating a denied field (grouping or summing would let a denied value be inferred). A `read_group` with no field list, which Odoo takes as "sum every numeric field", names only the numeric fields that are not denied.
+- `export_data` on a model that has any denied field.
+- `create` and `write` with a denied field in the values (the commands of a one2many or many2many are checked against the comodel). OOM cannot make the before-image of a field it may not read, so `core.set` is refused at plan time, as `core.make` is (it asks the policy when it plans).
+- `core.fetch` and `core.attach` read `ir.attachment`; a policy that denies `datas` (or `raw`: the two are the same bytes, so denying either denies both) refuses `core.fetch` with no special case.
+- `core.report` is a rendered document, not a field read: the policy's `reports` list names the reports it refuses (`refused/report-denied`), and `doctor` names them.
+
+What it does not cover, plainly. `name_search` is allowed: it returns display names, which the policy does not cover. Every other method passes, because OOM cannot know what an arbitrary method returns (`default_get`, `onchange`, `copy`, a button, an action): the behaviour files (`behaviours/`) are the list of the methods OOM calls. `fields_get` metadata (names and types) is not a value and is never refused. The policy refuses; it never blanks a value. There are no per-record rules and no default policy.
+
+`Odoo::Client` offers `denied_fields($model)` (the denied names of a model), so an operation that chooses fields for itself can skip them instead of being refused, and `check_policy($model, $method, \@args, \%kw)` to ask without calling. A daemon client (`Odoo::Ops::Client::Daemon`) whose config names a policy sends nothing to a daemon that does not report the same `field_policy` in its health answer (`refused/policy-mismatch`); when it falls back in process the call runs under the policy as any other.
 
 ## Speed: what a cold process pays
 
@@ -980,6 +1009,8 @@ after it (a skipped check says which failure it waits on):
   the key is set and nothing answers. Adding that one key to a copy of the
   config you were given is allowed, and `oom-mailshot test` may be run again
   after it.
+- `config.field_policy`: only when the config names a `field_policy`. `ok` with the file and the number of models, field patterns and refused reports, or `fail` with the reason (a mode other than 0600 and 0640, a malformed file with its line). "Field policy" has the rules.
+- `posture`: an `info` line, made without a connection, to read before pointing an agent at a config. It says whether writes are allowed, how many write operations the registry offers by namespace (`core 13, helpdesk 11, ...`), whether an actor is set (`--actor`, `ODOO_OOM_ACTOR`, the config's `actor`, or only the OS user), the field policy (`none`, or the file with the models and field patterns it denies), and the transport and whether TLS is verified.
 - `credential.key_file`: the key file exists, is a regular file, is
   mode 0600 or stricter, and is not empty. The file is named, never
   its content. A failure here skips authentication and everything that

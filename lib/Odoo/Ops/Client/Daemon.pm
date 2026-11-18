@@ -130,6 +130,30 @@ sub _up ($self) {
     return $ok ? 1 : 0;
 }
 
+# A client whose config names a field policy sends nothing to a daemon that is not under the same one: the
+# daemon answers for the person who asked, and a policy the daemon does not hold would not be applied. The
+# daemon says which file it holds in its health answer. Checked once, then again after a failed health check.
+sub _policy_agrees ($self) {
+    return 1 if $self->{policy_agreed};
+    my $want = $self->_wanted_policy;
+    return $self->{policy_agreed} = 1 if !defined $want;
+    # a daemon that does not answer is reported by the request itself (daemon-down)
+    my $h = eval { Odoo::Ops::Daemon::Path->health( socket => $self->socket, timeout => 5 ) } or return 1;
+    my $have = ref $h eq 'HASH' ? $h->{field_policy} : undef;
+    return $self->{policy_agreed} = 1 if defined $have && length $have && File::Spec->rel2abs($have) eq File::Spec->rel2abs($want);
+    require Odoo::FieldPolicy;
+    Odoo::FieldPolicy->refuse_daemon( $want, $have );
+}
+
+# the field policy file the client's own config names, or undef (a config path is read only for this)
+sub _wanted_policy ($self) {
+    return undef if !defined $self->{config};
+    return $self->{wanted} if exists $self->{wanted};
+    require Odoo::Ops::Config;
+    my $cfg = ref $self->{config} ? $self->{config} : Odoo::Ops::Config->load( $self->{config} );
+    return $self->{wanted} = $cfg->get('field_policy');
+}
+
 sub _local ($self) {
     require Odoo::Ops::Config;
     require Odoo::Ops::Service;
@@ -153,6 +177,7 @@ sub call ($self, $req) {
         my $res = $self->_local->execute( \%r );
         return { %$res, via => 'in-process' };
     }
+    $self->_policy_agrees;
     # a file's bytes travel as base64 (the daemon decodes them before the operation sees them)
     $r{params} = Odoo::Ops::File->to_wire( $r{params} ) if ref $r{params} eq 'HASH';
     my $sock = $self->socket;

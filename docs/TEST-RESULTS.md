@@ -2891,3 +2891,16 @@ Findings, outside this piece, with the logs `tmp/oomhr18-sub.out`, `tmp/o4.out` 
 - `t/177-configure46-live.t` leaves four companies with charts behind (it cannot delete them), so every later test on the instance sees five companies; `t/48` and `t/60` needed the changes above.
 
 Release proof: `./scripts/release-proof.sh` was started and stopped after `proof 16` failed on those two files (offline, series 16 and credit 16 exit 0); the 18, oomhr18 and shop16 stages did not run. Log: `tmp/release-proof.out` in the worktree.
+
+## fieldpolicy-47: fields a config may never read (2026-11-18)
+
+From docs/specs/fieldpolicy-47.md. Offline `t/182-fieldpolicy47.t`: 196 checks on the fake and on a stubbed daemon client (every file-format error and the mode check, each method refused and allowed, the no-field-list substitution with the fake's `fieldless` ledger empty, domains with `|`, `!`, dotted paths across two models and `any`, grouping and aggregates, `export_data`, `create` and `write`, `core.set` and `core.make` at plan time, an arbitrary method, `core.fetch` with `datas` and with `raw` denied, `core.report` with a denied report, the doctor's `config.field_policy` and `posture` lines, the daemon client's `policy-mismatch`, and a config without a policy behaving as before).
+
+Live `t/183-fieldpolicy47-live.t` on `demo18` (Odoo 18, ops config `ops-local18.conf`, a policy file written by the test, mode 0600, denying `res.partner` `email` and `ref`; run with `ODOO_OOM_LIVE_FIELDPOLICY=1`): 17 checks passed, the two stamped partners removed at the end. `core.read` of the stamped partners without `fields` returns no `email` or `ref` key; the same read with no field list through a client with no policy returns both, with the policy neither (the substitution is shown on the client, because `core.read` names its own default fields); `fields=email` is refused `field-denied` naming the model, the field and the method and holding no value; `core.group` by `email` and a domain on `ref` are refused; `core.set` of `ref` is refused at plan time and the record is unchanged; `core.read` of `name` works. Series 16 and 19 were not run.
+
+Findings:
+
+- `core.make` has no before-image to read, so the policy was not reached at plan time; `core.make` now asks it (`Odoo::Client::check_policy`) once the values are typed.
+- A policy that denies `raw` alone would not have stopped `core.fetch`, which reads `datas`; the two are the same bytes, so the policy treats a denial of either as both.
+- `read_group` with no field list sums every numeric field in Odoo; under a policy the list is filled in with the numeric fields that are not denied.
+- Three places made a second `Odoo::Client` (`core.user`'s session as the person, the sign-in probe of `oom-accounts`, its key client) and would have gone round the check; they now carry the first client's policy.

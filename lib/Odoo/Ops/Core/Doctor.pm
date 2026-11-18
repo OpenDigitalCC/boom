@@ -22,6 +22,8 @@ use Odoo::Ops::Credential;
 use Odoo::Ops::Modules;
 use Odoo::Ops::Profile;
 use Odoo::Ops::Runs;
+use Odoo::Ops::Registry;
+use Odoo::Ops::Trail;
 use Odoo::Transport;
 
 =head1 NAME
@@ -76,6 +78,16 @@ Checks, in order, and what a failure in each one skips:
                    C<ok> with the login when the credential is password and
                    its web session opened; C<info> for any other credential
                    (core.report render needs a web session).
+    config.field_policy
+                   Nothing is reported when the config names no C<field_policy>. C<ok> with the
+                   number of models, field patterns and refused reports of the policy file
+                   (L<Odoo::FieldPolicy>), the reports named; C<fail> with the reason when the file is
+                   missing, loose in mode or malformed.
+    posture        C<info>, one line and no connection: whether writes are allowed, how many write
+                   operations the registry offers by namespace, whether an actor is set (C<--actor>,
+                   C<ODOO_OOM_ACTOR>, the config or the OS user), the field policy (C<none> or the file
+                   with the models and fields it denies) and the transport with whether TLS is verified.
+                   The line to read before pointing an agent at a config.
     config.cache   C<info>: the cache directory, its mode and the file names in it
                    (C<warn> when the mode lets others in); C<cache = 0> says so.
                    The login and version checks ask Odoo for real, whatever is
@@ -221,6 +233,9 @@ sub _load_failure ($class, $path, $err) {
     }
     elsif ( $m =~ /a session is a run-time value/ ) {
         push @c, _check( 'config.file', 'ok', 'readable' ), _check( 'credential.session', 'fail', _strip($m) );
+    }
+    elsif ( $m =~ /field_policy/ ) {
+        push @c, _check( 'config.file', 'ok', 'parses' ), _check( 'config.field_policy', 'fail', _strip($m) );
     }
     elsif ( $m =~ /unknown key/ ) {
         push @c, _check( 'config.file', 'ok', 'parses' ), _check( 'config.keys', 'fail', _strip($m) );
@@ -458,9 +473,45 @@ sub _static_checks ($class, $config) {
         : $w eq '0' ? _check( 'config.writes', 'ok', 'allow_writes = 0: reads only' )
         :             _check( 'config.writes', 'warn', "allow_writes is '$w'; only the literal 1 permits writes, so this config reads only" );
 
+    push @c, $class->_field_policy_check($config) if $config->can('field_policy') && $config->field_policy;
+    push @c, $class->_posture_check($config);
     push @c, $class->_credential_checks($config);
     push @c, $class->_tls_ca_check($config);
     return @c;
+}
+
+# the policy file loaded with the config (Odoo::FieldPolicy): what it denies, never a value
+sub _field_policy_check ($class, $config) {
+    my $p = $config->field_policy;
+    my $n = $p->counts;
+    my @r = $p->reports;
+    return _check( 'config.field_policy', 'ok', sprintf( '%s: %d model(s), %d field pattern(s) denied, %d report(s) refused%s',
+        _scrub( $p->path ), $n->{models}, $n->{fields}, scalar @r, ( @r ? ' (' . join( ', ', @r ) . ')' : '' ) ) );
+}
+
+# One line to read before pointing an agent at a config: writes, how many write operations, the actor,
+# the field policy, the transport and TLS. No connection is made.
+sub _posture_check ($class, $config) {
+    my $writes = $config->allow_writes ? 'writes allowed' : 'writes not allowed';
+    my %by;
+    my $reg = eval { Odoo::Ops::Registry->new( config => $config ) };
+    if ($reg) {
+        for my $name ( $reg->names ) {
+            my $cls = eval { $reg->class_for($name) } or next;
+            next if !$cls->writes;
+            $by{ ( split /\./, $name, 2 )[0] }++;
+        }
+    }
+    my $ops = $reg ? ( %by ? join( ', ', map { "$_ $by{$_}" } sort keys %by ) : 'none' ) : 'not counted';
+    my ( $actor, $from ) = Odoo::Ops::Trail->resolve_actor($config);
+    my $who = $from =~ /^(?:option|env)\z/ ? "actor set ($from)" : $from eq 'config' ? 'actor from the config' : 'no actor set (the OS user is recorded)';
+    my $p = $config->can('field_policy') ? $config->field_policy : undef;
+    my $fp = 'none';
+    if ($p) { my $n = $p->counts; $fp = sprintf( '%s (%d model(s), %d field pattern(s))', _scrub( $p->path ), $n->{models}, $n->{fields} ) }
+    my $url = $config->get('url') // '';
+    my $tr  = ( $config->get('credential') // 'file' ) eq 'password' ? 'session' : ( $config->get('transport') // 'jsonrpc' );
+    my $tls = $url =~ m{^http://}i ? 'no TLS (http)' : ( $config->get('ssl_verify') // '' ) eq '0' ? 'TLS not verified' : 'TLS verified';
+    return _check( 'posture', 'info', "$writes; write operations: $ops; $who; field policy: $fp; transport $tr, $tls" );
 }
 
 # which JSON encoder decodes Odoo's answers: the fast one is a Recommends, so its absence is a note, not a fault

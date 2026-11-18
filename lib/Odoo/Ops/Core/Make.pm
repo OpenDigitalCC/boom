@@ -163,6 +163,8 @@ sub plan ($self) {
     my $m = $self->client->model($model);
     my $f = eval { $m->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, 'core.make', $model, $@ );
     my $vals = Odoo::Ops::Core::OneRecord->typed_values( 'core.make', $model, $f, $set, resolver => $self->_resolver );
+    # a create has no before-image to read, so the field policy is asked here, at plan time, not at apply
+    $self->client->check_policy( $model, 'create', [$vals] );
     my @lines_shown;
     for my $k (@line_keys) {
         my $field = substr $k, 6;
