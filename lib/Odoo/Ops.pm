@@ -9,7 +9,7 @@ use JSON::PP ();
 use Odoo::JSON ();
 use Digest::SHA qw(sha256_hex);
 
-our $VERSION = '0.46';
+our $VERSION = '0.47';
 
 =head1 NAME
 

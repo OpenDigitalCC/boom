@@ -8,7 +8,7 @@ no warnings 'experimental::builtin';
 use Scalar::Util qw(blessed);
 use JSON::PP ();
 
-our $VERSION = '0.46';
+our $VERSION = '0.47';
 
 =head1 NAME
 
