@@ -84,6 +84,35 @@ The rules run in the order above. The idempotency check comes first, so a retry 
 
 Every refusal reaches the caller as `refused/<code>`. The version is opaque to the caller (`v1:` plus hex), compared only for equality.
 
+# S-6: the path for `pay.record`, after S-0 (the owner, 30/11/2026)
+
+S-0 found two facts, recorded in MAPPER-SPEC section 9:
+
+- the Billing login cannot create a `payment.transaction`, because `create` reads the provider and only `base.group_system` can read `payment.provider`;
+- no public method brings a transaction to done.
+
+The owner chose standard Odoo, with one read right added:
+
+- **Read right.** Odoo grants the service login read on `payment.provider` through an access row on a group of its own: "OOM: read payment providers", one `ir.model.access` row, read only. The login is added to that group.
+  - On shop18, `scripts/shop-seed.pl` makes the group as Odoo's administrator. This is setup on OOM's own instance, like the rest of the seed, done through the ORM.
+  - On a site's Odoo, the operator makes it. `packs/pay/README.md` says exactly what to make.
+  - OOM never makes it at call time. `pay.record` refuses `refused/not-permitted`, naming the missing right, when the login cannot read the provider.
+- **Provider.** The Stripe provider is enabled (test mode on shop18), with its journal, and an inbound payment method line names it.
+  - On shop18 the seed sets this. Its keys are placeholders marked as such, never a real key, and nothing calls Stripe.
+  - Odoo's post-processing cron (`payment.cron_post_process_payment_tx`) is active.
+- **The write.** `pay.record` creates the transaction in state `draft` (provider, amount, currency, partner, the order in `sale_order_ids`, `provider_reference` the PaymentIntent id, Odoo's own reference) and writes `state` `done`, both public ORM calls. It does not call the cron or any private method.
+  - The report says `recorded`, with `post_processed` read from `is_post_processed`.
+  - Until the cron runs, the payment and the order's confirmation are pending. A later `pay.record` with the same PaymentIntent answers `recorded` with the current `post_processed`, so a caller can poll by retrying.
+- **Postings.** The caller's `postings.journal_id` and `postings.payment_method_line_id` are checked against the provider's own journal and its inbound method line, read from Odoo. A difference is refused `refused/postings-mismatch`, naming both values. OOM never overrides Odoo's posting and never defaults the postings.
+
+S-0.2 and S-0.4 are now proved live on shop18:
+
+- the cron post-processes the transaction OOM wrote (payment created on the provider's journal, order confirmed, `is_post_processed` true);
+- `last_state_change` and anything else the cron's search needs hold for a transaction written this way;
+- Refund is offered, and the refund transaction's `source_transaction_id` points back.
+
+The live test may run the cron through Odoo's administrator, as the test harness, never as OOM. It says so. If any step fails live, stop and report, as in S-0.
+
 # S-5: proved
 
 - Offline: `packs/pay/t/10-pay.t` against the fake, taught a strict `payment.transaction`: every refusal, idempotency (second call, conflicting call), the version changing when each listed field changes and staying when nothing does, `pay.choices` with and without provider access, and postings never defaulted (a call without them is refused `usage`).
