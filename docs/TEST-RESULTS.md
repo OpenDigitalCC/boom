@@ -2940,3 +2940,20 @@ Live (`ODOO_OOM_LIVE_SHOP=1`, `ODOO_OOM_SHOP_NAME=shop18` for shop18):
 Findings that changed shipped files (each a MAPPER-SPEC section 9 row): `detailed_type` is gone (`type` `consu` with `is_storable`); `free_qty` narrows by `warehouse_id` only; `sale.order.line` has no `product_qty`; a reserved move line is `quantity`; `onchange` takes a nested `fields_spec` (a flat one faults `'str' object has no attribute 'get'`) and answers a many2one as its id; `product.ribbon` has `name` and `position`, tags carry no ribbon, and internal users only may read it (a portal customer was refused until the pack read it through the service login); `account.tax.price_include` is computed from `price_include_override` (the seeded included tax read as excluded until the override was set, which the live price check caught: 14.40 plus tax instead of 14.40 with it); `product_pricelist_setting` is gone; a fresh shop18 holds the generic chart, not the UK one; the public pricelist is "Default" and USD.
 
 For pay-48: the service login with Billing reads, creates and writes `payment.transaction` (no unlink), reads `payment.method` and `payment.token`, and cannot read `payment.provider` (Administration/Settings only); `payment_stripe` is installed and its provider (code `stripe`) is disabled with no keys.
+
+## 2026-11-30 — release proof for 0.48: released with one known failure (owner)
+
+`scripts/release-proof.sh` ran every step. The ones 0.48 added passed: offline, shop16, shop18 (both shop files, the latency file included) and pay18.
+
+- **Latency:** the shop latency check passed on shop18 when re-run alone with the host's load at about 10. OOM adds a median of 34 ms against the 40 ms limit.
+- **Three live mailing files failed:**
+  - proof 16, `t/143-mail38-live.t` ("it waited twice": 1);
+  - proof oomhr18, `t/83-mailshot-tool-live.t` and `t/85-mailing-live.t`.
+  
+  Each waits on Odoo's own mailing cron. Re-run alone at load 1.5, `t/143` and `t/83` passed, and `t/85` failed again: tests 106-108 (the cron did not send a queued mailing within 30 s) and 119-121.
+- **Cause: the cluster's cron runner, not OOM.**
+  - The pool's job-runner containers restart through their watchdog when a cron thread dies (`RuntimeError: OrderedDict mutated during iteration` while registries load; a psycopg2 `PoolError` was also seen).
+  - Rate: Odoo 18 had 5-15 restarts an hour on 30/11, highest during the proof; Odoo 16 about 11 an hour since at least 29/11. No cron runs while the runner reloads its databases.
+  - Odoo 18's runner was recreated at 07:41 on 30/11, when shop18 joined the pool, so its earlier rate is not known.
+  - 0.48 changed no mailing code.
+- **Decision:** the owner ruled to release 0.48 with this failure recorded. The runner goes to the odoo-cluster project.

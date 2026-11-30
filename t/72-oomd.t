@@ -305,7 +305,8 @@ END { for my $w (@worlds) { oomd_stop( $w, $_ ) for keys %{ $w->{pids} // {} } }
     while ( Time::HiRes::time() < $until ) { my $d = waitpid( $pid, POSIX::WNOHANG() ); if ( $d == $pid ) { $st = $? >> 8; last } Time::HiRes::sleep(0.05) }
     is( $st, 0, 'then the daemon exits 0' );
     delete $w->{pids}{sig};
-    ok( !grep( { kill 0, $_ } @h ), 'and no worker is left' );
+    my @left = grep { kill 0, $_ } @h;
+    ok( !@left, 'and no worker is left' ) or diag 'left: ', join '; ', map { my $s = `ps -o pid=,ppid=,stat=,etimes=,args= -p $_ 2>&1`; chomp $s; $s || "$_ (gone by ps)" } @left;
     ok( !-e "$w->{dir}/xdg/oomd/sig.pid", 'nor a pid file' );
 
     # a request still running when shutdown_deadline passes is answered with a fault, and the daemon still exits 0
