@@ -75,16 +75,19 @@ sub apply_custom ($class, $client, $c) {
     my $id = $c->{id};
     my ($o) = @{ $client->model('sale.order')->read( [$id], [qw(state warehouse_id name)] ) };
     my $wh = Odoo::Pack::Shop::Common::id_of( $o->{warehouse_id} );
-    my $lines = $client->model('sale.order.line')->search_read( [ [ 'order_id', '=', $id ] ], [qw(product_id product_qty is_delivery display_type name)], order => 'sequence, id' );
+    my $S = Odoo::Pack::Shop::Common->series($client);
+    # 16 reads the line's own product_qty (its quantity in the product's unit); 18 has no such field on the line (MAPPER-SPEC section 9),
+    # so the demand is the quantity of the moves Odoo made for the line, which is in the product's unit, and the line's own quantity when it has none
+    my $lines = $client->model('sale.order.line')->search_read( [ [ 'order_id', '=', $id ] ], [ qw(product_id is_delivery display_type name product_uom_qty), ( $S->{line_demand} ? $S->{line_demand} : () ) ], order => 'sequence, id' );
     $lines = [ grep { !Odoo::Pack::Shop::Common::text( $_->{display_type} ) && !Odoo::Pack::Shop::Common::flag( $_->{is_delivery} ) } @$lines ];
     my @pids = do { my %s; grep { !$s{$_}++ } map { Odoo::Pack::Shop::Common::id_of( $_->{product_id} ) } @$lines };
-    my %p = map { $_->{id} => $_ } @{ $client->model('product.product')->read( \@pids, [qw(free_qty detailed_type)], context => { warehouse => $wh } ) };
+    my %p = map { $_->{id} => $_ } @{ $client->model('product.product')->read( \@pids, [ 'free_qty', @{ $S->{stored} } ], context => { $S->{warehouse} => $wh } ) };
     my %free_before = map { $_ => Odoo::Pack::Shop::Common::num( $p{$_}{free_qty} ) } keys %p;
     $client->model('sale.order')->call( 'action_confirm', [ [$id] ] );
     # what the confirm reserved, per line, from the order's own moves
     my @lid = map { $_->{id} } @$lines;
     my $moves = @lid ? $client->model('stock.move')->search_read( [ [ 'sale_line_id', 'in', \@lid ], [ 'state', '!=', 'cancel' ] ], [qw(sale_line_id product_qty state)] ) : [];
-    my $mls = @$moves ? $client->model('stock.move.line')->search_read( [ [ 'move_id', 'in', [ map { $_->{id} } @$moves ] ] ], [qw(move_id reserved_qty location_id lot_id)] ) : [];
+    my $mls = @$moves ? $client->model('stock.move.line')->search_read( [ [ 'move_id', 'in', [ map { $_->{id} } @$moves ] ] ], [ 'move_id', $S->{move_qty}, qw(location_id lot_id) ] ) : [];
     my %moves_of;
     push @{ $moves_of{ Odoo::Pack::Shop::Common::id_of( $_->{sale_line_id} ) } }, $_ for @$moves;
     my %mls_of;
@@ -92,19 +95,20 @@ sub apply_custom ($class, $client, $c) {
     my ( @out, $short );
     for my $l (@$lines) {
         my $pid = Odoo::Pack::Shop::Common::id_of( $l->{product_id} );
-        my $tracked = ( $p{$pid}{detailed_type} // '' ) eq 'product' ? 1 : 0;
+        my $tracked = Odoo::Pack::Shop::Common::tracked( $S, $p{$pid} );
         my @mv = @{ $moves_of{ $l->{id} } // [] };
         my @ml = map { @{ $mls_of{ $_->{id} } // [] } } @mv;
         my $reserved = 0;
-        $reserved += Odoo::Pack::Shop::Common::num( $_->{reserved_qty} ) for @ml;
-        my $demand = Odoo::Pack::Shop::Common::num( $l->{product_qty} );
+        $reserved += Odoo::Pack::Shop::Common::num( $_->{ $S->{move_qty} } ) for @ml;
+        my $demand = $S->{line_demand} ? Odoo::Pack::Shop::Common::num( $l->{ $S->{line_demand} } )
+            : @mv ? do { my $d = 0; $d += Odoo::Pack::Shop::Common::num( $_->{product_qty} ) for @mv; $d } : Odoo::Pack::Shop::Common::num( $l->{product_uom_qty} );
         my $lack = $tracked && $reserved + $EPS < $demand ? $demand - $reserved : 0;
         $short = 1 if $lack;
         my %states = map { $_->{state} => 1 } @mv;
         push @out, {
             line => $l->{id}, variant => $pid, name => Odoo::Pack::Shop::Common::text( $l->{name} ), tracked => $tracked, demand => $demand,
             free_before => $free_before{$pid}, reserved => $reserved, short => $lack ? $lack : 0, state => ( keys %states == 1 ? ( keys %states )[0] : ( %states ? 'mixed' : '' ) ),
-            lines => [ map { { location => Odoo::Pack::Shop::Common::id_of( $_->{location_id} ), lot => Odoo::Pack::Shop::Common::id_of( $_->{lot_id} ), quantity => Odoo::Pack::Shop::Common::num( $_->{reserved_qty} ) } } @ml ],
+            lines => [ map { { location => Odoo::Pack::Shop::Common::id_of( $_->{location_id} ), lot => Odoo::Pack::Shop::Common::id_of( $_->{lot_id} ), quantity => Odoo::Pack::Shop::Common::num( $_->{ $S->{move_qty} } ) } } @ml ],
         };
     }
     # for an order that is not a draft Odoo's cancel opens its confirmation wizard unless the context says not to: the order stays

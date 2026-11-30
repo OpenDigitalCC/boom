@@ -63,7 +63,9 @@ my $ALICE = 'alice@x.example';
 my $BEN   = 'ben@bramble.example';
 my $CAROL = 'carol@y.example';
 my $VIS   = 'visitor@shop.example';
-sub world () { Odoo::Test::ShopFixture::world() }
+# the series the fake is shaped as: the pack is proved on 16 and on 18.0 (docs/specs/shop18-48.md), every operation below runs for both
+our $SER = 16;
+sub world () { Odoo::Test::ShopFixture->world( series => $SER ) }
 sub row ( $r, $key, $val ) { ( grep { $_->{$key} == $val } @{ $r->{rows} } )[0] }
 sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{partner_id} // 0 ) == $partner } @{ $f->all_ids('sale.order') } ] }
 
@@ -71,8 +73,8 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
 {
     my %packs = $reg->packs;
     ok( $packs{shop}, 'shop loads' );
-    is( $packs{shop}{version}, '1.1.0', 'version 1.1.0' );
-    is_deeply( $packs{shop}{series}, [16], 'it covers Odoo 16' );
+    is( $packs{shop}{version}, '1.2.0', 'version 1.2.0' );
+    is_deeply( $packs{shop}{series}, [ 16, 18 ], 'it covers Odoo 16 and 18' );
     my @ops = grep { /^shop\./ } $reg->names;
     is_deeply( \@ops, [ map { "shop.$_" } qw(address availability basket basket_from catalogue confirm delivery delivery_methods line order orders product) ], 'the twelve operations, named shop.<op>' );
     is_deeply( [ Odoo::Ops::Pack->lint_pack('packs/shop') ], [], 'and only the public contract is used' );
@@ -92,12 +94,24 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
     my $f17 = Odoo::Test::ShopFixture->world( series => 17 );
     my $e = caught { shop( person( cfg(), $f17, $ALICE ), 'shop.catalogue' ) };
     is( code_of($e), 'refused/not-applicable', 'Odoo 17 is refused not-applicable until proved' );
-    like( msg($e), qr/proved on Odoo 16 and this server is 17/, '... naming the series' );
+    like( msg($e), qr/proved on Odoo 16 and 18 and this server is 17/, '... naming the series' );
+    my $f19 = Odoo::Test::ShopFixture->world( series => 19 );
+    is( code_of( caught { shop( person( cfg(), $f19, $ALICE ), 'shop.catalogue' ) } ), 'refused/not-applicable', 'and so is Odoo 19' );
+}
+
+# ---- everything below, once for each series the pack is proved on --------------------------------------------------------------------------------
+for my $series ( 16, 18 ) {
+local $SER = $series;
+note "series $series";
+
+# a server without a module the shop stands on: not applicable, naming it (18.0 has no website_sale_delivery: the carrier's publishing is website_sale's)
+{
     my $f = world();
     delete $f->{fields}{'delivery.carrier'};
-    $e = caught { shop( person( cfg( db => 'dlack', act_as_conf => $svc_conf2 ), $f, $ALICE ), 'shop.availability', variants => '101' ) };
-    is( code_of($e), 'refused/not-applicable', 'a server without website_sale_delivery is refused not-applicable' );
-    like( msg($e), qr/website_sale_delivery is not installed/, '... naming the module' );
+    my $module = $series == 16 ? 'website_sale_delivery' : 'website_sale';
+    my $e = caught { shop( person( cfg( db => 'dlack', act_as_conf => $svc_conf2 ), $f, $ALICE ), 'shop.availability', variants => '101' ) };
+    is( code_of($e), 'refused/not-applicable', "$series: a server without $module is refused not-applicable" );
+    like( msg($e), qr/\b$module is not installed/, '... naming the module' );
 }
 
 # ---- shop.availability: the bands, live, for the shop's warehouse ----------------------------------------------------------------------------
@@ -148,7 +162,10 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
     is( $tea->{price}, 5.9, 'tea for the consumer: 5.90 (the pricelist\'s fixed price, tax included)' );
     is( $tea->{tax_included}, 1, '... tax included' );
     is( $tea->{ribbon}{text}, 'New!', '... its own ribbon' );
-    is( row( $a, template => 1 )->{ribbon}{text}, 'New!', 'almonds carry the ribbon of their tag' );
+    if ( $series == 16 ) { is( row( $a, template => 1 )->{ribbon}{text}, 'New!', 'almonds carry the ribbon of their tag' ) }
+    else { is( row( $a, template => 1 )->{ribbon}, undef, 'almonds carry no ribbon on 18: a tag has none' ) }
+    is_deeply( [ @{ $tea->{ribbon} }{qw(bg_color text_color class position)} ], $series == 16 ? [ 'blue', 'white', 'o_ribbon_left', undef ] : [ 'blue', 'white', undef, 'left' ],
+        $series == 16 ? 'the ribbon: colours and its CSS class (no position on 16)' : 'the ribbon: colours and its position (no CSS class on 18, null rather than made up)' );
     is( row( $a, template => 4 )->{variants}, 2, 'the tote bag has two variants (the archived one is not counted)' );
     is_deeply( [ map { $_->{template} } @{ $a->{rows} } ], [ 1, 2, 3, 4, 5, 6, 8, 9 ], 'in the shop\'s order' );
     # the business customer: the pricelist, the fiscal position, the quantity
@@ -432,7 +449,7 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
     is_deeply( [ $plan->buckets ], [ { confirm => 1 } ], 'the plan of a confirm' );
     $f->_create( 'sale.order.line', { order_id => 0, product_id => 103, product_uom_qty => 0 } ) if 0;
     my $comp = $f->insert( 'sale.order', { partner_id => 70, state => 'draft', order_line => [] } );
-    my $cl = $f->insert( 'sale.order.line', { order_id => $comp, product_id => 103, product_uom_qty => 30, product_qty => 30 } );
+    my $cl = $f->insert( 'sale.order.line', { order_id => $comp, product_id => 103, product_uom_qty => 30, ( $series == 16 ? ( product_qty => 30 ) : () ) } );
     $f->record( 'sale.order', $comp )->{order_line} = [$cl];
     $f->call( 'object', 'execute_kw', 'd', 3, 'k', 'sale.order', 'action_confirm', [ [$comp] ], {} );
     is( Odoo::Test::ShopFixture::free_qty( $f, 103, 2 ), 25.125, 'the competitor took 30 of the 55.125 rice' );
@@ -551,5 +568,6 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
     my @hits = grep { my $t = slurp($_); $t =~ /\Q$K{shopsvc}\E|\Q$K{$ALICE}\E/ } @files;
     is_deeply( \@hits, [], 'no credential is in the audit, a plan, a journal or a run file' );
 }
+}    # series
 
 done_testing;

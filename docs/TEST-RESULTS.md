@@ -2925,3 +2925,18 @@ Findings:
 - A policy that denies `raw` alone would not have stopped `core.fetch`, which reads `datas`; the two are the same bytes, so the policy treats a denial of either as both.
 - `read_group` with no field list sums every numeric field in Odoo; under a policy the list is filled in with the numeric fields that are not denied.
 - Three places made a second `Odoo::Client` (`core.user`'s session as the person, the sign-in probe of `oom-accounts`, its key client) and would have gone round the check; they now carry the first client's policy.
+
+## shop18-48: the shop pack on Odoo 18.0 (2026-11-30)
+
+From docs/specs/shop18-48.md. Target: `shop18.localhost`, Odoo 18.0 (`website_sale` 18.0.1.1), database `shop18`, made fresh with `odoo-cluster.sh instance-add` (no demo data, `payment_stripe` installed, no keys), seeded by `scripts/shop-seed.pl --name shop18` (43 steps on the first full run, then 3 and 2 on re-runs after the fixes below; a re-run plans nothing else) and the service login `svc.shop18@shop.example` made with `oom-accounts provision` (Sales User, Contact Creation, Billing).
+
+Offline: `packs/shop/t/10-shop.t` and `12-shop-3.t` run every operation for 16 and for 18 on the fixture shaped as each series (630 checks); the fixture refuses a flat `onchange` spec, the key `warehouse` for free stock, a portal read of `product.ribbon`, and has none of the fields 18.0 dropped. Whole suite: `./scripts/run-tests.sh --summary`, 206 files, 15251 tests, PASS.
+
+Live (`ODOO_OOM_LIVE_SHOP=1`, `ODOO_OOM_SHOP_NAME=shop18` for shop18):
+
+- `packs/shop/t/20-shop-live.t`: 162 checks passed on shop18 and 162 on shop16 (a full basket to confirm for the consumer, the business customer's order short and cancelled, prices equal to the order lines at quantity breaks, the bands against the levels read by hand, the audit naming the person with `via`, the service login with no right beyond the README's list, the visitor priced at the public pricelist in GBP).
+- `packs/shop/t/30-shop-latency-live.t`: nine of ten checks passed on each; the tenth, "OOM adds at most 40 ms to the requests of a change", failed on both series (shop16 65 ms, shop18 74 ms) with the host's load average at 20 (a raw JSON-RPC call medians 69 to 97 ms here, against single digits on an idle host). A change is eight requests on 18.0 as on 16 (website, basket, lines, variant, unit, line read, write, read).
+
+Findings that changed shipped files (each a MAPPER-SPEC section 9 row): `detailed_type` is gone (`type` `consu` with `is_storable`); `free_qty` narrows by `warehouse_id` only; `sale.order.line` has no `product_qty`; a reserved move line is `quantity`; `onchange` takes a nested `fields_spec` (a flat one faults `'str' object has no attribute 'get'`) and answers a many2one as its id; `product.ribbon` has `name` and `position`, tags carry no ribbon, and internal users only may read it (a portal customer was refused until the pack read it through the service login); `account.tax.price_include` is computed from `price_include_override` (the seeded included tax read as excluded until the override was set, which the live price check caught: 14.40 plus tax instead of 14.40 with it); `product_pricelist_setting` is gone; a fresh shop18 holds the generic chart, not the UK one; the public pricelist is "Default" and USD.
+
+For pay-48: the service login with Billing reads, creates and writes `payment.transaction` (no unlink), reads `payment.method` and `payment.token`, and cannot read `payment.provider` (Administration/Settings only); `payment_stripe` is installed and its provider (code `stripe`) is disabled with no keys.

@@ -40,19 +40,45 @@ maximum for the shop's warehouse (C<stock>);
 
 # what the shop stands on: the module, and a model or field it brings (fields_get is Odoo's own answer; the service login
 # may not read ir.module.module, so the modules are not asked for by name)
-my @STANDS_ON = (
-    [ website_sale          => 'product.ribbon' ],
-    [ website_sale_stock    => 'product.template', 'allow_out_of_stock_order' ],
-    [ delivery              => 'choose.delivery.carrier' ],
-    [ sale_stock            => 'sale.order', 'warehouse_id' ],
-    [ website_sale_delivery => 'delivery.carrier', 'website_published' ],
+my %STANDS_ON = (
+    16 => [
+        [ website_sale          => 'product.ribbon' ],
+        [ website_sale_stock    => 'product.template', 'allow_out_of_stock_order' ],
+        [ delivery              => 'choose.delivery.carrier' ],
+        [ sale_stock            => 'sale.order', 'warehouse_id' ],
+        [ website_sale_delivery => 'delivery.carrier', 'website_published' ],
+    ],
+    # 18.0 has no website_sale_delivery: the carrier's publishing (website.published.multi.mixin) is website_sale's own
+    18 => [
+        [ website_sale          => 'product.ribbon' ],
+        [ website_sale_stock    => 'product.template', 'allow_out_of_stock_order' ],
+        [ delivery              => 'choose.delivery.carrier' ],
+        [ sale_stock            => 'sale.order', 'warehouse_id' ],
+        [ website_sale          => 'delivery.carrier', 'is_published' ],
+    ],
 );
 my %GATE;    # "url|db" => time the server was last seen to hold them
 
+# What differs between the series the pack is proved on (docs/MAPPER-SPEC.md section 9, the shop18-48 rows). Everything else is the
+# same call with the same fields.
+#   stored      the fields that say a product is one Odoo keeps stock of: 16 has the template's detailed_type ('product'), 18 has type
+#               'consu' with is_storable (detailed_type is gone)
+#   warehouse   the context key that narrows free_qty to a warehouse: 16 'warehouse', 18 'warehouse_id' (18's product code reads no other)
+#   ribbon      the fields of product.ribbon, whether it is read as the service login (18: internal users only), and whether a tag carries
+#               one (16: product.tag.ribbon_id; 18: no)
+#   move_qty    the quantity a stock.move.line holds once reserved: 16 reserved_qty, 18 quantity
+#   line_demand the sale.order.line field that holds the demand in the product's unit: 16 product_qty; 18 has none (shop.confirm uses the moves)
+my %SERIES = (
+    16 => { stored => [qw(detailed_type)], warehouse => 'warehouse', move_qty => 'reserved_qty', line_demand => 'product_qty', nested_spec => 0, tag_ribbon => 1, ribbon_service => 0,
+        ribbon_fields => [qw(html bg_color text_color html_class)] },
+    18 => { stored => [qw(type is_storable)], warehouse => 'warehouse_id', move_qty => 'quantity', line_demand => undef, nested_spec => 1, tag_ribbon => 0, ribbon_service => 1,
+        ribbon_fields => [qw(name bg_color text_color position)] },
+);
+
 =head2 need($op)
 
-Refuses C<refused/not-applicable> unless the server is Odoo 16 and holds what the shop pack stands on (the models and fields
-of C<website_sale>, C<website_sale_stock>, C<delivery>, C<sale_stock> and C<website_sale_delivery>, asked of Odoo with
+Refuses C<refused/not-applicable> unless the server is Odoo 16 or 18 and holds what the shop pack stands on (the models and fields
+of C<website_sale>, C<website_sale_stock>, C<delivery>, C<sale_stock> and, on 16, C<website_sale_delivery>, asked of Odoo with
 C<fields_get>). Asked once in five minutes.
 
 =cut
@@ -60,13 +86,13 @@ C<fields_get>). Asked once in five minutes.
 sub need ($class, $op) {
     my $series = $op->client->server_series;
     Odoo::Error->throw( kind => 'refused', code => 'not-applicable',
-        message => $op->op_name . " is not applicable here: the shop pack is proved on Odoo 16 and this server is $series",
-        fix => 'run the shop pack against an Odoo 16 server' ) if $series != 16;
+        message => $op->op_name . " is not applicable here: the shop pack is proved on Odoo 16 and 18 and this server is $series",
+        fix => 'run the shop pack against an Odoo 16 or 18 server' ) if !$SERIES{$series};
     my $cfg = $op->ctx->config;
     my $key = join '|', map { $cfg->get($_) // '' } qw(url db);
     return 1 if ( $GATE{$key} // 0 ) > time - 300;
     my @lack;
-    for my $c (@STANDS_ON) {
+    for my $c ( @{ $STANDS_ON{$series} } ) {
         my ( $module, $model, $field ) = @$c;
         my $f = eval { $op->service_client->model($model)->fields };
         push @lack, $module if !$f || ( defined $field && !$f->{$field} );
@@ -77,6 +103,20 @@ sub need ($class, $op) {
         message => $op->op_name . ' is not applicable here: the module' . ( @lack > 1 ? 's ' : ' ' ) . join( ', ', @lack ) . ( @lack > 1 ? ' are' : ' is' ) . ' not installed',
         fix => 'install ' . join( ', ', @lack ) . ' on the Odoo server' ) if @lack;
     return $GATE{$key} = time;
+}
+
+=head2 series($op_or_client)
+
+What differs on the server's series, as the table above holds it (C<stored>, C<warehouse>, C<move_qty>, C<tag_ribbon>,
+C<ribbon_fields>). Takes an operation or a client; a series the pack is not proved on is C<refused/not-applicable>.
+
+=cut
+
+sub series ($class, $who) {
+    my $client = $who->can('server_series') ? $who : $who->client;
+    my $s = $client->server_series;
+    return $SERIES{$s} // Odoo::Error->throw( kind => 'refused', code => 'not-applicable',
+        message => "the shop pack is proved on Odoo 16 and 18 and this server is $s", fix => 'run the shop pack against an Odoo 16 or 18 server' );
 }
 
 # a many2one as read: [ id, name ], or false
@@ -174,17 +214,29 @@ sub band ($free, $low, $good, $tracked) {
     return 'available';
 }
 
+=head2 tracked($series, $row)
+
+1 when Odoo keeps stock of the product the row is: 16 C<detailed_type> C<product>; 18 C<type> C<consu> with C<is_storable>.
+
+=cut
+
+sub tracked ($S, $v) {
+    return ( $v->{detailed_type} // '' ) eq 'product' ? 1 : 0 if grep { $_ eq 'detailed_type' } @{ $S->{stored} };
+    return ( ( $v->{type} // '' ) eq 'consu' && flag( $v->{is_storable} ) ) ? 1 : 0;
+}
+
 sub stock ($class, $op, $ids, %o) {
     my @ids = do { my %s; grep { !$s{$_}++ } @$ids };
     return {} if !@ids;
     my $bands = exists $o{bands} ? $o{bands} : 1;
     my $web = $class->website($op);
     my $svc = $op->service_client;
+    my $S   = $class->series($op);
     # one read: the variant and, through the template it inherits from, the template's own fields (Odoo's product.product reaches
     # them by _inherits, as a variant's form shows them). A template is archived with its variants, so the variant's active is both.
-    my $vars = $svc->model('product.product')->read( \@ids, [qw(product_tmpl_id active free_qty detailed_type display_name default_code
-            sale_ok is_published available_threshold show_availability allow_out_of_stock_order out_of_stock_message uom_id)],
-        context => { warehouse => $web->{warehouse_id}, active_test => JSON::PP::false } );
+    my $vars = $svc->model('product.product')->read( \@ids, [ qw(product_tmpl_id active free_qty display_name default_code
+            sale_ok is_published available_threshold show_availability allow_out_of_stock_order out_of_stock_message uom_id), @{ $S->{stored} } ],
+        context => { $S->{warehouse} => $web->{warehouse_id}, active_test => JSON::PP::false } );
     my %good;
     if ( $bands && @$vars ) {
         my $rules = $svc->model('stock.warehouse.orderpoint')->search_read( [ [ 'product_id', 'in', [ map { $_->{id} } @$vars ] ], [ 'warehouse_id', '=', $web->{warehouse_id} ] ], [qw(product_id product_max_qty)] );
@@ -200,7 +252,7 @@ sub stock ($class, $op, $ids, %o) {
     my %out;
     for my $v (@$vars) {
         my $t = $v;
-        my $tracked = ( $v->{detailed_type} // '' ) eq 'product' ? 1 : 0;
+        my $tracked = tracked( $S, $v );
         my $free = num( $v->{free_qty} );
         my $low  = num( $t->{available_threshold} );
         my $good = $good{ $v->{id} };
@@ -271,7 +323,25 @@ sub reason_of ($class, $op, $s, $quantity, $total = $quantity) {
     return { code => $e->code, message => $e->message };
 }
 
-my $ORDER_SPEC = {
+=head2 spec($series, \%flat)
+
+The C<fields_spec> of Odoo's C<onchange> for the series. 16 takes it flat, a field to C<'1'> for a field to return and a dotted name for a
+field of a line (C<'order_line.price_unit'>); 17 and later take it nested, each field a map and each x2many's own fields under C<fields>
+(18.0: C<onchange> of C<web> reads C<field_spec.get('fields')>, so a flat spec faults with C<'str' object has no attribute 'get'>).
+
+=cut
+
+sub spec ($class, $S, $flat) {
+    return $flat if !$S->{nested_spec};
+    my %out;
+    for my $k ( sort keys %$flat ) {
+        my ( $top, $sub ) = split /\./, $k, 2;
+        if ( defined $sub ) { $out{$top}{fields}{$sub} = {} } else { $out{$top} //= {} }
+    }
+    return \%out;
+}
+
+my $ORDER_SPEC_FLAT = {
     partner_id => '1', pricelist_id => '1', fiscal_position_id => '1', order_line => '1',
     'order_line.product_id' => '1', 'order_line.product_uom_qty' => '1', 'order_line.product_uom' => '', 'order_line.price_unit' => '',
     'order_line.tax_id' => '1', 'order_line.price_subtotal' => '', 'order_line.price_total' => '', 'order_line.discount' => '', 'order_line.name' => '',
@@ -290,6 +360,8 @@ order line is. It is the same number as the order line's C<price_unit> (proved o
 sub price ($class, $op, $partner, $rows) {
     return { lines => [] } if !@$rows;
     my $svc = $op->service_client;
+    my $S   = $class->series($op);
+    my $ORDER_SPEC = $class->spec( $S, $ORDER_SPEC_FLAT );
     # the order of this customer as Odoo opens it: its pricelist and fiscal position come from the partner, and the lines
     # are priced under them, so they are asked first (Odoo's onchange of the partner) and given with the lines
     my $open = $svc->execute_kw( 'sale.order', 'onchange', [ [], { partner_id => $partner }, [], $ORDER_SPEC ], {} );
@@ -320,22 +392,24 @@ sub price ($class, $op, $partner, $rows) {
             discount => num( $l->{discount} ), taxes => \@tax, tax_included => ( grep { $incl{$_} } @tax ) ? 1 : 0 };
     }
     my $plid = id_of( $v->{pricelist_id} );
-    my $cur;
+    my ( $cur, $plname );
     if ($plid) {
         my ($pl) = @{ $svc->model('product.pricelist')->read( [$plid], [qw(name currency_id)] ) };
+        # 16's onchange answers a many2one as [ id, name ]; 18's answers the id alone (MAPPER-SPEC section 9), so the name is the pricelist's own
+        $plname = $pl ? text( $pl->{name} ) : undef;
         if ( $pl && id_of( $pl->{currency_id} ) ) {
             my ($c) = @{ $svc->model('res.currency')->read( [ id_of( $pl->{currency_id} ) ], [qw(name symbol position decimal_places)] ) };
             $cur = { code => $c->{name}, symbol => text( $c->{symbol} ), position => text( $c->{position} ), places => $c->{decimal_places} + 0 } if $c;
         }
     }
-    return { lines => \@lines, pricelist => $plid ? { id => $plid, name => name_of( $v->{pricelist_id} ) } : undef,
+    return { lines => \@lines, pricelist => $plid ? { id => $plid, name => name_of( $v->{pricelist_id} ) // $plname } : undef,
         fiscal_position => id_of( $v->{fiscal_position_id} ), currency => $cur };
 }
 
 =head2 ribbons($op, \@templates)
 
 The ribbon of each template row (C<website_ribbon_id>, else the ribbon of its first tag that has one), as
-C<< { template_id => { id, text, bg_color, text_color, class } } >>.
+C<< { template_id => { id, text, bg_color, text_color, class, position } } >>.
 
 =cut
 
@@ -345,7 +419,8 @@ sub ribbons ($class, $op, $tmpls) {
     my %tags;
     for my $t (@$tmpls) { $tags{$_} = 1 for @{ $t->{product_tag_ids} // [] } }
     my %tagribbon;
-    if (%tags) {
+    my $S = $class->series($op);
+    if ( %tags && $S->{tag_ribbon} ) {
         for my $g ( @{ $cl->model('product.tag')->read( [ sort { $a <=> $b } keys %tags ], [qw(ribbon_id)] ) } ) { $tagribbon{ $g->{id} } = id_of( $g->{ribbon_id} ) }
     }
     my %pick;
@@ -357,8 +432,16 @@ sub ribbons ($class, $op, $tmpls) {
         $want{$own} = 1;
     }
     return {} if !%want;
-    my %rb = map { $_->{id} => $_ } @{ $cl->model('product.ribbon')->read( [ sort { $a <=> $b } keys %want ], [qw(html bg_color text_color html_class)] ) };
-    return { map { $_ => do { my $r = $rb{ $pick{$_} }; $r ? { id => $r->{id}, text => text( $r->{html} ), bg_color => text( $r->{bg_color} ), text_color => text( $r->{text_color} ), class => text( $r->{html_class} ) } : () } } keys %pick };
+    # 18.0 gives product.ribbon read to internal users only (website_sale's access csv; 16 gave it to everyone), so a portal customer is refused
+    # it: the ribbon, which is shop text and no one's data, is read through the service credential
+    my $rcl = $S->{ribbon_service} ? $op->service_client : $cl;
+    my %rb = map { $_->{id} => $_ } @{ $rcl->model('product.ribbon')->read( [ sort { $a <=> $b } keys %want ], $S->{ribbon_fields} ) };
+    # 16: the text is html and the CSS class html_class, there is no position; 18: the text is name, there is no class, the position (left or
+    # right) is what Odoo's shop derives its class from. What a series cannot give is null, never made up.
+    my $sixteen = $S->{tag_ribbon};
+    return { map { $_ => do { my $r = $rb{ $pick{$_} };
+        $r ? { id => $r->{id}, text => text( $sixteen ? $r->{html} : $r->{name} ), bg_color => text( $r->{bg_color} ), text_color => text( $r->{text_color} ),
+            class => $sixteen ? text( $r->{html_class} ) : undef, position => $sixteen ? undef : text( $r->{position} ) } : () } } keys %pick };
 }
 
 =head2 basket($op)
@@ -547,7 +630,7 @@ sub quantity ($class, $op, $q, $what = 'quantity') {
     return 0 + $q;
 }
 
-my $WIZ_SPEC = { order_id => '1', carrier_id => '1', available_carrier_ids => '1', delivery_price => '', delivery_type => '', delivery_message => '', invoicing_message => '', partner_id => '', company_id => '', currency_id => '' };
+my $WIZ_SPEC_FLAT = { order_id => '1', carrier_id => '1', available_carrier_ids => '1', delivery_price => '', delivery_type => '', delivery_message => '', invoicing_message => '', partner_id => '', company_id => '', currency_id => '' };
 
 =head2 delivery_price($client, $order_id, $carrier_id)
 
@@ -557,7 +640,7 @@ wizard, which the form of Odoo's wizard runs when a carrier is chosen. Nothing i
 =cut
 
 sub delivery_price ($class, $client, $order, $carrier) {
-    my $r = $client->execute_kw( 'choose.delivery.carrier', 'onchange', [ [], { order_id => $order, carrier_id => $carrier }, ['carrier_id'], $WIZ_SPEC ], { context => { default_order_id => $order } } );
+    my $r = $client->execute_kw( 'choose.delivery.carrier', 'onchange', [ [], { order_id => $order, carrier_id => $carrier }, ['carrier_id'], $class->spec( $class->series($client), $WIZ_SPEC_FLAT) ], { context => { default_order_id => $order } } );
     my $v = ref $r eq 'HASH' ? $r->{value} : {};
     return { price => num( $v->{delivery_price} ), type => text( $v->{delivery_type} ), message => text( $v->{delivery_message} ) };
 }
@@ -571,7 +654,7 @@ C<< [ { carrier, name, type, price, message, selected } ] >>.
 
 sub carriers ($class, $op, $order) {
     my $svc = $op->service_client;
-    my $r = $svc->execute_kw( 'choose.delivery.carrier', 'onchange', [ [], { order_id => $order }, [], $WIZ_SPEC ], { context => { default_order_id => $order } } );
+    my $r = $svc->execute_kw( 'choose.delivery.carrier', 'onchange', [ [], { order_id => $order }, [], $class->spec( $class->series($op), $WIZ_SPEC_FLAT ) ], { context => { default_order_id => $order } } );
     my @ids = map { $_->[1] } grep { ref $_ eq 'ARRAY' && $_->[0] == 4 } @{ ( ref $r eq 'HASH' ? $r->{value}{available_carrier_ids} : undef ) // [] };
     return [] if !@ids;
     my $rows = $svc->model('delivery.carrier')->read( \@ids, [qw(name delivery_type is_published)] );

@@ -1,3 +1,12 @@
+shop 1.2.0
+  Odoo 18.0 as well as 16 (docs/specs/shop18-48.md): the same operations, parameters, report fields and refusals.
+  - 18.0 differences, each read from its source and from shop18 (docs/MAPPER-SPEC.md section 9): no website_sale_delivery,
+    a stocked product is type consu with is_storable, free_qty narrows by the context warehouse_id, a sale order line has
+    no product_qty (shop.confirm takes the demand from its moves), a reserved move line is quantity, onchange takes a
+    nested fields_spec and answers a many2one as its id, a ribbon is name and position and is read through the service
+    login. The ribbon report gains position (null on 16); class is null on 18.0.
+  - Series other than 16 and 18 are still refused not-applicable.
+
 shop 1.1.0
   Fewer round trips and Sales User only (docs/specs/shop-3.md):
   - A basket change is 8 requests to Odoo (5 for the plan, 3 for the apply; docs/specs/shop-3.md): the customer's commercial
