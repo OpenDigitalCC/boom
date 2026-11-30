@@ -63,6 +63,8 @@ C<refused> errors.
 
 =item * The helpers of L<Odoo::Ops>: C<json> and C<iso_time>.
 
+=item * L<Odoo::Util>, C<const_eq>: a text compared with a secret one a caller sent (a portal token) in constant time.
+
 =item * This module's C<read>, the composition helper below: a pack calls a
 core read operation through it, never by loading the core module.
 
@@ -528,7 +530,7 @@ C<SUPER::_x>).
 
 =cut
 
-my @ALLOWED = qw(Odoo::Ops::Operation Odoo::Ops::Plan Odoo::Error Odoo::Ops Odoo::Ops::Pack);
+my @ALLOWED = qw(Odoo::Ops::Operation Odoo::Ops::Plan Odoo::Error Odoo::Ops Odoo::Ops::Pack Odoo::Util);
 
 sub lint_pack ($class, $dir) {
     my $m   = $class->manifest($dir);

@@ -16,6 +16,23 @@ libodoo-oom-perl (0.48) trixie; urgency=medium
     and the public pricelist's currency. The service login holds Sales User, Contact Creation and Billing (on shop18:
     `payment.transaction` read, create and write; `payment.provider` not readable). The shop live tests take
     `ODOO_OOM_SHOP_NAME=shop18`, `release-proof.sh` gains a shop18 step, and `10-shop.t` and `12-shop-3.t` run for both series.
+  * pay-48: the pay pack (1.0.0, Odoo 18.0 only; 16, 17 and 19 are refused `not-applicable`) gives `pay.payable` and
+    `pay.choices`. `pay.payable` says whether a quotation named with the portal token its customer holds, or the
+    signed-in customer's basket, can be paid (`cancelled`, `already-paid`, `not-a-quotation`, `expired`,
+    `nothing-to-pay`, each a fact read from Odoo and reported beside it), the amount, currency and partner name, and the
+    quotation's `version` (`v1:` and a SHA-256 of the totals and every line, since a line written on its own does not
+    move the order's `write_date`); a wrong token is `refused/not-found`, the same answer as a missing order, compared
+    in constant time. `pay.choices` lists the bank and cash journals, their inbound payment method lines with each
+    line's provider id, and the payment providers where the login may read them (on 18.0 Settings only: otherwise
+    `providers` is null with Odoo's refusal). Postings are the caller's: OOM holds no journal, method line or account
+    and defaults none.
+  * pay-48: `pay.record` is not built. S-0 on shop18 found that the shop's service login (Sales User, Billing) cannot
+    create a `payment.transaction` (Odoo reads `payment.provider`, which only Settings may) and that Odoo 18.0 has no
+    public method that brings one to done; the facts and the choices are in `packs/pay/README.md` and
+    `docs/MAPPER-SPEC.md` section 9 (five pay-48 rows).
+  * pay-48: `Odoo::Util::const_eq`, a constant-time comparison of a secret with one a caller sent, is new and is part of
+    the pack contract (`Odoo::Ops::Pack`, `docs/OPS.md`); `scripts/release-proof.sh` runs `packs/pay/t/20-pay-live.t`
+    on shop18.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 30 Nov 2026 12:00:00 +0000
 
