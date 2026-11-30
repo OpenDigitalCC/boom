@@ -27,9 +27,11 @@ $ENV{OOM_STRICT_CALLS} = 1;    # an apply makes only the calls its change declar
 
 plan skip_all => 'set ODOO_OOM_LIVE_SHOP=1 to run the shop pack live test' if ( $ENV{ODOO_OOM_LIVE_SHOP} // '' ) ne '1';
 my $conf_path = $ENV{ODOO_OOM_OPS_CONF} // '';
-plan skip_all => 'set ODOO_OOM_OPS_CONF to the administrator ops config of shop16' if !-r $conf_path;
+# the instance: shop16 (Odoo 16) by default, shop18 (Odoo 18.0) with ODOO_OOM_SHOP_NAME=shop18; its role configs are ops-<name>-<role>.conf
+my $name = $ENV{ODOO_OOM_SHOP_NAME} // 'shop16';
+plan skip_all => "set ODOO_OOM_OPS_CONF to the administrator ops config of $name" if !-r $conf_path;
 my $shopdir = $ENV{ODOO_OOM_SHOP_DIR} // '';
-plan skip_all => 'set ODOO_OOM_SHOP_DIR to the directory holding the shop16 role configs' if !-r "$shopdir/ops-shop16-service.conf" || !-r "$shopdir/ops-shop16-consumer.conf" || !-r "$shopdir/ops-shop16-business.conf";
+plan skip_all => "set ODOO_OOM_SHOP_DIR to the directory holding the $name role configs" if !-r "$shopdir/ops-$name-service.conf" || !-r "$shopdir/ops-$name-consumer.conf" || !-r "$shopdir/ops-$name-business.conf";
 
 use Odoo::Client;
 use Odoo::Ops::Config;
@@ -62,14 +64,19 @@ sub odoo_for ($cfg) {
 }
 my $odoo   = odoo_for($admin);
 my $series = $odoo->server_series;
-plan skip_all => "the shop pack is proved on Odoo 16, this is $series" if $series != 16;
+plan skip_all => "the shop pack is proved on Odoo 16 and 18, this is $series" if $series != 16 && $series != 18;
+# what differs on 18.0 (MAPPER-SPEC section 9): a stocked product is type consu with is_storable, free_qty is narrowed by the context
+# warehouse_id, a ribbon's text is its name, and a reserved move line holds quantity
+my $s18 = $series == 18;
+my $WHKEY = $s18 ? 'warehouse_id' : 'warehouse';
+my $MLQTY = $s18 ? 'quantity' : 'reserved_qty';
 ok( $odoo->uid, "signed in on Odoo $series" );
 my $stamp = 'SH2' . substr( time, -6 );
 diag "stamp $stamp, tmp $tmp";
 
 # ---- a person's context: their own credential, the service credential from act_as_conf --------------------------------------------
 my $audit = "$tmp/audit.jsonl";
-my %conf = map { $_ => "$shopdir/ops-shop16-$_.conf" } qw(consumer business visitor service);
+my %conf = map { $_ => "$shopdir/ops-$name-$_.conf" } qw(consumer business visitor service);
 my %pw;
 for my $role (qw(consumer business visitor)) { next if !-r $conf{$role}; my $c = Odoo::Ops::Config->load( $conf{$role} ); $pw{$role} = slurp( $c->get('password_file') ); chomp $pw{$role} }
 my $svc = Odoo::Ops::Config->load( $conf{service} );
@@ -130,7 +137,7 @@ my $svc_uid = $odoo->model('res.users')->search( [ [ 'login', '=', $svc->get('lo
 my %prod;
 for my $k (qw(P1 P2 P3 P4)) {
     my $code = "$stamp-$k";
-    my $tid = $odoo->model('product.template')->create( { name => "$stamp $k goods", default_code => $code, list_price => 10, detailed_type => 'product', sale_ok => $T, is_published => $T,
+    my $tid = $odoo->model('product.template')->create( { name => "$stamp $k goods", default_code => $code, list_price => 10, ( $s18 ? ( type => 'consu', is_storable => $T ) : ( detailed_type => 'product' ) ), sale_ok => $T, is_published => $T,
         available_threshold => 5, show_availability => $T, allow_out_of_stock_order => $F, taxes_id => [ [ 6, 0, [$vat_in] ] ] } );
     my ($vid) = @{ $odoo->model('product.product')->search( [ [ 'product_tmpl_id', '=', $tid ] ] ) };
     $prod{$k} = { code => $code, tmpl => $tid, var => $vid };
@@ -141,7 +148,7 @@ sub set_stock ( $k, $q ) {
     my $r = admin_go( 'stock.adjust', reason => "$stamp $k to $q", rows => [ { product => $prod{$k}{code}, location => $stock_name, quantity => "$q" } ] );
     die "stock.adjust failed: " . JSON::PP->new->canonical->encode( $r->to_hash ) if !$r->ok;
 }
-sub free_of ($vid) { $odoo->model('product.product')->read( [$vid], ['free_qty'], context => { warehouse => $wh->{id} } )->[0]{free_qty} }
+sub free_of ($vid) { $odoo->model('product.product')->read( [$vid], ['free_qty'], context => { $WHKEY => $wh->{id} } )->[0]{free_qty} }
 set_stock( $_->[0], $_->[1] ) for ( [ P1 => 40 ], [ P2 => 12 ], [ P4 => 7 ] );
 is( free_of( $prod{P1}{var} ), 40, 'a known stock: P1 holds 40 in the shop warehouse' );
 is( free_of( $prod{P3}{var} ), 0, '... P3 holds none' );
@@ -180,7 +187,8 @@ fact( 'bands', 'none at or below 0, low up to the product\'s available_threshold
 SKIP: {
     skip 'no visitor login (scripts/shop16-seed.pl makes it)', 3 if !$pw{visitor};
     my $v = run_as( visitor => 'shop.catalogue', page_size => 50 );
-    is( $v->{pricelist}{name}, 'Public Pricelist (GBP)', 'the visitor login is priced at the public pricelist' );
+    is( $v->{pricelist}{name}, $s18 ? 'Default' : 'Public Pricelist (GBP)', 'the visitor login is priced at the public pricelist' );
+    is( $v->{currency}{code}, 'GBP', '... in pounds' );
     ok( ( grep { $_->{template} == $seed{'SHP-TEA-U'}{product_tmpl_id}[0] && $_->{price} == 6.5 } @{ $v->{rows} } ), '... the tea tin at 6.50, not the consumer\'s 5.90' );
     my $c = run_as( consumer => 'shop.catalogue', page_size => 50 );
     ok( ( grep { $_->{template} == $seed{'SHP-TEA-U'}{product_tmpl_id}[0] && $_->{price} == 5.9 } @{ $c->{rows} } ), '... and the consumer sees 5.90' );
@@ -192,7 +200,7 @@ my %order;
 # ---- the catalogue's filters and ribbons ---------------------------------------------------------------------------------------------------
 {
     my $cat = $odoo->model('product.public.category')->create( { name => "$stamp Pantry" } );
-    my ($rib) = @{ $odoo->model('product.ribbon')->search( [ [ 'html', '=', 'New!' ] ], limit => 1 ) };
+    my ($rib) = @{ $odoo->model('product.ribbon')->search( [ [ ( $s18 ? 'name' : 'html' ), '=', 'New!' ] ], limit => 1 ) };
     $odoo->model('product.template')->write( [ $prod{P1}{tmpl} ], { public_categ_ids => [ [ 6, 0, [$cat] ] ], ( $rib ? ( website_ribbon_id => $rib ) : () ) } );
     my $r = run_as( consumer => 'shop.catalogue', category => $cat );
     is_deeply( [ map { $_->{template} } @{ $r->{rows} } ], [ $prod{P1}{tmpl} ], 'shop.catalogue by category gives the products of that category' );
@@ -296,7 +304,7 @@ for my $role (qw(consumer business)) {
     for my $l (@{ $ret->{lines} }) {
         my @mv = @{ $odoo->model('stock.move')->search_read( [ [ 'sale_line_id', '=', $l->{line} ] ], [ 'move_line_ids' ] ) };
         my $got = 0;
-        $got += $_->{reserved_qty} for @{ $odoo->model('stock.move.line')->search_read( [ [ 'move_id', 'in', [ map { $_->{id} } @mv ] ] ], ['reserved_qty'] ) };
+        $got += $_->{$MLQTY} for @{ $odoo->model('stock.move.line')->search_read( [ [ 'move_id', 'in', [ map { $_->{id} } @mv ] ] ], [$MLQTY] ) };
         is( $l->{reserved}, $got, "... line $l->{variant}: reserved $l->{reserved} is what the move lines hold read by hand" );
         is( $l->{short}, 0, '... and not short' );
     }

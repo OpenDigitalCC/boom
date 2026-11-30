@@ -10,6 +10,10 @@ use Odoo::Test::FakeOdoo;
 
 # A small shop-shaped Odoo 16 for the shop pack's offline tests (packs/shop/t): the models and the computations the pack asks of
 # Odoo, kept as Odoo gives them on shop16 (the survey and the live run). Strict like the rest of the fake: only what is modelled.
+# With series => 18 the same shop as Odoo 18.0 holds it (docs/specs/shop18-48.md, the MAPPER-SPEC section 9 rows): a product's stock is
+# type 'consu' with is_storable (no detailed_type), free_qty narrows to a warehouse by the context key warehouse_id (the key warehouse
+# narrows nothing), a ribbon has name and position (no html or html_class) and a tag carries no ribbon, a reserved move line holds
+# quantity (no reserved_qty), an order line has no product_qty, and a carrier has no website_published.
 #
 #   uid 2  tester (the administrator)        uid 3  shopsvc (the service login, partner 90)
 #   uid 7  alice  (consumer, partner 70, pricelist 2)           uid 8  ben (business contact 71 of company 700, pricelist 3, fiscal position 1)
@@ -167,6 +171,7 @@ sub world ($class = __PACKAGE__, %o) {
         $t->{active} //= 1;
         $t->{product_variant_ids} = [ map { $_->{id} } sort { $a->{id} <=> $b->{id} } grep { _id( $_->{product_tmpl_id} ) == $t->{id} && $_->{active} } values %{ $f->{data}{'product.product'} } ];
     }
+    to_18($f) if ( $o{series} // 16 ) == 18;
     $f->add_key( $_ => $KEY{$_} ) for keys %KEY;
     $f->{shop} = {
         onhand => { 101 => 37.75, 102 => 40, 103 => 55.125, 105 => 0, 106 => 8.75, 107 => 7, 108 => 0, 114 => 20, 115 => 20, 116 => 5, 109 => 0, 110 => 3 },
@@ -175,6 +180,46 @@ sub world ($class = __PACKAGE__, %o) {
     install( $f );
     return $FAKE = $f;
 }
+
+# the fixture as Odoo 18.0 holds it: the fields that moved or went, and the rows that carried them
+sub to_18 ($f) {
+    my ( $fl, $d ) = @{$f}{qw(fields data)};
+    $fl->{'product.ribbon'} = { name => { type => 'char', store => 1 }, bg_color => { type => 'char', store => 1 }, text_color => { type => 'char', store => 1 }, position => { type => 'selection', store => 1 } };
+    for my $r ( values %{ $d->{'product.ribbon'} } ) {
+        $r->{name} = delete $r->{html};
+        $r->{position} = ( delete $r->{html_class} ) =~ /right/ ? 'right' : 'left';
+    }
+    delete $fl->{'product.tag'}{ribbon_id};
+    delete $_->{ribbon_id} for values %{ $d->{'product.tag'} };
+    delete $fl->{'product.product'}{detailed_type};
+    $fl->{'product.product'}{type}        = { type => 'selection', store => 1 };
+    $fl->{'product.product'}{is_storable} = { type => 'boolean', store => 1 };
+    for my $p ( values %{ $d->{'product.product'} } ) {
+        my $kind = delete $p->{detailed_type} // '';
+        $p->{type} = $kind eq 'service' ? 'service' : 'consu';
+        $p->{is_storable} = $kind eq 'product' ? 1 : 0;
+    }
+    delete $fl->{'sale.order.line'}{product_qty};
+    delete $_->{product_qty} for values %{ $d->{'sale.order.line'} // {} };
+    delete $fl->{'delivery.carrier'}{website_published};
+    delete $_->{website_published} for values %{ $d->{'delivery.carrier'} };
+    delete $fl->{'stock.move.line'}{reserved_qty};
+    $fl->{'stock.move.line'}{quantity} = { type => 'float', store => 1 };
+    return;
+}
+
+# 18.0's onchange reads each field of the spec as a map (a flat '1' faults `'str' object has no attribute 'get'`); 16 takes it flat
+sub _nested_spec ($f, $spec) {
+    return if !is18($f);
+    for my $k ( keys %{ $spec // {} } ) { Odoo::Test::FakeOdoo->_fault("'str' object has no attribute 'get'") if ref $spec->{$k} ne 'HASH' }
+    return;
+}
+
+# the series of a fake, and what differs in it
+sub is18 ($f) { return $f->{series} == 18 }
+sub move_qty ($f) { return is18($f) ? 'quantity' : 'reserved_qty' }
+sub warehouse_key ($f) { return is18($f) ? 'warehouse_id' : 'warehouse' }
+sub stocked ($f, $p) { return is18($f) ? ( $p->{is_storable} ? 1 : 0 ) : ( ( $p->{detailed_type} // '' ) eq 'product' ? 1 : 0 ) }
 
 sub context_args ($class, %o) { return ( transport => $FAKE, retries => [0] ) }
 
@@ -201,7 +246,7 @@ sub reserved_of ($f, $pid) {
         next if ( $m->{state} // '' ) =~ /\A(?:cancel|done)\z/;
         my $l = $f->{data}{'sale.order.line'}{ _id( $m->{sale_line_id} ) } or next;
         next if _id( $l->{product_id} ) != $pid;
-        $n += _num( $f->{data}{'stock.move.line'}{$_}{reserved_qty} ) for @{ $m->{move_line_ids} // [] };
+        $n += _num( $f->{data}{'stock.move.line'}{$_}{ move_qty($f) } ) for @{ $m->{move_line_ids} // [] };
     }
     return $n;
 }
@@ -223,7 +268,7 @@ sub reprice ($f, $oid) {
     $o->{order_line} = lines_of( $f, $oid );
     for my $lid ( @{ $o->{order_line} } ) {
         my $l = $f->{data}{'sale.order.line'}{$lid} or next;
-        $l->{product_qty} = $l->{product_uom_qty};
+        $l->{product_qty} = $l->{product_uom_qty} if !is18($f);
         $l->{product_uom} //= $f->{data}{'product.template'}{ _id( $f->{data}{'product.product'}{ _id( $l->{product_id} ) }{product_tmpl_id} ) }{uom_id};
         if ( $l->{is_delivery} ) { $l->{price_subtotal} = $l->{price_total} = _num( $l->{price_unit} ) }
         else {
@@ -288,6 +333,14 @@ sub install ($f) {
         local $fk->{methods}{'product.template.read'};
         return $fk->call( 'object', 'execute_kw', 'd', $fk->{caller_uid}, 'k', 'product.template', 'read', $margs, $kw );
     };
+    # ---- 18.0 gives product.ribbon read to internal users only (website_sale's access csv): a portal login is refused, 16 allowed everyone
+    if ( is18($f) ) {
+        $f->{methods}{'product.ribbon.read'} = sub ( $fk, $margs, $kw ) {
+            $fk->_access_fault( 'Product ribbon', 'product.ribbon', [ 'User types/Internal User', 'Sales/Administrator' ] ) if defined $portal_partner->($fk);
+            local $fk->{methods}{'product.ribbon.read'};
+            return $fk->call( 'object', 'execute_kw', 'd', $fk->{caller_uid}, 'k', 'product.ribbon', 'read', $margs, $kw );
+        };
+    }
     # ---- free_qty is a computed field of the context's warehouse
     $f->{methods}{'product.product.read'} = sub ( $fk, $margs, $kw ) {
         local $fk->{methods}{'product.product.read'};
@@ -302,7 +355,7 @@ sub install ($f) {
             %tmpl = map { $_->{id} => $_ } @{ $fk->call( 'object', 'execute_kw', 'd', $fk->{caller_uid}, 'k', 'product.template', 'read', [ \@tids, \@take ], { context => { active_test => JSON::PP::false } } ) };
         }
         for my $r (@$rows) {
-            $r->{free_qty} = free_qty( $fk, $r->{id}, $kw->{context}{warehouse} ) if $want{free_qty};
+            $r->{free_qty} = free_qty( $fk, $r->{id}, $kw->{context}{ warehouse_key($fk) } ) if $want{free_qty};
             my $t = $tmpl{ _id( $fk->{data}{'product.product'}{ $r->{id} }{product_tmpl_id} ) } // {};
             $r->{$_} = $t->{$_} for @take;
         }
@@ -347,7 +400,8 @@ sub install ($f) {
     }
     # ---- Odoo's own onchange of a new order and of the delivery wizard: nothing is written
     $f->{methods}{'sale.order.onchange'} = sub ( $fk, $margs, $kw ) {
-        my ( undef, $vals ) = @$margs;
+        my ( undef, $vals, undef, $spec ) = @$margs;
+        _nested_spec( $fk, $spec );
         my $h = partner_head( $fk, $vals->{partner_id} );
         my %v = ( partner_id => [ $vals->{partner_id}, 'p' ], pricelist_id => [ $h->{pricelist_id}, $fk->{data}{'product.pricelist'}{ $h->{pricelist_id} }{name} ], company_id => [ 1, 'co' ] );
         $v{fiscal_position_id} = $h->{fiscal_position_id} ? [ $h->{fiscal_position_id}, 'fp' ] : JSON::PP::false;
@@ -366,7 +420,8 @@ sub install ($f) {
         return { value => \%v };
     };
     $f->{methods}{'choose.delivery.carrier.onchange'} = sub ( $fk, $margs, $kw ) {
-        my ( undef, $vals ) = @$margs;
+        my ( undef, $vals, undef, $spec ) = @$margs;
+        _nested_spec( $fk, $spec );
         return { value => { available_carrier_ids => [ [ 5, 0, 0 ], [ 4, 2, 0 ], [ 4, 3, 0 ], [ 4, 4, 0 ] ], order_id => [ $vals->{order_id}, 'o' ] } } if !$vals->{carrier_id};
         my $o = $fk->{data}{'sale.order'}{ $vals->{order_id} };
         my $q = 0;
@@ -386,7 +441,7 @@ sub install ($f) {
         reprice( $fk, $oid );
         return JSON::PP::true;
     };
-    $f->{data}{'product.product'}{100} = { id => 100, active => 1, product_tmpl_id => 11, display_name => 'Delivery', detailed_type => 'service' };
+    $f->{data}{'product.product'}{100} = { id => 100, active => 1, product_tmpl_id => 11, display_name => 'Delivery', ( is18($f) ? ( type => 'service', is_storable => 0 ) : ( detailed_type => 'service' ) ) };
     $f->{data}{'product.template'}{11} = { id => 11, name => 'Delivery', active => 1, sale_ok => 0, is_published => 0, uom_id => 1 };
     # ---- confirm reserves what is free, cancel releases it
     $f->{methods}{'sale.order.action_confirm'} = sub ( $fk, $margs, $kw ) {
@@ -398,12 +453,13 @@ sub install ($f) {
                 my $l = $fk->{data}{'sale.order.line'}{$lid};
                 next if $l->{is_delivery};
                 my $pid = _id( $l->{product_id} );
-                next if ( $fk->{data}{'product.product'}{$pid}{detailed_type} // '' ) ne 'product';
+                next if !stocked( $fk, $fk->{data}{'product.product'}{$pid} );
                 my $free = free_qty( $fk, $pid, 2 );
                 $free = 0 if $free < 0;
-                my $res = $free < _num( $l->{product_qty} ) ? $free : _num( $l->{product_qty} );
-                my $mid = $fk->_create( 'stock.move', { sale_line_id => $lid, product_qty => $l->{product_qty}, state => ( $res >= $l->{product_qty} ? 'assigned' : $res > 0 ? 'partially_available' : 'confirmed' ) } );
-                $fk->_create( 'stock.move.line', { move_id => $mid, reserved_qty => $res, location_id => 18, lot_id => 1 } ) if $res > 0;
+                my $want = _num( $l->{product_uom_qty} );    # in the product's unit (the fixture's lines are in it)
+                my $res = $free < $want ? $free : $want;
+                my $mid = $fk->_create( 'stock.move', { sale_line_id => $lid, product_qty => $want, state => ( $res >= $want ? 'assigned' : $res > 0 ? 'partially_available' : 'confirmed' ) } );
+                $fk->_create( 'stock.move.line', { move_id => $mid, move_qty($fk) => $res, location_id => 18, lot_id => 1 } ) if $res > 0;
                 $fk->{data}{'stock.move'}{$mid}{move_line_ids} = [ map { $_->{id} } grep { _id( $_->{move_id} ) == $mid } values %{ $fk->{data}{'stock.move.line'} } ];
             }
             $o->{delivery_status} = 'pending';

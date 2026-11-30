@@ -27,9 +27,10 @@ BEGIN { $ENV{ODOO_OOM_PACK_DIRS} = Cwd::abs_path('packs') // 'packs' }
 
 plan skip_all => 'set ODOO_OOM_LIVE_SHOP_LATENCY=1 to run the shop latency test' if ( $ENV{ODOO_OOM_LIVE_SHOP_LATENCY} // '' ) ne '1';
 my $conf_path = $ENV{ODOO_OOM_OPS_CONF} // '';
-plan skip_all => 'set ODOO_OOM_OPS_CONF to the administrator ops config of shop16' if !-r $conf_path;
+my $name = $ENV{ODOO_OOM_SHOP_NAME} // 'shop16';    # shop16 (Odoo 16) or shop18 (Odoo 18.0)
+plan skip_all => "set ODOO_OOM_OPS_CONF to the administrator ops config of $name" if !-r $conf_path;
 my $shopdir = $ENV{ODOO_OOM_SHOP_DIR} // '';
-plan skip_all => 'set ODOO_OOM_SHOP_DIR to the directory holding the shop16 role configs' if !-r "$shopdir/ops-shop16-service.conf" || !-r "$shopdir/ops-shop16-consumer.conf";
+plan skip_all => "set ODOO_OOM_SHOP_DIR to the directory holding the $name role configs" if !-r "$shopdir/ops-$name-service.conf" || !-r "$shopdir/ops-$name-consumer.conf";
 
 use Odoo::Client;
 use Odoo::Ops::Config;
@@ -43,7 +44,7 @@ use Odoo::Test::Oomd qw(oomd_live_world oomd_start oomd_stop slurp);
 
 my $admin = Odoo::Ops::Config->load($conf_path);
 plan skip_all => 'config does not set allow_writes = 1' if !$admin->allow_writes;
-my $series = 16;
+my $series = $name eq 'shop18' ? 18 : 16;
 my ( $WARM, $RUNS ) = ( 3, 20 );
 sub fact ( $what, $value ) { ( my $v = $value ) =~ s/[^\x00-\x7f]/'/g; diag "FACT $what: $v" }
 sub load1 () { open my $fh, '<', '/proc/loadavg' or return '?'; my ($l) = split ' ', scalar <$fh>; close $fh; $l }
@@ -51,15 +52,15 @@ sub median (@v) { my @s = sort { $a <=> $b } @v; return $s[ int( $#s / 2 ) ] }
 sub lines ($path) { open my $fh, '<', $path or return (); my @l = <$fh>; close $fh; chomp @l; return @l }
 
 my $reg = Odoo::Ops::Registry->new( pack_dirs => [ Cwd::abs_path('packs') ] );
-my $svc = Odoo::Ops::Config->load("$shopdir/ops-shop16-service.conf");
-my $consumer = Odoo::Ops::Config->load("$shopdir/ops-shop16-consumer.conf");
+my $svc = Odoo::Ops::Config->load("$shopdir/ops-$name-service.conf");
+my $consumer = Odoo::Ops::Config->load("$shopdir/ops-$name-consumer.conf");
 my $stamp = 'LAT' . substr( time, -6 );
 
 # ---- the service login's API key, for the daemon's act_as ------------------------------------------------------------------------------
 my $w = oomd_live_world($conf_path);
 # the key is kept between runs, beside the role configs (0600): core.user api-key is unchanged when the file holds a key that authenticates, and
 # api-key-revoke keeps the newest key, so a run's own key could not be taken back
-my $keyfile = "$shopdir/ops-shop16-service-api.key";
+my $keyfile = "$shopdir/ops-$name-service-api.key";
 my ( $sess, $order );
 sub actx () { Odoo::Ops::Trail->reset; Odoo::Ops::Context->new( config => Odoo::Ops::Config->new( ( map { $_ => $admin->get($_) } grep { defined $admin->get($_) } qw(url db login credential password_file api_key_file transport ssl_ca_file ssl_verify) ),
     runs_dir => "$w->{dir}/runs", allow_writes => 1, approval => 'none', actor => 'live-shop-latency', cache => 0 ) ) }

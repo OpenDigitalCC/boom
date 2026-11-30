@@ -1,17 +1,39 @@
 # The shop pack
 
-`shop` is the online shop as a web page needs it, on Odoo 16: the catalogue, a product, the availability bands, the signed-in customer's basket, address, delivery method and confirm, and their own orders. Its operations are `shop.<op>`. The site holds no business data and no price: every price, every quantity and every rule is Odoo's, read at the moment it is asked. Payment is not in the pack: the site authorises, voids or captures the card itself and asks the pack to confirm.
+`shop` is the online shop as a web page needs it, on Odoo 16 and on Odoo 18.0 community: the catalogue, a product, the availability bands, the signed-in customer's basket, address, delivery method and confirm, and their own orders. Its operations are `shop.<op>`, the same on both series: the parameters, report fields and refusals do not differ, and where 18.0 cannot give a field 16 gave, the report says null (see "Odoo 16 and Odoo 18.0"). The site holds no business data and no price: every price, every quantity and every rule is Odoo's, read at the moment it is asked. Payment is not in the pack: the site authorises, voids or captures the card itself and asks the pack to confirm.
 
 It is for the sites agent. Each operation lists its parameters, what its report holds (with portable types), what it refuses and why, and the plan lines it writes.
 
 ```text
 packs/shop/
-  pack.yaml        name shop, version 1.1.0, series [16]
+  pack.yaml        name shop, version 1.2.0, series [16, 18]
   lib/Odoo/Pack/Shop/*.pm
-  t/               10-shop.t (offline), 20-shop-live.t and 30-shop-latency-live.t (shop16)
+  t/               10-shop.t and 12-shop-3.t (offline, once for each series), 20-shop-live.t and 30-shop-latency-live.t
+                   (shop16, and shop18 with ODOO_OOM_SHOP_NAME=shop18)
 ```
 
-A server that is not Odoo 16, or that lacks the models of `website_sale`, `website_sale_stock`, `delivery`, `sale_stock` and `website_sale_delivery`, is refused `refused/not-applicable` by every operation, naming the series or the module. 17, 18 and 19 are not probed.
+A server that is not Odoo 16 or 18, or that lacks the models of `website_sale`, `website_sale_stock`, `delivery` and `sale_stock` (and on 16 `website_sale_delivery`), is refused `refused/not-applicable` by every operation, naming the series or the module. 17 and 19 are not probed.
+
+# Odoo 16 and Odoo 18.0
+
+The pack stands on the same modules on both series, except that Odoo 18.0 has no `website_sale_delivery` (its parts are in `website_sale` and `delivery`): the gate asks 16 for the carrier's `website_published` of `website_sale_delivery` and 18.0 for the carrier's `is_published` of `website_sale`. Each difference below was found in the Odoo source of its series and on the instance (`docs/MAPPER-SPEC.md` section 9, the shop18-48 rows); the pack asks Odoo the series' own question and reports the same shape.
+
+```datatable
+columns: What | Odoo 16 | Odoo 18.0 | What a caller sees
+widths: 3cm | 4cm | 4cm | X
+bold: 1
+---
+A stocked product | `detailed_type` `product` | `type` `consu` with `is_storable` | nothing: `tracked` is the same
+The warehouse of a stock figure | context `warehouse` | context `warehouse_id` (the key `warehouse` narrows nothing) | nothing: `free_qty` is the shop's warehouse
+A line's quantity in the product's unit | `sale.order.line` `product_qty` | no such field; `shop.confirm` takes the quantity of the line's own moves | nothing: `demand` is the same
+A reserved move line | `reserved_qty` | `quantity` | nothing: `reserved` is the same
+The fields of `onchange` | a flat spec | a nested spec (`fields` under each x2many); a many2one is answered as its id alone | nothing; the pricelist's name is read from the pricelist
+A ribbon | `html`, `html_class`; a tag may carry a ribbon | `name`, `position`; a tag carries none; read by internal users only | `ribbon.text` is the ribbon's text; `class` is null on 18.0 and `position` null on 16; an 18.0 product has only its own ribbon, read through the service login
+A price-included tax | `price_include` | `price_include` is computed from `price_include_override` | the seed makes it; `tax_included` is Odoo's answer on both
+The public pricelist | "Public Pricelist (GBP)" | "Default", in the currency it was made with | `pricelist.name` is the pricelist's own name
+```
+
+What does not differ, proved on shop18 by the same live files as on shop16: the price (Odoo's `onchange` of a new order), the bands against the levels, the delivery wizard's rate and its `button_confirm`, `action_confirm` reserving without refusing, `action_cancel` with `disable_cancel_warning`, the out-of-stock rule (stocked, out-of-stock orders off, no free stock), the record rules for the customer's own orders, and what the service login may do.
 
 # Who each call runs as
 
@@ -46,15 +68,17 @@ choose.delivery.carrier           read, create, write (Odoo's delivery wizard)
 
 The login the pack was proved with holds `sales_team.group_sale_salesman`, `sales_team.group_sale_salesman_all_leads`, `base.group_user`, `base.group_partner_manager` (Contact Creation), the stock and product technical groups of the seeded shop (`stock.group_stock_multi_warehouses`, `stock.group_stock_multi_locations`, `stock.group_production_lot`, `stock.group_lot_on_delivery_slip`, `product.group_product_variant`, `product.group_product_pricelist`, `uom.group_uom`, `base.group_multi_currency`, `account.group_delivery_invoice_address`, `account.group_show_line_subtotals_tax_excluded`, `product_expiry.group_expiry_date_on_delivery_slip`, `mail.group_mail_template_editor`, `base.group_no_one`) and `website.group_website_restricted_editor`. Each of the technical groups was left as seeded and was not probed one by one; the rights in the table are the ones the pack uses. It cannot read `ir.module.module`, which the pack does not need.
 
+On Odoo 18.0 the login (`svc.shop18@shop.example` on shop18) holds Sales User (`sales_team.group_sale_salesman_all_leads`), Contact Creation (`base.group_partner_manager`) and Billing (`account.group_account_invoice`, the owner's ruling of 30/11/2026: one login for the shop and for payment); no other group was needed (`packs/shop/t/20-shop-live.t` passes with these three). Checked on shop18 with `check_access_rights` (read, create, write, unlink): `sale.order` read, create and write, no unlink; `sale.order.line` all four; `res.partner` all four; `stock.move` read, create, write; `stock.move.line` all four; `choose.delivery.carrier` read, create, write; `product.product`, `product.template`, `uom.uom`, `account.tax`, `product.pricelist`, `res.currency`, `product.ribbon`, `product.tag`, `website`, `delivery.carrier`, `stock.warehouse`, `stock.warehouse.orderpoint` and `product.public.category` read only; `ir.module.module` nothing. Billing adds `payment.transaction` (read, create, write, no unlink), `payment.method` and `payment.token` (read), `account.payment` and `account.move` (all four) and `account.journal` (read), and does not give `payment.provider`: it is read by `base.group_system` only. `product.ribbon` is read by internal users only on 18.0, so the pack reads it through this login, never as the customer.
+
 # What Odoo is asked, and what the pack decides
 
 The pack decides nothing about the shop beyond the owner's rulings; each is read from Odoo.
 
 - **The warehouse** is the website's own `warehouse_id` (the field `website_sale_stock` reads). The website is the `website` parameter, else the first by sequence. A website with no warehouse is `refused/no-warehouse`.
-- **Free stock** is `free_qty` read with the context `warehouse` of that warehouse. It is read for each question and never kept.
+- **Free stock** is `free_qty` read with that warehouse in the context (the key `warehouse` on 16, `warehouse_id` on 18.0). It is read for each question and never kept.
 - **The bands.** `none` at or below 0; `low` above 0 and up to the product's `available_threshold`; `good` at or above the greatest `product_max_qty` of the product's reorder rules in the shop's warehouse (a product with no rule there is never `good`); else `available`. A product Odoo keeps no stock of (not `detailed_type` `product`) is `available` and `tracked` 0.
 - **What can be ordered** (`orderable`, with `reason`): a variant or template that is archived, not for sale (`sale_ok`) or not published is `no-longer-available`; a stocked product with no free stock whose `allow_out_of_stock_order` is off is `out-of-stock`. Everything else can be ordered, up to the free quantity when out-of-stock orders are off (`insufficient-stock` beyond it), in multiples of the unit of measure's rounding (`quantity`).
-- **End of line** is the product's own flags and its ribbon. A product the owner no longer sells is unpublished or not for sale; its ribbon (`website_ribbon_id`, else the ribbon of its first tag that has one) carries a per-product message.
+- **End of line** is the product's own flags and its ribbon. A product the owner no longer sells is unpublished or not for sale; its ribbon (`website_ribbon_id`; on 16 else the ribbon of its first tag that has one, on 18.0 a tag carries none) carries a per-product message.
 - **A customer reordering an unavailable product** is told so (`no-longer-available`) and offered its alternatives: Odoo's record rule hides an unpublished product from the customer, so `shop.product` answers for it with its name, `orderable` 0, the reason and the alternatives that are still published, and nothing else.
 
 ## The price
@@ -74,7 +98,7 @@ All reads answer `live` 1 and cache nothing. Types are portable: `text`, `intege
 
 Published, saleable products (templates), a page at a time. Parameters: `category` (integer, a website category and its children), `search` (text found in the name, the code or the description), `page` (integer, from 1), `page_size` (integer, 1 to 100, default 20), `quantity` (text, a positive number, default `1`), `website` (integer).
 
-Report: `count` (all matches), `page`, `page_size`, `pages`, `currency` (`code`, `symbol`, `position`, `places`), `pricelist` (`id`, `name`), `warehouse` (`id`, `name`), `live`, and `rows`, one per template in the website's order: `template` (integer), `name`, `code`, `description` (text), `variant` (the first variant, which the price is for), `variants` (integer), `price` (the line's `price_unit`), `price_subtotal`, `price_total` (decimals, for the quantity), `tax_included` (boolean), `quantity`, `ribbon` (`id`, `text`, `bg_color`, `text_color`, `class`, or null), `band`, `orderable`, `reason`, `categories` (list of `id`, `name`). The band of a template is the best band of its variants that can be ordered.
+Report: `count` (all matches), `page`, `page_size`, `pages`, `currency` (`code`, `symbol`, `position`, `places`), `pricelist` (`id`, `name`), `warehouse` (`id`, `name`), `live`, and `rows`, one per template in the website's order: `template` (integer), `name`, `code`, `description` (text), `variant` (the first variant, which the price is for), `variants` (integer), `price` (the line's `price_unit`), `price_subtotal`, `price_total` (decimals, for the quantity), `tax_included` (boolean), `quantity`, `ribbon` (`id`, `text`, `bg_color`, `text_color`, `class`, `position`, or null; `class` is null on 18.0 and `position` null on 16), `band`, `orderable`, `reason`, `categories` (list of `id`, `name`). The band of a template is the best band of its variants that can be ordered.
 
 ## shop.product
 

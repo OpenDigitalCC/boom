@@ -1,6 +1,21 @@
 libodoo-oom-perl (0.48) trixie; urgency=medium
 
   * Specified: shop18-48, pay-48.
+  * shop18-48: the shop pack (1.2.0) runs on Odoo 18.0 as well as 16, with the same operations, parameters, report
+    fields and refusals; 17 and 19 are still refused `not-applicable`. What 18.0 does differently is read from its
+    source and from shop18 (MAPPER-SPEC section 9): no `website_sale_delivery` (the carrier's `is_published` is
+    website_sale's), a stocked product is `type` `consu` with `is_storable` (no `detailed_type`), `free_qty` narrows to
+    a warehouse by the context `warehouse_id`, `sale.order.line` has no `product_qty` (`shop.confirm` takes the demand
+    from the line's moves), a reserved move line is `quantity`, `onchange` takes a nested `fields_spec` and answers a
+    many2one as its id, a ribbon is `name` and `position` (no `class`; no ribbon on a tag) and is read through the
+    service login because 18.0 gives it to internal users only (`ribbon` gains `position`, null on 16, and `class` is
+    null on 18.0).
+  * shop18-48: `shop18.localhost` (Odoo 18.0, database `shop18`) is OOM's own shop instance, with `payment_stripe`
+    installed and no keys. `scripts/shop16-seed.pl` is now `scripts/shop-seed.pl --name shop16|shop18` (the old name
+    calls it); on 18.0 it makes the 20% tax in the generic chart, sets `price_include_override`, `group_product_pricelist`
+    and the public pricelist's currency. The service login holds Sales User, Contact Creation and Billing (on shop18:
+    `payment.transaction` read, create and write; `payment.provider` not readable). The shop live tests take
+    `ODOO_OOM_SHOP_NAME=shop18`, `release-proof.sh` gains a shop18 step, and `10-shop.t` and `12-shop-3.t` run for both series.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 30 Nov 2026 12:00:00 +0000
 

@@ -61,6 +61,7 @@ sub undo ( $ctx, $dir ) {
     return ( $plan, Odoo::Ops::Runner->apply( $ctx, $plan, dir => $udir ) );
 }
 my $ALICE = 'alice@x.example';
+our $SER = 16;    # the series the fake is shaped as; every section below runs for 16 and 18.0
 # the requests a step made to Odoo, from the audit the run wrote at the transaction level: "model.method" of each call, leaving out the
 # sign-in, the server version and the definitions (fields_get), which a daemon keeps between requests; the person's own verification is
 # counted apart (it is remembered by the daemon for a session)
@@ -71,10 +72,13 @@ sub requests ( $ctx, $from, $who = 'service' ) {
     return [ map { "$_->{model}.$_->{method}" } grep { ( $_->{event} // '' ) eq 'call' && ( $_->{client} // '' ) eq $who && $_->{method} !~ /\A(?:fields_get|version|authenticate)\z/ } @l ];
 }
 
+for my $series ( 16, 18 ) {
+local $SER = $series;
+note "series $series";
 # ---- nothing in the pack deletes an order -------------------------------------------------------------------------------------------
 for my $how ( [ 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25},{"variant":102,"quantity":2}]' ], [ 'shop.line', variant => 101, quantity => '2' ] ) {
     my ( $op, @p ) = @$how;
-    my $f   = Odoo::Test::ShopFixture::world();
+    my $f   = Odoo::Test::ShopFixture->world( series => $SER );
     my $ctx = person( $f, $ALICE );
     my ( $plan, $r, $dir ) = go( $ctx, $op, @p );
     ok( $r->ok, "$op applies and makes the basket" ) or diag explain $r->to_hash;
@@ -102,7 +106,7 @@ for my $how ( [ 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25},{
 
 # a basket that moved on (confirmed) is not cancelled by a revert
 {
-    my $f   = Odoo::Test::ShopFixture::world();
+    my $f   = Odoo::Test::ShopFixture->world( series => $SER );
     my $ctx = person( $f, $ALICE );
     my ( undef, $r, $dir ) = go( $ctx, 'shop.basket_from', lines => '[{"variant":102,"quantity":1}]' );
     my ($oid) = @{ $r->to_hash->{created}{'sale.order'} };
@@ -115,7 +119,7 @@ for my $how ( [ 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25},{
 
 # removing a line is an unlink of the line on a draft order, which the shop login may do
 {
-    my $f   = Odoo::Test::ShopFixture::world();
+    my $f   = Odoo::Test::ShopFixture->world( series => $SER );
     my $ctx = person( $f, $ALICE );
     my ( undef, $r ) = go( $ctx, 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25},{"variant":102,"quantity":2}]' );
     my ($oid) = @{ $r->to_hash->{created}{'sale.order'} };
@@ -128,7 +132,7 @@ for my $how ( [ 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25},{
 
 # ---- a change makes only the requests it needs -------------------------------------------------------------------------------------
 {
-    my $f   = Odoo::Test::ShopFixture::world();
+    my $f   = Odoo::Test::ShopFixture->world( series => $SER );
     my $ctx = person( $f, $ALICE );
     go( $ctx, 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25}]' );
     my $from = mark($ctx);
@@ -153,7 +157,7 @@ for my $how ( [ 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25},{
     is( scalar( grep { $_ eq 'sale.order.read' } @{ requests( $ctx, $from ) } ), 1, 'an order named is read once: the proof it is the person\'s and the row the plan needs are one read' );
 
     # another customer's order is still refused, with the same words
-    my $f2 = Odoo::Test::ShopFixture::world();
+    my $f2 = Odoo::Test::ShopFixture->world( series => $SER );
     my $ben = person( $f2, 'ben@bramble.example' );
     my ( undef, $br ) = go( $ben, 'shop.basket_from', lines => '[{"variant":101,"quantity":1}]' );
     my ($bo) = @{ $br->to_hash->{created}{'sale.order'} };
@@ -161,5 +165,6 @@ for my $how ( [ 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25},{
     is( code_of($e), 'refused/not-yours', 'another customer\'s order is refused not-yours' );
     like( $e->message, qr/\Asale\.order $bo is not yours\z/, '... in the same words' );
 }
+}    # series
 
 done_testing;
