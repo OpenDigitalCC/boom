@@ -1,3 +1,15 @@
+libodoo-oom-perl (0.49) UNRELEASED; urgency=medium
+
+  * oomd waits for every worker it started before it exits, the retired ones included. On SIGTERM an idle worker is
+    retired at once and leaves the worker list, and `_finish` waited only for the workers still on it, so under load a
+    retired worker could outlive the daemon (t/72 "and no worker is left" failed twice on 30 November 2026 at load 20
+    and above). The daemon now keeps the pids it has not reaped, waits for all of them, and signals only those: an
+    already reaped pid may belong to another process, and `_finish`, `_reload_end`, `_kill_busy` and a refused
+    reload's workers used to KILL by pid after `kill 0`. t/72 proves it with `OOMD_TEST_SLOW_EXIT` (a worker slow to
+    go once its socket closes), and the check fails against the previous code.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 30 Nov 2026 20:00:00 +0000
+
 libodoo-oom-perl (0.48) trixie; urgency=medium
 
   * Specified: shop18-48, pay-48.

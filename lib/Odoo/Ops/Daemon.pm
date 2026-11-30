@@ -89,7 +89,9 @@ finish the request in hand and exit, and the generation rises. If any fails, or 
 answered when the swap is done (C<generation>, C<namespaces>, C<packs>, C<workers>) or when it is refused (an
 error of kind C<config>). The health verb carries C<generation>, C<namespaces> and C<packs> too. With
 C<$ENV{OOMD_TEST_STAMP_GENERATION}> set, a worker adds C<oomd_generation> to each answer: a test's way to see
-which generation served it.
+which generation served it. With C<$ENV{OOMD_TEST_SLOW_EXIT}> set to seconds, a worker waits that long after its
+socket closes before it exits: a test's way to see that the daemon waits for every worker, retired ones included,
+before it exits itself.
 
 =head2 Config
 
@@ -577,6 +579,7 @@ sub _spawn_worker ($self, $conf, $gen, $check) {
     }
     close $w;
     $m->blocking(0);
+    $self->{children}{$pid} = 1;    # until reaped: only these pids are ever signalled or waited for
     return { pid => $pid, sock => $m, in => '', out => '', busy => 0, retiring => 0, client => undef, born => time, gen => $gen, ready => 0 };
 }
 
@@ -640,6 +643,8 @@ sub _worker_main ($self, $sock, $conf, $gen, $check) {
         }
         last if $retire;
     }
+    # a test can make a worker slow to go once its socket closes, as a loaded host does
+    Time::HiRes::sleep( $ENV{OOMD_TEST_SLOW_EXIT} ) if $ENV{OOMD_TEST_SLOW_EXIT} && $ENV{OOMD_TEST_SLOW_EXIT} =~ /\A[0-9.]+\z/;
     POSIX::_exit(0);
 }
 
@@ -757,7 +762,17 @@ sub _remove_worker ($self, $w, $why) {
 sub _reap ($self) {
     while ( ( my $pid = waitpid( -1, POSIX::WNOHANG() ) ) > 0 ) {
         # the exit is accounted for where the socket shows it, after the last answer has been read
+        delete $self->{children}{$pid};
     }
+    return;
+}
+
+# Ends a worker that may still run: KILL and wait, but only while it is an unreaped child of this process. A pid
+# already reaped may belong to another process by now, so it is never signalled.
+sub _end_child ($self, $pid) {
+    return if !delete $self->{children}{$pid};
+    kill 'KILL', $pid;
+    waitpid( $pid, 0 );
     return;
 }
 
@@ -781,8 +796,7 @@ sub _dispatch ($self) {
 
 sub _kill_busy ($self) {
     for my $w ( grep { $_->{busy} } @{ $self->{workers} } ) {
-        kill 'KILL', $w->{pid};
-        waitpid( $w->{pid}, 0 );
+        $self->_end_child( $w->{pid} );
         $self->_worker_gone($w);
     }
     return;
@@ -874,8 +888,7 @@ sub _reload_end ($self, $p, $why) {
     for my $w ( @{ $p->{workers} } ) {
         close $w->{sock} if !$w->{closed};
         $w->{closed} = 1;
-        if ( kill( 0, $w->{pid} ) ) { kill 'KILL', $w->{pid} }
-        waitpid( $w->{pid}, 0 );
+        $self->_end_child( $w->{pid} );
     }
     delete $self->{pending};
     $self->_log("reload refused: $why");
@@ -954,8 +967,7 @@ sub _begin_stop ($self) {
         for my $w ( @{ $p->{workers} } ) {
             close $w->{sock} if !$w->{closed};
             $w->{closed} = 1;
-            kill 'KILL', $w->{pid};
-            waitpid( $w->{pid}, 0 );
+            $self->_end_child( $w->{pid} );
         }
         for my $wt ( @{ $p->{waiters} }, @{ delete( $self->{reload_next} ) // [] } ) {
             my $c = $wt->{client} or next;
@@ -972,14 +984,15 @@ sub _begin_stop ($self) {
 sub _finish ($self) {
     my $p = $self->{paths};
     for my $w ( @{ $self->{workers} } ) { close $w->{sock} unless $w->{closed}; $w->{closed} = 1 }
+    # every worker not yet reaped, the retired ones included: a retired worker has left the list, and may still be
+    # running when the last request is answered (under load, after the daemon would otherwise have exited)
     my $until = _now() + 3;
     while ( _now() < $until ) {
-        my $any = 0;
-        for my $w ( @{ $self->{workers} } ) { $any++ if waitpid( $w->{pid}, POSIX::WNOHANG() ) == 0 }
-        last if !$any;
+        for my $pid ( keys %{ $self->{children} } ) { delete $self->{children}{$pid} if waitpid( $pid, POSIX::WNOHANG() ) != 0 }
+        last if !%{ $self->{children} };
         Time::HiRes::sleep(0.05);
     }
-    for my $w ( @{ $self->{workers} } ) { if ( kill( 0, $w->{pid} ) ) { kill 'KILL', $w->{pid}; waitpid( $w->{pid}, 0 ) } }
+    $self->_end_child($_) for keys %{ $self->{children} // {} };
     unlink $p->{socket} if -S $p->{socket};
     unlink $p->{pid};
     $self->_log("stopped served=$self->{stats}{served}");

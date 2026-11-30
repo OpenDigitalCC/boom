@@ -309,6 +309,24 @@ END { for my $w (@worlds) { oomd_stop( $w, $_ ) for keys %{ $w->{pids} // {} } }
     ok( !@left, 'and no worker is left' ) or diag 'left: ', join '; ', map { my $s = `ps -o pid=,ppid=,stat=,etimes=,args= -p $_ 2>&1`; chomp $s; $s || "$_ (gone by ps)" } @left;
     ok( !-e "$w->{dir}/xdg/oomd/sig.pid", 'nor a pid file' );
 
+    # workers slow to go once retired, as on a loaded host: the daemon still waits for every one before it exits
+    # (it once waited only for the workers left on its list, and the retired ones outlived it)
+    {
+        local $w->{env}{OOMD_TEST_SLOW_EXIT} = 1;
+        my $spid = oomd_start( $w, name => 'slx', extra => "workers = 2\nshutdown_deadline = 20\n" );
+        my @sh = @{ oomd_ask( $w, 'slx', { verb => 'health' } )->{result}{workers}{pids} };
+        is( scalar @sh, 2, 'two workers to retire' );
+        my $ts = Time::HiRes::time();
+        kill 'TERM', $spid;
+        my $sst;
+        while ( Time::HiRes::time() < $ts + 15 ) { my $d = waitpid( $spid, POSIX::WNOHANG() ); if ( $d == $spid ) { $sst = $? >> 8; last } Time::HiRes::sleep(0.05) }
+        is( $sst, 0, 'the daemon exits 0' );
+        delete $w->{pids}{slx};
+        cmp_ok( Time::HiRes::time() - $ts, '>=', 0.9, 'after its workers took their second to go' );
+        my @sleft = grep { kill 0, $_ } @sh;
+        ok( !@sleft, 'and none of them outlived it' ) or diag 'left: ', join '; ', @sleft;
+    }
+
     # a request still running when shutdown_deadline passes is answered with a fault, and the daemon still exits 0
     $pid = oomd_start( $w, name => 'ddl', extra => "workers = 1\nshutdown_deadline = 1\n" );
     my $slow = fork // die;
