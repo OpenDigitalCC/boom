@@ -2930,7 +2930,7 @@ Findings:
 
 From docs/specs/shop18-48.md. Target: `shop18.localhost`, Odoo 18.0 (`website_sale` 18.0.1.1), database `shop18`, made fresh with `odoo-cluster.sh instance-add` (no demo data, `payment_stripe` installed, no keys), seeded by `scripts/shop-seed.pl --name shop18` (43 steps on the first full run, then 3 and 2 on re-runs after the fixes below; a re-run plans nothing else) and the service login `svc.shop18@shop.example` made with `oom-accounts provision` (Sales User, Contact Creation, Billing).
 
-Offline: `packs/shop/t/10-shop.t` and `12-shop-3.t` run every operation for 16 and for 18 on the fixture shaped as each series (630 checks); the fixture refuses a flat `onchange` spec, the key `warehouse` for free stock, a portal read of `product.ribbon`, and has none of the fields 18.0 dropped. Whole suite: `./scripts/run-tests.sh --summary`, 206 files (see the end of this entry for the final count).
+Offline: `packs/shop/t/10-shop.t` and `12-shop-3.t` run every operation for 16 and for 18 on the fixture shaped as each series (630 checks); the fixture refuses a flat `onchange` spec, the key `warehouse` for free stock, a portal read of `product.ribbon`, and has none of the fields 18.0 dropped. Whole suite: `./scripts/run-tests.sh --summary`, 206 files, 15251 tests, PASS.
 
 Live (`ODOO_OOM_LIVE_SHOP=1`, `ODOO_OOM_SHOP_NAME=shop18` for shop18):
 
