@@ -2957,3 +2957,5 @@ For pay-48: the service login with Billing reads, creates and writes `payment.tr
   - Odoo 18's runner was recreated at 07:41 on 30/11, when shop18 joined the pool, so its earlier rate is not known.
   - 0.48 changed no mailing code.
 - **Decision:** the owner ruled to release 0.48 with this failure recorded. The runner goes to the odoo-cluster project.
+
+Later the same day: the cluster runner was fixed (odoo-cluster 0e70e11: the cron loop iterates a snapshot of the registry cache). `t/85-mailing-live.t` on oomhr18 then passed 259/259 at load 23. None of the four runners restarted or logged "mutated during iteration" over the run.
