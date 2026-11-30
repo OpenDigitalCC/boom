@@ -1,3 +1,9 @@
+libodoo-oom-perl (0.48) trixie; urgency=medium
+
+  * Specified: shop18-48, pay-48.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 30 Nov 2026 12:00:00 +0000
+
 libodoo-oom-perl (0.47) trixie; urgency=medium
 
   * Specified: quality-47, fieldpolicy-47, marshal-47.
