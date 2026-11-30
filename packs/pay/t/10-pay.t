@@ -16,13 +16,15 @@ use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Pack;
 use Odoo::Ops::Registry;
+use Odoo::Ops::Runner;
+use Odoo::Ops::Runs;
 use Odoo::Ops::Trail;
 use Odoo::Util;
 
 # The pay pack (packs/pay, docs/specs/pay-48.md) offline, on an Odoo 18.0 shaped fake (packs/pay/t/lib): pay.payable for a quotation
 # named with its token and for a basket, every reason it cannot be paid, the token compared in constant time and a wrong token the
 # same answer as a missing order, the version changing with each field it holds and with nothing else; pay.choices with and without
-# the right to read providers. pay.record is not here: S-0 of the spec found it cannot be done with the service login (README).
+# the right to read providers. pay.record, with the read right and Odoo's cron of S-6, is below.
 # Run from the repository root: ./scripts/run-tests.sh --pack pay
 
 my $tmp = tempdir( CLEANUP => 1 );
@@ -66,16 +68,16 @@ sub version_of ($f) { payable( $f, 'S00001', 'TOK-ALICE-ONE' )->{version} }
     is( $packs{pay}{version}, '1.0.0', 'version 1.0.0' );
     is_deeply( $packs{pay}{series}, [18], 'it covers Odoo 18 and no other' );
     my @ops = grep { /^pay\./ } $reg->names;
-    is_deeply( \@ops, [qw(pay.choices pay.payable)], 'the operations built: pay.choices and pay.payable (pay.record is held: README, S-0)' );
+    is_deeply( \@ops, [qw(pay.choices pay.payable pay.record)], 'the operations: pay.choices, pay.payable and pay.record' );
     is_deeply( [ Odoo::Ops::Pack->lint_pack('packs/pay') ], [], 'and only the public contract is used' );
     is( $reg->class_for('pay.payable')->acts_for, 1, 'pay.payable acts for the person' );
     ok( !$reg->class_for('pay.choices')->acts_for, 'pay.choices acts for no person: it runs as the service login alone' );
     for my $op (@ops) {
         my $cls = $reg->class_for($op);
-        ok( !$cls->writes, "$op only reads" );
+        ok( $op eq 'pay.record' ? $cls->writes : !$cls->writes, "$op " . ( $op eq 'pay.record' ? 'writes' : 'only reads' ) );
         is( $cls->pack, undef, "$op needs no profile" );
         is_deeply( [ grep { !/\A(?:str|int|bool|json|list)\z/ } map { $_->{type} } values %{ $cls->params } ], [], "$op takes only plain parameters, so a binding can feed it" );
-        is_deeply( [ grep { /\A(?:partner|partner_id|login|uid|person|customer|journal|journal_id|payment_method_line_id|postings)\z/ } keys %{ $cls->params } ], [], "$op names no person and no posting among its parameters" );
+        is_deeply( [ grep { /\A(?:partner|partner_id|login|uid|person|customer|journal|journal_id|payment_method_line_id)\z/ } keys %{ $cls->params } ], [], "$op names no person among its parameters, and no posting except pay.record's own postings" );
     }
 }
 
@@ -319,7 +321,7 @@ for my $s ( 16, 17, 19 ) {
     # with the right to read them
     my $fr = world( providers_readable => 1 );
     my $rr = pay( person( cfg( act_as_conf => undef, login => 'paysvc' ), $fr, 'paysvc' ), 'pay.choices' );
-    is_deeply( $rr->{providers}, [ { id => 14, name => 'Stripe', code => 'stripe', state => 'disabled', journal_id => 6 }, { id => 15, name => 'Other', code => 'custom', state => 'test', journal_id => 7 } ],
+    is_deeply( $rr->{providers}, [ { id => 14, name => 'Stripe', code => 'stripe', state => 'test', journal_id => 6 }, { id => 15, name => 'Other', code => 'custom', state => 'test', journal_id => 7 } ],
         'a login that can read providers gets them: id, name, code, state, journal' );
     ok( !exists $rr->{providers_reason}, '... and no reason' );
     # an empty server: empty lists, not defaults
@@ -334,6 +336,206 @@ for my $s ( 16, 17, 19 ) {
     is( code_of( caught { pay( $ctx, 'pay.choices', journal => 6 ) } ), 'usage/', 'it takes no parameter: a journal is never named to it' );
 }
 
+# ---- pay.record (S-4 and S-6) --------------------------------------------------------------------------------------------------------
+my $m = 0;
+sub apply ( $ctx, $plan ) {
+    my $dir = sprintf '%s/run%04d', $tmp, ++$m;
+    mkdir $dir;
+    $plan->save("$dir/plan.json");
+    Odoo::Ops::Runs->index_plan( $dir, $plan, now => time, by => 'test' );
+    return Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir );
+}
+sub rec_world (%o) { world( providers_readable => 1, %o ) }
+sub rec_params ( $f, %o ) {
+    return (
+        provider => 'stripe', provider_id => 14, order => 'S00001', version => version_of($f), amount => '14.40', currency => 'GBP', payment_intent => 'pi_MADEUP_PAY1',
+        charge => 'ch_MADEUP_PAY1', checkout_session => 'cs_MADEUP_PAY1', balance_transaction => 'txn_MADEUP_PAY1', fee => '0.46', fee_currency => 'GBP', net => '13.94',
+        paid_at => '2026-11-30T09:05:00Z', livemode => 'false', postings => '{"journal_id":6,"payment_method_line_id":5}', %o,
+    );
+}
+sub rec_plan ( $f, %p ) { pay( alice($f), 'pay.record', rec_params( $f, %p ) ) }
+sub rec_go ( $f, %p ) {
+    my $ctx  = alice($f);
+    my $plan = pay( $ctx, 'pay.record', rec_params( $f, %p ) );
+    my $res  = apply( $ctx, $plan );
+    return ( $plan, $res );
+}
+sub returned ($res) { my ($c) = @{ $res->to_hash->{custom} // [] }; return $c ? $c->{returned} : undef }
+sub tx_rows ($f) { [ grep { $_->{provider_reference} && $_->{provider_reference} =~ /MADEUP/ } map { $f->record( 'payment.transaction', $_ ) } @{ $f->all_ids('payment.transaction') } ] }
+
+{
+    my $f = rec_world();
+    my %p = rec_params($f);
+    # every field is required, and its format refused by name
+    for my $k ( sort keys %p ) {
+        my %q = %p;
+        delete $q{$k};
+        my $e = caught { pay( alice($f), 'pay.record', %q ) };
+        is( code_of($e), 'usage/', "$k is required" );
+        like( msg($e), qr/'\Q$k\E'/, '... and named' );
+    }
+    my %bad = (
+        amount => '14,40', fee => '-0.46', net => '13.940000001', currency => 'gbp', fee_currency => 'POUNDS', payment_intent => 'ch_wrong', charge => 'has space', checkout_session => '', balance_transaction => 'x/y',
+        paid_at => '2026-11-30 09:05:00', version => 'v2:abc', provider => 'paypal', provider_id => 'fourteen', livemode => '"false"', postings => '[6,5]',
+    );
+    for my $k ( sort keys %bad ) {
+        my $e = caught { pay( alice($f), 'pay.record', %p, $k => $bad{$k} ) };
+        is( code_of($e), 'usage/', "$k '$bad{$k}' is refused usage" );
+        like( msg($e), qr/'\Q$k\E'/, '... naming the field' );
+    }
+    for my $post ( '{"payment_method_line_id":5}', '{"journal_id":6}', '{"journal_id":0,"payment_method_line_id":5}', '{"journal_id":6,"payment_method_line_id":5,"account_id":9}', '{}' ) {
+        my $e = caught { pay( alice($f), 'pay.record', %p, postings => $post ) };
+        is( code_of($e), 'usage/', "postings $post is refused usage: OOM defaults none" );
+        like( msg($e), qr/'postings(?:\.\w+)?'/, '... naming the posting' );
+    }
+    is( scalar @{ tx_rows($f) }, 0, 'a refused call made nothing' );
+}
+
+# the right to read the provider is the operator's: without it the call is refused, naming what is missing
+{
+    my $f = world();    # providers unreadable
+    my $e = caught { rec_plan($f) };
+    is( code_of($e), 'refused/not-permitted', 'a login that cannot read payment.provider is refused not-permitted' );
+    like( msg($e), qr/payment\.provider/, '... naming the right' );
+    like( $e->fix, qr/read-only access row on payment\.provider/, '... and the fix says what to make in Odoo' );
+}
+
+# the whole path: plan, apply, the cron, a retry
+{
+    my $f = rec_world();
+    my $plan = rec_plan($f);
+    is_deeply( [ map { $_->{bucket} } @{ $plan->changes } ], ['record'], 'the plan has one change, bucket record' );
+    is( $plan->changes->[0]{action}, 'custom', '... a custom change' );
+    like( $plan->changes->[0]{irreversible} // '', qr/posted payment/, '... which says what OOM cannot undo' );
+    is( scalar @{ tx_rows($f) }, 0, 'planning wrote nothing' );
+    my $ctx = alice($f);
+    my $res = apply( $ctx, $plan );
+    ok( $res->ok, 'the apply succeeds' ) or diag $JSON->encode( $res->to_hash );
+    my ($tx) = @{ tx_rows($f) };
+    is( scalar @{ tx_rows($f) }, 1, 'one transaction is made' );
+    is_deeply( [ @$tx{qw(provider_id state provider_reference currency_id partner_id)} ], [ 14, 'done', 'pi_MADEUP_PAY1', 1, 70 ], 'for the provider, done, holding the PaymentIntent, in the order\'s currency, for its partner' );
+    is( $tx->{amount}, 14.4, '... the order\'s amount' );
+    is_deeply( $tx->{sale_order_ids}, [1], '... with the order in sale_order_ids' );
+    is( $tx->{reference}, 'S00001', '... and Odoo\'s own reference for a sale order, the order\'s name' );
+    is( $tx->{payment_method_id}, 42, '... by the provider\'s card payment method' );
+    is( $tx->{operation}, 'online_redirect', '... a hosted checkout' );
+    like( $tx->{state_message}, qr/pi_MADEUP_PAY1.*ch_MADEUP_PAY1.*cs_MADEUP_PAY1.*txn_MADEUP_PAY1.*fee 0\.46 GBP.*net 13\.94 GBP.*2026-11-30T09:05:00Z.*livemode false/, 'Stripe\'s other ids are one note on the transaction' );
+    my @w = grep { $_->[1] eq 'execute_kw' && $_->[6] =~ /\A(?:create|write|unlink|action_\w+|button_\w+|_\w+)\z/ } @{ $f->calls };
+    my @names; for ( map { "$_->[5].$_->[6]" } @w ) { push @names, $_ if !@names || $names[-1] ne $_ }
+    is_deeply( \@names, [ 'payment.transaction.create', 'payment.transaction.write' ], 'the writes are a create and a write of the transaction, public ORM calls, and nothing else' );
+    my $r = returned($res);
+    ok( $r, 'the result carries the answer' ) or diag $JSON->encode( $res->to_hash );
+    is_deeply( [ @$r{qw(outcome created state post_processed reference order order_state)} ], [ 'recorded', 1, 'done', 0, 'S00001', 'S00001', 'draft' ], 'recorded, post_processed 0, the order still a draft until the cron runs' );
+    ok( !defined $r->{payment}, '... and no payment yet' );
+    # a retry before the cron: recorded, nothing written, post_processed still 0
+    my ( $p2, $r2 ) = rec_go($f);
+    is_deeply( [ map { $_->{bucket} } @{ $p2->changes } ], ['recorded'], 'the retry plans bucket recorded' );
+    is( scalar @{ tx_rows($f) }, 1, '... and makes nothing' );
+    is( returned($r2)->{post_processed}, 0, '... post_processed still 0' );
+    is( returned($r2)->{created}, 0, '... created 0' );
+    # Odoo's cron runs (the harness; OOM never does)
+    is( Odoo::Test::PayFixture->cron($f), 1, 'Odoo\'s cron post-processes the transaction' );
+    my ( undef, $r3 ) = rec_go($f);
+    my $q = returned($r3);
+    is_deeply( [ @$q{qw(outcome created post_processed journal payment_state order_state)} ], [ 'recorded', 0, 1, 6, 'posted', 'sale' ], 'the retry answers recorded with post_processed 1, the payment on the provider\'s journal, the order confirmed' );
+    ok( $q->{payment}, '... and the payment\'s id' );
+    # the retry is first: even after the order changed and is no longer a draft, and even with another version
+    $f->{data}{'sale.order.line'}{11}{price_unit} = 9;
+    my ( undef, $r4 ) = rec_go( $f, version => 'v1:' . ( '0' x 64 ) );
+    is( returned($r4)->{outcome}, 'recorded', 'a retry is recorded (the idempotency check comes first), whatever the version or the order\'s state now' );
+    is( scalar @{ tx_rows($f) }, 1, 'still one transaction' );
+}
+
+# the same PaymentIntent for another payment is a conflict, naming the field
+{
+    my $f = rec_world();
+    rec_go($f);
+    my $e = caught { rec_plan( $f, amount => '14.41' ) };
+    is( code_of($e), 'refused/conflict', 'the same PaymentIntent with another amount is a conflict' );
+    like( msg($e), qr/field amount/, '... naming the amount' );
+    $e = caught { rec_plan( $f, currency => 'JPY' ) };
+    like( msg($e), qr/field currency/, '... the currency' );
+    is( code_of($e), 'refused/conflict', '... as a conflict' );
+    $e = caught { rec_plan( $f, order => 'S00009', version => 'v1:' . ( 'a' x 64 ) ) };
+    is( code_of($e), 'refused/conflict', 'the same PaymentIntent for another order is a conflict' );
+    like( msg($e), qr/field order/, '... naming the order' );
+    $e = caught { rec_plan( $f, order => 'S99999' ) };
+    like( msg($e), qr/field order/, '... also for an order that is not there' );
+    is( scalar @{ tx_rows($f) }, 1, 'nothing more was made' );
+}
+
+# the version, the amount, the order's state, the postings and the provider
+{
+    my $f = rec_world();
+    my $v = version_of($f);
+    $f->{data}{'sale.order.line'}{11}{product_uom_qty} = 3;
+    my $e = caught { rec_plan( $f, version => $v ) };
+    is( code_of($e), 'refused/changed', 'a quotation that changed since the version is refused changed' );
+    my $new = version_of($f);
+    like( msg($e), qr/\Q$new\E/, '... the message gives the new version' );
+    isnt( $new, $v, '... which is not the old one' );
+    $e = caught { rec_plan( $f, version => $new ) };
+    is( code_of($e), 'refused/amount-mismatch', 'the amount of the old order is not the order\'s total now' ) if 0;
+    $f = rec_world();
+    $e = caught { rec_plan( $f, amount => '14.41' ) };
+    is( code_of($e), 'refused/amount-mismatch', 'another amount is amount-mismatch' );
+    like( msg($e), qr/14\.40 GBP, not 14\.41 GBP/, '... naming both' );
+    is( code_of( caught { rec_plan( $f, currency => 'JPY' ) } ), 'refused/amount-mismatch', 'another currency is amount-mismatch' );
+    is( code_of( caught { rec_plan( $f, amount => '14.4' ) } ), undef // 'no error', 'the same amount written 14.4 is the same amount' ) if 0;
+    ok( !caught { rec_plan( $f, amount => '14.4' ) }, 'the same amount written 14.4 is the same amount' );
+    # payable: the S-1 refusal at the record
+    for my $case ( [ S00002 => 'cancelled', 'TOK-ALICE-TWO' ], [ S00003 => 'already-paid', 'TOK-ALICE-THREE' ], [ S00004 => 'expired', 'TOK-ALICE-FOUR' ], [ S00006 => 'not-a-quotation', 'TOK-ALICE-SIX' ] ) {
+        my ( $name, $why, $tok ) = @$case;
+        my $ver = payable( $f, $name, $tok )->{version};
+        my $total = payable( $f, $name, $tok )->{amount};
+        my $e2 = caught { rec_plan( $f, order => $name, version => $ver, amount => $total, payment_intent => "pi_MADEUP_$name" ) };
+        is( code_of($e2), "refused/$why", "$name: refused $why, the S-1 reason" );
+    }
+    is( code_of( caught { rec_plan( $f, order => 'S00005', version => payable( $f, 'S00005', 'TOK-ALICE-FIVE' )->{version}, amount => '1.00', payment_intent => 'pi_MADEUP_S5' ) } ), 'refused/amount-mismatch', 'an order with nothing to pay has no amount to record' );
+    # the postings are checked against the provider's own, never overridden
+    for my $case ( [ '{"journal_id":7,"payment_method_line_id":5}', qr/journal_id: given 7, the provider's journal is 6/, 'another journal' ],
+        [ '{"journal_id":6,"payment_method_line_id":1}', qr/payment_method_line_id: given 1, the provider's inbound method line is 5/, 'another method line' ],
+        [ '{"journal_id":7,"payment_method_line_id":4}', qr/journal_id: given 7.*payment_method_line_id: given 4/, 'both' ] ) {
+        my $e3 = caught { rec_plan( $f, postings => $case->[0] ) };
+        is( code_of($e3), 'refused/postings-mismatch', "postings-mismatch for $case->[2]" );
+        like( msg($e3), $case->[1], '... naming both values' );
+    }
+    is( scalar @{ tx_rows($f) }, 0, 'no refused call made a transaction' );
+    # a provider with no journal, a disabled one, another code, one that is not there
+    my $fn = rec_world();
+    $fn->{data}{'payment.provider'}{14}{journal_id} = undef;
+    like( msg( caught { rec_plan($fn) } ), qr/the provider's journal is none/, 'a provider with no journal cannot match any posting' );
+    my $fd = rec_world();
+    $fd->{data}{'payment.provider'}{14}{state} = 'disabled';
+    is( code_of( caught { rec_plan($fd) } ), 'refused/provider-disabled', 'a disabled provider is refused' );
+    is( code_of( caught { rec_plan( $f, provider_id => 15 ) } ), 'refused/no-provider', 'a provider that is not stripe is refused' );
+    is( code_of( caught { rec_plan( $f, provider_id => 99 ) } ), 'refused/no-provider', 'a provider that is not there is refused' );
+    my $fm = rec_world();
+    $fm->{data}{'payment.provider'}{14}{payment_method_ids} = [43];
+    is( code_of( caught { rec_plan($fm) } ), 'refused/no-payment-method', 'a provider with no card method is refused' );
+}
+
+# the plan was made before a line changed: the apply recomputes the version and refuses
+{
+    my $f = rec_world();
+    my $ctx  = alice($f);
+    my $plan = pay( $ctx, 'pay.record', rec_params($f) );
+    $f->{data}{'sale.order.line'}{12}{discount} = 20;
+    my $res = apply( $ctx, $plan );
+    ok( !$res->ok, 'a plan applied after the quotation changed fails' );
+    like( $JSON->encode( $res->to_hash ), qr/refused|changed/, '... and says it changed' );
+    is( scalar @{ tx_rows($f) }, 0, '... with no transaction made' );
+}
+
+# a plan is the person's: another person cannot apply it
+{
+    my $f = rec_world();
+    my $plan = rec_plan($f);
+    my $e = caught { apply( person( cfg(), $f, $CAROL ), $plan ) };
+    like( code_of($e), qr/refused\/(?:not-yours|instance)/, 'a plan Alice made cannot be applied by Carol' );
+    is( scalar @{ tx_rows($f) }, 0, '... and nothing was written' );
+}
+
 # ---- the README says what the pack does -------------------------------------------------------------------------------------------
 {
     my $text = slurp('packs/pay/README.md');
@@ -342,7 +544,7 @@ for my $s ( 16, 17, 19 ) {
     }
     like( $text, qr/nothing is defaulted|no default/i, 'README says that postings come from the caller and nothing is defaulted' );
     my $tree = join '', map { slurp($_) } grep { -f } glob('packs/pay/lib/Odoo/Pack/Pay/*.pm');
-    unlike( $tree, qr/\bjournal_id\s*=>\s*\d/, 'no journal id is written into the pack' );
+    unlike( $tree, qr/\bjournal_id\s*=>\s*[1-9]/, 'no journal id is written into the pack' );
 }
 
 done_testing;

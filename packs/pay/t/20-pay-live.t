@@ -12,10 +12,12 @@ use JSON::PP ();
 # The pay pack (packs/pay, docs/specs/pay-48.md) live on shop18 (Odoo 18.0): pay.payable for a quotation made under a fresh stamp with its
 # token, a wrong token, a missing order, a cancelled order, an expired one and the customer's basket; the version, which a line written on
 # its own does not move the order's write_date for; pay.choices as the service login; the audit naming the person and via; the rights the
-# service login holds (Sales User and Billing, nothing more); and S-0.1 as a regression: the login cannot create a payment.transaction.
-# Everything is made and read through the service login or the consumer's own: the administrator's config is used for one read, the id of
-# the provider, and nothing is written with it. Stripe is never called: nothing here makes a transaction, and any PaymentIntent id would be
-# made up under the stamp. The quotations are cancelled at the end (the login deletes none).
+# service login holds (Sales User, Billing and the read-only group of docs/specs/pay-48.md S-6, nothing more); and pay.record (S-4, S-6): the
+# transaction written done, Odoo's cron post-processing it, the retry, the conflict, changed and postings-mismatch refusals, and Refund offered.
+# Everything is made and read through the service login or the consumer's own, and OOM never runs the cron. THE TEST HARNESS runs
+# Odoo's post-processing cron once, as Odoo's administrator (ir.cron method_direct_trigger), standing in for the ten minutes Odoo waits; the
+# administrator's config is used for that and for no other write. Stripe is never called: the provider's keys are placeholders, no refund is
+# sent, and every PaymentIntent id is made up under the stamp (pi_MADEUP_...). The quotations are cancelled at the end (the login deletes none).
 #
 #   ODOO_OOM_LIVE_PAY=1 ODOO_OOM_OPS_CONF=/srv/projects/odoo/oom/tmp/ops-shop18.conf [ODOO_OOM_PAY_DIR=<dir with ops-shop18-service.conf and
 #   ops-shop18-consumer.conf>] prove -l packs/pay/t/20-pay-live.t
@@ -34,6 +36,8 @@ use Odoo::Client;
 use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Registry;
+use Odoo::Ops::Runner;
+use Odoo::Ops::Runs;
 use Odoo::Ops::Trail;
 
 my $T = JSON::PP::true;
@@ -73,7 +77,7 @@ my $svc_pw = defined $svc_cfg->get('password_file') ? slurp( $svc_cfg->get('pass
 chomp $svc_pw;
 sub cfg_for (%o) {
     return Odoo::Ops::Config->new( ( map { $_ => $cons->get($_) } grep { defined $cons->get($_) } qw(url db login credential password_file ssl_ca_file ssl_verify) ),
-        runs_dir => "$tmp/runs-consumer", allow_writes => 0, approval => 'none', actor => 'live-pay:consumer', cache => 0,
+        runs_dir => "$tmp/runs-consumer", allow_writes => 1, approval => 'none', actor => 'live-pay:consumer', cache => 0,
         act_as_conf => "$dir/ops-shop18-service.conf", audit_log => $audit, audit_level => 'transaction', %o );
 }
 mkdir "$tmp/runs-consumer";
@@ -99,6 +103,7 @@ my ($web) = @{ $svc->model('website')->search_read( [], ['name'], order => 'sequ
 my ($prod) = @{ $svc->model('product.product')->search_read( [ [ 'sale_ok', '=', $T ], [ 'list_price', '>', 0 ] ], [ 'name', 'list_price' ], order => 'id', limit => 1 ) };
 ok( $partner && $web && $prod, 'the consumer, a website and a product are there' );
 my %so;
+my ( $stripe_id, $postings_json, $recn ) = ( undef, undef, 0 );
 sub make ( $key, %o ) {
     my $id = $svc->model('sale.order')->create( { partner_id => $partner, client_order_ref => "$stamp-$key", website_id => $web->{id}, %{ $o{vals} // {} },
         order_line => [ [ 0, 0, { product_id => $prod->{id}, product_uom_qty => $o{qty} // 2 } ] ] } );
@@ -195,15 +200,18 @@ my $v1;
     is( scalar( grep { $_->{type} !~ /\A(?:bank|cash)\z/ } @{ $r->{journals} } ), 0, '... of bank and cash only' );
     ok( @{ $r->{method_lines} } >= 1, '... and their inbound method lines' );
     is_deeply( [ sort keys %{ $r->{method_lines}[0] } ], [qw(id journal_id name payment_provider_id)], '... as id, name, journal_id and payment_provider_id' );
-    ok( !defined $r->{providers}, 'the service login cannot read providers on 18.0 (Settings only): providers is null' );
-    like( $r->{providers_reason} // '', qr/Payment Provider/, '... and the reason is Odoo\'s refusal' );
-    fact( 'choices', scalar( @{ $r->{journals} } ) . ' journals (' . join( ', ', map { "$_->{id} $_->{name}" } @{ $r->{journals} } ) . '), ' . scalar( @{ $r->{method_lines} } ) . ' method lines, providers null: ' . ( $r->{providers_reason} // '' ) );
+    ok( ref $r->{providers} eq 'ARRAY', 'with the read-only group the login reads providers: providers is a list' );
+    ok( !exists $r->{providers_reason}, '... with no reason' );
+    my ($stripe) = grep { $_->{code} eq 'stripe' } @{ $r->{providers} };
+    is_deeply( [ @$stripe{qw(name state)} ], [ 'Stripe', 'test' ], '... Stripe, in test mode (the seed)' );
+    ok( ( grep { $_->{payment_provider_id} && $_->{payment_provider_id} == $stripe->{id} && $_->{journal_id} == $stripe->{journal_id} } @{ $r->{method_lines} } ), '... and an inbound method line names it, in its journal' );
+    fact( 'choices', scalar( @{ $r->{journals} } ) . ' journals (' . join( ', ', map { "$_->{id} $_->{name}" } @{ $r->{journals} } ) . '), ' . scalar( @{ $r->{method_lines} } ) . ' method lines, providers: ' . join( ', ', map { "$_->{id} $_->{name} $_->{state}" } grep { $_->{code} eq 'stripe' } @{ $r->{providers} } ) );
 }
 
 # ---- the rights the login uses: Sales User and Billing, no more --------------------------------------------------------------------
 {
     my %want = (
-        'payment.transaction' => [ 1, 1, 1, 0 ], 'payment.provider' => [ 0, 0, 0, 0 ], 'payment.method' => [ 1, 0, 0, 0 ], 'payment.token' => [ 1, 0, 0, 0 ],
+        'payment.transaction' => [ 1, 1, 1, 0 ], 'payment.provider' => [ 1, 0, 0, 0 ], 'payment.method' => [ 1, 0, 0, 0 ], 'payment.token' => [ 1, 0, 0, 0 ],
         'sale.order' => [ 1, 1, 1, 0 ], 'account.payment' => [ 1, 1, 1, 1 ], 'account.journal' => [ 1, 0, 0, 0 ],
     );
     for my $m ( sort keys %want ) {
@@ -218,25 +226,106 @@ my $v1;
     }
 }
 
-# ---- S-0.1 holds: the login cannot make a payment.transaction ----------------------------------------------------------------------
+# ---- pay.record: the transaction, Odoo's cron, the retry, the refusals ------------------------------------------------------------------
+sub record_ctx () { ctx() }
+sub rec ( $order, %o ) {
+    my $c = ctx();
+    my %p = ( provider => 'stripe', provider_id => $stripe_id, order => $order->{name}, version => $o{version}, amount => $o{amount} // sprintf( '%.2f', $order->{amount_total} ), currency => 'GBP',
+        payment_intent => $o{pi}, charge => "ch_MADEUP_$o{pi}", checkout_session => "cs_MADEUP_$o{pi}", balance_transaction => "txn_MADEUP_$o{pi}", fee => '0.46', fee_currency => 'GBP', net => '13.94',
+        paid_at => '2026-11-30T09:05:00Z', livemode => 'false', postings => $o{postings} // $postings_json );
+    my $plan = $reg->class_for('pay.record')->new( ctx => $c, params => \%p )->run;
+    my $dir = sprintf '%s/runs-consumer/rec%03d', $tmp, ++$recn;
+    mkdir $dir;
+    $plan->save("$dir/plan.json");
+    Odoo::Ops::Runs->index_plan( $dir, $plan, now => time, by => 'live-pay:consumer' );
+    my $res = Odoo::Ops::Runner->apply( $c, $plan, dir => $dir );
+    my ($cu) = @{ $res->to_hash->{custom} // [] };
+    return ( $plan, $res, $cu ? $cu->{returned} : undef );
+}
+sub rec_plan ( $order, %o ) { caught { rec( $order, %o ) } }
 {
-    my $a = odoo_for($admin);
-    my ($provider) = @{ $a->model('payment.provider')->search_read( [ [ 'code', '=', 'stripe' ] ], [ 'name', 'state' ] ) };
-    my ($method) = @{ $a->model('payment.method')->search_read( [ [ 'code', '=', 'card' ] ], ['name'], context => { active_test => $F }, limit => 1 ) };
-    SKIP: {
-        skip 'no Stripe provider or card method on this instance', 2 if !$provider || !$method;
-        fact( 'the provider', "Stripe is $provider->{state} (this test never changes it)" );
-        my $A2 = read_order( $so{A} );
-        my $before = scalar @{ $svc->model('payment.transaction')->search( [ [ 'sale_order_ids', 'in', [ $so{A} ] ] ] ) };
-        my $e = caught { $svc->model('payment.transaction')->create( { provider_id => $provider->{id}, payment_method_id => $method->{id}, reference => "$stamp-S01",
-            amount => $A2->{amount_total}, currency_id => $A2->{currency_id}[0], partner_id => $partner, provider_reference => "pi_MADEUP_$stamp", sale_order_ids => [ [ 6, 0, [ $so{A} ] ] ] } ) };
-        ok( $e, 'S-0.1: the service login cannot create a payment.transaction' );
-        like( msg($e), qr/not allowed to access 'Payment Provider' \(payment\.provider\)/, '... Odoo\'s refusal names the provider model' );
-        is( scalar @{ $svc->model('payment.transaction')->search( [ [ 'sale_order_ids', 'in', [ $so{A} ] ] ] ) }, $before, '... and nothing was made' );
-        fact( 'S-0.1', ( msg($e) =~ s/\s+/ /gr ) );
-        # what the order's payable answer says of it: no transaction
-        is_deeply( payable( order => $A2->{name}, access_token => "tok-$stamp-A" )->{transactions}, [], 'the order has no transaction' );
-    }
+    my ($prov) = @{ $svc->model('payment.provider')->search_read( [ [ 'code', '=', 'stripe' ] ], [qw(name state journal_id)] ) };
+    ok( $prov, 'the Stripe provider is readable by the service login' );
+    $stripe_id = $prov->{id};
+    my ($line) = @{ $svc->model('account.payment.method.line')->search_read( [ [ 'payment_provider_id', '=', $stripe_id ], [ 'payment_type', '=', 'inbound' ] ], [qw(journal_id)] ) };
+    $postings_json = JSON::PP->new->canonical->encode( { journal_id => $prov->{journal_id}[0], payment_method_line_id => $line->{id} } );
+    fact( 'postings', "the provider's own journal $prov->{journal_id}[0] and its inbound method line $line->{id}" );
+    make( 'F', qty => 1 );
+    my $Fo = read_order( $so{F} );
+    my $pf = payable( order => $Fo->{name}, access_token => "tok-$stamp-F" );
+    is( $pf->{payable}, 1, 'a fresh quotation is payable' );
+    my $pi = "pi_MADEUP_${stamp}_F";
+    my ( $plan, $res, $r ) = rec( $Fo, version => $pf->{version}, pi => $pi );
+    ok( $res->ok, 'pay.record applies' ) or diag JSON::PP->new->canonical->encode( $res->to_hash );
+    is( $plan->changes->[0]{bucket}, 'record', '... as bucket record' );
+    my ($tx) = @{ $svc->model('payment.transaction')->search_read( [ [ 'provider_reference', '=', $pi ] ], [qw(reference state amount currency_id partner_id sale_order_ids is_post_processed payment_id operation payment_method_id state_message last_state_change provider_id)] ) };
+    ok( $tx, 'Odoo holds the transaction' );
+    is_deeply( [ $tx->{state}, $tx->{provider_id}[0], $tx->{sale_order_ids}[0], $tx->{partner_id}[0] ], [ 'done', $stripe_id, $so{F}, $partner ], '... done, for the provider, the order and its partner' );
+    is( $tx->{reference}, $Fo->{name}, '... with Odoo\'s own reference for a sale order, the order\'s name' );
+    ok( $tx->{last_state_change}, '... last_state_change is set, which the cron\'s search needs' );
+    like( $tx->{state_message}, qr/\Q$pi\E.*ch_MADEUP.*cs_MADEUP.*txn_MADEUP.*fee 0\.46 GBP.*net 13\.94 GBP.*livemode false/, '... Stripe\'s other ids are its note (the transaction has no chatter on 18.0)' );
+    ok( !$tx->{is_post_processed} && !$tx->{payment_id}, '... not post-processed yet, no payment' );
+    is( $r->{post_processed}, 0, 'the report says post_processed 0' );
+    is( read_order( $so{F} )->{state}, 'draft', '... the order is still a draft until the cron runs' );
+    fact( 'recorded', "transaction $tx->{reference} (id $r->{transaction}) state $r->{state}, post_processed $r->{post_processed}" );
+    # the retry before the cron: recorded, nothing written
+    my ( $p2, undef, $r2 ) = rec( $Fo, version => $pf->{version}, pi => $pi );
+    is( $p2->changes->[0]{bucket}, 'recorded', 'a retry before the cron plans bucket recorded' );
+    is_deeply( [ @$r2{qw(outcome created post_processed transaction)} ], [ 'recorded', 0, 0, $r->{transaction} ], '... and answers recorded with the same transaction, post_processed 0' );
+    is( scalar @{ $svc->model('payment.transaction')->search( [ [ 'provider_reference', '=', $pi ] ] ) }, 1, '... one transaction' );
+    # THE HARNESS runs Odoo's cron, as the administrator (OOM never does)
+    my $adm = odoo_for($admin);
+    my ($cron) = @{ $adm->model('ir.cron')->search_read( [ [ 'cron_name', '=', 'Payment: Post-process transactions' ] ], [ 'active', 'cron_name' ] ) };
+    ok( $cron && $cron->{active}, 'Odoo\'s post-processing cron is active' );
+    diag 'HARNESS: running payment.cron_post_process_payment_tx as the administrator (OOM never does)';
+    $adm->model('ir.cron')->call( 'method_direct_trigger', [ [ $cron->{id} ] ] );
+    my ($tx2) = @{ $svc->model('payment.transaction')->search_read( [ [ 'provider_reference', '=', $pi ] ], [qw(is_post_processed payment_id state)] ) };
+    ok( $tx2->{is_post_processed}, 'the cron post-processed the transaction: is_post_processed true' );
+    ok( $tx2->{payment_id}, '... and made a payment' );
+    my ($pay) = @{ $svc->model('account.payment')->read( [ $tx2->{payment_id}[0] ], [qw(journal_id payment_method_line_id state amount partner_id payment_transaction_id amount_available_for_refund payment_type)] ) };
+    is_deeply( [ $pay->{journal_id}[0], $pay->{payment_method_line_id}[0], $pay->{state}, $pay->{payment_type} ], [ $prov->{journal_id}[0], $line->{id}, 'in_process', 'inbound' ], '... on the provider\'s journal and method line, posted (in process: Odoo waits for the bank statement)' );
+    is( $pay->{amount}, $Fo->{amount_total}, '... for the order\'s total' );
+    is( $pay->{payment_transaction_id}[0], $r->{transaction}, '... and linked to OOM\'s transaction' );
+    is( read_order( $so{F} )->{state}, 'sale', 'the order is confirmed' );
+    # the retry after the cron: recorded, post_processed now true
+    my ( undef, undef, $r3 ) = rec( $Fo, version => $pf->{version}, pi => $pi );
+    is_deeply( [ @$r3{qw(outcome created post_processed journal order_state)} ], [ 'recorded', 0, 1, $prov->{journal_id}[0], 'sale' ], 'a retry answers recorded with post_processed 1, the payment\'s journal and the order confirmed' );
+    ok( $r3->{payment}, '... and the payment\'s id' );
+    my $already = payable( order => $Fo->{name}, access_token => "tok-$stamp-F" );
+    is_deeply( [ @$already{qw(payable refusal)} ], [ 0, 'already-paid' ], 'pay.payable now says already-paid' );
+    is_deeply( [ map { $_->{state} } @{ $already->{transactions} } ], ['done'], '... with the transaction done' );
+    # Refund is offered: Odoo's wizard reads the payment and says what the provider and method support; no refund is sent
+    my $amount_avail = $svc->model('account.payment')->read( [ $pay->{id} ], ['amount_available_for_refund'] )->[0]{amount_available_for_refund};
+    is( $amount_avail, $Fo->{amount_total}, 'Odoo offers Refund: the payment has its whole amount available for refund' );
+    my $wiz = $svc->model('payment.refund.wizard')->create( {}, context => { active_id => $pay->{id}, active_model => 'account.payment' } );
+    my ($w) = @{ $svc->model('payment.refund.wizard')->read( [$wiz], [qw(support_refund amount_to_refund has_pending_refund transaction_id)] ) };
+    is_deeply( [ $w->{support_refund}, $w->{has_pending_refund}, $w->{transaction_id}[0] ], [ 'partial', 0, $r->{transaction} ], 'the refund wizard supports a partial refund of OOM\'s transaction, none pending' );
+    is( $w->{amount_to_refund}, $Fo->{amount_total}, '... for the whole amount' );
+    ok( !( grep { $_->{reference} } @{ $svc->model('payment.transaction')->search_read( [ [ 'source_transaction_id', '=', $r->{transaction} ] ], ['reference'] ) } ), 'no refund transaction exists: none was sent (that is a request to Stripe)' );
+    fact( 'refund', "offered (amount available $amount_avail, wizard support $w->{support_refund}); the refund transaction and its source_transaction_id are made by Odoo only when the request goes to Stripe, which this test never does" );
+
+    # the refusals
+    my $e = rec_plan( $Fo, version => $pf->{version}, pi => $pi, amount => '99.00' );
+    is( code_of($e), 'refused/conflict', 'the same PaymentIntent with another amount is refused conflict' );
+    like( msg($e), qr/field amount/, '... naming amount' );
+    make( 'G', qty => 1 );
+    my $Go = read_order( $so{G} );
+    my $pg = payable( order => $Go->{name}, access_token => "tok-$stamp-G" );
+    $e = rec_plan( $Go, version => $pg->{version}, pi => $pi );
+    is( code_of($e), 'refused/conflict', 'the same PaymentIntent for another order is refused conflict' );
+    like( msg($e), qr/field order/, '... naming order' );
+    $svc->model('sale.order.line')->write( [ $Go->{order_line}[0] ], { product_uom_qty => 4 } );
+    $e = rec_plan( read_order( $so{G} ), version => $pg->{version}, pi => "pi_MADEUP_${stamp}_G" );
+    is( code_of($e), 'refused/changed', 'a line changed since the version: refused changed' );
+    my $pg2 = payable( order => $Go->{name}, access_token => "tok-$stamp-G" );
+    like( msg($e), qr/\Q$pg2->{version}\E/, '... the message gives the new version' );
+    $e = rec_plan( read_order( $so{G} ), version => $pg2->{version}, pi => "pi_MADEUP_${stamp}_G", postings => JSON::PP->new->canonical->encode( { journal_id => $prov->{journal_id}[0] + 1, payment_method_line_id => $line->{id} } ) );
+    is( code_of($e), 'refused/postings-mismatch', 'postings that are not the provider\'s own: refused postings-mismatch' );
+    like( msg($e), qr/journal_id: given \d+, the provider's journal is $prov->{journal_id}[0]/, '... naming both values' );
+    $e = rec_plan( read_order( $so{G} ), version => $pg2->{version}, pi => "pi_MADEUP_${stamp}_G", amount => '1.00' );
+    is( code_of($e), 'refused/amount-mismatch', 'another amount than the order\'s total: refused amount-mismatch' );
+    is( scalar @{ $svc->model('payment.transaction')->search( [ [ 'sale_order_ids', 'in', [ $so{G} ] ] ] ) }, 0, 'the refused calls made no transaction' );
+    fact( 'refusals', 'conflict (amount, order), changed (with the new version), postings-mismatch, amount-mismatch' );
 }
 
 # ---- the audit names the person and the service login ------------------------------------------------------------------------------

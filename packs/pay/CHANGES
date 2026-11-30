@@ -6,6 +6,8 @@ pay 1.0.0
     refused/not-found, as a missing order is.
   - pay.choices: the bank and cash journals, their inbound payment method lines (with each provider's id) and, where the login
     may read them, the providers; otherwise providers is null with Odoo's refusal.
+  - pay.record (S-6): the PaymentIntent recorded as a draft payment.transaction written done; Odoo's cron posts the payment.
+    Idempotent first, then version, amount, payable and postings; refused/not-permitted when the login cannot read
+    payment.provider (the operator makes a read-only group: README), refused/postings-mismatch when the caller's journal or
+    method line is not the provider's own. The report carries post_processed.
   - Postings are the caller's; nothing is defaulted.
-  - pay.record is not built: S-0 found the service login cannot create a payment.transaction and Odoo 18.0 has no public path to
-    done (README, "Why pay.record is held").

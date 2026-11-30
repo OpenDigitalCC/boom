@@ -8,18 +8,18 @@ It is for the sites agent (spec: `docs/specs/pay-48.md`). Each operation lists i
 packs/pay/
   pack.yaml        name pay, version 1.0.0, series [18]
   lib/Odoo/Pack/Pay/*.pm
-  t/               10-pay.t (offline, on an Odoo 18.0 shaped fake), 20-pay-live.t (shop18)
+  t/               10-pay.t (offline, on an Odoo 18.0 shaped fake that makes the transaction as Odoo does), 20-pay-live.t (shop18)
 ```
 
-A server that is not Odoo 18, or whose `payment`, `sale`, `account_payment` or `website_sale` models are missing, is refused `refused/not-applicable` by every operation, naming the series or the module. 16, 17 and 19 are not probed (the owner's ruling of 30/11/2026).
+The pack is for Odoo 18.0. A server that is not Odoo 18, or whose `payment`, `sale`, `account_payment` or `website_sale` models are missing, is refused `refused/not-applicable` by every operation, naming the series or the module. 16, 17 and 19 are not probed (the owner's ruling of 30/11/2026).
 
-# What is built, and what is held
+# What the pack does
 
-`pay.payable` and `pay.choices` are built and proved. **`pay.record` is not built.** The spec's first step (S-0) found that it cannot be done with the shop's service login and public methods, and says to stop and report. What was found, and the choices, are under "Why pay.record is held" below.
+`pay.payable` says whether an order can be paid and for how much; `pay.choices` lists what a site selects its postings from; `pay.record` records the payment Stripe took as Odoo's own transaction, which Odoo's cron then posts. Odoo gets one right the shop login does not have by default (read on `payment.provider`), which the operator gives ("What the operator makes in Odoo").
 
 # Who each call runs as
 
-`pay.payable` declares `acts_for` as the shop pack does (`packs/shop/README.md`, "Who each call runs as"): the request carries the credential of the signed-in customer, Odoo says who that is, and the reads go through the service login (`act_as_conf`). A request that runs as the service login itself is `refused/no-person`; a configuration without a service credential is `refused/no-service-credential`. The audit names the person (`login`, `uid`) and the service login (`via`). No parameter names a person.
+`pay.payable` and `pay.record` declare `acts_for` as the shop pack does (`packs/shop/README.md`, "Who each call runs as"): the request carries the credential of the signed-in customer, Odoo says who that is, and the reads go through the service login (`act_as_conf`). A request that runs as the service login itself is `refused/no-person`; a configuration without a service credential is `refused/no-service-credential`. The audit names the person (`login`, `uid`) and the service login (`via`). No parameter names a person.
 
 `pay.choices` acts for no one: it runs as the login of the configuration, for a site's settings screen.
 
@@ -87,28 +87,81 @@ Report:
 
 A fault that is not an access refusal is raised, not reported as a missing right.
 
-# Why pay.record is held
+# Writes
 
-`pay.record` was to create a `payment.transaction` for the provider, bring it to done and read back the payment it made. On shop18 as the service login `svc.shop18@shop.example` (Sales User, Contact Creation, Billing), with `docs/MAPPER-SPEC.md` section 9 holding the evidence of each:
+## pay.record
 
-1. **Reading a provider (S-0.1): refused.** Creating a `payment.transaction` reads `payment.provider` (`provider.code`) for every row, and only `base.group_system` may. Live: `create` answered "You are not allowed to access 'Payment Provider' (payment.provider) records ... Administration/Settings". The transaction cannot be made by this login at all.
-2. **Bringing it to done (S-0.2): no public path.** `_set_done` and `_post_process` are private. Writing `state` is allowed but does nothing else. Post-processing (the order confirmed, the payment made and posted, `is_post_processed` true) runs from the cron `payment.cron_post_process_payment_tx` (run by Odoo, active only while a provider is enabled; on shop18 it is inactive and Stripe is disabled), from the website's status route for a visitor's own session, or from `account.payment.action_post` for a payment made with a token (which first sends the provider a payment request).
-3. **The postings a caller gives (S-0.3): not applicable by that path.** Odoo's payment takes the provider's own journal and the inbound method line of that journal that names the provider. A caller's journal and method line could be checked against the provider's but not applied, and the provider's `journal_id` is not readable by this login. On shop18 Stripe has no journal and no method line names it.
-4. **Refund (S-0.4): proved in source only.** Odoo offers Refund on the `account.payment` that holds the transaction; the refund transaction points back by `source_transaction_id`; Stripe's refund sends the transaction's `provider_reference` as `payment_intent`; a disabled provider stops it before anything is sent. Not run: there is no transaction, and no Stripe test key.
+Record a card payment the provider (Stripe's hosted Checkout) took outside Odoo, as Odoo's own `payment.transaction`. Odoo does the posting; this operation does two public ORM calls through the service login and nothing else: it creates the transaction in state `draft` (the provider, the amount, the order's currency and partner, the order in `sale_order_ids`, `provider_reference` the PaymentIntent id, `operation` `online_redirect`, the provider's card payment method, and Odoo's own reference, which for a sale order is the order's name) and writes its `state` `done`. It never calls Odoo's cron or a private method. Odoo's post-processing cron (`payment.cron_post_process_payment_tx`, every ten minutes) then makes and posts the payment on the provider's journal, confirms the order and sets `is_post_processed`.
 
-Choices for the owner (none is taken here; OOM adds no right, group, sudo or private call):
+It is planned and applied like any OOM write, by the person who planned it and no one else (`acts_for`, as `pay.payable`). Parameters, all required:
 
-- Give the login a read-only access row on `payment.provider` in Odoo. That makes the create work and still leaves the post-processing to Odoo's cron, which needs a provider enabled (in test mode, with keys) and a journal and method line configured on it: the payment would appear within ten minutes, on the provider's journal, and `pay.record` could check the caller's postings against that provider instead of applying them.
-- Add a public method to an Odoo module (the owner's own addon) that post-processes a transaction under Odoo's rights, and let `pay.record` call it. That is Odoo code, not OOM's.
-- Take the payment as an `account.payment` the caller's postings make directly (create and post, public methods the login may call). No `payment.transaction` is made, so Odoo's Refund (S-0.4) is not offered for it.
+```text
+provider              text      stripe (the only provider)
+provider_id           integer   the Odoo payment.provider id, from the site's config (pay.choices lists them)
+order                 text      the quotation's name, S00042
+version               text      the version pay.payable gave
+amount                decimal   text such as 14.40, in currency; above 0
+currency              text      the ISO code, GBP
+payment_intent        text      Stripe's PaymentIntent id, pi_...: the transaction's provider_reference
+charge, checkout_session, balance_transaction   text   Stripe's ids
+fee, net              decimal   text, in fee_currency; 0 or more
+fee_currency          text      the ISO code
+paid_at               text      ISO 8601 in UTC, 2026-11-30T09:05:00Z
+livemode              json      a JSON boolean, true or false
+postings              json      { "journal_id": N, "payment_method_line_id": N }, both required
+```
+
+Any other form is refused `usage`, naming the field (`postings.journal_id` for a posting). **Postings come from the caller and nothing is defaulted:** a call without `postings`, or with one key, is `usage`; a key Odoo cannot honour is `usage`.
+
+The rules run in this order, so a retry after a success is `recorded`, never `already-paid`:
+
+1. **Idempotent on (provider, PaymentIntent).** A transaction that holds the PaymentIntent for that provider answers `recorded` with its ids and changes nothing. If its amount, currency or order differs from the call's it is `refused/conflict`, naming the field (`amount`, `currency` or `order`).
+2. The provider is readable: otherwise `refused/not-permitted` (below). A provider id that is not there, or is not Stripe, is `refused/no-provider`.
+3. **Version.** Recomputed from Odoo; a difference is `refused/changed`, whose message gives the new version.
+4. **Amount and currency** must equal the order's total and currency, else `refused/amount-mismatch` (an order with a total of 0 has no amount to record).
+5. **Payable.** The `pay.payable` reasons: `refused/cancelled`, `refused/already-paid` (another transaction is done or authorized), `refused/not-a-quotation`, `refused/expired`, `refused/nothing-to-pay`.
+6. **Postings.** `refused/provider-disabled` when the provider's state is disabled. The caller's `journal_id` and `payment_method_line_id` are checked against the provider's own journal and its one inbound method line, read from Odoo; a difference is `refused/postings-mismatch`, naming both values (`journal_id: given 7, the provider's journal is 6`). OOM never overrides Odoo's posting. A provider with no card payment method is `refused/no-payment-method`.
+
+The plan is the one change: bucket `record` (bucket `recorded` when the PaymentIntent is already held), a `custom` change that says it cannot be undone by OOM (a posted payment is reversed in Odoo by Refund). The rules 1 to 6 run at plan time and again at apply, so a quotation that changed between the two is `refused/changed` at apply.
+
+The answer is the custom entry of the result (`custom[0].returned`):
+
+- `outcome` (`recorded`), `created` (1 when this call made the transaction, 0 for a retry).
+- `transaction` (integer), `reference` (text), `state` (text, `done`), `provider_reference` (text).
+- `post_processed` (boolean): Odoo's `is_post_processed`. Until the cron has run it is 0, the order is still a draft and `payment` is null. A later call with the same PaymentIntent answers `recorded` with the current value, so a caller polls by retrying.
+- `payment` (integer or null), `payment_state` (text), `journal` (the payment's journal id), `order` (name) and `order_state` (text).
+- The result's `custom[0].created` names what Odoo made: `payment.transaction N (reference, done)`. Stripe's other ids (charge, session, balance transaction, fee, net, paid_at, livemode) are one note in the transaction's `state_message` ("Message" in Odoo): the transaction has no chatter on 18.0 (`payment.transaction` is not a `mail.thread`).
+
+# What the operator makes in Odoo
+
+OOM holds no configuration and never makes any of this at call time. On a site's Odoo 18.0 the operator makes, once:
+
+1. **A group of its own with one read-only access row on `payment.provider`.** Odoo gives that model to Settings (`base.group_system`) alone, and creating a payment transaction reads the provider. In Settings, Technical, make a group named `OOM: read payment providers`; then an access row (Technical, Security, Access Rights) named for it, model `payment.provider`, that group, Read ticked and Write, Create and Delete not. Add the service login to the group. The login's other groups stay Sales User (`sales_team.group_sale_salesman_all_leads`), Contact Creation and Billing (`account.group_account_invoice`).
+2. **The Stripe provider**, in test or enabled state (not disabled), with its keys, and its **journal** (a bank journal). Odoo makes the inbound payment method line that names the provider when the journal is set.
+3. **Odoo's post-processing cron** active: "Payment: Post-process transactions". Odoo switches it on itself while some provider is not disabled; the operator checks it.
+
+Then `pay.choices` lists the providers, journals and method lines, and the site's config holds the provider's id and, for `postings`, the provider's journal id and its inbound method line id. On OOM's own shop18 `scripts/shop-seed.pl --name shop18 --keys-dir tmp/shop18-secrets` makes all of this as Odoo's administrator through the ORM (placeholder keys marked as such, never a real key); it is idempotent.
+
+`refused/not-permitted` is what `pay.record` answers when the login cannot read the provider. Its message names the right (`payment.provider`), and its fix says what to make.
+
+# Refund
+
+Odoo's Refund is offered on the payment that the cron makes from OOM's transaction (the payment holds the transaction; its `amount_available_for_refund` is the whole amount while the provider and the card method support refunds), and Odoo's refund wizard reads `support_refund` `partial`. Sending the refund is a request to Stripe: Odoo then makes the refund transaction, whose `source_transaction_id` is OOM's, and asks Stripe to refund the transaction's `provider_reference` as the `payment_intent`. That needs a real Stripe key and is the operator's act in Odoo; nothing in this pack and none of its tests sends it.
 
 # Refusals
 
 ```text
 refused/not-applicable   the server is not Odoo 18, or lacks a model the pack stands on (names it)
-refused/no-service-credential   the config names no act_as_conf or act_as (pay.payable)
-refused/no-person        no person: the credential is not accepted, or the request runs as the service login (pay.payable)
-refused/not-found        a named order that is not there or whose token does not match (pay.payable)
+refused/no-service-credential   the config names no act_as_conf or act_as (pay.payable, pay.record)
+refused/no-person        no person: the credential is not accepted, or the request runs as the service login (pay.payable, pay.record)
+refused/not-found        a named order that is not there or whose token does not match (pay.payable); an order that is not there (pay.record)
+refused/not-permitted    the login cannot read payment.provider (pay.record)
+refused/no-provider, refused/provider-disabled, refused/no-payment-method   the provider id is not a Stripe provider of this Odoo, is disabled, or has no card method (pay.record)
+refused/conflict         the PaymentIntent is held for another amount, currency or order (pay.record)
+refused/changed         the quotation's version is not the one given (pay.record)
+refused/amount-mismatch  the amount or currency is not the order's (pay.record)
+refused/cancelled, refused/already-paid, refused/not-a-quotation, refused/expired, refused/nothing-to-pay   the order cannot be paid (pay.record)
+refused/postings-mismatch   the postings are not the provider's own (pay.record)
 refused/no-website       the website is not there (pay.payable, a basket)
 usage                    a parameter is missing, mistyped, empty or unknown; a person, a journal or a posting is never a parameter
 ```
@@ -118,15 +171,17 @@ usage                    a parameter is missing, mistyped, empty or unknown; a p
 ```text
 sale.order            read, search_read
 sale.order.line       search_read
-payment.transaction   search_read
+payment.transaction   search_read, read; create and write (pay.record)
 res.currency          read
 website               search_read
+payment.provider      read (pay.record)
+payment.method, account.payment   read (pay.record)
 account.journal, account.payment.method.line   search_read (pay.choices)
-payment.provider      search_read (pay.choices; an access refusal is reported, not raised)
+payment.provider      search_read (pay.choices; an access refusal is reported, not raised: providers is null)
 ```
 
-Nothing is written. No call reaches a payment provider.
+Only pay.record writes, and only the transaction. No call reaches a payment provider, and OOM never runs a cron.
 
 # Tests
 
-`./scripts/run-tests.sh --pack pay` runs `packs/pay/t/10-pay.t` against the fake. `20-pay-live.t` runs on shop18 (`ODOO_OOM_LIVE_PAY=1`, `ODOO_OOM_OPS_CONF`, `ODOO_OOM_PAY_DIR`; it is part of `scripts/release-proof.sh`): quotations made under a stamp, never a call to Stripe.
+`./scripts/run-tests.sh --pack pay` runs `packs/pay/t/10-pay.t` against the fake. `20-pay-live.t` runs on shop18 (`ODOO_OOM_LIVE_PAY=1`, `ODOO_OOM_OPS_CONF`, `ODOO_OOM_PAY_DIR`; it is part of `scripts/release-proof.sh`): quotations made under a stamp and a made-up PaymentIntent id (`pi_MADEUP_...`), never a call to Stripe. The test harness, not OOM, runs Odoo's post-processing cron once as Odoo's administrator, in place of the ten minutes Odoo waits.
