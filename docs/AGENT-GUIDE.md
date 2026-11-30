@@ -973,7 +973,7 @@ The installed package has no scripts. These live in the repository (`/srv/projec
 | `run-tests.sh [--summary] [--pack name] [t/file]` | the offline suite (core and every pack's `t/`); `--pack` runs one pack's tests; `--summary` keeps the log in `tmp/test-log.txt` and prints the closing lines |
 | `live-proof.sh [16] [t/file...]` | `t/83` and `t/85` against the local series, every live gate set |
 | `live-series.sh <S>` | the whole live suite on one series |
-| `release-proof.sh` | the release proof: the offline suite, then every live proof on 16, 18, oomhr18 and shop16, logged to `tmp/proof-<version>-*.log`; ends `release-proof: PASS` or `FAIL` with the failing files |
+| `release-proof.sh` | the release proof: the offline suite, then every live proof on 16, 18, oomhr18, shop16, shop18 and the pay pack on shop18, logged to `tmp/proof-<version>-*.log`; ends `release-proof: PASS` or `FAIL` with the failing files |
 | `worktree-add.sh <name>` | a worktree on branch `build/<name>` for a spec-driven build |
 | `worktree-merge.sh <name>` | merge with `--no-ff`; append-only conflicts keep both sides and stop for a look; `--finish <name>` commits them and removes the worktree |
 | `commit.sh [path...]` | stage and commit with the message written to `tmp/commit-msg.txt` |

@@ -57,18 +57,23 @@ declared scope; per-series logical profiles (`profiles/`). First
 function packs: CRM (`crm.inspect`, `crm.export`, `crm.import`,
 `crm.tag`, `crm.assign`), messages (`comms.render`, `comms.send`) and
 mailing over Odoo's mass mailing (`mailing.*`: lists, contacts, a mailshot,
-its test, send and progress).
+its test, send and progress). Packs that ship apart from the library, in
+`packs/` (`packs/README.md`): `shop` (an online shop page, Odoo 16 and 18.0),
+`pay` (a card payment taken outside Odoo, 18.0), `credit`, `recon` and
+`crm_page`.
 Guide: `docs/OPS.md`.
 
-## Two packages
+## Three packages
 
-The Debian build makes two binary packages from this tree. `libodoo-oom-perl`
-is OOM itself: the mapper, the operations layer and `oom-ops`. `odoo-oom-tools`
-is the workflow built on it: `oom-accounts` (accounts and roles for an external
+The Debian build makes three binary packages from this tree. `libodoo-oom-perl`
+is OOM itself: the mapper, the operations layer and `oom-ops`.
+`odoo-oom-packs` holds the packs of `packs/`, without their tests.
+`odoo-oom-tools` is the workflow built on it: `oom-accounts` (accounts and roles for an external
 application) and `oom-mailshot` (a mailing from contacts to progress), modules
 `Odoo::Tools::*`. A tool composes operations and carries the rules around them;
-OOM stays the primitives. The tools package depends on the library of the same
-version.
+OOM stays the primitives. The tools package (which also holds `oomd`, the
+resident OOM, and its systemd user unit) depends on the library of the same
+version; the packs package on that version or later.
 
 ## Documentation
 

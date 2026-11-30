@@ -146,7 +146,7 @@ Then `pay.choices` lists the providers, journals and method lines, and the site'
 
 # Refund
 
-Odoo's Refund is offered on the payment that the cron makes from OOM's transaction (the payment holds the transaction; its `amount_available_for_refund` is the whole amount while the provider and the card method support refunds), and Odoo's refund wizard reads `support_refund` `partial`. Sending the refund is a request to Stripe: Odoo then makes the refund transaction, whose `source_transaction_id` is OOM's, and asks Stripe to refund the transaction's `provider_reference` as the `payment_intent`. That needs a real Stripe key and is the operator's act in Odoo; nothing in this pack and none of its tests sends it.
+Odoo's Refund is offered on the payment that the cron makes from OOM's transaction (the payment holds the transaction; its `amount_available_for_refund` is the whole amount while the provider and the card method support refunds), and Odoo's refund wizard reads `support_refund` `partial`. Sending the refund is a request to Stripe: Odoo then makes the refund transaction, whose `source_transaction_id` is OOM's, and asks Stripe to refund the transaction's `provider_reference` as the `payment_intent`. That needs a real Stripe key and is the operator's act in Odoo; nothing in this pack and none of its tests sends it. So far the refund transaction's `source_transaction_id` is proved from Odoo 18.0's source only (`payment_transaction.py`, MAPPER-SPEC section 9). The live proof is to run on the explore platform, which is not live, with Stripe sandbox keys: a PaymentIntent confirmed with a test card, recorded by `pay.record`, posted by the cron, then refunded from Odoo. No Stripe key is kept on the development host.
 
 # Refusals
 

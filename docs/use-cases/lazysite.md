@@ -62,6 +62,23 @@ An application that consumes OOM ships its role file or files with it - the grou
 
 A lazysite site's own data tables are a Source: the `lazysite-table` reader reads them through the platform's manager API (`data-export`, read only) with a token kept in a 600-mode file, and several tables can be joined in a mapping so an operation such as `stock.dispatch` plans from what the site's users recorded. The manager API is the protocol and the only coupling; OOM holds no copy of the tables and writes nothing back.
 
+## A shop sells from Odoo
+
+The `shop` pack (Odoo 16 and 18.0, `packs/shop/README.md`) gives a shop page what Odoo's own website shop has:
+- the catalogue, a product, and stock as bands;
+- the signed-in customer's basket, address, delivery method and confirmation;
+- their orders.
+
+Every call acts for the customer: the request's credential is theirs, and a service login with Sales User writes what Odoo's shop code would write for them. Prices are Odoo's own, from an `onchange` of a new order for their partner. The platform renders and keeps the session; Odoo keeps the order.
+
+## A payment taken outside Odoo
+
+The platform takes the card through Stripe-hosted Checkout, and Odoo keeps the accounts. The `pay` pack (Odoo 18.0, `packs/pay/README.md`) carries the facts between them:
+- `pay.payable` says whether a quotation can be paid now and for how much. It also gives the quotation's `version`, which the platform carries into Checkout.
+- `pay.record` records the provider's payment as Odoo's own transaction after Stripe confirms it. It is idempotent on the PaymentIntent and refused if the quotation changed since its `version`. Odoo's post-processing cron then posts the payment and confirms the order, and Odoo's own Refund works from it.
+
+The postings (the journal and the payment method line) are the site's configuration, picked once from what `pay.choices` lists and stored by the platform. OOM checks them against the provider's own and never holds or defaults one. The operator gives the service login one read-only group on payment providers and enables the provider in Odoo; the README says exactly what to make.
+
 ## A page lists the runs
 
 Every run is a record the platform can read without a database: `Odoo::Ops::Runs->new( dir => $runs_dir )->list( state => 'planned' )` answers the plans waiting, with the operation, the bucket counts, who planned each and when it expires, and `get` one run with the paths of its plan, journal and result. A page that shows a plan for confirmation calls `approve` with the signed-in person as `by` and a note, then applies; an apply of a plan nobody approved, approved as a different plan or left past its time is refused by code (`unapproved`, `approval-stale`, `expired`), so the page can say which. The registry is the page's list; the journal stays the audit.
