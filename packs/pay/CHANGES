@@ -1,0 +1,11 @@
+pay 1.0.0
+  The pay pack (docs/specs/pay-48.md), Odoo 18.0 only: any other series is refused not-applicable.
+  - pay.payable: whether a quotation (named with its portal token) or the signed-in customer's basket can be paid; the
+    refusal when it cannot (cancelled, already-paid, not-a-quotation, expired, nothing-to-pay), the facts beside it, the
+    amount, currency, partner name and the quotation's version (v1: and a SHA-256 of the totals and lines). A wrong token is
+    refused/not-found, as a missing order is.
+  - pay.choices: the bank and cash journals, their inbound payment method lines (with each provider's id) and, where the login
+    may read them, the providers; otherwise providers is null with Odoo's refusal.
+  - Postings are the caller's; nothing is defaulted.
+  - pay.record is not built: S-0 found the service login cannot create a payment.transaction and Odoo 18.0 has no public path to
+    done (README, "Why pay.record is held").
