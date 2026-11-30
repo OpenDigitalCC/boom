@@ -63,10 +63,13 @@ sub world ($class = __PACKAGE__, %o) {
             },
             'product.pricelist' => { name => $c->() }, 'account.fiscal.position' => { name => $c->() }, 'delivery.carrier' => { name => $c->() },
             'product.product' => { name => $c->() }, 'uom.uom' => { name => $c->() }, 'account.tax' => { name => $c->() },
-            'payment.provider' => { name => $c->(), code => $c->(), state => $sel->(), journal_id => $m2o->('account.journal') },
+            'payment.provider' => { name => $c->(), code => $c->(), state => $sel->(), journal_id => $m2o->('account.journal'), payment_method_ids => $m2m->('payment.method') },
+            'payment.method' => { name => $c->(), code => $c->(), active => $bool->() },
+            'account.payment' => { journal_id => $m2o->('account.journal'), payment_method_line_id => $m2o->('account.payment.method.line'), amount => $num->(), state => $sel->(), payment_transaction_id => $m2o->('payment.transaction') },
             'payment.transaction' => {
                 provider_id => $m2o->('payment.provider'), reference => $c->(), provider_reference => $c->(), amount => $num->(), currency_id => $m2o->('res.currency'),
-                partner_id => $m2o->('res.partner'), state => $sel->(), sale_order_ids => $m2m->('sale.order'),
+                partner_id => $m2o->('res.partner'), state => $sel->(), sale_order_ids => $m2m->('sale.order'), payment_method_id => $m2o->('payment.method'),
+                operation => $sel->(), is_post_processed => $bool->(), payment_id => $m2o->('account.payment'), state_message => $c->(), last_state_change => $c->(),
             },
             'account.journal' => { name => $c->(), type => $sel->(), sequence => $int->(), inbound_payment_method_line_ids => $m2m->('account.payment.method.line') },
             'account.payment.method.line' => { name => $c->(), journal_id => $m2o->('account.journal'), payment_provider_id => $m2o->('payment.provider'), payment_type => $sel->() },
@@ -95,7 +98,8 @@ sub world ($class = __PACKAGE__, %o) {
                 { id => 8, name => 'Customer Invoices', type => 'sale', sequence => 5 },
                 { id => 9, name => 'Miscellaneous', type => 'general', sequence => 6 },
             ],
-            'payment.provider' => [ { id => 14, name => 'Stripe', code => 'stripe', state => 'disabled', journal_id => 6 }, { id => 15, name => 'Other', code => 'custom', state => 'test', journal_id => 7 } ],
+            'payment.provider' => [ { id => 14, name => 'Stripe', code => 'stripe', state => 'test', journal_id => 6, payment_method_ids => [42] }, { id => 15, name => 'Other', code => 'custom', state => 'test', journal_id => 7 } ],
+            'payment.method' => [ { id => 42, name => 'Card', code => 'card', active => 1 }, { id => 43, name => 'Bank', code => 'bank_transfer', active => 1 } ],
             'account.payment.method.line' => [
                 { id => 1, name => 'Manual Payment', journal_id => 6, payment_provider_id => undef, payment_type => 'inbound' },
                 { id => 2, name => 'Manual Payment', journal_id => 6, payment_provider_id => undef, payment_type => 'outbound' },
@@ -129,13 +133,33 @@ sub world ($class = __PACKAGE__, %o) {
                 { id => 111, order_id => 11, product_id => 101, product_uom_qty => 1, product_uom => 1, price_unit => 1, discount => 0, tax_id => [], price_subtotal => 1, price_total => 1.2, display_type => undef, is_delivery => 0, sequence => 10 },
             ],
             'payment.transaction' => [
-                { id => 1, provider_id => 14, reference => 'S00003', provider_reference => 'pi_TEST_1', amount => 9.6, currency_id => 1, partner_id => 70, state => 'done', sale_order_ids => [3] },
+                { id => 1, provider_id => 14, reference => 'S00003', provider_reference => 'pi_TEST_1', amount => 9.6, currency_id => 1, partner_id => 70, state => 'done', is_post_processed => 1, sale_order_ids => [3] },
                 { id => 2, provider_id => 14, reference => 'S00007', provider_reference => 'pi_TEST_2', amount => 4.8, currency_id => 1, partner_id => 70, state => 'authorized', sale_order_ids => [7] },
                 { id => 3, provider_id => 14, reference => 'S00010', provider_reference => '', amount => 6, currency_id => 1, partner_id => 70, state => 'draft', sale_order_ids => [10] },
                 { id => 4, provider_id => 14, reference => 'S00010-1', provider_reference => '', amount => 6, currency_id => 1, partner_id => 70, state => 'cancel', sale_order_ids => [10] },
             ],
         },
     );
+    # payment.transaction create, as Odoo's: it reads the provider (an AccessError for a login that cannot), makes the reference from the
+    # sale orders' names (S00001, then S00001-1), starts in draft, and refuses a row that lacks a required field
+    $f->{methods}{'payment.transaction.create'} = sub ( $fk, $margs, $kw ) {
+        my $v = { %{ $margs->[0] } };
+        $fk->_access_fault( 'Payment Provider', 'payment.provider', ['Administration/Settings'] ) if $fk->{refused}{'payment.provider'};
+        for my $req (qw(provider_id payment_method_id amount currency_id partner_id)) { Odoo::Test::FakeOdoo->_fault("null value in column \"$req\" of relation \"payment_transaction\" violates not-null constraint") if !defined $v->{$req} }
+        if ( !$v->{reference} ) {
+            my @n = map { $fk->{data}{'sale.order'}{$_}{name} } map { @{ $_->[2] } } grep { $_->[0] == 6 } @{ $v->{sale_order_ids} // [] };
+            my $pre = join '-', @n;
+            my %have = map { $_->{reference} => 1 } values %{ $fk->{data}{'payment.transaction'} // {} };
+            my ( $ref, $k ) = ( $pre, 0 );
+            $ref = $pre . '-' . ++$k while $have{$ref};
+            $v->{reference} = $ref;
+        }
+        $v->{state} //= 'draft';
+        $v->{is_post_processed} //= 0;
+        $v->{last_state_change} //= '2026-11-30 09:00:00';
+        local $fk->{methods}{'payment.transaction.create'};
+        return $fk->call( 'object', 'execute_kw', 'd', $fk->{caller_uid}, 'k', 'payment.transaction', 'create', [$v], $kw );
+    };
     # the order's amounts follow its lines where the fixture says so is not computed: each order is seeded with the figures it holds
     $f->add_key( $_ => $KEY{$_} ) for keys %KEY;
     # Odoo's payment.provider belongs to base.group_system alone: a Billing login's read is an AccessError, in Odoo's words
@@ -150,6 +174,25 @@ sub _order ( $id, $name, $partner, $state, $total, %o ) {
         validity_date => $o{validity} // undef, access_token => $o{token}, website_id => 1, order_line => $o{lines} // [], transaction_ids => $o{tx} // [], client_order_ref => undef,
         write_date => '2026-11-30 09:00:00',
     };
+}
+
+# Odoo's post-processing cron (payment.cron_post_process_payment_tx), as the test harness runs it: for each transaction in state done that is not
+# post-processed, the payment on the provider's journal and its inbound method line (account_payment's _create_payment), the order confirmed
+# (sale's _post_process), is_post_processed set. OOM never does this; the test calls it where the cron would have run.
+sub cron ( $class, $f ) {
+    my $n = 0;
+    for my $id ( @{ $f->all_ids('payment.transaction') } ) {
+        my $t = $f->{data}{'payment.transaction'}{$id};
+        next if $t->{state} ne 'done' || $t->{is_post_processed};
+        my $p = $f->{data}{'payment.provider'}{ $t->{provider_id} };
+        my ($line) = grep { ( $_->{payment_provider_id} // 0 ) == $p->{id} && $_->{journal_id} == $p->{journal_id} && $_->{payment_type} eq 'inbound' } values %{ $f->{data}{'account.payment.method.line'} };
+        my $pay = $f->insert( 'account.payment', { journal_id => $p->{journal_id}, payment_method_line_id => $line ? $line->{id} : undef, amount => $t->{amount}, state => 'posted', payment_transaction_id => $id } );
+        $t->{payment_id} = $pay;
+        $t->{is_post_processed} = 1;
+        $f->{data}{'sale.order'}{$_}{state} = 'sale' for grep { $f->{data}{'sale.order'}{$_}{state} =~ /\A(?:draft|sent)\z/ } @{ $t->{sale_order_ids} // [] };
+        $n++;
+    }
+    return $n;
 }
 
 sub context_args ($class, %o) { return ( transport => $FAKE, retries => [0] ) }

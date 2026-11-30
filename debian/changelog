@@ -26,10 +26,19 @@ libodoo-oom-perl (0.48) trixie; urgency=medium
     line's provider id, and the payment providers where the login may read them (on 18.0 Settings only: otherwise
     `providers` is null with Odoo's refusal). Postings are the caller's: OOM holds no journal, method line or account
     and defaults none.
-  * pay-48: `pay.record` is not built. S-0 on shop18 found that the shop's service login (Sales User, Billing) cannot
-    create a `payment.transaction` (Odoo reads `payment.provider`, which only Settings may) and that Odoo 18.0 has no
-    public method that brings one to done; the facts and the choices are in `packs/pay/README.md` and
-    `docs/MAPPER-SPEC.md` section 9 (five pay-48 rows).
+  * pay-48: `pay.record` records a card payment the provider took outside Odoo as Odoo's own transaction (S-6, the owner's
+    choice after S-0 found the service login could not create one): it creates the `payment.transaction` as a draft and
+    writes its state `done`, two public ORM calls, and Odoo's post-processing cron then makes the payment on the
+    provider's journal, confirms the order and sets `is_post_processed` (the report says `post_processed`; the same
+    PaymentIntent again answers `recorded` with the current value). Idempotent on (provider, PaymentIntent) first, then
+    the version (`refused/changed`), amount, payable and postings checks; the caller's `journal_id` and
+    `payment_method_line_id` are checked against the provider's own (`refused/postings-mismatch`) and never defaulted. A
+    login that cannot read `payment.provider` is `refused/not-permitted`: the operator makes a read-only group in Odoo
+    (`packs/pay/README.md`, "What the operator makes in Odoo"). OOM never runs the cron.
+  * pay-48: `scripts/shop-seed.pl` makes the same on shop18 as Odoo's administrator through the ORM: the group "OOM: read
+    payment providers" with one read-only access row, the service login in it, the Stripe provider in test mode with
+    placeholder keys and the Bank journal (Odoo makes its inbound method line), and the post-processing cron active.
+    MAPPER-SPEC section 9 has the S-0 facts and the live proof (the cron posts OOM's transaction; Refund is offered).
   * pay-48: `Odoo::Util::const_eq`, a constant-time comparison of a secret with one a caller sent, is new and is part of
     the pack contract (`Odoo::Ops::Pack`, `docs/OPS.md`); `scripts/release-proof.sh` runs `packs/pay/t/20-pay-live.t`
     on shop18.

@@ -147,6 +147,33 @@ sub named ( $class, $op, $name, $token ) {
     return Odoo::Util::const_eq( $token, text( $o->{access_token} ) ) ? $o : undef;
 }
 
+=head2 by_name($op, $name)
+
+The order called C<$name>, whatever its token (C<pay.record> names an order it was told of by the caller that holds the token), or undef.
+
+=cut
+
+sub by_name ( $class, $op, $name ) {
+    my $svc = $op->service_client;
+    my ($o) = @{ $svc->model('sale.order')->search_read( [ [ 'name', '=', $name ] ], $class->order_fields($svc), order => 'id', limit => 1 ) };
+    return $o;
+}
+
+=head2 as($client)
+
+An object that answers C<service_client> with C<$client>, for the helpers above where an apply (which holds a client and no operation) runs them.
+
+=cut
+
+sub as ( $class, $client ) { return bless { c => $client }, 'Odoo::Pack::Pay::AsClient' }
+
+package Odoo::Pack::Pay::AsClient;
+
+sub service_client { $_[0]{c} }
+sub param { undef }
+
+package Odoo::Pack::Pay::Common;
+
 =head2 lines($op, $order)
 
 The order's lines, by id, as read.

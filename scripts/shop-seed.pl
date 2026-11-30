@@ -7,6 +7,7 @@
 #   perl scripts/shop-seed.pl [--name shop16|shop18] [--conf OPS_CONF] [--stamp STAMP] [--keys-dir DIR]
 #
 # --name picks the instance (default shop16): its ops config tmp/ops-<name>.conf and the file names of the portal logins. The series is
+# On shop18 the seed also makes the payments of docs/specs/pay-48.md S-6 (the last step). Give --keys-dir the directory that holds the role configs and the service login's config (tmp/shop18-secrets): a portal login whose password file is not there is given a new password.
 # Odoo's answer; where 18.0 differs from 16 the step says so in a comment (each difference is a MAPPER-SPEC section 9 row).
 #
 # The instance must have website_sale, website_sale_stock, sale_management,
@@ -369,4 +370,50 @@ for my $role ( sort keys %portal ) {
     my @copy = map { defined $cfg->get($_) ? "$_ = " . $cfg->get($_) : () } qw(url db ssl_ca_file runs_dir);
     spew( $cf, join( "\n", @copy, "name = $name-$role", 'allow_writes = 1', "login = $login", 'credential = password', "password_file = $pw", 'approval = none' ) . "\n" );
 }
+# --- payments on 18.0: the provider and the right to read it (docs/specs/pay-48.md S-6) --------------------------------------------------
+# What OOM's own shop18 has so that pay.record can run, made as Odoo's administrator through the ORM (setup of this instance, like the rest
+# of the seed; OOM itself never makes any of it at call time, and a site's operator makes the same in their Odoo: packs/pay/README.md).
+# Each step looks first and writes only what differs, so a second run changes nothing. Nothing calls Stripe: the keys are placeholders that
+# say so, and the provider only has to be not disabled for Odoo to post a payment from a transaction.
+if ($s18) {
+    my $W = sub ($what) { say sprintf '%-34s %s', 'payments', $what };
+    # 1. the group "OOM: read payment providers": Odoo gives payment.provider to Settings alone (only base.group_system has an access row), so
+    #    the service login gets a group of its own with one read-only access row on the model
+    my $gname = 'OOM: read payment providers';
+    my $gid = one( 'res.groups', [ [ 'name', '=', $gname ] ] );
+    if ( !$gid ) { $gid = $odoo->model('res.groups')->create( { name => $gname, comment => 'pay-48: read payment.provider, nothing else' } ); $W->("made the group $gname") }
+    my $pm = need( 'the model payment.provider', one( 'ir.model', [ [ 'model', '=', 'payment.provider' ] ] ) );
+    my $aname = 'access_payment_provider_oom_read';
+    if ( !one( 'ir.model.access', [ [ 'name', '=', $aname ], [ 'group_id', '=', $gid ] ] ) ) {
+        $odoo->model('ir.model.access')->create( { name => $aname, model_id => $pm, group_id => $gid, perm_read => $T, perm_write => $F, perm_create => $F, perm_unlink => $F } );
+        $W->('made the access row: read on payment.provider, no write, create or unlink');
+    }
+    # 2. the service login joins the group (its login is the one the service config names; nothing else is added to it)
+    my $svc_conf = "$keys_dir/ops-$name-service.conf";
+    if ( -r $svc_conf ) {
+        my $login = Odoo::Ops::Config->load($svc_conf)->get('login');
+        my ($u) = @{ $odoo->model('res.users')->search_read( [ [ 'login', '=', $login ] ], ['groups_id'] ) };
+        if ( !$u ) { $W->("the service login $login is not on this instance: not added to the group") }
+        elsif ( !grep { $_ == $gid } @{ $u->{groups_id} } ) { $odoo->model('res.users')->write( [ $u->{id} ], { groups_id => [ [ 4, $gid ] ] } ); $W->("added $login to the group") }
+    }
+    else { $W->("no $svc_conf: the service login is not added to the group") }
+    # 3. the Stripe provider in test mode, with placeholder keys, the bank journal and so the inbound method line that names it. Odoo enables
+    #    the default payment methods itself when the state leaves disabled, and makes the method line when the journal is set.
+    my $pid = need( 'the Stripe provider (payment_stripe)', one( 'payment.provider', [ [ 'code', '=', 'stripe' ] ] ) );
+    my %want = ( state => 'test', stripe_publishable_key => 'pk_test_PLACEHOLDER_oom_seed_not_a_stripe_key', stripe_secret_key => 'sk_test_PLACEHOLDER_oom_seed_not_a_stripe_key',
+        stripe_webhook_secret => 'whsec_PLACEHOLDER_oom_seed_not_a_stripe_key' );
+    my $have = $odoo->model('payment.provider')->read_one( $pid, [ keys %want, 'journal_id' ] );
+    my %diff = map { $_ => $want{$_} } grep { ( $have->{$_} // '' ) ne $want{$_} } sort keys %want;
+    if (%diff) { $odoo->model('payment.provider')->write( [$pid], \%diff ); $W->( 'Stripe provider set: ' . join( ', ', map { $_ eq 'state' ? "state $want{state}" : "$_ (placeholder)" } sort keys %diff ) ) }
+    my $bank = need( 'a bank journal', one( 'account.journal', [ [ 'type', '=', 'bank' ] ], order => 'sequence, id' ) );
+    my $pj = $odoo->model('payment.provider')->read_one( $pid, ['journal_id'] )->{journal_id};
+    if ( !$pj || $pj->[0] != $bank ) { $odoo->model('payment.provider')->write( [$pid], { journal_id => $bank } ); $W->("Stripe's journal set to journal $bank") }
+    need( "an inbound payment method line naming the Stripe provider (the journal's)",
+        one( 'account.payment.method.line', [ [ 'payment_provider_id', '=', $pid ], [ 'payment_type', '=', 'inbound' ], [ 'journal_id', '=', $bank ] ] ) );
+    # 4. Odoo's post-processing cron: Odoo switches it on while a provider is not disabled; the seed makes sure it is (never run by OOM)
+    my $cron = need( 'the post-processing cron', one( 'ir.cron', [ [ 'cron_name', '=', 'Payment: Post-process transactions' ] ], context => { active_test => $F } ) );
+    if ( !$odoo->model('ir.cron')->read_one( $cron, ['active'] )->{active} ) { $odoo->model('ir.cron')->write( [$cron], { active => $T } ); $W->('switched on the post-processing cron') }
+    $W->('payments in place: group, provider (test), journal, method line, cron');
+}
+
 say 'seed complete: ', scalar(@made), ' steps made changes';
