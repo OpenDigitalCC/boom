@@ -37,12 +37,21 @@ The token is compared in constant time (`Odoo::Util` has, or gains, a constant-t
 The report:
 
 - `payable` (bool), with `refusal` when false: `not-found`, `cancelled`, `already-paid` (a transaction for the order in state `done` or `authorized`), `expired` (`validity_date` passed), `nothing-to-pay` (total zero), `not-a-quotation` (any other state). Each reason is a fact read from Odoo, and the facts are reported beside it (`state`, `validity_date`, the transactions' ids and states).
+- `order` (the order's name, `S00042`), always present when an order was found, so that a basket call names the order it found.
 - `amount` (decimal string, the order's `amount_total`), `currency` (ISO code), `partner_name` (display name, for the Checkout description).
 - `version`: see S-3.
 
 # S-2: `pay.choices` (read, for the site's settings)
 
 What a site may select its postings from, with ids and names only: payment journals (`account.journal`, type bank or cash), and their inbound payment method lines (`account.payment.method.line`, with the provider each one names). Add the payment providers (`payment.provider`: name, code, state, journal) only if S-0.1 shows the login can read them; otherwise the report says they are not readable for this login. Nothing is chosen or ranked: lazysite stores the selection in its own config.
+
+The report's shape (agreed with lazysite, 30/11/2026):
+
+- `journals`: a list of `{id, name, type}`.
+- `method_lines`: a list of `{id, name, journal_id, payment_provider_id}`. The last field is the provider's id or null (`account_payment`, `account.payment.method.line.payment_provider_id`, OCB 18.0). It is the id only, so it does not depend on reading the provider.
+- `providers`: a list of `{id, name, code, state, journal_id}` when readable. Otherwise it is `null`, and `providers_reason` names Odoo's refusal.
+
+lazysite's ruling 338 lets the login read `payment.provider`. On 18.0, only `base.group_system` has that right, and Sales User plus Billing do not. OOM does not add it: an administrator group, or an access row added in Odoo, is the owner's call. Until then, `providers` is `null` and the site picks a method line, which names its provider by id.
 
 # S-3: the quotation version
 
@@ -57,6 +66,13 @@ Keys are sorted and numbers are written as Odoo returns them. The README lists t
 
 Parameters: `provider` (`stripe`), `provider_id` (the Odoo `payment.provider` id, from lazysite's config), `order`, `version`, `amount`, `currency`, `payment_intent` (Stripe's PaymentIntent id: the transaction's `provider_reference`), `charge`, `checkout_session`, `balance_transaction`, `fee`, `fee_currency`, `net`, `paid_at`, `livemode`, and `postings` (json: `journal_id`, `payment_method_line_id`, and any other key S-0.3 shows Odoo can honour). Every posting key is required where S-0 shows it is used; none has a default.
 
+Formats:
+
+- `amount`, `fee` and `net` are decimal strings. `amount` is in `currency`; `fee` and `net` are in `fee_currency`.
+- `paid_at` is ISO 8601 in UTC (`2026-11-30T09:05:00Z`).
+- `livemode` is a JSON boolean.
+- Any other form is refused `usage`, naming the field.
+
 - **Idempotent on (provider, payment intent):** a transaction already holding that `provider_reference` for that provider answers `recorded` with its ids and changes nothing. One whose amount, currency or order differs is refused `refused/conflict`, naming the field.
 - **Version:** recomputed (S-3) at plan time and again at apply. If it differs from `version`, the call is refused `refused/changed`, with the new version.
 - **Amount and currency** must equal the order's total and currency, else `refused/amount-mismatch`.
@@ -64,7 +80,9 @@ Parameters: `provider` (`stripe`), `provider_id` (the Odoo `payment.provider` id
 - **The write** is a plan with `custom` changes on the path S-0.2 found: create the `payment.transaction` (provider, amount, currency, partner, the order in `sale_order_ids`, `provider_reference` the PaymentIntent id, and Odoo's own reference for a sale order), bring it to done, and read back the transaction, the payment it made, its journal and the order's state. Stripe's other ids (charge, session, balance transaction, fee, net, paid_at, livemode) go into the transaction's chatter as one note, so the operator sees them in Odoo. Each `made:` line names what Odoo created.
 - `revert_plan` names what it cannot undo (a posted payment) and does not pretend.
 
-lazysite retries for up to three days; a retry after a timeout is idempotent through the first rule.
+The rules run in the order above. The idempotency check comes first, so a retry after a success answers `recorded` (never `already-paid`). lazysite retries for up to three days; a retry after a timeout is idempotent through the first rule.
+
+Every refusal reaches the caller as `refused/<code>`. The version is opaque to the caller (`v1:` plus hex), compared only for equality.
 
 # S-5: proved
 
