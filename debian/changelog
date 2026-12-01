@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.51) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.51) trixie; urgency=medium
 
   * perf-51: a fresh process loads only what its call needs. Measured on lab18 (Odoo 18, one fresh process per call, a
     loaded host): a public `core.read` spends 206 ms in boom outside the request, down from 739 ms (the target was 250).
