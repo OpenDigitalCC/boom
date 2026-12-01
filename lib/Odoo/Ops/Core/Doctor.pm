@@ -19,6 +19,7 @@ use Odoo::Ops;
 use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Credential;
+use Odoo::Ops::KeyCost;
 use Odoo::Ops::Modules;
 use Odoo::Ops::Profile;
 use Odoo::Ops::Runs;
@@ -819,6 +820,7 @@ sub _auth_checks ($self, $config) {
         return ( _check( 'auth.login', 'fail', $m ), _check( 'auth.user', 'skipped', 'the login failed' ), _check( 'auth.groups', 'skipped', 'the login failed' ) );
     }
     push @c, _check( 'auth.login', 'ok', "'" . $config->get('login') . "' authenticates as uid $uid" );
+    push @c, $self->_key_cost_check($config);
 
     my $u = eval { $client->model('res.users')->read_one( $client->uid, [ 'name', 'email' ] ) };
     if ( !$u ) {
@@ -839,6 +841,23 @@ sub _auth_checks ($self, $config) {
     my $status = ( defined $g{'base.group_portal'} && $g{'base.group_portal'} ) || ( defined $g{'base.group_user'} && !$g{'base.group_user'} ) ? 'warn' : 'ok';
     push @c, _check( 'auth.groups', $status, $status eq 'warn' ? "$show: an operations login should be an internal user, not a portal user" : $show );
     return @c;
+}
+
+# What a key call that lands on a worker without the cached check pays (perf-52). A password credential has no key to
+# measure; json2 (19) checks the key alone, so it pays no hash whatever the login holds.
+sub _key_cost_check ($self, $config) {
+    my $n = 'auth.key_cost';
+    return () if ( $config->get('credential') // 'file' ) eq 'password';
+    my $tr = $config->get('transport') // 'jsonrpc';
+    return _check( $n, 'ok', 'transport json2 checks the key alone: no password hash is paid, whatever the login holds' ) if $tr eq 'json2';
+    my %cred = eval { Odoo::Ops::Credential->resolve($config) };
+    return _check( $n, 'skipped', 'the key could not be read' ) if !defined $cred{api_key};
+    my $m = eval { Odoo::Ops::KeyCost->measure( $self->client, $cred{login}, $cred{api_key} ) };
+    return _check( $n, 'skipped', 'not measured: ' . _strip( _msg($@) ) ) if !$m && $@;
+    return _check( $n, 'skipped', 'not measured: the key did not authenticate twice' ) if !$m;
+    my $said = Odoo::Ops::KeyCost->describe($m);
+    return _check( $n, 'ok', "key check is fast ($said): the login pays no password hash (two-factor on, or no password)" ) if !$m->{slow};
+    return _check( $n, 'warn', "key login with a password: about 1 s per cold check (perf-52); $said. Two-factor on the login ends it where the series has auth_totp; on 19 transport = json2 does not pay it (docs/OPS.md, Speed)" );
 }
 
 # core.report's render needs a web session; only a password credential opens one

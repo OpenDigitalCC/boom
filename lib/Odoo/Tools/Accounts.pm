@@ -28,6 +28,7 @@ use Odoo::Ops::Plan;
 use Odoo::Ops::ResetForm;
 use Odoo::Ops::Runner;
 use Odoo::Ops::Runs;
+use Odoo::Ops::KeyCost;
 
 our $VERSION = '0.50';
 
@@ -60,7 +61,7 @@ an instance should hold:
         role: lazysite-connection                # one role of the files above: its group joins the account's groups
         groups: [sales_team.group_sale_salesman]
         password: generate                       # generate | keep | file:<path>
-        api_key: { name: connection key, duration: 90 }
+        api_key: { name: connection key, duration: 90 }   # or expiration: 2027-06-30, or none (18 and 19)
         two_factor: on                           # on | off
         active: true                             # default true
 
@@ -174,8 +175,11 @@ sub check_spec ($class, $y, $what = 'accounts file', %o) {
             $bad->("$login: api_key is for internal users") if $kind ne 'internal';
             $bad->("$login: api_key needs a password (generate, keep or file:)") if !defined $pw;
             my $k = ref $a->{api_key} eq 'HASH' ? $a->{api_key} : {};
-            $c{api_key} = { name => $k->{name} // "$login key", ( defined $k->{duration} ? ( duration => $k->{duration} ) : () ) };
+            $c{api_key} = { name => $k->{name} // "$login key", ( defined $k->{duration} ? ( duration => $k->{duration} ) : () ),
+                ( defined $k->{expiration} ? ( expiration => "$k->{expiration}" ) : () ) };
             $bad->("$login: api_key duration is a number of days") if defined $k->{duration} && $k->{duration} !~ /^\d+\z/;
+            $bad->("$login: api_key expiration is a date (YYYY-MM-DD) or none") if defined $k->{expiration} && $k->{expiration} !~ /^(?:\d{4}-\d\d-\d\d|none)\z/i;
+            $bad->("$login: api_key takes duration or expiration, not both") if defined $k->{duration} && defined $k->{expiration};
         }
         if ( defined $a->{two_factor} ) {
             my $tf = _flag( $a->{two_factor} );
@@ -442,7 +446,8 @@ sub provision ($self) {
         }
         if ( $a->{api_key} && defined $pwf ) {
             $row->( action => 'api-key', password_file => $pwf, key_file => $self->path_for( $a->{login}, 'key' ),
-                name => $a->{api_key}{name}, ( defined $a->{api_key}{duration} ? ( duration => $a->{api_key}{duration} ) : () ) );
+                name => $a->{api_key}{name}, ( defined $a->{api_key}{duration} ? ( duration => $a->{api_key}{duration} ) : () ),
+                ( defined $a->{api_key}{expiration} ? ( expiration => $a->{api_key}{expiration} ) : () ) );
         }
         $row->( action => 'totp', two_factor => $a->{two_factor} ? 'on' : 'off', ( defined $pwf ? ( password_file => $pwf ) : () ) )
             if defined $a->{two_factor};
@@ -509,7 +514,8 @@ sub rotate ($self, %o) {
         my $k = $acc->{api_key};
         my $r = $self->_stage( "mint a new key for $login",
             [ { action => 'api-key', login => $login, password_file => $pwf, key_file => $new, name => $k->{name},
-                ( defined $k->{duration} ? ( duration => $k->{duration} ) : () ) } ] );
+                ( defined $k->{duration} ? ( duration => $k->{duration} ) : () ),
+                ( defined $k->{expiration} ? ( expiration => $k->{expiration} ) : () ) } ] );
         return 1 if $r->{declined} || $r->{failed} || $r->{held};
         $self->_swap( $cur, $new );
         $self->_p("   key file replaced; the old one is $cur.previous");
@@ -673,6 +679,7 @@ sub probe ($self) {
                     $self->_p( "   key: connects as uid $uid; administrator " . ( $admin ? 'YES' : 'no' ) );
                     my $rights = $self->_probe_rights( $c, $self->_models_for($a) );
                     $r{key} = { ok => 1, uid => $uid, administrator => $admin, rights => $rights };
+                    $self->_probe_cost( \%r, $c, $a, $kf, $cur );
                     $r{rights_by} = 'key';
                     push @wrong, 'the key connects as an administrator' if $admin;
                     push @wrong, $self->_judge_rights( $a, $rights ) if $a->{role};
@@ -757,6 +764,28 @@ sub _refusal_facts ($self, $ctx, $cur, $a) {
     }
     push @f, 'the login is active' if $cur->{active};
     return @f;
+}
+
+# What a cold check of this key costs, measured (perf-52). Whether the login holds a password cannot be read over
+# the public API, so the cost says it: a login that pays the password hash is a warning, never a failure.
+sub _probe_cost ($self, $r, $c, $a, $kf, $cur) {
+    my $key = eval { Odoo::Ops::Credential->secret_file( $kf, 'key file' ) };
+    return if !defined $key;
+    my $m = eval { Odoo::Ops::KeyCost->measure( $c, $a->{login}, $key ) };
+    if ( !$m ) {
+        $self->_p('   key cost: not measured' . ( $@ ? ': ' . _why($@) : '' ));
+        return;
+    }
+    my $said = Odoo::Ops::KeyCost->describe($m);
+    $r->{key}{cost} = { floor_ms => int( $m->{floor_ms} + .5 ), check_ms => [ map { int( $_ + .5 ) } @{ $m->{check_ms} } ], slow => $m->{slow} };
+    if ( $m->{slow} ) {
+        $self->_p("   key cost: WARNING key login with a password: about 1 s per cold check (perf-52); $said");
+        $r->{key}{cost}{warning} = 'key login with a password: about 1 s per cold check (perf-52)';
+    }
+    else {
+        $self->_p( "   key cost: ok, no password hash is paid" . ( $cur->{totp_enabled} ? ' (two-factor is on)' : '' ) . "; $said" );
+    }
+    return;
 }
 
 sub _key_client ($self, $login, $kf) {

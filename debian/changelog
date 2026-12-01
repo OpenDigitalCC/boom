@@ -1,3 +1,21 @@
+libodoo-oom-perl (0.52) UNRELEASED; urgency=medium
+
+  * perf-52: what a cold key check costs, measured, and the facts behind it (docs/specs/perf-52.md). Odoo checks a key given as
+    the password of an RPC call after the user's own 600 000-round password hash (about a second); the password cannot be
+    emptied through Odoo's public ORM on 16, 17, 18 or 19 (`''` stores a hash of the empty string, `false` is refused, the
+    change-password wizard ignores an empty value), and 18 has no bearer route that reaches `execute_kw`, so neither the
+    `key-only` state nor a bearer transport for 18 could be built. What does skip the hash is two-factor on the login (a
+    cold check fell from 0.9-1.2 s to 20-110 ms on lab18) and, on 19, `transport = json2`. MAPPER-SPEC section 9 and OPS.md,
+    "Speed", say how to move a login to two-factor and what it costs.
+    - `oom-ops doctor` (`auth.key_cost`) and `oom-accounts probe` (`key cost:`, kept in `probe.last.json`) measure a cold key
+      check (`Odoo::Ops::KeyCost`) and warn "key login with a password: about 1 s per cold check (perf-52)", or say it is fast.
+      `t/191-key-cost.t`.
+    - `core.user api-key` mints a key for a portal user where the instance's `portal.allow_api_keys` is set (the plan reads
+      it; the hold names it where it is unset), proved live on lab18, and takes `expiration` (a date, or `none` where Odoo
+      allows it), also in the accounts file's `api_key`. Odoo's default is one day on 18 and 19; the plan says so.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 01 Dec 2026 15:30:00 +0000
+
 libodoo-oom-perl (0.51) UNRELEASED; urgency=medium
 
   * perf-51: a fresh process loads only what its call needs. Measured on lab18 (Odoo 18, one fresh process per call, a

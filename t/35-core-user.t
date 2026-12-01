@@ -40,7 +40,8 @@ sub fields_for ($series) {
         'portal.wizard' => { partner_ids => { type => 'many2many', relation => 'res.partner' } },
         'portal.wizard.user' => { wizard_id => { type => 'many2one', relation => 'portal.wizard' },
             partner_id => { type => 'many2one', relation => 'res.partner' }, email => $c->() },
-        'res.users.apikeys.description' => { name => $c->(), duration => $c->() },
+        'res.users.apikeys.description' => { name => $c->(), duration => $c->(), expiration_date => $c->() },
+        'ir.config_parameter' => { key => $c->(), value => $c->() },
         'res.users.identitycheck'       => { password => $c->() },
     );
 }
@@ -437,6 +438,52 @@ like( caught { run_op( make_fake(), rows => "$tmp/u.jsonl", records => [] ) }, q
     $f->add_reset_token( 'tokSeven-77', login => 'bob@acme.example', name => 'Bob', db => 'd' );
     $p = run_op( $f, records => [ { action => 'reset-take', token => 'tokSeven-77', password_file => "$tmp/mix.pw" }, { action => 'deactivate', login => 'bob@acme.example' } ] );
     is_deeply( $p->buckets, { 'reset-take' => 1, deactivate => 1 }, 'reset-take beside a user row' );
+}
+
+# ---- K-5: a portal user's key where the instance allows it; the expiry a caller chooses (perf-52) -------------------
+{
+    my $pk = sub { { action => 'api-key', login => 'pia@acme.example', password_file => "$tmp/pia.pw", key_file => "$tmp/pia-$_[0].key", name => 'shop visitor', @_[ 1 .. $#_ ] } };
+    my $off = make_fake(18);
+    my $p = run_op( $off, records => [ $pk->('a') ] );
+    is_deeply( $p->buckets, { 'not-internal' => 1 }, 'a portal user is held where portal.allow_api_keys is not set' );
+    like( $p->changes->[0]{reason}, qr/portal\.allow_api_keys/, 'and the hold names the parameter' );
+
+    for my $series ( 16, 18, 19 ) {
+        my $f = make_fake($series);
+        $f->_create( 'ir.config_parameter', { key => 'portal.allow_api_keys', value => 'True' } );
+        my $on = run_op( $f, records => [ $pk->( "s$series", expiration => 'none' ) ] );
+        is_deeply( $on->buckets, { 'api-key' => 1 }, "$series: a portal user is planned where the parameter is set" ) or diag explain $on->changes;
+    }
+
+    my $f = make_fake(18);
+    $f->{pw}{'pia@acme.example'} = 'pia-s3cret-pw';
+    $f->_create( 'ir.config_parameter', { key => 'portal.allow_api_keys', value => 'True' } );
+    my $pl = run_op( $f, records => [ $pk->( 'dflt' ) ] );
+    is_deeply( $pl->buckets, { 'api-key' => 1 }, 'a portal key with no expiry given is planned' );
+    ok( ( grep { /one day/ } @{ $pl->notes } ), 'the plan says what the default expiry is on 18' );
+    $pl = run_op( $f, records => [ $pk->( 'dt', expiration => '2999-01-31' ) ] );
+    is( $pl->changes->[0]{expiration}, '2999-01-31', 'an expiration date is carried in the change' );
+    my $ar = apply( $f, $pl );
+    ok( $ar->ok, 'applied' ) or diag explain [ grep { $_->{error} } @{ journal($ar) } ];
+    my ($desc) = map { $f->record( 'res.users.apikeys.description', $_ ) } @{ $f->all_ids('res.users.apikeys.description') };
+    is( $desc->{duration}, '-1', 'a date is the custom-date choice' );
+    is( $desc->{expiration_date}, '2999-01-31 00:00:00', 'with that date at midnight' );
+    $pl = run_op( $f, records => [ $pk->( 'none', expiration => 'NONE' ) ] );
+    is( $pl->changes->[0]{expiration}, 'none', 'none is lower-cased' );
+    my %bad = (
+        'both'     => { expiration => '2999-01-31', duration => 7 },
+        'garbage'  => { expiration => 'next week' },
+        'past'     => { expiration => '2001-01-31' },
+    );
+    for my $k ( sort keys %bad ) {
+        my $h = run_op( $f, records => [ $pk->( "bad$k", %{ $bad{$k} } ) ] );
+        is_deeply( $h->buckets, { invalid => 1 }, "expiration: $k is held invalid" ) or diag explain $h->buckets;
+    }
+    my $f16 = make_fake(16);
+    $f16->_create( 'ir.config_parameter', { key => 'portal.allow_api_keys', value => 'True' } );
+    my $h16 = run_op( $f16, records => [ $pk->( 'd16', expiration => '2999-01-31' ) ] );
+    is_deeply( $h16->buckets, { invalid => 1 }, '16: a key has no expiry, so a date is held' );
+    like( $h16->changes->[0]{reason}, qr/never expires/, 'and the reason says so' );
 }
 
 done_testing;
