@@ -418,6 +418,7 @@ refused/audit-unavailable  the config's audit cannot be written     tell the con
 refused/fingerprint the plan file was edited after planning         plan again; never edit a plan
 refused/read-only   the config lacks allow_writes = 1               ask for a config that permits writes
 refused/no-service-credential  an operation that acts for a person has no service credential to write with  name act_as_conf in the config (act_as in the oomd config); the config's owner decides
+refused/not-permitted  an operation that runs as the service credential for no person (service_only) and that this instance does not allow (pay.settle is allowed unless pay_settle = off; any other must be named in service_only_allow)  ask the config's owner; never work around it with another credential
 refused/no-person   the request's credential is no person Odoo knows (a session Odoo refuses, no user, the service login itself)  run it as the person; a person is never a parameter
 refused/not-yours   a record or a plan that belongs to another person (the message names the model and ids, never the other person)  name only the signed-in person's own records; plan again as that person
 refused/series      the profile is for another series              none: not probed there (mailing is 16 and 18 only)
