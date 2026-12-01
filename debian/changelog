@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.53) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.53) trixie; urgency=medium
 
   * perf-53: key-only logins for services (docs/specs/perf-53.md). The owner's ruling: a connection or service login has no
     person using it, so it needs no interactive access. boom calls that state key-only: two-factor on with a random secret
