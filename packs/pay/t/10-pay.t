@@ -65,16 +65,17 @@ sub version_of ($f) { payable( $f, 'S00001', 'TOK-ALICE-ONE' )->{version} }
 {
     my %packs = $reg->packs;
     ok( $packs{pay}, 'pay loads' );
-    is( $packs{pay}{version}, '1.0.0', 'version 1.0.0' );
+    is( $packs{pay}{version}, '1.1.0', 'version 1.1.0' );
     is_deeply( $packs{pay}{series}, [18], 'it covers Odoo 18 and no other' );
     my @ops = grep { /^pay\./ } $reg->names;
-    is_deeply( \@ops, [qw(pay.choices pay.payable pay.record)], 'the operations: pay.choices, pay.payable and pay.record' );
+    is_deeply( \@ops, [qw(pay.choices pay.payable pay.record pay.settle)], 'the operations: pay.choices, pay.payable, pay.record and pay.settle (11-pay-settle.t)' );
     is_deeply( [ Odoo::Ops::Pack->lint_pack('packs/pay') ], [], 'and only the public contract is used' );
     is( $reg->class_for('pay.payable')->acts_for, 1, 'pay.payable acts for the person' );
     ok( !$reg->class_for('pay.choices')->acts_for, 'pay.choices acts for no person: it runs as the service login alone' );
     for my $op (@ops) {
         my $cls = $reg->class_for($op);
-        ok( $op eq 'pay.record' ? $cls->writes : !$cls->writes, "$op " . ( $op eq 'pay.record' ? 'writes' : 'only reads' ) );
+        my $writer = $op eq 'pay.record' || $op eq 'pay.settle';
+        ok( $writer ? $cls->writes : !$cls->writes, "$op " . ( $writer ? 'writes' : 'only reads' ) );
         is( $cls->pack, undef, "$op needs no profile" );
         is_deeply( [ grep { !/\A(?:str|int|bool|json|list)\z/ } map { $_->{type} } values %{ $cls->params } ], [], "$op takes only plain parameters, so a binding can feed it" );
         is_deeply( [ grep { /\A(?:partner|partner_id|login|uid|person|customer|journal|journal_id|payment_method_line_id)\z/ } keys %{ $cls->params } ], [], "$op names no person among its parameters, and no posting except pay.record's own postings" );

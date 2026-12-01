@@ -100,17 +100,17 @@ sub source ($class, $ctx) {
     return { kind => 'act_as_conf', name => File::Basename::basename($path), via => $conf->get('login'), conf => $conf };
 }
 
-=head2 require_service($ctx, $op_name)
+=head2 require_service($ctx, $op_name, service_only => 1)
 
 The source, or C<refused/no-service-credential>.
 
 =cut
 
-sub require_service ($class, $ctx, $op) {
+sub require_service ($class, $ctx, $op, %o) {
     return $class->source($ctx) // Odoo::Error->throw(
         kind    => 'refused',
         code    => 'no-service-credential',
-        message => "$op acts for a person and writes with a service credential, and this configuration names none"
+        message => ( $o{service_only} ? "$op runs as a service credential and this configuration names none" : "$op acts for a person and writes with a service credential, and this configuration names none" )
             . ' (act_as_conf in the config, or act_as in the oomd config)',
         fix => 'name the service login: act_as_conf = /path/to/its/ops.conf in the config, or act_as = LABEL in the oomd config (a label of its credentials)',
     );
@@ -330,6 +330,64 @@ sub around ($class, $op, $code) {
     return $want ? @r : $r[0];
 }
 
+=head2 around_service($op, $code)
+
+What C<run> of an operation that declares C<service_only> does around its report or plan: the service credential is
+required (C<refused/no-service-credential>), no person is asked for, every audit line says the service login as C<login>,
+C<via> and the actor, C<person: none> and the operation's C<service_reason>, and C<$code> is run. A request that carries a
+person's session is accepted and the person is not used: the run's lines name the caller as the audit's C<actor> as any run does.
+
+=cut
+
+sub _service_info ($class, $src, $reason) {
+    return { via => $src->{via}, login => $src->{via}, person => 'none', ( defined $reason ? ( reason => $reason ) : () ) };
+}
+
+# Operations that may run as the service alone, for no person: pay.settle (the owner's ruling of 01/12/2026: a
+# payment the provider confirmed must be recorded, on by default), and whatever the config's service_only_allow names.
+# A pack that declares service_only gains nothing until it is in this list: a person-less write is the operator's choice.
+our @SERVICE_ONLY_DEFAULT = ('pay.settle');
+
+sub service_only_allowed ($class, $ctx, $op) {
+    my %ok = map { $_ => 1 } @SERVICE_ONLY_DEFAULT,
+        grep { length } map { s/\A\s+|\s+\z//gr } split /,/, ( $ctx->config->get('service_only_allow') // '' );
+    return 1 if defined $op && $ok{$op};
+    Odoo::Error->throw(
+        kind    => 'refused',
+        code    => 'not-permitted',
+        message => ( $op // 'this run' ) . ' runs as the service credential for no person, and this instance does not allow it'
+            . ' (only ' . join( ', ', @SERVICE_ONLY_DEFAULT ) . ' and what service_only_allow names may)',
+        fix => 'name the operation in service_only_allow in the config if this instance may run it for no person',
+    );
+}
+
+sub around_service ($class, $op, $code) {
+    my $ctx = $op->ctx;
+    $class->service_only_allowed( $ctx, $op->op_name );
+    my $src = $class->require_service( $ctx, $op->op_name, service_only => 1 );
+    return $class->_with_service( $ctx, $class->_service_info( $src, $op->service_reason ), sub ($svc) { $code->() }, wantarray );
+}
+
+# the common run of a person-less service: mark the lines, build the service context, run, unmark
+sub _with_service ($class, $ctx, $info, $code, $want) {
+    $class->_mark( $ctx, $info );
+    my @r;
+    my $ok = eval {
+        my $svc = $class->service($ctx);
+        $info->{uid} = $svc->client->uid;
+        $svc->guard->acting( $info, 'service' );
+        @r = $want ? $code->($svc) : scalar $code->($svc);
+        1;
+    };
+    my $err = $@;
+    $class->_unmark($ctx);
+    if ( !$ok ) {
+        $err->{acting} //= {%$info} if blessed($err) && $err->isa('Odoo::Error');
+        die $err;
+    }
+    return $want ? @r : $r[0];
+}
+
 =head2 as_service($ctx, $acts, $code, op =E<gt> NAME)
 
 For the apply, revert or resume of a run that was made for a person (C<$acts> is the C<acts_for> its plan or
@@ -341,6 +399,13 @@ the audit.
 =cut
 
 sub as_service ($class, $ctx, $acts, $code, %o) {
+    # a plan or journal of an operation that runs as the service alone (person => 'none') has no person to verify
+    if ( ref $acts eq 'HASH' && ( $acts->{person} // '' ) eq 'none' ) {
+        $class->service_only_allowed( $ctx, $o{op} );
+        my $src = $class->require_service( $ctx, $o{op} // 'this run', service_only => 1 );
+        my $reason = defined $acts->{reason} && $acts->{reason} =~ /\A[a-z][a-z-]{0,39}\z/ ? $acts->{reason} : undef;
+        return $class->_with_service( $ctx, $class->_service_info( $src, $reason ), $code, wantarray );
+    }
     my $src = $class->require_service( $ctx, $o{op} // 'this run' );
     my %info = ( via => $src->{via} );
     $class->_mark( $ctx, \%info );
@@ -380,6 +445,20 @@ sub plan_stamp ($class, $op) {
     my $p   = $class->person($ctx);
     my $src = $class->require_service( $ctx, $op->op_name );
     return { %$p, via => $src->{via} };
+}
+
+=head2 plan_stamp_service($op)
+
+The C<acts_for> a plan of a C<service_only> operation records: C<< { person => 'none', reason, login, uid, via } >>, the
+service login and no person. The plan's seal covers it.
+
+=cut
+
+sub plan_stamp_service ($class, $op) {
+    my $ctx = $op->ctx;
+    my $src = $class->require_service( $ctx, $op->op_name, service_only => 1 );
+    my $svc = $class->service($ctx);
+    return { %{ $class->_service_info( $src, $op->service_reason ) }, uid => 0 + $svc->client->uid };
 }
 
 =head2 own($op, model =E<gt> M, ids =E<gt> [...], field =E<gt> F, fields =E<gt> [...])

@@ -49,7 +49,9 @@ C<read_scope>, C<write_scope>, C<buckets>, C<holds>, C<fields>,
 C<models_touched>, and on an instance C<ctx>, C<client>, C<param>,
 C<all_params>, C<model>, C<new_plan>, C<fields_for>, C<report> and C<plan>; and for an
 operation that declares C<acts_for> (see L<Odoo::Ops::Acting>) the class method C<acts_for> and, on an instance,
-C<person>, C<service_client> and C<own>.
+C<person>, C<service_client> and C<own>; for an operation that declares C<service_only> (it runs as the service
+credential alone, for no person) the class methods C<service_only>, C<service_reason> and C<apply_gate> and, on an
+instance, C<service_client>.
 
 =item * The change kinds of L<Odoo::Ops::Plan>: C<create>, C<write>,
 C<unlink>, C<call>, C<custom>, C<skip> and C<hold>, with the keys the
@@ -613,11 +615,11 @@ sub lint_file ($class, $path, $own) {
         }
         push @bad, "$path:$.: calls SUPER::$1, a private sub of core" if $code =~ /\bSUPER::(_\w+)/;
         $acting //= $.  if $code =~ /->\s*(?:service_client|person|own|service_read)\b|\bservice_read\b/;
-        $declares = 1  if $code =~ /\bsub\s+acts_for\b[^{]*\{\s*(?:return\s+)?[1-9]/;
+        $declares = 1  if $code =~ /\bsub\s+(?:acts_for|service_only)\b[^{]*\{\s*(?:return\s+)?[1-9]/;
     }
     close $fh;
     # a service credential's client and the person's identity are for an operation that declares acts_for
-    push @bad, "$path:$acting: uses person, service_client, own or service_read, and the file declares no acts_for (sub acts_for { 1 })"
+    push @bad, "$path:$acting: uses person, service_client, own or service_read, and the file declares no acts_for (sub acts_for { 1 }) and no service_only (sub service_only { 1 })"
         if defined $acting && !$declares;
     my %seen;
     return grep { !$seen{$_}++ } @bad;

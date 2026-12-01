@@ -30,6 +30,9 @@ makes undoing another login's run also carries C<for_login>, that login
 A call made in a run that acts for a person (L<Odoo::Ops::Acting>) carries the person's C<login>,
 C<via> (the service login) and C<acts_for: 1>, and C<client> (C<person> or C<service>: whose connection made
 the call).
+A call made in a run that acts for no person (an operation that declares C<service_only>, L<Odoo::Ops::Acting>) carries the
+service login as C<login> and C<via>, C<person: none>, C<reason> (why no person is needed: C<provider-confirmed>) and
+C<client: service>, and no C<acts_for>.
 A sign-in that needs the second factor and the code step that follows it are
 recorded as C<web> calls (C<session.authenticate>, C<session.totp>) carrying
 C<second_factor: totp>; the code, the password and the trusted-device value
@@ -51,7 +54,7 @@ kept in memory (C<records>) - which is what the tests use.
 
 =cut
 
-my @FIELDS = qw(ts actor login for_login service model method op outcome fault_category ms fields refused_fields second_factor via acts_for client);
+my @FIELDS = qw(ts actor login for_login service model method op outcome fault_category ms fields refused_fields second_factor via acts_for client person reason);
 my %FIELD  = map { $_ => 1 } @FIELDS;
 
 sub new ($class, %args) {
