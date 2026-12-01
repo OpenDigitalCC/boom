@@ -443,6 +443,18 @@ sub own_web_session ($self) {
     return $web;
 }
 
+=head2 key_digest
+
+A one-way digest of this client's key (never the key), for naming what is kept about whoever the key is; undef when the
+client has no key (a session). It is the digest the uid file is named with.
+
+=cut
+
+sub key_digest ($self) {
+    return undef if !$self->{keyed};
+    return Odoo::Cache->digest( 'key', $self->{key} );
+}
+
 =head2 own_secret
 
 The client's own key, for the one place a second use of it is needed: the
