@@ -8,6 +8,7 @@ no warnings 'experimental::signatures';
 use File::Basename ();
 use Scalar::Util qw(blessed);
 
+use Odoo::Cache ();
 use Odoo::Error;
 use Odoo::Ops::Config;
 use Odoo::Ops::Credential;
@@ -133,7 +134,9 @@ sub _person_error ($class, $e) {
 =head2 person($ctx)
 
 The verified identity, as C<< { uid, login, name, partner_id, commercial_partner_id } >> (asked once per
-context). C<refused/no-person> when Odoo does not accept the credential, gives no user or no partner, or
+context; the commercial partner is also kept in the cache directory for C<cache_ttl_version> seconds, per url, db, uid and
+partner, so a new process does not read it again. It is Odoo's answer, read as that person, and never a parameter; a read
+that is refused or answers another partner is not kept). C<refused/no-person> when Odoo does not accept the credential, gives no user or no partner, or
 does not let the person read their own partner.
 
 =cut
@@ -165,6 +168,16 @@ sub person ($class, $ctx) {
     # answered for it goes with it, so the next request of the same session does not ask again. It is Odoo's answer, as read
     # for this very session, never a parameter; a session Odoo no longer accepts is forgotten by the daemon.
     my $cp = ref $id eq 'HASH' && ( $id->{uid} // 0 ) == $uid && ( $id->{partner_id_of_commercial} // 0 ) == $pid ? $id->{commercial_partner_id} : undef;
+    # An in-process caller (one new process per call) has no daemon memory: the answer is kept in the cache directory,
+    # per url, db, uid and partner, for cache_ttl_version seconds. A read that is refused, or answers another partner,
+    # is never kept.
+    if ( !defined $cp || $cp !~ /\A[1-9]\d*\z/ ) {
+        my $kept = $class->_kept_commercial( $ctx, $uid, $pid );
+        if ($kept) {
+            $cp = $kept;
+            @$id{qw(commercial_partner_id partner_id_of_commercial)} = ( 0 + $cp, 0 + $pid ) if ref $id eq 'HASH' && ( $id->{uid} // 0 ) == $uid;
+        }
+    }
     if ( !defined $cp || $cp !~ /\A[1-9]\d*\z/ ) {
         my $p = eval {
             $ctx->guard->with_scope( { 'res.partner' => ['read'] }, 'person.verify',
@@ -174,10 +187,36 @@ sub person ($class, $ctx) {
         $cp = ref $p eq 'HASH' ? $p->{commercial_partner_id} : undef;
         $cp = $cp->[0] if ref $cp eq 'ARRAY';
         die $class->_no_person('the user cannot read their own partner') if !$cp || $cp !~ /\A[1-9]\d*\z/;
+        $class->_keep_commercial( $ctx, $uid, $pid, $cp ) if ref $p eq 'HASH' && ( $p->{id} // $pid ) == $pid;
         @$id{qw(commercial_partner_id partner_id_of_commercial)} = ( 0 + $cp, 0 + $pid ) if ref $id eq 'HASH' && ( $id->{uid} // 0 ) == $uid;
     }
 
     return $act->{person} = { uid => 0 + $uid, login => "$login", name => $name, partner_id => 0 + $pid, commercial_partner_id => 0 + $cp };
+}
+
+# the file of one person's commercial partner: url, db, uid and partner id name it, nothing else
+sub _commercial_file ($class, $ctx, $uid, $pid) {
+    my $cfg = $ctx->config;
+    return 'person-' . substr( Odoo::Cache->digest( 'person', $cfg->get('url'), $cfg->get('db'), $uid, $pid ), 0, 16 ) . '.json';
+}
+
+sub _kept_commercial ($class, $ctx, $uid, $pid) {
+    my $cache = $ctx->cache or return undef;
+    my $ttl   = $ctx->config->cache_ttl_version;
+    return undef if $ttl <= 0;
+    my $k = $cache->recall( $class->_commercial_file( $ctx, $uid, $pid ) );
+    return undef if ref $k ne 'HASH' || ( $k->{uid} // 0 ) != $uid || ( $k->{partner_id} // 0 ) != $pid;
+    my $now = $ctx->now;
+    return undef if !defined $k->{at} || $k->{at} !~ /\A\d+\z/ || $now < $k->{at} || $now - $k->{at} >= $ttl;
+    return defined $k->{commercial_partner_id} && $k->{commercial_partner_id} =~ /\A[1-9]\d*\z/ ? 0 + $k->{commercial_partner_id} : undef;
+}
+
+sub _keep_commercial ($class, $ctx, $uid, $pid, $cp) {
+    my $cache = $ctx->cache or return;
+    return if $ctx->config->cache_ttl_version <= 0;
+    $cache->keep( $class->_commercial_file( $ctx, $uid, $pid ),
+        { at => $ctx->now, uid => 0 + $uid, partner_id => 0 + $pid, commercial_partner_id => 0 + $cp } );
+    return;
 }
 
 =head2 service($ctx)
