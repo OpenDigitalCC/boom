@@ -3008,3 +3008,108 @@ operation and the rest | 5
 Doctor on lab18 as the connection login: `config.fields_cache: by time (300 s; this login may not read ir.model.fields); set cache_stamp_conf ...`.
 
 Offline suite, 2026-12-01: `./scripts/run-tests.sh --summary` with `Cpanel::JSON::XS` 4.39: `Files=210, Tests=15636, Result: PASS`; with `ODOO_OOM_JSON=pp` (`JSON::PP`) every file passed after two tests that compared a JSON boolean to a number were made to read it as a boolean (`t/163-fields43.t`, `packs/credit/t/10-credit.t`; both failed the same way on the tree before this spec).
+
+## 2026-12-01 — perf-51: a fresh process loads only what its call needs; where Odoo's time goes (Odoo 18.0, lab18)
+
+Target: lab18 (Odoo 18.0, `https://lab18.localhost:8443`, database `lab18`), reads only; nothing was written to Odoo, the cluster or the BOOM Lab. The instrument is `scripts/bench-inprocess.pl` as in perf-50: N fresh perl processes (12 measured after one warm-up), each one `core.read model=hr.department fields=name` through `Odoo::Ops::Service` in `inproc` mode; medians per run, then the median of three such runs. "Before" is `lib/` of the perf-50 merge commit (`9760aa0`, a copy under `tmp/`, `--lib`), "after" is this branch. The public read is the connection login (`lzlab-connection@lab18.local`, an API key); the session read is `owner@lab18.local` with a session id handed to each process (and, in one row, the identity too). Five packs are installed on this host (`/usr/share/odoo-oom/packs`), so the rows say whether they were in play. The host was busy with other work throughout: load average 17-20 for the first runs, 11-17 for the last (`uptime` at the start and end of each run is in the log of the run); the absolute times are inflated by that and the before and after rows were taken in the same passes, interleaved, so the ratios hold.
+
+**What was built (spec Q-1 to Q-4, and two further changes the target needed).**
+
+- **Q-1.** `require Odoo::Ops::Core::Read` no longer loads `Core::Import`, `Source`, `Zone` or `DateTime` (nor `Template`, `Text::CSV_XS`): `OneRecord` requires the import where a value is first coerced (html, boolean, date, datetime), which a read never reaches. The same for `core.get`, `core.group`, `core.check`, `core.report`, `core.reports` and `core.whoami` (there is no `core.me`; `core.whoami` is the one that answers who the caller is). `t/187-load-set.t` requires each in a fresh perl, alone and with the service, context, client and registry, and fails if any of `DateTime`, `YAML::PP`, `Core::Import`, `Source`, `Zone`, `Template`, `Text::CSV_XS` is in `%INC`.
+- **Q-2.** `YAML::PP` is required where a profile, pack, behaviour, matrix, template, policy or access file is first read (eight modules), not when the module loads. A profile asked for still loads it, and a file that cannot be read is the same `config` error naming the file (`t/187`).
+- **Q-3.** `scripts/build-registry-index.pl --namespace NS --lib DIR` writes `<lib>/<Namespace path>/registry-index.json`; the registry reads it before the cache directory and only while the signature (module names, sizes, times) is the files'. `scan_namespace` reads a literal `op_name` of a module that says `use parent 'Odoo::Ops::Operation'` without compiling it, and compiles the rest (a name anywhere else in the text, a here-document, POD or a multi-line quote-like string, an inherited or computed name, a second or missing `package`). Of the 115 modules of the shipped namespaces 61 are read and 54 compiled, and the literal reader agrees with the compiled answer on all 61. `t/188-registry-program-index.t`; `docs/OPS.md`, "Speed". Not written into the BOOM Lab: the lab runs the builder itself (`--namespace LzLab::Ops::Crm --lib apps/oom-crm/lib` is the example in OPS.md).
+- **Q-4.** `Acting::person` keeps `{ login, name, partner_id }` of a key credential in `person-key-<digest>.json` (url, db and a digest of the key name it; the uid it answered for is inside, and a file for another uid is forgotten), for `cache_ttl_version` seconds, not on a refused read (`t/189-person-key.t`). *Deviation:* not in perf-50's `person-<digest>.json` itself: that file is named by the partner id, which is what this read finds out, so the key's person has a file of its own beside it (it was the only way to avoid asking before the name is known).
+- **Also (not in the spec, needed for its target).** `Odoo::Ops::Service` required `Odoo::Ops::Runner` (and with it the journal, blob, plan printer, route and result modules) in every process; it now requires it where apply, revert and resume call it (about 30 ms of the load stage). And with packs installed every process parsed each `pack.yaml` with `YAML::PP` and ran the "may not replace core" check (about 100 ms with five packs, and the reason `YAML::PP` was still loaded after Q-2): `Pack->discover` now keeps its answer in `pack-discover.json`, while the manifests' stamps, the running version and the model directory names the check compares are as they were (`t/190-pack-discover-cache.t`).
+
+**Load sets** (modules in `%INC` after the service, context, client and registry and then the operation are required in a fresh perl; before is `9760aa0`):
+
+```datatable
+columns: Operation | modules before | modules after | DateTime modules before/after | YAML::PP modules before/after | Core::Import, Source before/after
+widths: X | 2cm | 2cm | 2.5cm | 2.5cm | 3cm
+---
+core.read | 236 | 97 | 16 / 0 | 17 / 0 | yes / no
+core.get | 236 | 97 | 16 / 0 | 17 / 0 | yes / no
+core.group | 113 | 89 | 0 / 0 | 17 / 0 | no / no
+core.check | 112 | 88 | 0 / 0 | 17 / 0 | no / no
+core.report | 113 | 89 | 0 / 0 | 17 / 0 | no / no
+core.reports | 112 | 88 | 0 / 0 | 17 / 0 | no / no
+core.whoami | 112 | 88 | 0 / 0 | 17 / 0 | no / no
+```
+
+(`YAML::PP` is loaded again, once, when the registry is first made with packs installed and no kept discovery, or when a profile is read.)
+
+**The bench: stage medians** (ms; "boom" is the total less the RPCs: what the process spends itself; the RPC column is the request and the server's answer):
+
+```datatable
+columns: Read | before: load | before: registry | before: boom | before: total | after: load | after: registry | after: boom | after: total
+widths: X | 1.4cm | 1.6cm | 1.4cm | 1.5cm | 1.4cm | 1.6cm | 1.4cm | 1.5cm
+---
+public key, warm cache, 5 packs installed | 226 | 485 | 739 | 1037 | 127 | 28 | 206 | 407
+public key, warm cache, no packs | 222 | 476 | 713 | 925 | 140 | 24 | 194 | 399
+session, warm cache | 236 | 487 | 784 | 1155 | 135 | 76 | 211 | 591
+session, identity handed over (1 HTTP request) | not run | not run | not run | not run | 136 | 73 | 196 | 381
+extra namespace (19 operations in 21 modules), empty cache directory each run, no packs | 237 | 484 | 763 | 2328 | 127 | 25 | 206 | 1670
+extra namespace, empty cache directory each run, 5 packs | 249 | 613 | 879 | 2374 | 139 | 192 | 327 | 1754
+extra namespace, cache directory that cannot be made, 5 packs (before the pack discovery was kept) | 243 | 474 | 767 | 2269 | 161 | 46 | 217 | 1883
+```
+
+The extra-namespace rows have four RPCs (a cold cache asks `authenticate`, the version and the fields again), so their totals are dominated by Odoo; the stages left of them are what Q-3 changes. With five packs and an empty cache directory the 192 ms registry stage is the packs' own scan (the packs' modules compiled once for each process on a cold directory), which the shipped-index mechanism of Q-3 does not cover because the packs are not a namespace a program names; they cost nothing once the directory is warm.
+
+**The target** (a fresh process's public `core.read`, one `search_read`, warm cache directory, under 250 ms in boom excluding the request): **met on this host: 206 ms (194 ms with no packs installed), against 739 ms (713 ms) before**, at a load average of 11-17. With only Q-1 to Q-4 and the runner change, before the discovery of packs was kept, it was 309 ms with five packs installed (199 ms with none): Q-1 to Q-4 alone do not reach 250 where packs are installed. What is left in the 206 ms is the load stage (127 ms: the service, context, client, transport and JSON modules, `HTTP::Tiny`, `Digest::SHA`, `Time::Piece`) and the registry (28 ms). The request itself is the RPC column: 192 ms here (one `search_read`, a median that moved from 73 to 921 ms between runs in perf-50) and is the server's.
+
+Other facts. The session read is 2 requests (`get_session_info`, the read) and 1 with the identity handed over; the public read is 1. Doctor on lab18 is as in perf-50.
+
+### Q-5: where Odoo's own time goes (Odoo 18.0, lab18; measured, nothing built in Odoo or the cluster)
+
+Method and limits. Series are sequential `search_read` calls (`hr.department`, `fields=[name]`, `limit=4`) from this host through the cluster's TLS proxy, made by `tmp/q5-series.pl` (a script of this branch's worktree, not shipped): one as the connection key over `/jsonrpc`, one as `owner@lab18.local` over a web session, each paired with an unauthenticated call (`common.version` / `version_info`) made in the same loop, as a floor for the host and proxy. The Odoo-side figures come from a read-only `odoo shell` in one pool worker (`docker exec`, nothing written, nothing restarted; the snippet hashes and verifies random secrets and reads no key) and from `docker logs` of the two lab18 web containers. The host was never quiet: the series below ran at a load average of 11-32 (other agents' test suites), so the floor (a call that asks Odoo nothing) is itself 68-200 ms, and the figure that matters is each series against its own floor. The lowest load reached was 11 (series 4); a load under 4 never came, and idle-host numbers need the same scripts at such a moment. The password hash is CPU-bound on one core, and its cost moved little with the load (992 ms at load 30, 1 001 ms at 23, 1 065 ms for the session sign-in at 11).
+
+**Q-5.1 What a key call pays (source 18.0, `git -C /srv/projects/odoo/OCB show 18.0:...`).**
+
+- `/jsonrpc` `object.execute_kw` reaches `odoo/service/model.py` `dispatch`, which first calls `security.check(db, uid, key)` = `res.users.check`, `@tools.ormcache('uid', 'passwd')`: the answer is cached in that worker process until the registry's `default` cache is cleared. A miss calls `_check_credentials({login, password: key, type: 'password'}, {interactive: False})`.
+- `APIKeysUser._check_credentials` runs the user's password check first (the key is compared with the user's own password hash, pbkdf2-sha512, at least 600 000 rounds, `MIN_ROUNDS` in `res_users.py`) unless the user's `_rpc_api_keys_only()` is true (`auth_totp`: 2FA on). Only when that fails does it select the key by its first 8 hex digits and verify it at 6 000 rounds (`KEY_CRYPT_CONTEXT`).
+- 18.0 has no `/json/2` (the 19.0 tree has a `json2` routing type). Its `auth='bearer'` method calls the key check directly, with no password hash and no cache: 8 ms measured.
+- The connection login of lab18 holds a password hash (600 000 rounds). Measured in the pool worker: a wrong secret against that hash 992 ms median (min 907) at load about 30; the key's own verification 8 ms; the index lookup 0.5 ms. `common.authenticate` as the key, which is never cached, took a median of 1 001 ms over 12 calls (load 23) against 107 ms for the floor call: the hash is about 900 ms of it.
+- So a key call costs about 10 ms of Odoo's check when the worker has it cached, and about a second, at any load measured (11-30), when it has not. That is the spread perf-50 saw. The check is cached per worker, and the lab18 pool has 8 sync workers (below); the cache is lost whenever the registry's `default` cache is cleared and whenever a worker is recycled.
+- The pool logs: `Invalidating caches after database signaling: ['default', ...]` 394 and 398 times on the two web containers in the 13:00 hour of 30/11 (the proof), and 1-91 an hour since; 22 worker starts on each container in 24 hours (four at each container start, the rest recycles after `POOL_MAX_REQUESTS` 2 000 +/- 200).
+
+```datatable
+columns: Series (key, 4 rows) | calls | load | search_read median (ms) | floor median (ms) | calls over 800 ms | maximum (ms)
+widths: X | 1.5cm | 1.5cm | 3cm | 3cm | 3cm | 2cm
+---
+1 (cold: the first calls) | 30 | 29 | 200 | 200 | 4, among the first 12 | 1505
+2 (a minute later) | 60 | 28 | 129 | 106 | 4, all among the first 5 |  1413
+3 (straight after) | 30 | 26 | 94 | 117 | 0 | 278
+4 (load 11, about forty minutes later) | 60 | 11 | 68 | 68 | 0 | 309
+```
+
+Reading the series. In series 1 and 2 the calls over 800 ms are all early; they are the size of the measured password hash (about 1 s at this load) and there are four of them, about the number of different workers a few early calls reach. Series 3 and series 4 had none, and their medians are at or under the floor: a cached key call costs the proxy and the host, not Odoo. This fits a per-worker miss; it is not proof. What would prove it: the same series with the worker's `check` cache read directly (a shell in the worker process cannot see another process's cache) or Odoo's log at debug for one worker; both need a restart or a config change to the pool, which this task may not make. What the logs do show for the first series: an invalidation at 13:24:12 (worker 81634 on container w1) during the session series, whose login came first in time; a first sign-in with a password hash older than the current rounds is re-hashed by Odoo (`verify_and_update`) and clears the cache; this is a hypothesis for the cause, not tested.
+
+**Q-5.2 The session read.** `/web/dataset/call_kw` is `auth='user'`: `check_session` compares the session's token, `_compute_session_token(sid)`, which is `@tools.ormcache('sid')` (one query and an HMAC, no password hash). The password check happens once, in `/web/session/authenticate` (1 995 ms at load 32 for the one call). reads as `owner@lab18.local`: 40 at load 27-32 had a median of 122 ms (minimum 48, p90 212, maximum 716) against a floor of 100 ms, and 60 at load 11 a median of 87 ms (minimum 8, p90 168, maximum 444) against a floor of 70 ms, with the sign-in at 1 065 ms: the session read costs about the floor plus 20 ms; the key read costs the floor plus about 0 to 10 ms when the worker has the check cached, and the floor plus a second when not. (perf-50 measured a session 11-130 ms against a key 73-921 ms for the same rows.)
+
+**Q-5.3 The pool (from `odoo-cluster` files, read only; the generated `odoo.conf` was read for `limit_*` and `db_maxconn` only).**
+
+```datatable
+columns: Setting | Value | What it implies for a page that makes several calls at once
+widths: 4cm | X | X
+---
+web containers and workers | 2 containers (`odoo18-p1-w1`, `-w2`), each gunicorn with 4 `sync` workers: 8 concurrent requests for every database of the pool (`cluster.conf`, `compose.stacks.yaml`, `POOL_WORKERS` 4) | a page's calls beyond 8 wait for a worker, whatever the databases; calls of one page made in parallel take workers from every other user of the pool, and each worker pays its own key check once
+limit_time_cpu, limit_time_real | not set in the generated `odoo.conf`; Odoo's 60 s and 120 s apply to its own prefork server, not to gunicorn. gunicorn `timeout` 240 s (`POOL_TIMEOUT` in `pool/odoo_pool_wsgi.py`), `max_requests` 2 000 with jitter 200 | a request that blocks, as a report render waiting for its own assets does, holds its worker for up to 240 s before gunicorn kills it
+db_maxconn | not set: Odoo 18.0's default, 64 for each worker process | not a limit here: PgBouncer is the limit
+PgBouncer | `pool_mode = transaction`, `default_pool_size` 10, `reserve_pool_size` 5, `max_user_connections` 80, `max_client_conn` 2 000 (`compose.yaml`) | at most 10 (15 with the reserve) server connections for the database lab18 and 80 for the whole cluster; 8 workers cannot starve it alone, but a cluster-wide burst (several pools at once) can reach 80 and queue
+```
+
+**Q-5.4 Changes in order of expected gain, with the owner of each.**
+
+1. **A login that only ever uses an API key has no password hash.** The 600 000-round hash is what a cold key call pays (about 90 % of it). A user with an empty password fails the first check at once, and a user with 2FA (`auth_totp`) skips it. Gain: the cold key call falls from about 1 s (loaded host) to about 10-20 ms. Owner: the cluster (`odoo-instance.sh user-set-password` and the lab's provisioning; the lab18 connection login has a password file) and boom (`oom-accounts` makes the stamped logins; whether it should leave a key login without a password is boom's to decide; not built here).
+2. **Fewer cache clears and worker restarts** (each clears the cached check on every worker): find what signals the registry so often (394 times an hour in the proof; a write to `res.users`, groups or a setting does it, and a re-hash of an old password hash at sign-in is suspected) and keep that off the hot path. Gain: depends on 1; with 1 done it is worth 10 ms a miss. Owner: the cluster for `POOL_MAX_REQUESTS` (a larger value, or a recycle that warms the check), Odoo for the signal itself; no change proposed to Odoo.
+3. **A session where the page has a person's.** 20 ms over the floor against 10 ms when warm and 1 s when not. Owner: lazysite (the guide already says so; the page hands its session and identity to boom, perf-50 P-3).
+4. **A resident `oomd` for programs that start a process per call**, which keeps the uid, the cache and the TLS connection, and removes the 200-300 ms of module loading measured below. Owner: lazysite (adopts it) and boom (ships it).
+5. **More workers or a worker class that does not block, on the pool a page of several calls uses.** Eight sync workers serve every database of the pool; a page that makes six calls at once fills most of them. Owner: the cluster (`pool-add --workers`, `web`), at a memory cost (each worker holds registries; `mem_limit` is 4 g a container).
+6. **Pack discovery in boom** costs 65-95 ms in each process when packs are installed (YAML parse of each `pack.yaml`, `_not_core` checks); a kept answer, signed by the manifests' stamps and the pack's behaviour and profile directory names, would cut it. Owner: boom. Not built (the spec did not ask; it touches a check).
+7. **Nothing in Odoo's own code needs changing.** The check is deliberately slow for passwords; 18.0's bearer route and the 19.0 `/json/2` do not pay the password hash, which is the upgrade path for the key calls.
+
+**A known fault in the same picture: payslip PDFs at once.** Part of it, by the configuration, not by a measurement made here. The cluster sets `report.url` to `http://localhost:8069` (`bin/odoo-cluster.sh` 2640, `bin/migrate-lib.sh` 848). wkhtmltopdf renders a report by fetching its assets back from that address, inside the same container, which is served by the same four gunicorn `sync` workers that are rendering. N concurrent renders that fill a container's four workers leave none to answer the asset requests; each waits until gunicorn's 240 s timeout kills it. The key check and this fault share the cause (few synchronous workers per container, with a request that waits on another request), not the mechanism: the key check is a CPU cost on a worker, the deadlock a wait between workers. The lab18 logs show no `WORKER TIMEOUT` in the last 24 hours and three and two lines mentioning wkhtml: no instance of it in that window, and none was provoked (that would need a write on lab18 and four concurrent renders). The remedy is the cluster's: render reports from a worker that is not the one asking (a `report.url` to a dedicated container, or a gevent worker for report assets) or cap concurrent renders per container below the worker count.
+
+Offline suite, 2026-12-01 (this branch, at the last commit of the code; load average 9 at the start of the first run and 17 at the end of the second): `./scripts/run-tests.sh --summary` with `Cpanel::JSON::XS` 4.39: `Files=214, Tests=15725, Result: PASS` (842 s).
+
+With `ODOO_OOM_JSON=pp` (`JSON::PP`): `Files=214, Tests=15725, Result: PASS` (905 s). The four new files are `t/187-load-set.t`, `t/188-registry-program-index.t`, `t/189-person-key.t` and `t/190-pack-discover-cache.t`.

@@ -7,7 +7,6 @@ no warnings 'experimental::signatures';
 
 use File::Basename qw(basename);
 use JSON::PP ();
-use YAML::PP ();
 
 use Odoo::Error;
 use Odoo::Ops;
@@ -264,6 +263,7 @@ sub load_roles ($class, %o) {
     }
     my @roles;
     for my $f (@files) {
+        require YAML::PP;
         my $y = eval { YAML::PP->new( schema => ['Core'] )->load_file($f) };
         Odoo::Error->throw( kind => 'config', message => "role file $f: " . ( $@ || 'empty' ) ) if !defined $y;
         my $r = $class->parse_role( $y, $f );

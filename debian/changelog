@@ -1,5 +1,26 @@
 libodoo-oom-perl (0.51) UNRELEASED; urgency=medium
 
+  * perf-51: a fresh process loads only what its call needs. Measured on lab18 (Odoo 18, one fresh process per call, a
+    loaded host): a public `core.read` spends 206 ms in boom outside the request, down from 739 ms (the target was 250).
+    - Q-1: `require Odoo::Ops::Core::Read` (and `core.get`, `group`, `check`, `report`, `reports`, `whoami`) loads no
+      `Core::Import`, `Source`, `Zone`, `DateTime`, `Template` or `Text::CSV_XS`; they load where a write coerces a
+      value or an import reads a file. `t/187-load-set.t` fails if one comes back.
+    - Q-2: `YAML::PP` is required where a profile, pack, behaviour, matrix, template, policy or access file is first
+      read, not when the module loads.
+    - Q-3: an extra namespace costs nothing on a cold or read-only cache: `scripts/build-registry-index.pl --namespace NS
+      --lib DIR` writes `registry-index.json` beside the program's modules (checked against their names, sizes and times
+      before use), and a scan reads a literal `op_name` from the source of a module that says
+      `use parent 'Odoo::Ops::Operation'` without compiling it (a module it is not sure of is compiled).
+      `t/188-registry-program-index.t`; OPS.md, "Speed".
+    - Q-4: the person of a key credential (login, name, partner) is kept in `person-key-<digest>.json` in the cache
+      directory for `cache_ttl_version` seconds, named by url, db and a digest of the key, not kept when refused,
+      forgotten when the key's uid changes. `t/189-person-key.t`.
+    - `Odoo::Ops::Service` requires the runner where apply, revert and resume use it, and `Pack->discover` keeps its
+      answer in `pack-discover.json` (checked against the manifests, the running version and the model directories
+      the "may not replace core" check compares): a read parses no `pack.yaml`. `t/190-pack-discover-cache.t`.
+    - Q-5 (measured, nothing built in Odoo or the cluster): a key call whose worker has not cached the check pays
+      Odoo's 600 000-round password hash first (about 1 s), the cached call nothing; the lab18 pool, the ranked list of
+      Odoo and cluster changes and the payslip PDF fault are in docs/TEST-RESULTS.md and MAPPER-SPEC.md section 9.
   * pay-51: `pay.settle`, a payment the provider confirmed recorded with no customer session (packs/pay 1.1.0, docs/specs/pay-51.md).
     It is `pay.record` for no person, a separate operation so that the audit always shows a payment was recorded with none. It
     runs as the service credential alone (`act_as_conf`, `act_as`): no person is asked for, and every audit line says the service

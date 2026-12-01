@@ -13,7 +13,6 @@ use Scalar::Util qw(blessed);
 
 use Odoo::Error;
 use Odoo::Portable;
-use Odoo::Ops::Core::Import;
 use Odoo::Ops::File;
 
 =head1 NAME
@@ -213,7 +212,7 @@ sub coerce ($class, $d, $v) {
         return ( 0, "'$v' is not one of " . join( ', ', map { $_->[0] } @{ $d->{selection} // [] } ) );
     }
     if ( $type eq 'char' || $type eq 'text' ) { return ( 1, "$v" ) }
-    if ( $type eq 'html' ) { return ( 1, Odoo::Ops::Core::Import::_to_html($v) ) }
+    if ( $type eq 'html' ) { require Odoo::Ops::Core::Import; return ( 1, Odoo::Ops::Core::Import::_to_html($v) ) }
     if ( $type eq 'integer' ) {
         return $v =~ /\A\s*-?\d+\s*\z/ ? ( 1, 0 + $v ) : ( 0, "'$v' is not an integer" );
     }
@@ -222,6 +221,8 @@ sub coerce ($class, $d, $v) {
         return $n =~ /\A-?(?:\d+\.?\d*|\.\d+)\z/ ? ( 1, 0 + $n ) : ( 0, "'$v' is not a number" );
     }
     # boolean, date, datetime: the import's own reading
+    # (loaded here: a read never gets this far, and the import pulls in Source, Zone and DateTime)
+    require Odoo::Ops::Core::Import;
     return Odoo::Ops::Core::Import::_coerce( $d, $v );
 }
 

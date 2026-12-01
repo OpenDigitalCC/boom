@@ -134,7 +134,10 @@ sub _person_error ($class, $e) {
 =head2 person($ctx)
 
 The verified identity, as C<< { uid, login, name, partner_id, commercial_partner_id } >> (asked once per
-context; the commercial partner is also kept in the cache directory for C<cache_ttl_version> seconds, per url, db, uid and
+context; for a key credential the login, name and partner are also kept in the cache directory
+(C<person-key-E<lt>digestE<gt>.json>, named by url, db and a digest of the key, never the key; it holds the uid it answered
+for and is forgotten when the key's uid changes) for C<cache_ttl_version> seconds, so a new process does not read
+C<res.users> again, and a read Odoo refuses is not kept;the commercial partner is also kept in the cache directory for C<cache_ttl_version> seconds, per url, db, uid and
 partner, so a new process does not read it again. It is Odoo's answer, read as that person, and never a parameter; a read
 that is refused or answers another partner is not kept). C<refused/no-person> when Odoo does not accept the credential, gives no user or no partner, or
 does not let the person read their own partner.
@@ -155,11 +158,19 @@ sub person ($class, $ctx) {
     if ( ref $id eq 'HASH' && ( $id->{uid} // 0 ) == $uid && defined $id->{login} && $id->{partner_id} ) {
         ( $login, $name, $pid ) = @$id{qw(login name partner_id)};
     }
+    elsif ( my $kept = $class->_kept_person( $ctx, $uid ) ) {
+        # a key is asked once for who it is; the answer is kept for cache_ttl_version seconds (perf-51)
+        ( $login, $name, $pid ) = @$kept{qw(login name partner_id)};
+    }
     else {
         my $row = eval { $client->model('res.users')->read_one( $uid, [qw(login name partner_id)] ) };
         die $class->_person_error($@) if $@;
         die $class->_no_person('no such user') if ref $row ne 'HASH';
         ( $login, $name, $pid ) = @$row{qw(login name partner_id)};
+        $pid = $pid->[0] if ref $pid eq 'ARRAY';
+        # only an answer that names a person is kept; a read Odoo refused died above
+        $class->_keep_person( $ctx, $uid, $login, $name, $pid )
+            if $pid && $pid =~ /\A[1-9]\d*\z/ && defined $login && length $login && !ref $login;
     }
     $pid = $pid->[0] if ref $pid eq 'ARRAY';
     die $class->_no_person('the user has no partner') if !$pid || $pid !~ /\A[1-9]\d*\z/ || !defined $login || !length $login;
@@ -192,6 +203,39 @@ sub person ($class, $ctx) {
     }
 
     return $act->{person} = { uid => 0 + $uid, login => "$login", name => $name, partner_id => 0 + $pid, commercial_partner_id => 0 + $cp };
+}
+
+# The file of one key's person: url, db and a digest of the key name it (never the key); the uid it answered for is inside,
+# so a key whose uid changed finds a file that is not its own and forgets it.
+sub _person_file ($class, $ctx) {
+    my $client = $ctx->client;
+    my $kd     = $client->can('key_digest') ? $client->key_digest : undef;
+    return undef if !defined $kd;
+    my $cfg = $ctx->config;
+    return 'person-key-' . substr( Odoo::Cache->digest( 'person-key', $cfg->get('url'), $cfg->get('db'), $kd ), 0, 16 ) . '.json';
+}
+
+sub _kept_person ($class, $ctx, $uid) {
+    my $cache = $ctx->cache or return undef;
+    my $ttl   = $ctx->config->cache_ttl_version;
+    return undef if $ttl <= 0;
+    my $file = $class->_person_file($ctx) // return undef;
+    my $k    = $cache->recall($file);
+    return undef if ref $k ne 'HASH';
+    # another uid answers for this key now: what was kept belongs to the old one
+    if ( ( $k->{uid} // 0 ) != $uid ) { $cache->forget($file); return undef }
+    my $now = $ctx->now;
+    return undef if !defined $k->{at} || $k->{at} !~ /\A\d+\z/ || $now < $k->{at} || $now - $k->{at} >= $ttl;
+    return undef if !$k->{partner_id} || $k->{partner_id} !~ /\A[1-9]\d*\z/ || !defined $k->{login} || !length $k->{login};
+    return { login => $k->{login}, name => $k->{name}, partner_id => 0 + $k->{partner_id} };
+}
+
+sub _keep_person ($class, $ctx, $uid, $login, $name, $pid) {
+    my $cache = $ctx->cache or return;
+    return if $ctx->config->cache_ttl_version <= 0;
+    my $file = $class->_person_file($ctx) // return;
+    $cache->keep( $file, { at => $ctx->now, uid => 0 + $uid, login => "$login", name => $name, partner_id => 0 + $pid } );
+    return;
 }
 
 # the file of one person's commercial partner: url, db, uid and partner id name it, nothing else

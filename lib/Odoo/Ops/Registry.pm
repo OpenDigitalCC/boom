@@ -37,7 +37,10 @@ name is an error, not a last-one-wins.
 
 The index of the shipped namespaces is C<registry-index.json> beside this
 module, written by C<scripts/build-registry-index.pl> when the package is
-built. A namespace the shipped index does not cover is scanned once and its
+built. A namespace the shipped index does not cover is first looked up in an index its own program ships
+beside its modules (C<registry-index.json> in the namespace's directory, written by
+C<scripts/build-registry-index.pl --namespace NS --lib DIR>, used only while the module names, sizes and times it
+records are the files' now), so a cold, absent or read-only cache directory costs it nothing; failing that it is scanned once and its
 index kept in C<registry-index.json> in the cache directory
 (L<Odoo::Cache>), checked against the module files' names and times on every
 start, so an added or changed module is seen. A namespace whose directory
@@ -124,7 +127,7 @@ sub _add_packs ($self, $config, %args) {
         : $config ? $config->pack_dirs
         : do { my $v = $ENV{ODOO_OOM_PACK_DIRS}; defined $v && length $v ? ( grep { length } split /:/, $v ) : ( grep { -d } '/usr/share/odoo-oom/packs' ) };
     my @only = $args{pack} ? @{ $args{pack} } : $config ? $config->pack_only : ();
-    my $d = Odoo::Ops::Pack->discover( \@dirs, only => \@only );
+    my $d = Odoo::Ops::Pack->discover( \@dirs, only => \@only, cache => $self->{cache} );
     $self->{refused} = [ @{ $d->{refused} } ];
     my %keep;
     for my $name ( sort keys %{ $d->{packs} } ) {
@@ -254,8 +257,12 @@ sub _known ($self, $ns, $shipped) {
     my $s = $shipped->{$ns};
     return $s->{ops} if $s && ( $CHECKED{$ns} ||= ( $s->{files} // '' ) eq $self->_names_of($ns) );
 
+    # an index the program that owns the namespace ships beside its modules: read before the cache directory, so an
+    # absent, empty or read-only cache directory costs nothing
+    my $sig = $self->_signature($ns);
+    if ( my $ops = $self->_program_index( $ns, $sig ) ) { return $ops }
+
     my $kept = $self->{cache}->recall('registry-index.json');
-    my $sig  = $self->_signature($ns);
     return $kept->{$ns}{ops} if ref $kept eq 'HASH' && ref $kept->{$ns} eq 'HASH' && ( $kept->{$ns}{signature} // '' ) eq $sig;
 
     my $ops = $self->scan_namespace($ns);
@@ -266,22 +273,56 @@ sub _known ($self, $ns, $shipped) {
     return $ops;
 }
 
-=head2 scan_namespace($ns)
+=head2 program_index_path($ns, $lib)
 
-Loads every module of the namespace and answers name => package for the
-operations in it. The index builder and the fallback use it.
+Where a program ships the index of its own namespace: C<registry-index.json> in the namespace's directory under
+C<$lib> (C<< <lib>/<Namespace path>/registry-index.json >>). C<scripts/build-registry-index.pl --namespace NS --lib DIR>
+writes it.
 
 =cut
 
-sub scan_namespace ($class, $ns) {
+sub program_index_path ($class, $ns, $lib) {
+    return File::Spec->catfile( $lib, split( /::/, $ns ), 'registry-index.json' );
+}
+
+# name => package from the index a program ships beside the modules of an extra namespace, or undef: no such file, one that
+# does not name this namespace, or one whose signature (module names, sizes and times) is not the files' now
+sub _program_index ($self, $ns, $sig) {
+    for my $inc ( grep { !ref } @INC ) {
+        my $path = $self->program_index_path( $ns, $inc );
+        next if !-f $path;
+        my $raw = do { open my $fh, '<:raw', $path or next; local $/; <$fh> };
+        my $idx = eval { Odoo::JSON::decode($raw) };
+        my $e   = ref $idx eq 'HASH' && ref $idx->{namespaces} eq 'HASH' ? $idx->{namespaces}{$ns} : undef;
+        next if ref $e ne 'HASH' || ref $e->{ops} ne 'HASH' || ( $e->{signature} // '' ) ne $sig;
+        return $e->{ops};
+    }
+    return undef;
+}
+
+=head2 scan_namespace($ns, compile =E<gt> 1)
+
+Answers name => package for the operations in the namespace. A module that declares its operation name as a literal
+(C<sub op_name { 'x.y' }>, with or without a C<($class)> signature) and says in its own text that it is an
+L<Odoo::Ops::Operation> (C<use parent 'Odoo::Ops::Operation'>) is not compiled: the name is read from the source. Any
+module the reader is not sure of is loaded, as before: a name that appears in the text anywhere but its declaration, a
+here-document, a quote-like string that runs over lines, a second or missing C<package> line, an inherited or computed
+name. The index builders pass C<compile =E<gt> 1>: an index is built from what the modules answer.
+
+=cut
+
+sub scan_namespace ($class, $ns, %o) {
     my $rel = File::Spec->catdir( split /::/, $ns );
     my %ops;
     for my $pair ( $class->_files($ns) ) {
         my $f   = $pair->[1];
         my $pkg = $ns . '::' . ( $f =~ s/\.pm\z//r );
-        require( File::Spec->catfile( $rel, $f ) );
-        next if !$pkg->isa('Odoo::Ops::Operation');
-        my $name = $pkg->op_name;
+        my $name = $o{compile} ? undef : $class->_literal_op_name( File::Spec->catfile(@$pair), $pkg );
+        if ( !defined $name ) {
+            require( File::Spec->catfile( $rel, $f ) );
+            next if !$pkg->isa('Odoo::Ops::Operation');
+            $name = $pkg->op_name;
+        }
         Odoo::Error->throw(
             kind    => 'config',
             message => "operation '$name' claimed by both $ops{$name} and $pkg",
@@ -289,6 +330,37 @@ sub scan_namespace ($class, $ns) {
         $ops{$name} = $pkg;
     }
     return \%ops;
+}
+
+# The op_name of a module read from its text without compiling it, or undef when it cannot be told for certain (the
+# caller compiles). A false answer would index the wrong name, so each doubt is a reason to compile.
+sub _literal_op_name ($class, $path, $pkg) {
+    my $text = do { open my $fh, '<:raw', $path or return undef; local $/; <$fh> };
+    $text =~ s/\r\n?/\n/g;
+    # what is not code: POD blocks, and everything after __END__ or __DATA__
+    $text =~ s/^__(?:END|DATA)__\b.*\z//ms;
+    $text =~ s/^=[a-zA-Z]\w*.*?^=cut\b[^\n]*\n?//gms;
+    return undef if $text =~ /^=[a-zA-Z]/m;    # a POD block that never ends
+    # a here-document can hold anything
+    return undef if $text =~ /<<~?\s*(?:"[^"\n]*"|'[^'\n]*'|[A-Za-z_]\w*)/;
+    # a quote-like string that runs over lines can hold a declaration
+    for my $line ( split /\n/, $text ) {
+        while ( $line =~ /\bqq?\s*([\{\(\[<\|\/!])/g ) {
+            my $close = { '{' => '}', '(' => ')', '[' => ']', '<' => '>' }->{$1} // $1;
+            return undef if index( substr( $line, $+[0] ), $close ) < 0;
+        }
+    }
+    # comments on their own line say nothing
+    $text =~ s/^[ \t]*#[^\n]*$//gm;
+    my @decl = $text =~ /\bop_name\b/g;
+    return undef if @decl != 1;
+    my ($name) = $text =~ /^[ \t]*sub[ \t]+op_name[ \t]*(?:\([ \t]*\$\w+[ \t]*\)[ \t]*)?\{[ \t]*(?:'([^'\\\$\@\n]+)'|"([^"\\\$\@\n]+)")[ \t]*;?[ \t]*\}/m
+        ? ( defined $1 ? $1 : $2 ) : ();
+    return undef if !defined $name || $name !~ /\A[a-z][a-z0-9_.-]*\z/i;
+    my @pkgs = $text =~ /^[ \t]*package[ \t]+([\w:]+)[ \t]*;/mg;
+    return undef if @pkgs != 1 || $pkgs[0] ne $pkg;
+    return undef if $text !~ /^[ \t]*use[ \t]+parent[ \t]+(?:-norequire[ \t]*,[ \t]*)?(?:'Odoo::Ops::Operation'|"Odoo::Ops::Operation"|q\{Odoo::Ops::Operation\})[ \t]*;/m;
+    return $name;
 }
 
 sub names ($self) { sort keys %{ $self->{ops} } }

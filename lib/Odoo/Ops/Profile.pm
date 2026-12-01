@@ -8,7 +8,6 @@ no warnings 'experimental::signatures';
 use File::Basename qw(dirname);
 use File::Spec;
 use Scalar::Util qw(blessed);
-use YAML::PP;
 use Odoo::Portable;
 
 use Odoo::Error;
@@ -112,6 +111,7 @@ sub load ($class, %args) {
 }
 
 sub from_file ($class, $path) {
+    require YAML::PP;
     my $data = eval { YAML::PP->new( schema => ['Core'] )->load_file($path) }
         or Odoo::Error->throw( kind => 'config', message => "cannot load profile $path: $@" );
     return $class->new( %$data, _path => $path );
