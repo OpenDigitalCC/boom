@@ -28,7 +28,10 @@ sub summary ($class) { 'Turn the browser\'s basket (variant and quantity rows) i
 sub acts_for ($class) { 1 }
 sub params ($class) {
     return {
-        lines   => { type => 'json', required => 1, help => 'a list of { "variant": product.product id, "quantity": number } (at most 50)' },
+        # rows, not json: a page fills a rows parameter from its request (lazysite lets a request feed a declared rows
+        # parameter with a max, never a json one), and the declaration says the shape to every caller
+        lines   => { type => 'rows', required => 1, max => 50, row => { variant => 'int', quantity => 'str' },
+            help => 'the browser basket: rows of variant (product.product id) and quantity (a number, as text or a number), at most 50' },
         website => { type => 'int', help => 'the website; default the first' },
     };
 }
