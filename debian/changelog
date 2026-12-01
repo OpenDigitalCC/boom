@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.52) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.52) trixie; urgency=medium
 
   * perf-52: what a cold key check costs, measured, and the facts behind it (docs/specs/perf-52.md). Odoo checks a key given as
     the password of an RPC call after the user's own 600 000-round password hash (about a second); the password cannot be
