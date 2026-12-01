@@ -9,7 +9,6 @@ use Digest::SHA ();
 use File::Spec;
 use Time::HiRes ();
 use JSON::PP ();
-use YAML::PP ();
 
 use Odoo::Error;
 
@@ -389,6 +388,7 @@ sub manifest ($class, $dir) {
     my $path = File::Spec->catfile( $dir, 'pack.yaml' );
     my $bad  = sub ($why) { Odoo::Error->throw( kind => 'config', message => "pack $name: $why", fix => 'packs/README.md says what pack.yaml holds' ) };
     -f $path or $bad->("$path is missing");
+    require YAML::PP;
     my $m = eval { YAML::PP->new( schema => ['Core'] )->load_file($path) };
     ref $m eq 'HASH' or $bad->( 'pack.yaml cannot be read: ' . ( $@ ? ( $@ =~ s/\s+at \S+ line \d+.*//sr ) : 'not a mapping' ) );
     for my $k (qw(name version oom_min namespace series summary)) {

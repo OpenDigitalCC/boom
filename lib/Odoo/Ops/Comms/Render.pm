@@ -10,7 +10,6 @@ use Encode qw(encode_utf8);
 use File::Path qw(make_path);
 use File::Spec;
 use Template;
-use YAML::PP;
 
 use Odoo::Error;
 use Odoo::Ops;
@@ -68,6 +67,7 @@ sub read_scope ($class) {
 }
 
 sub load_template ($class, $path) {
+    require YAML::PP;
     my $t = eval { YAML::PP->new( schema => ['Core'] )->load_file($path) }
         or Odoo::Error->throw( kind => 'usage', message => "cannot load template $path: $@", fix => 'check the path exists and this user can read it' );
     for my $k (qw(campaign subject body)) {

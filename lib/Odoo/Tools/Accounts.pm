@@ -14,7 +14,6 @@ use JSON::PP ();
 use Odoo::JSON ();
 use MIME::Base64 ();
 use Scalar::Util qw(blessed);
-use YAML::PP ();
 
 use Odoo::Client;
 use Odoo::Error;
@@ -126,6 +125,7 @@ naming the file and the account at fault.
 
 sub load_file ($class, $path) {
     Odoo::Error->throw( kind => 'config', message => "accounts file $path does not exist" ) if !-e $path;
+    require YAML::PP;
     my $y = eval { YAML::PP->new->load_file($path) };
     Odoo::Error->throw( kind => 'config', message => "accounts file $path: $@" ) if !defined $y;
     return $class->check_spec( $y, $path, base => dirname($path) );

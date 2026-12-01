@@ -7,7 +7,6 @@ no warnings 'experimental::signatures';
 
 use File::Basename qw(dirname);
 use File::Spec;
-use YAML::PP;
 
 use Odoo::Error;
 use Odoo::Ops::Invariant;
@@ -166,6 +165,8 @@ sub latest ($class, $model, @dirs) {
 }
 
 sub from_file ($class, $path) {
+
+    require YAML::PP;
 
     my $d = eval { YAML::PP->new( schema => ['Core'], boolean => 'JSON::PP' )->load_file($path) }
         or Odoo::Error->throw( kind => 'config', message => "cannot load behaviour $path: $@" );

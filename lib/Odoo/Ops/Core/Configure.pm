@@ -7,7 +7,6 @@ no warnings 'experimental::signatures';
 
 use JSON::PP ();
 use Odoo::JSON ();
-use YAML::PP ();
 
 use Odoo::Error;
 use Odoo::Ops;
@@ -245,6 +244,7 @@ sub plan ($self) {
 }
 
 sub _load ($self, $path) {
+    require YAML::PP;
     my $data = eval { YAML::PP->new( schema => ['Core'] )->load_file($path) }
         // Odoo::Error->throw( kind => 'usage', message => "cannot load $path: $@", fix => 'check the path exists and this user can read it' );
     Odoo::Error->throw( kind => 'usage', message => "$path: expected a map of sections", fix => 'correct the parameter or the file the message names, then plan again' ) if ref $data ne 'HASH';
