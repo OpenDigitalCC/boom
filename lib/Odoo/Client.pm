@@ -104,6 +104,14 @@ may (C<stamp_source>, a coderef answering the state as C<fields_stamp> reads it,
 login for the shared record): the state is a fact about the server, so it is read there once and checked for
 every login, while each login's definitions stay in its own files and are never read for another.
 
+=item * A login that may not read C<ir.model.fields> and has no C<stamp_source> is not asked again for a while: the
+refusal is kept (C<cache_ttl_stamp_denied> seconds, default 300; 0 asks every time), and its C<fields_get>
+answers are kept by time, with no state to check them against, for C<cache_ttl_fields_unstamped> seconds (default 300;
+0 fetches every time, as before). The trade: a schema changed on the server (a module installed, a field made) is seen
+by such a login within C<cache_ttl_fields_unstamped> seconds, at once after C<forget_fields> (what
+C<< $model->refresh_fields >> calls), and at once wherever a C<stamp_source> is given. An answer kept with a state is
+never taken for one kept by time, nor the reverse.
+
 =back
 
 The files hold ids, definitions and dates; no key, password, session id or
@@ -170,6 +178,10 @@ sub new ($class, %args) {
         ttl_version => $args{cache_ttl_version} // 300,
         # how long the state of ir.model.fields is shared between processes through the cache directory
         ttl_fields_stamp => $args{cache_ttl_fields_stamp} // 5,
+        # how long a refusal to read ir.model.fields is remembered, so a login that may not read it is not asked again
+        ttl_stamp_denied => $args{cache_ttl_stamp_denied} // 300,
+        # how long field definitions kept without a state of ir.model.fields are used (0: fetched every time)
+        ttl_fields_unstamped => $args{cache_ttl_fields_unstamped} // 300,
         # a resident program lends the state of ir.model.fields from one client to the next (per login)
         stamp_memory => $args{stamp_memory},
         # a program that holds a login which may read ir.model.fields reads the state for every other login
@@ -656,7 +668,11 @@ Makes the next C<fields_cached> look at the date of C<ir.model.fields> again.
 sub forget_fields ($self, $model) {
     my $login = $self->{stamp_login} // $self->{login} // '';
     my @keys = ( $login, ( $self->{stamp_source} ? $self->_via_key : () ) );
-    if ( $self->{cache} ) { $self->{cache}->forget( $self->_stamp_file($_) ) for @keys }
+    if ( $self->{cache} ) {
+        # the state, a refusal to read it, and the definitions kept by time all go
+        $self->{cache}->forget( $self->_stamp_file($_) ) for @keys;
+        $self->{cache}->forget( $self->_fields_file( $model, $login ) );
+    }
     delete $self->{fields_stamp};
     delete $self->{stamp_memory}{$_} for grep { $self->{stamp_memory} } @keys;
 }
@@ -675,15 +691,30 @@ sub fields_cached ($self, $model, $fetch) {
     $self->{stamp_login} = $login;
     my $stamp = $self->{fields_stamp} //= $self->_stamp_for($login);
     my $wd = $stamp->[0];
-    return $fetch->() if !defined $wd;
-    my $name = 'fields-' . ( $model =~ s/[^\w.-]//gr ) . '-'
-        . substr( Odoo::Cache->digest( 'fields', $self->{url}, $self->{db}, $model, $login, $self->{context}{lang} ), 0, 16 ) . '.json';
+    # no state to check against: the definitions are kept by time, or not at all (cache_ttl_fields_unstamped = 0)
+    my $by_time = !defined $wd;
+    return $fetch->() if $by_time && $self->{ttl_fields_unstamped} <= 0;
+    my $name = $self->_fields_file( $model, $login );
     my $kept = $cache->recall($name);
-    return $kept->{fields} if ref $kept eq 'HASH' && ref $kept->{fields} eq 'HASH' && ( $kept->{stamp} // '' ) eq $wd;
+    if ( ref $kept eq 'HASH' && ref $kept->{fields} eq 'HASH' ) {
+        # a kept answer with a real state is never taken for an unstamped one, nor the reverse
+        return $kept->{fields} if !$by_time && ( $kept->{stamp} // '' ) eq $wd;
+        if ( $by_time && ( $kept->{stamp} // 'x' ) eq '' ) {
+            my $now = $self->{now}->();
+            return $kept->{fields}
+                if defined $kept->{at} && $kept->{at} =~ /\A\d+\z/ && $now >= $kept->{at} && $now - $kept->{at} < $self->{ttl_fields_unstamped};
+        }
+    }
     my $fields = $fetch->();
     $cache->keep( $name, { model => $model, url => $self->{url}, db => $self->{db}, login => $login,
-            stamp => $wd, fields => $fields } ) if ref $fields eq 'HASH';
+            stamp => $by_time ? '' : $wd, at => $self->{now}->(), fields => $fields } ) if ref $fields eq 'HASH';
     return $fields;
+}
+
+# the file of one model's definitions, per url, db, model, login and language
+sub _fields_file ($self, $model, $login) {
+    return 'fields-' . ( $model =~ s/[^\w.-]//gr ) . '-'
+        . substr( Odoo::Cache->digest( 'fields', $self->{url}, $self->{db}, $model, $login, $self->{context}{lang} ), 0, 16 ) . '.json';
 }
 
 # The state of ir.model.fields for this login: read, or, for a resident program that lends its memory to each client
@@ -705,22 +736,39 @@ sub _stamp_via ($self, $key, $read) {
     my $mem = $self->{stamp_memory};
     my $now = $self->{now}->();
     my $m   = $mem ? $mem->{$key} : undef;
-    return $m->{stamp} if $m && $self->{ttl_version} > 0 && $now >= $m->{at} && $now - $m->{at} < $self->{ttl_version};
+    my $denied_ttl = $self->{ttl_stamp_denied};
+    if ( $m && $now >= $m->{at} ) {
+        # a refusal (an undef state) is held for cache_ttl_stamp_denied, a state for cache_ttl_version
+        my $life = defined $m->{stamp}[0] ? $self->{ttl_version} : $denied_ttl;
+        return $m->{stamp} if $life > 0 && $now - $m->{at} < $life;
+    }
     # a burst of short-lived processes shares one reading for cache_ttl_fields_stamp seconds
     my $ttl  = $self->{ttl_fields_stamp};
     my $name = $self->_stamp_file($key);
-    if ( $ttl > 0 && $self->{cache} ) {
+    if ( $self->{cache} && ( $ttl > 0 || $denied_ttl > 0 ) ) {
         my $kept = $self->{cache}->recall($name);
-        if ( ref $kept eq 'HASH' && defined $kept->{stamp} && !ref $kept->{stamp} && defined $kept->{at} && $kept->{at} =~ /\A\d+\z/
-            && $now >= $kept->{at} && $now - $kept->{at} < $ttl ) {
-            my $s = [ $kept->{stamp} ];
-            $mem->{$key} = { stamp => $s, at => $kept->{at} } if $mem;
-            return $s;
+        if ( ref $kept eq 'HASH' && defined $kept->{at} && $kept->{at} =~ /\A\d+\z/ && $now >= $kept->{at} ) {
+            my $s;
+            if ( $kept->{denied} ) {
+                $s = [undef] if $denied_ttl > 0 && $now - $kept->{at} < $denied_ttl;
+            }
+            elsif ( defined $kept->{stamp} && !ref $kept->{stamp} ) {
+                $s = [ $kept->{stamp} ] if $ttl > 0 && $now - $kept->{at} < $ttl;
+            }
+            if ($s) {
+                $mem->{$key} = { stamp => $s, at => $kept->{at} } if $mem;
+                return $s;
+            }
         }
     }
+    delete $self->{stamp_transient};
     my $s = [ $read->() ];
     $mem->{$key} = { stamp => $s, at => $now } if $mem;
-    $self->{cache}->keep( $name, { at => $now, stamp => $s->[0] } ) if $ttl > 0 && $self->{cache} && defined $s->[0];
+    if ( $self->{cache} ) {
+        if ( defined $s->[0] ) { $self->{cache}->keep( $name, { at => $now, stamp => $s->[0] } ) if $ttl > 0 }
+        # a transport failure says nothing about the login's rights, so it is not remembered as a refusal
+        elsif ( $denied_ttl > 0 && !$self->{stamp_transient} ) { $self->{cache}->keep( $name, { at => $now, denied => 1 } ) }
+    }
     return $s;
 }
 
@@ -761,6 +809,10 @@ sub _fields_stamp ($self) {
         my $wd = ref $dated->[0] eq 'HASH' && defined $dated->[0]{write_date} && !ref $dated->[0]{write_date} ? $dated->[0]{write_date} : '';
         ( $id // 0, $count, $wd );
     };
+    if ( !@part ) {
+        my $err = $@;
+        $self->{stamp_transient} = 1 if blessed($err) && $err->isa('Odoo::Error') && $err->is_transport;
+    }
     return @part == 3 ? join( ':', @part ) : undef;
 }
 

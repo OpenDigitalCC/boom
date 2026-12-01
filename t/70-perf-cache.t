@@ -301,10 +301,10 @@ sub count_fields_get ($fake) { scalar grep { $_->[1] eq 'execute_kw' && $_->[6] 
 
     my $fake4 = fake( wd => 'denied' );
     my $dir4 = "$tmp/fld4";
-    client( $fake4, $dir4 )->model('res.partner')->fields;
-    client( $fake4, $dir4 )->model('res.partner')->fields;
-    is( count_fields_get($fake4), 2, 'a login that may not read ir.model.fields keeps nothing: read each time' );
-    ok( !glob("$dir4/fields-*"), '... and no file' );
+    client( $fake4, $dir4, cache_ttl_fields_unstamped => 0 )->model('res.partner')->fields;
+    client( $fake4, $dir4, cache_ttl_fields_unstamped => 0 )->model('res.partner')->fields;
+    is( count_fields_get($fake4), 2, 'a login that may not read ir.model.fields keeps nothing with cache_ttl_fields_unstamped = 0: read each time' );
+    ok( !glob("$dir4/fields-res.partner-*"), '... and no file' );
 
     # another login does not share the file
     my $fake5 = fake( wd => '2026-10-02 09:00:00' );

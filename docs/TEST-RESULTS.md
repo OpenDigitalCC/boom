@@ -2959,3 +2959,52 @@ For pay-48: the service login with Billing reads, creates and writes `payment.tr
 - **Decision:** the owner ruled to release 0.48 with this failure recorded. The runner goes to the odoo-cluster project.
 
 Later the same day: the cluster runner was fixed (odoo-cluster 0e70e11: the cron loop iterates a snapshot of the registry cache). `t/85-mailing-live.t` on oomhr18 then passed 259/259 at load 23. None of the four runners restarted or logged "mutated during iteration" over the run.
+
+## 2026-12-01 — perf-50: what an in-process read pays for (Odoo 18.0, lab18)
+
+Target: lab18 (Odoo 18.0, `https://lab18.localhost:8443`, database `lab18`, through the cluster's TLS proxy), reads only. The instrument is `scripts/bench-inprocess.pl`: N fresh perl processes, each one `core.read` through `Odoo::Ops::Service` in `inproc` mode (what an embedding program with no daemon runs), medians of 12 runs after one warm-up that fills the cache directory. "Before" is the tree at the spec commit (`fa8c2b6`, a copy of `lib/` under `tmp/`), "after" is this branch. Operation: `core.read model=hr.department fields=name` (the same rows before and after). `hr.job`, the model of the filing, is refused to the connection login on this instance ("Employees/Officer" group), so `hr.department` stands for it.
+
+The public read is the connection login `lzlab-connection@lab18.local` (an API key; group `base.group_user`; it may not read `ir.model.fields`, which is the case measured). The session read is `owner@lab18.local`, a web session whose id each process is handed, with no identity unless the row says so.
+
+```datatable
+columns: Read | RPCs before | RPCs after | median total before (ms) | median total after (ms)
+widths: X | 2cm | 2cm | 3cm | 3cm
+---
+public, connection key (run 1) | 3 | 1 | 1674 | 1544
+public, connection key (run 2) | 3 | 1 | 834 | 804
+session, no identity | 4 | 2 | 939 | 810
+session, identity handed over | 4 (3 on the wire) | 2 (1 on the wire) | 825 | 698
+```
+
+- **Public read.** Before: `hr.department.search_read`, `ir.model.fields.search_read` (refused for this login, asked again by every process: 113-306 ms) and `hr.department.fields_get` (49-56 ms). After: the `search_read` alone, once the refusal and the definitions are kept (warm). The connection key's `uid` was already remembered, so there is no `authenticate`; the `res.partner` reads of the filing (`Acting::person`) belong to operations that act for a person and `core.read` does not make them (t/101 proves that part offline: asked once, then from the cache). The `search_read` of the connection key itself varied from 73 to 921 ms between runs on the same code (the server: API-key checking and its caches), which dominates the totals; the RPCs removed are 190-440 ms of the median in each run.
+- **Session read.** Before: `get_session_info` (150-250 ms, asked by every process), `search_read`, `ir.model.fields` (refused), `fields_get`. After: `get_session_info` and the `search_read`. With the identity handed over, `get_session_info` is not sent (`common.authenticate` is answered locally): one request on the wire.
+- **P-3, read live (lab18, 2026-12-01, `hr.department` `search_read` as `owner@lab18.local`, `tmp/p3-live.pl`).** No identity: 3 requests (`get_session_info`, the read, `fields_get`). `identity => { uid }`, `{ uid, login }` and `{ uid, login, name, partner_id }`: 2 requests, no `get_session_info`. The session ended at Odoo, with an identity given: one request, no `get_session_info`, fault category `session` (nothing stale is trusted past the first real call). Offline: `t/101-perf-50.t`.
+- **Where the rest of the time goes (the bench's stages, the same on every read):**
+
+```datatable
+columns: Stage | median (ms)
+widths: X | 3cm
+---
+load of modules (`Odoo::Ops::Service`, `Context`, `Client` ...) | 160-200
+registry (index read, then the operation's module loaded) | 400
+config, context and transport construction | under 1
+RPCs | 110-900, the server
+operation and the rest | 5
+```
+
+**P-5.3, the registry.** `Registry->new` alone costs 46 ms with the shipped index (the namespaces of the package are not scanned: the shipped `registry-index.json` answers) and 53 ms with one extra namespace of 21 modules (a copy of the helpdesk namespace) when the cache directory keeps the index of it. With no cache directory, or an empty one, every process scans the extra namespace and **compiles every module of it**: 148 ms with only the shipped namespaces and no cache directory (the pack scan is not kept either), 185 ms with the extra namespace and an empty cache directory, 191 ms with none; 21 small modules cost about 130 ms, so an embedding program's `odoo_packs` of a few dozen modules pays most of a second on every call whenever the cache directory is absent or unwritable, and once on a cold one. Proposal (not built): keep the index of an extra namespace next to the program that names it (a file the program ships, built by `scripts/build-registry-index.pl`, as the package's own), so that a read-only or absent cache directory costs nothing; and have `scan_namespace` read the `op_name` of a module without compiling it where the module declares it as a literal.
+
+**What else costs time in-process, largest first (none built; proposals):**
+
+1. **The first `require` of the operation: 400 ms for `core.read`.** `Odoo::Ops::Core::Read` loads `OneRecord`, which loads `Core::Import`, `Source` and `Zone`, and `Zone` loads `DateTime` (250 ms of the 400). A read needs none of them. Proposal: load `Source`/`Zone`/`DateTime` where an import or a date conversion first needs them, or move the helpers a read shares out of `Import`. Measure with `tmp`-style `require` timing as in this entry.
+2. **The API-key RPC itself, 70-900 ms for a four-row `search_read` as the connection key.** This is Odoo's key check on every call; the session read pays 11-130 ms for the same rows. The caller can only choose a session over a key where it has one; OOM cannot shorten it. Proposal: record it in the lazysite guide so a page that has a person's session reads with it.
+3. **Loading `Odoo::Ops::Service`, `Context`, `Client` and `Profile` (160-200 ms; `IO::Socket::SSL` 80 ms, `YAML::PP` 75 ms in `Profile`, `HTTP::Tiny` 60 ms).** Proposal: load `Profile` (YAML) when a profile is first used, not when the context is built; `IO::Socket::SSL` is paid on the first https request only and cannot be avoided for a read.
+4. **`get_session_info` on every call of a session (150-250 ms) where the embedding program does not pass the identity.** It is in the caller's hands (P-3); OOM could offer `session_identity` through `Odoo::Ops::Client::Daemon`'s in-process fallback, but a request-supplied identity is a claim and `oomd` deliberately remembers its own, so this is the program's own decision. Not built.
+5. **The `res.users` read of `Acting::person` for a key credential** (a session carries it): one more RPC per process in an operation that acts for a person. Proposal: keep `{ login, name, partner_id }` beside the commercial partner in the same file (`person-<digest>.json`), keyed by uid and a digest of the key.
+6. **Authentication of a key whose uid is not remembered: 250-1050 ms** (`common.authenticate`, slow by Odoo's design). Already kept per key in the cache directory (perf-1); a cold or absent cache directory pays it each time.
+
+**P-4.** `Odoo::JSON` (`Cpanel::JSON::XS`, else `JSON::PP`; `ODOO_OOM_JSON=pp` forces `JSON::PP`) and `libcpanel-json-xs-perl` in Recommends were already in 0.49 (`t/100-json-encoders.t`); `JSONRPC`, `Cache` and `Registry` use it. This run only proves the suite under both encoders (see the suite lines below) and doctor reports `config.json: Cpanel::JSON::XS (4.39)`.
+
+Doctor on lab18 as the connection login: `config.fields_cache: by time (300 s; this login may not read ir.model.fields); set cache_stamp_conf ...`.
+
+Offline suite, 2026-12-01: `./scripts/run-tests.sh --summary` with `Cpanel::JSON::XS` 4.39: `Files=210, Tests=15636, Result: PASS`; with `ODOO_OOM_JSON=pp` (`JSON::PP`) every file passed after two tests that compared a JSON boolean to a number were made to read it as a boolean (`t/163-fields43.t`, `packs/credit/t/10-credit.t`; both failed the same way on the tree before this spec).

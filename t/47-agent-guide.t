@@ -26,7 +26,7 @@ like( $text, qr/^\| `run-tests\.sh/m, 'section 10 tables the repository scripts'
 for my $s ( glob 'scripts/*' ) {
     my ($n) = $s =~ m{([^/]+)\z};
     next if $n =~ /^(?:deb-install-test\.sh|keep-both\.pl|changelog-fix\.pl)\z/;    # called by check-deb.sh and worktree-merge.sh
-    next if $n =~ /^(?:build-registry-index\.pl|perf-cold\.pl|perf-oomd\.pl)\z/;    # the index builder (run by debian/rules) and the cold-start timings
+    next if $n =~ /^(?:build-registry-index\.pl|perf-cold\.pl|perf-oomd\.pl|bench-inprocess\.pl)\z/;    # the index builder (run by debian/rules) and the timing scripts (docs/TEST-RESULTS.md says how to run bench-inprocess.pl)
     next if $n =~ /^cache-(?:bench\.pl|bench-fields\.pl|window\.sh)\z/;    # caching-1 measurement prototype: not shipped, not a repository script to document
     next if $n =~ /^shop(?:16)?-seed\.pl\z/;    # the seed of the shop instances shop16 and shop18 (docs/specs/shop18-48.md; shop16-seed.pl calls shop-seed.pl) (docs/reviews/ecommerce-survey-16-2026-10.md): a survey aid, not a repository script to document
     next if $n eq 'test-leftovers.sh';    # read-only report of live-test leftovers (documented in docs/OPS.md; the guide is at its line cap)
