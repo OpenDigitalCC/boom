@@ -8,6 +8,21 @@ libodoo-oom-perl (0.50) UNRELEASED; urgency=medium
     - specs/README.md: what the seed sets on shop18 for the pay pack.
     - packs/pay/README.md: where the live refund proof runs (the explore platform, Stripe sandbox keys).
     - docs/use-cases/lazysite.md: a shop that sells from Odoo, and a payment taken outside Odoo.
+  * perf-50: a read pays for its data, not for Odoo's metadata. Measured on lab18 (Odoo 18, one fresh process per call):
+    a public read as a login that may not read `ir.model.fields` went from 3 RPCs to 1, a session read from 4 to 2.
+    - P-1: a refusal to read `ir.model.fields` is kept (`cache_ttl_stamp_denied`, default 300 s; 0 asks every time),
+      and the `fields_get` of a login with no readable state is kept by time (`cache_ttl_fields_unstamped`, default
+      300 s; 0 fetches every time, as before). A changed schema is seen by such a login within that time, at once after
+      `refresh_fields` and wherever a state source is configured. `oom-ops doctor` reports the path: `stamped`,
+      `stamped via <config>` or `by time (<n> s; ...)`.
+    - P-2: `Acting::person` keeps the commercial partner of the person in the cache directory for `cache_ttl_version`
+      seconds.
+    - P-3: a session given `identity => { uid => N }` makes no `get_session_info` (read live; documented in OPS.md and the
+      POD of `Odoo::Transport::Session`); an ended session still fails as category `session` on the first call.
+    - P-4: already in 0.49 (`Odoo::JSON`, `libcpanel-json-xs-perl` in Recommends); the suite is proved under both
+      encoders.
+    - P-5: `scripts/bench-inprocess.pl`, the measures and the proposals (registry scan of extra namespaces, the 400 ms
+      load of `core.read`, mostly `DateTime`) in docs/TEST-RESULTS.md. `t/101-perf-50.t`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 30 Nov 2026 21:00:00 +0000
 
