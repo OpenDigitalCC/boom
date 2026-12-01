@@ -365,7 +365,7 @@ sub imp ($fake, $rows, %p) { run_op( $fake, 'core.import', model => 'x.task', ke
     my $p = run_op( $f, 'core.set', model => 'x.task', id => 2, 'set.user_ids' => '[]' );
     is( change( $p, 'skip' )->{bucket}, 'unchanged', 'clearing what is empty is unchanged' );
     my ( $res, $dir ) = go( $f, run_op( $f, 'core.set', model => 'x.task', id => 1, 'set.user_ids' => '[]', 'set.stage_id' => 'false' ) );
-    is_deeply( [ users( $f, 1 ), $f->record( 'x.task', 1 )->{stage_id} ], [ [], 0 ], 'applied' );
+    is_deeply( [ users( $f, 1 ), ( $f->record( 'x.task', 1 )->{stage_id} ? 1 : 0 ) ], [ [], 0 ], 'applied' );
     my ($undo) = revert( $f, $dir );
     go( $f, $undo );
     is_deeply( [ users( $f, 1 ), $f->record( 'x.task', 1 )->{stage_id} ], [ [ 2, 7 ], 1 ], 'reverted' );

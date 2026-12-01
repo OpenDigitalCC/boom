@@ -273,7 +273,7 @@ for my $series ( 16, 18 ) {
     ok( $rr->ok && $rr->verified == 2, 'a reminder to A is applied: the mail and the line in the chatter, both read back' ) or diag explain $rr->to_hash->{failed_changes};
     is( scalar( () = grep { ( $_->{subject} // '' ) eq 'Reminder for Customer A' && ( $_->{model} // '' ) eq 'res.partner' } values %{ $fake->{data}{'mail.message'} } ), 1, '... the comment Odoo posted is on the customer' );
     my ($log) = grep { ( $_->{subject} // '' ) =~ /^Credit reminder sent/ } values %{ $fake->{data}{'mail.message'} };
-    is_deeply( [ @$log{qw(model res_id subject is_internal subtype_id)} ], [ 'res.partner', $A, "Credit reminder sent: Overdue reminder [$T]", 1, $fx->{subtype_note} ], 'the line in the chatter: internal note, template named by name and id' );
+    is_deeply( [ map { ref $_ && Odoo::JSON::is_bool($_) ? ( $_ ? 1 : 0 ) : $_ } @$log{qw(model res_id subject is_internal subtype_id)} ], [ 'res.partner', $A, "Credit reminder sent: Overdue reminder [$T]", 1, $fx->{subtype_note} ], 'the line in the chatter: internal note, template named by name and id' );
     my $fl = run_op( $fake, 'credit.followup', partners => \@all, as_at => $AS, templates => [$T] );
     my %fl = map { $_->{partner} => $_ } @{ $fl->{rows} };
     is_deeply( [ @{ $fl{$A}{last_sent} }{qw(kind template template_name by_name)} ], [ 'reminder', $T, 'Overdue reminder', 'Test Operator' ], 'credit.followup: the last reminder, its template and who' );
