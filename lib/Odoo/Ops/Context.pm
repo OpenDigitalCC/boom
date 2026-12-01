@@ -138,7 +138,7 @@ sub new ($class, %args) {
         url       => $config->get('url'),
         db        => $config->get('db'),
         %cred,
-        ( $cache ? ( cache => $cache, cache_ttl_version => $config->cache_ttl_version, cache_ttl_fields_stamp => $config->cache_ttl_fields_stamp, ( $args{stamp_memory} ? ( stamp_memory => $args{stamp_memory} ) : () ), %stamp ) : () ),
+        ( $cache ? ( cache => $cache, cache_ttl_version => $config->cache_ttl_version, cache_ttl_fields_stamp => $config->cache_ttl_fields_stamp, cache_ttl_stamp_denied => $config->cache_ttl_stamp_denied, cache_ttl_fields_unstamped => $config->cache_ttl_fields_unstamped, ( $args{stamp_memory} ? ( stamp_memory => $args{stamp_memory} ) : () ), %stamp ) : () ),
         transport => $guard,
         context   => \%ctx,
         ( $config->can('field_policy') && $config->field_policy ? ( field_policy => $config->field_policy ) : () ),

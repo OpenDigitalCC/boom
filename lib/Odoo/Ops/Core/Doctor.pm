@@ -93,10 +93,11 @@ Checks, in order, and what a failure in each one skips:
                    The login and version checks ask Odoo for real, whatever is
                    remembered.
     config.fields_cache
-                   C<info>: whether this login's field definitions are kept and through which
-                   login the state of C<ir.model.fields> is read (C<the daemon's own connection
-                   login>, a C<cache_stamp_conf> config's name, or the login itself); C<warn>
-                   when the named login cannot read it either. Never a credential.
+                   C<info>: the path this login's field definitions take: C<stamped> (the login reads
+                   C<ir.model.fields> itself), C<stamped via E<lt>config nameE<gt>> (a C<cache_stamp_conf> config,
+                   or C<the daemon's own connection login>), or C<by time (E<lt>nE<gt> s; this login may not read
+                   ir.model.fields)> (kept for C<cache_ttl_fields_unstamped> seconds, with no state to check
+                   them against); C<warn> when the named login cannot read it either. Never a credential.
     config.data_cache
                    C<info>: whether the data cache is on, and when it is, its directory, how
                    many files it holds, how many bytes, and the cap per login; C<warn> when
@@ -361,15 +362,20 @@ sub _fields_cache_check ($self, $config, $uid) {
     return _check( 'config.fields_cache', 'info', 'cache = 0: field definitions are read from Odoo every time' ) if !$config->cache_enabled;
     return _check( 'config.fields_cache', 'skipped', 'the login did not authenticate' ) if !defined $uid;
     my $ctx = $self->ctx;
+    my $n   = $config->cache_ttl_fields_unstamped;
+    my $by_time = $n > 0
+        ? "by time ($n s; this login may not read ir.model.fields)"
+        : 'not kept (cache_ttl_fields_unstamped = 0; this login may not read ir.model.fields)';
     if ( my $via = $ctx->stamp_via ) {
-        my $what = $via eq 'daemon' ? "the daemon's own connection login" : "the login of config " . ( $via =~ s{\Aconf:}{}r ) . ' (cache_stamp_conf)';
-        return _check( 'config.fields_cache', 'info', "field definitions are kept for this login; the state of ir.model.fields is read through $what" )
+        my $name = $via eq 'daemon' ? "the daemon's own connection login" : "config " . ( $via =~ s{\Aconf:}{}r );
+        my $what = $via eq 'daemon' ? $name : "the login of $name (cache_stamp_conf)";
+        return _check( 'config.fields_cache', 'info', "stamped via $name: field definitions are kept for this login; the state of ir.model.fields is read through $what" )
             if defined $ctx->stamp_state;
-        return _check( 'config.fields_cache', 'warn', "field definitions are not kept for this login: $what may not read ir.model.fields either; name a login that may" );
+        return _check( 'config.fields_cache', 'warn', "$by_time: $what may not read ir.model.fields either; name a login that may" );
     }
-    return _check( 'config.fields_cache', 'info', 'field definitions are kept for this login; it reads ir.model.fields itself' )
+    return _check( 'config.fields_cache', 'info', 'stamped: field definitions are kept for this login; it reads ir.model.fields itself' )
         if defined eval { $self->client->fields_stamp };
-    return _check( 'config.fields_cache', 'info', 'field definitions are not kept for this login: it may not read ir.model.fields and no login is named to read it; set cache_stamp_conf to an ops config whose login may (oomd uses its own connection credential)' );
+    return _check( 'config.fields_cache', 'info', "$by_time; set cache_stamp_conf to an ops config whose login may (oomd uses its own connection credential) to check them against the server's schema instead" );
 }
 
 # The service credential of an operation that acts for a person: its name, whether it signs in and the login.

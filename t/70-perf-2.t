@@ -92,8 +92,8 @@ sub label ( $c, $m = 'res.partner' ) { $c->model($m)->fields->{name}{string} }
 
     # without a source the behaviour is today's: a login that may not read the state keeps nothing
     my $before = $fg{5};
-    label( person( $fake, $dir, 'other' ) ) for 1 .. 2;
-    is( $fg{5} - $before, 2, 'with no source a person who may not read ir.model.fields reads their definitions every time' );
+    label( person( $fake, $dir, 'other', cache_ttl_fields_unstamped => 0 ) ) for 1 .. 2;
+    is( $fg{5} - $before, 2, 'with no source and cache_ttl_fields_unstamped = 0 a person who may not read ir.model.fields reads their definitions every time' );
 
     # the state moves: the person reads again
     my $fake2 = fake( wd => '2026-11-01 00:00:00' );
@@ -104,9 +104,9 @@ sub label ( $c, $m = 'res.partner' ) { $c->model($m)->fields->{name}{string} }
     # a source that cannot read it either: the person is on their own, as before
     my $fake3 = fake();
     my $dir3 = "$tmp/p1-none";
-    label( person( $fake3, $dir3, 'other', stamp_source => sub { undef }, stamp_source_name => 'daemon' ) ) for 1 .. 2;
+    label( person( $fake3, $dir3, 'other', stamp_source => sub { undef }, stamp_source_name => 'daemon', cache_ttl_fields_unstamped => 0 ) ) for 1 .. 2;
     is( $fg{5}, 2, 'a source with no answer leaves a person with no cache' );
-    ok( !glob("$dir3/fields-*"), '... and no file' );
+    ok( !glob("$dir3/fields-res.partner-*"), '... and no file' );
 
     # one reading of the state for a resident program, whoever asks
     my $fake4 = fake();
@@ -415,7 +415,7 @@ sub since ( $m ) { @{ $web->log }[ $m .. $#{ $web->log } ] }
     is( scalar( grep { ( $_->{model} // '' ) eq 'ir.model.fields' && defined $_->{sid} } @{ $web2->log } ), 0, '... the person never asked for ir.model.fields' );
     ok( scalar( grep { ( $_->{model} // '' ) eq 'ir.model.fields' && !defined $_->{sid} } @{ $web2->log } ), '... the named config\'s login did' );
     is( Odoo::Ops::Context->new( config => $c1, credential => { session => 'SID-CAROL' } )->stamp_via, 'conf:admin.conf', 'the context names the config, not a credential' );
-    my $c0 = $conf->( cache_dir => "$lib/cache0" );
+    my $c0 = $conf->( cache_dir => "$lib/cache0", cache_ttl_fields_unstamped => 0 );
     $run->($c0) for 1 .. 2;
     is( $web2->{fg}{carol}, 3, 'without it a person who may not read ir.model.fields keeps nothing' );
     ok( !Odoo::Ops::Context->new( config => $c0, credential => { session => 'SID-CAROL' } )->stamp_via, '... and the context says no login reads it for them' );
@@ -430,7 +430,7 @@ sub since ( $m ) { @{ $web->log }[ $m .. $#{ $web->log } ] }
     like( $chk->{detail}, qr/kept for this login.*through the login of config admin\.conf \(cache_stamp_conf\)/, '... naming the config that reads the state' );
     unlike( $chk->{detail}, qr/KEY-|SID-/, '... never a credential' );
     my $d0 = Odoo::Ops::Core::Doctor->new( ctx => Odoo::Ops::Context->new( config => $c0, credential => { session => 'SID-CAROL' } ), params => {} );
-    like( $d0->_fields_cache_check( $c0, 13 )->{detail}, qr/not kept for this login.*cache_stamp_conf/, 'with none it says definitions are not kept and how to change that' );
+    like( $d0->_fields_cache_check( $c0, 13 )->{detail}, qr/not kept.*cache_stamp_conf/, 'with none it says definitions are not kept and how to change that' );
 }
 
 # the daemon's own connection, built in the middle of a person's request, does not speak for the request in the audit
