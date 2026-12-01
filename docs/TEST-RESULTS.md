@@ -3158,3 +3158,56 @@ The same key as the copy had before two-factor (a password, a key): `common.auth
 **Not found while here (outside this piece).** With a config whose credential is a password (`credential = password`, as the lab's admin config) `core.user`'s "already authenticates" test runs over the administrator's own web session and answers the administrator's uid for any login, so a re-run of `api-key` for an existing key file holds `key-file-exists` ("its key does not authenticate"); an API-key config does not have this. Noted, not changed.
 
 Offline suite, 2026-12-01 (this branch, at the last commit of the code; load average 8-20): `./scripts/run-tests.sh --summary` with `Cpanel::JSON::XS`: `Files=218, Tests=15949, Result: PASS` (936 s). With `ODOO_OOM_JSON=pp`: `Files=218, Tests=15949, Result: PASS` (1 033 s). The new file is `t/191-key-cost.t`; `t/35-core-user.t` and `t/38-accounts.t` grew.
+
+## 2026-12-01 — perf-53: key-only logins for services (K-1 `key-only`, K-2 one-run rotation, K-3 `use` in the accounts file)
+
+Targets: lab18 (Odoo 18.0, `https://lab18.localhost:8443`, database `lab18`), demo16 and demo19 of the local cluster (17 not probed: README says it shares a name with 18). Only copy logins were written: on lab18 `lab-keyonly@lab18.local` (perf-52's, found with two-factor on and its secrets gone with its worktree; its password was set again, two-factor turned off by the new `core.user totp off` path and the login re-made key-only), `lab-copy2@lab18.local` and `lab-svc@lab18.local` (new); on demo16 and demo19 `lab-svc@demoNN.local` and `lab-plain@demoNN.local` (new). None of the lab's own logins was changed (`owner@`, `lzlab-connection@`, `svc.lab18@`, the shop and portal logins; the connection's key was not read). No SQL, no `sudo`, no private method, no change to Odoo, its configuration or the cluster. The administrator's config on lab18 is the lab's `credential = password` one (`admin.conf`); on 16 and 19 the local configs, whose `api_key_file` holds the administrator's password. The host was busy: load average 26-28 for the first measures, 6-11 for the later ones (the figures below say which).
+
+**What was built.**
+
+- **K-1 `core.user` action `key-only`** (`key_only: on | off`). On: the `totp` flow as the user (wizard, secret read, code computed here, `enable`); the secret exists inside one sub and is never written. It holds `no-key` where the login holds no unexpired key (`res.users.apikeys`, `expiration_date` where the series has it), `password-file-missing` without the file the identity check needs, `inactive-user`, `not-internal`, `not-applicable` where `auth_totp` is not installed (the reason names the module and the series), and is `unchanged` when two-factor is already on. The plan note says it makes web sign-in impossible and minting a key impossible without an administrator, and that only `key_only: off` reverses it. Off needs an administrator whose secret is a password: the plan opens the connection's web session once to find out and holds `admin-password-needed` otherwise. `oom-ops doctor` `auth.key_cost` says `ok (key-only)` where the login's own `totp_enabled` reads true and the check is fast.
+- **K-2 rotation.** `api-key` with `key_only: yes` (and `revoke_old: yes`) is one change of four steps (two-factor off, mint into `key_file`, remove the older keys of that name, two-factor on with a fresh secret), each reading the state first. A failure stops the run and the error names the step and the state (`stopped at step 3 (remove the older keys) ... State now: two-factor off, new key file written, done: two-factor off, key minted`). Without `key_only` a login with two-factor on is held `two-factor-on` as before (it may be a person's: turning its two-factor off and on would replace the secret in their authenticator).
+- **K-3 accounts file.** New fields `use` (`person`, `connection`, `service`; none as before) and `key_only` (`on`/`off`). `connection` and `service` end key-only unless `key_only: off`; `person` never; no `use` is as before (`key_only: on` asks by name). `two_factor` beside key-only is refused (the same switch). `provision` has a stage 3 (key-only) after stage 2, `rotate --api-key` rotates a key-only account's key in one stage and keeps the `.new` key of a run that stopped, `probe` prints `key cost: ok (key-only)` (and a MISMATCH where the file says key-only and Odoo does not), `handover` lists `API key only; no web sign-in`.
+- **Two defects found and fixed on the way** (both are in `Odoo::Client`, reached by `credential = password` configs, which the spec's off path needs): `core.user totp off` died with "this client holds no login and key to open a web session with" under such a config (`own_web_session` knew only a key; the context now gives the client a way to read the password file when it asks: `set_own_secret_source`), and `verify_credentials` on a client on a web session answered the session's uid for any login and secret (perf-52's "not found while here"), so every "does this key authenticate" test under such a config was wrong; it now asks over a JSON-RPC wire of its own on the session's HTTP client, through the same guard and audit.
+
+**Live on lab18** (every step through `oom-accounts` or `oom-ops run core.user`, plans approved and applied, the journal read):
+
+```datatable
+columns: Step | Result
+widths: 5cm | X
+---
+`totp off` of `lab-keyonly@` as administrator (`credential = password`) | first try failed with the `own_web_session` message; after the fix applied, verified
+`provision` of `lab-keyonly@` (key) and `lab-copy2@` | key minted with `expiration: 2026-12-05`
+`key-only on` (`lab-keyonly@`) | applied, verified; the key authenticates, the password is refused over RPC, the web login answers accepted-no-session
+`api-key` `key_only: yes`, `revoke_old: yes` (rotate under key-only) | one run, steps `two-factor off, key minted, older keys removed, two-factor on`, verified; the new key works
+the same with a `key_file` in a directory that does not exist (forced failure) | stopped at step 2: `State now: two-factor off, new key file not written, done: two-factor off`; the login was left with two-factor off, as the journal says
+planned and applied again with a good path | steps `key minted, older keys removed, two-factor on`, verified; two-factor on, one key of that name
+`key-only off` | applied, verified; a second plan is `unchanged`
+`oom-accounts provision` with `use: service` for `lab-keyonly@`, `lab-svc@` (new) and `lab-copy2@` (`key_only: off`) | stage 1 created `lab-svc@`; stage 2 password and key; stage 3 `key-only 2`; a second run is quiet
+`oom-accounts rotate --login lab-svc@ --api-key` | one stage, the key file swapped, the old one kept as `.previous`; probe afterwards `as the file says`
+`oom-accounts probe` and `handover` | `key cost: ok (key-only)` for the two, `WARNING key login with a password` for `lab-copy2@` (about 1 s), sign-in `refused (second_factor)` for the two; the sheet lists them as `API key only; no web sign-in`
+`oom-ops doctor` as `lab-svc@` | `auth.key_cost ok (key-only)`
+```
+
+**The cold check, before and after** (`scripts/bench-inprocess.pl --cold`, `core.read res.partner`, six fresh processes with an empty cache directory each, so every one authenticates; the `common.authenticate` row is the cold check plus the request):
+
+```datatable
+columns: Login (lab18) | state | `common.authenticate` median (ms) | whole call (ms) | load average
+widths: 4cm | 4cm | 3cm | 3cm | 2cm
+---
+`lab-copy2@` | password and key | 1 471 | 4 145 | 26
+`lab-keyonly@` (before) | password and key | 1 415 | 4 274 | 27
+`lab-keyonly@` (after) | key-only | 592, 347, 222 | 3 652, 1 258, 1 003 | 28, 28, 7
+`lab-copy2@` | password and key | 974, 1 025 | 2 285, 1 598 | 6-7
+`lab-svc@` | key-only | 134, 128 | 605, 638 | 6-7
+```
+
+At load 6-7 the cold check fell from about 1.0 s to 130 ms (the floor, `common.version`, was 11-44 ms in the probes of the same hour). Probe's own two-check figure: 856 and 787 ms against 11 ms for `lab-copy2@`, 61 and 58 ms against 44 ms for `lab-keyonly@`.
+
+**Live on 16 and 19** (`auth_totp` installed on both): `oom-accounts provision` with `use: service` for `lab-svc@demoNN.local` and an account with no `use` (`lab-plain@`). On 16 the first run held `invalid` for the file's `expiration` (a key on 16 has no expiry) and stage 3 held `no-key` for the login that had no key yet: the hold worked on a real instance; the file was corrected and the second run made the key and the login key-only. `rotate --api-key` as the administrator whose `api_key_file` holds the password: one stage on both, verified. Probe: `lab-svc@` `key cost: ok (key-only)` (76 and 58 ms against 47 on 16, 140 and 201 against 77 on 19) and sign-in `refused (second_factor)`; `lab-plain@` `WARNING key login with a password` (846 and 939 ms on 16, 887 and 962 on 19).
+
+**What was not proved live.** 17 (source only). `key-only on` for a login whose key has an expiry date in the past (offline only). The forced failure at steps 1, 3 and 4 (live: step 2 only; the other three offline). `key_only: off` through `oom-accounts` (the file does not release, by design: it opts out of the default; `core.user key-only off` did, live). The secret-never-written claim is proved offline by searching every file a run writes (plans, journals, audit, run folders, key and password files) for the secret in both spellings, after a check that the search finds one that is written; live it rests on the same code path (no run folder was searched for a secret the run did not keep).
+
+**Offline.** `t/192-key-only.t` (new: the action's plans and holds on 16, 18 and 19, off and the held off, the four-step rotation, a forced failure at each step then both finishing routes (plan again, apply the same plan again), the holds of a rotation, the accounts file's `use` and `key_only`, `provision` stage 3, probe, handover, `rotate` and the kept `.new` key after a stopped run, a session client's `verify_credentials`, and the secret search), additions to `t/191-key-cost.t` (the doctor's `ok (key-only)`) and the fake's `web_refuses_keys`.
+
+Offline suite, 2026-12-01 (this branch, at the last commit of the code; load average 10 at the start of the first run and 25 at the start of the second): `./scripts/run-tests.sh --summary` with `Cpanel::JSON::XS`: `Files=219, Tests=15978, Result: PASS` (986 s). With `ODOO_OOM_JSON=pp`: `Files=219, Tests=15978, Result: PASS` (977 s). The new file is `t/192-key-only.t`; `t/191-key-cost.t` grew.
