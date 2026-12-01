@@ -63,7 +63,19 @@ an instance should hold:
         password: generate                       # generate | keep | file:<path>
         api_key: { name: connection key, duration: 90 }   # or expiration: 2027-06-30, or none (18 and 19)
         two_factor: on                           # on | off
+        use: service                             # person | connection | service; none (the default) is as before
+        key_only: off                            # a connection or service ends key-only unless this says off
         active: true                             # default true
+
+A C<use> says who signs in as the account. C<connection> and C<service> are
+logins no person uses, so they need no web sign-in: provision ends them
+B<key-only> (Odoo's two-factor on with a secret nobody keeps, so only the API
+key signs in over RPC and no password hash is paid, about a second a cold
+check on 18; see L<Odoo::Ops::Core::User> action C<key-only>) after the
+password and the key are made. C<key_only: off> opts one out. C<person> never
+gets key-only. An account with no C<use> is provisioned as it always was
+(C<key_only: on> there asks for it by name). C<two_factor> and key-only are
+the same switch, so a file naming both for one account is refused.
 
 Every change to Odoo is a L<Odoo::Ops::Core::Access> (the roles) or
 L<Odoo::Ops::Core::User> (the accounts) plan. Each stage is
@@ -188,10 +200,24 @@ sub check_spec ($class, $y, $what = 'accounts file', %o) {
             $bad->("$login: two_factor on needs a password (generate, keep or file:)") if $tf && !defined $pw;
             $c{two_factor} = $tf;
         }
+        # who signs in as the account, and so whether it ends key-only (perf-53)
+        my $use = defined $a->{use} ? lc "$a->{use}" : undef;
+        $bad->("$login: use is person, connection or service, got '$a->{use}'") if defined $use && $use !~ /^(person|connection|service)\z/;
+        my $ko = defined $a->{key_only} ? _flag( $a->{key_only} ) : undef;
+        $bad->("$login: key_only is on or off") if defined $a->{key_only} && !defined $ko;
+        $bad->("$login: a person never gets key-only (use: person): the account is signed in to by a human") if $ko && defined $use && $use eq 'person';
+        my $service = defined $use && $use =~ /^(connection|service)\z/ ? 1 : 0;
+        $ko = $service ? 1 : 0 if !defined $ko;
+        $bad->("$login: a $use account is an internal user; give key_only: off for a portal login") if $service && $kind ne 'internal' && $ko;
+        $bad->("$login: key_only on is for internal users") if $ko && $kind ne 'internal';
+        $bad->("$login: key-only needs a password (generate, keep or file:) and an api_key: it holds the key and nothing else") if $ko && ( !defined $pw || !$c{api_key} );
+        $bad->("$login: two_factor and key-only are the same switch: name one (key_only: off keeps two_factor as it is)") if $ko && defined $a->{two_factor};
+        $c{use} = $use if defined $use;
+        $c{key_only} = $ko ? 1 : 0;
         my $act = defined $a->{active} ? _flag( $a->{active} ) : 1;
         $bad->("$login: active is true or false") if !defined $act;
         $c{active} = $act;
-        $bad->("$login: an inactive account cannot sign in to mint a key or set two-factor up") if !$act && ( $c{api_key} || $c{two_factor} );
+        $bad->("$login: an inactive account cannot sign in to mint a key or set two-factor up") if !$act && ( $c{api_key} || $c{two_factor} || $c{key_only} );
         push @acc, \%c;
     }
     my $models = $y->{models} // [qw(product.product sale.order sale.order.line res.partner)];
@@ -352,7 +378,7 @@ Stage 0, when the file lists roles, brings the roles to their files
 (L<Odoo::Ops::Core::Access>: the group, access rows and rules of each), so
 that an account's group list resolves to C<__oom__.role_E<lt>roleE<gt>> once it
 exists. Stage 1 creates the users the file names that Odoo lacks. Stage 2 brings
-every account to the file: active again where it was archived, groups
+every account to the file (stage 3 then makes the key-only accounts key-only, once their keys exist): active again where it was archived, groups
 added, the password from its file (generated where the setting is
 C<generate> and no file exists), a key where C<api_key> is given and its
 file is absent, two-factor on or off, archived where C<active> is false.
@@ -446,6 +472,7 @@ sub provision ($self) {
         }
         if ( $a->{api_key} && defined $pwf ) {
             $row->( action => 'api-key', password_file => $pwf, key_file => $self->path_for( $a->{login}, 'key' ),
+                ( $a->{key_only} && $cur->{totp_enabled} ? ( key_only => 'yes' ) : () ),
                 name => $a->{api_key}{name}, ( defined $a->{api_key}{duration} ? ( duration => $a->{api_key}{duration} ) : () ),
                 ( defined $a->{api_key}{expiration} ? ( expiration => $a->{api_key}{expiration} ) : () ) );
         }
@@ -461,6 +488,26 @@ sub provision ($self) {
     else {
         $self->_p('== stage 2 (secure and set up): nothing to do');
     }
+
+    # stage 3: key-only, once the password and the key exist (a plan reads the keys the login holds)
+    $ctx  = $self->ctx;
+    $have = $self->_users($ctx);
+    ( @rows, @logins ) = ();
+    for my $a (@acc) {
+        next if !$a->{key_only} || !$a->{active};
+        my $cur = $have->{ lc $a->{login} } or next;
+        next if $cur->{totp_enabled};
+        push @rows, { login => $a->{login}, action => 'key-only', key_only => 'on', password_file => $self->_password_path($a) };
+        push @logins, $a->{login};
+    }
+    if (@rows) {
+        my $r = $self->_stage( 'stage 3 (key-only)', \@rows, ctx => $ctx, logins => \@logins );
+        return 1 if $r->{declined} || $r->{failed};
+        $bad ||= $r->{held};
+    }
+    else {
+        $self->_p('== stage 3 (key-only): nothing to do');
+    }
     return $bad ? 1 : 0;
 }
 
@@ -474,7 +521,12 @@ files swap. A key: the key is minted into C<< <login>.key.new >> (as the
 user, over the web session), proved, the files swap, and a final stage
 revokes the account's older keys of that description as the user (the
 C<api-key-revoke> action; an administrator cannot remove another
-user's key). Two-factor accounts: a password rotates, a key does not (the
+user's key). A key-only account (C<use: connection> or C<service>, or
+C<key_only: on>) rotates its key in one run: two-factor off as the administrator, the key
+minted, the older keys removed, two-factor on again (L<Odoo::Ops::Core::User> C<api-key>
+with C<key_only>); the connection must be an administrator whose secret is a password. A
+run that stopped is finished by running C<rotate> again: the new key file is kept and
+used when it works. Other two-factor accounts: a password rotates, a key does not (the
 mint needs a password session). Returns 0 or 1.
 
 =cut
@@ -510,8 +562,21 @@ sub rotate ($self, %o) {
         my $pwf = $self->_password_path($acc);
         my $cur = $self->path_for( $login, 'key' );
         my $new = "$cur.new";
-        unlink $new if -e $new;
         my $k = $acc->{api_key};
+        if ( $acc->{key_only} ) {
+            # a key-only run that stopped leaves its new key here: keep it when it works, and the run finishes the rest
+            my $kept = -e $new ? eval { $self->ctx->client->verify_credentials( $login, Odoo::Ops::Credential->secret_file( $new, 'key file' ) ) } : undef;
+            unlink $new if -e $new && !$kept;
+            my $r = $self->_stage( "rotate the key of $login (key-only)",
+                [ { action => 'api-key', login => $login, password_file => $pwf, key_file => $new, name => $k->{name}, key_only => 'yes', revoke_old => 'yes',
+                    ( defined $k->{duration} ? ( duration => $k->{duration} ) : () ),
+                    ( defined $k->{expiration} ? ( expiration => $k->{expiration} ) : () ) } ] );
+            return 1 if $r->{declined} || $r->{failed} || $r->{held};
+            $self->_swap( $cur, $new );
+            $self->_p("   key file replaced; the old one is $cur.previous");
+            return 0;
+        }
+        unlink $new if -e $new;
         my $r = $self->_stage( "mint a new key for $login",
             [ { action => 'api-key', login => $login, password_file => $pwf, key_file => $new, name => $k->{name},
                 ( defined $k->{duration} ? ( duration => $k->{duration} ) : () ),
@@ -655,6 +720,11 @@ sub probe ($self) {
             if ( $cur->{active} ? 1 : 0 ) != $a->{active};
         push @wrong, 'two-factor is ' . ( $cur->{totp_enabled} ? 'on' : 'off' ) . ' and the file says ' . ( $a->{two_factor} ? 'on' : 'off' )
             if defined $a->{two_factor} && ( $cur->{totp_enabled} ? 1 : 0 ) != $a->{two_factor};
+        # key-only is two-factor on with a secret nobody keeps: the sign-in is refused the way two-factor refuses it
+        my $two = defined $a->{two_factor} ? $a->{two_factor} : $a->{key_only} ? 1 : undef;
+        push @wrong, 'the file says key-only' . ( $a->{use} ? " (use: $a->{use})" : '' ) . ' and two-factor is off: the login pays the password hash and can sign in on the web'
+            if $a->{key_only} && $a->{active} && exists $cur->{totp_enabled} && !$cur->{totp_enabled};
+        $r{key_only} = $cur->{totp_enabled} && $a->{key_only} ? 1 : 0 if exists $cur->{totp_enabled};
 
         # 1. the connection by key
         if ( $a->{api_key} ) {
@@ -717,7 +787,7 @@ sub probe ($self) {
                         push @wrong, $self->_judge_rights( $a, $rights );
                     }
                     eval { $web->destroy };
-                    push @wrong, 'two-factor is on and a password signs in' if $a->{two_factor};
+                    push @wrong, 'two-factor is on and a password signs in' if $two;
                     push @wrong, 'the account is archived and signs in' if !$a->{active};
                 }
                 else {
@@ -726,8 +796,8 @@ sub probe ($self) {
                     $self->_p( "   sign-in: refused ($cat)" . ( $no_session
                         ? ' - the password was accepted and no session was opened: two-factor' : '' ) );
                     $r{signin} = { result => 'refused', category => $cat };
-                    push @wrong, 'the password does not sign in' if $a->{active} && !$a->{two_factor};
-                    push @wrong, "two-factor is on and the sign-in was refused as $cat, not second_factor" if $a->{two_factor} && $a->{active} && $cat ne 'second_factor';
+                    push @wrong, 'the password does not sign in' if $a->{active} && !$two;
+                    push @wrong, "two-factor is on and the sign-in was refused as $cat, not second_factor" if $two && $a->{active} && $cat ne 'second_factor';
                     push @wrong, 'the account is archived and the sign-in was not refused as credential' if !$a->{active} && $cat ne 'credential';
                 }
             }
@@ -779,8 +849,13 @@ sub _probe_cost ($self, $r, $c, $a, $kf, $cur) {
     my $said = Odoo::Ops::KeyCost->describe($m);
     $r->{key}{cost} = { floor_ms => int( $m->{floor_ms} + .5 ), check_ms => [ map { int( $_ + .5 ) } @{ $m->{check_ms} } ], slow => $m->{slow} };
     if ( $m->{slow} ) {
-        $self->_p("   key cost: WARNING key login with a password: about 1 s per cold check (perf-52); $said");
+        $self->_p("   key cost: WARNING key login with a password: about 1 s per cold check (perf-52); $said"
+            . ( $a->{key_only} ? ' (the file says key-only: run provision)' : '; use: connection or service in the accounts file, or core.user key-only, ends it' ) );
         $r->{key}{cost}{warning} = 'key login with a password: about 1 s per cold check (perf-52)';
+    }
+    elsif ( $cur->{totp_enabled} && $a->{key_only} ) {
+        $r->{key}{cost}{key_only} = 1;
+        $self->_p("   key cost: ok (key-only), no password hash is paid; $said");
     }
     else {
         $self->_p( "   key cost: ok, no password hash is paid" . ( $cur->{totp_enabled} ? ' (two-factor is on)' : '' ) . "; $said" );
@@ -1058,7 +1133,7 @@ sub handover ($self, %o) {
     );
     for my $a ( @{ $self->{spec}{accounts} } ) {
         my $p = $by{ $a->{login} };
-        my @is = ( $a->{kind}, ( $a->{role} ? "role $a->{role}" : () ), ( $a->{active} ? () : 'archived' ), ( $a->{two_factor} ? 'two-factor on' : () ) );
+        my @is = ( $a->{kind}, ( $a->{role} ? "role $a->{role}" : () ), ( $a->{active} ? () : 'archived' ), ( $a->{key_only} ? 'API key only; no web sign-in' : $a->{two_factor} ? 'two-factor on' : () ) );
         my @rights;
         if ( !$p ) { push @rights, 'not probed' }
         else {

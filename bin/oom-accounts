@@ -181,6 +181,12 @@ registry and applied.
       groups: [sales_team.group_sale_salesman]
       password: generate                  # generate | keep | file:<path>
       api_key: { name: connection key, duration: 90 }
+    - login: lazysite-svc@oom.example
+      name: Service login
+      use: service                        # person | connection | service; connection and service end key-only
+      password: generate
+      api_key: { name: service key, expiration: 2027-06-30 }
+      # key_only: off                     # opts out of the key-only default
     - login: person-2fa@oom.example
       name: Two-factor person
       password: generate
@@ -233,7 +239,13 @@ sets passwords (generating a file where the setting is C<generate> and
 none exists; C<keep> leaves an existing file's password alone), mints a
 key where C<api_key> is given and its file is absent, turns two-factor
 on or off through Odoo's own wizard as the user, and archives where
-C<active> is false. A stage with nothing to do is skipped; a second run is
+C<active> is false. Stage 3 makes the accounts that are key-only (C<use:
+connection> or C<service>, unless C<key_only: off>; or C<key_only: on>) key-only,
+once their passwords and keys exist: two-factor on with a secret that is
+generated, used once and kept nowhere, so that Odoo accepts only the API key
+over RPC (it skips the password hash: about a second less on a cold check on 18)
+and refuses web sign-in. A C<person> never gets key-only. An account without a
+C<use> is provisioned as it was. A stage with nothing to do is skipped; a second run is
 every row C<unchanged>. Exit 1 if a row was held, an apply failed or a
 stage was declined.
 
@@ -270,12 +282,18 @@ mints a new key as the user into C<< <login>.key.new >>, proves it, swaps
 the files and revokes the account's older keys of that description as the
 user over the web session (an administrator cannot remove another
 user's key). C<--forget> removes the C<.previous> files. An account with
-two-factor on can rotate its password, not its key.
+two-factor on can rotate its password, not its key, except a key-only
+account (C<use: connection> or C<service>, or C<key_only: on>): its key
+rotates in one run (two-factor off as the administrator, the new key, the
+older keys removed, two-factor on again) and the connection must be an
+administrator whose secret is a password (C<credential = password>); a run
+that stopped is finished by running C<rotate> again.
 
 =head2 handover
 
 Writes the hand-over sheet in house markdown: URL, database, CA file,
-each login with its rights from the last probe and the secret-file paths,
+each login with its rights from the last probe (a key-only login is listed
+as "API key only; no web sign-in") and the secret-file paths,
 then, for each role in use, its access table and record rules as the rights
 summary. Never a secret value.
 

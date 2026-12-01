@@ -629,6 +629,7 @@ sub name       ($self) { 'session' }
 sub session_id ($self) { $self->{sid} }
 sub identity   ($self) { $self->{identity} }
 
+# web_refuses_keys (a test sets it): Odoo's web login takes the password and refuses an API key
 sub authenticate ($self, $db, $login, $password) {
     my $fake = $self->{fake};
     my ($user) = grep { $_->{login} eq $login } values %{ $fake->{data}{'res.users'} // {} };
@@ -636,7 +637,7 @@ sub authenticate ($self, $db, $login, $password) {
     # the web login route: a right password with two-factor on opens no session
     return { second_factor => 'totp', pending => 1 }
         if $pw_ok && $user->{active} && $user->{totp_enabled};
-    my $uid = $user && $user->{active} && ( $pw_ok || $fake->{keys}{$login}{ $password // '' } ) ? $user->{id} : 0;
+    my $uid = $user && $user->{active} && ( $pw_ok || ( !$fake->{web_refuses_keys} && $fake->{keys}{$login}{ $password // '' } ) ) ? $user->{id} : 0;
     Odoo::Error->throw( kind => 'fault', message => 'authentication failed', fault_class => 'odoo.exceptions.AccessDenied' ) if !$uid;
     delete $fake->{idchecked}{$login};
     $self->{sid}      = "fake-session-$uid";

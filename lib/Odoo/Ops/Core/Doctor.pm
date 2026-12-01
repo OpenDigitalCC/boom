@@ -856,8 +856,11 @@ sub _key_cost_check ($self, $config) {
     return _check( $n, 'skipped', 'not measured: ' . _strip( _msg($@) ) ) if !$m && $@;
     return _check( $n, 'skipped', 'not measured: the key did not authenticate twice' ) if !$m;
     my $said = Odoo::Ops::KeyCost->describe($m);
+    # key-only (perf-53) is two-factor on: the login reads its own flag, which the public API allows, where auth_totp is installed
+    my $ko = eval { $self->client->model('res.users')->fields->{totp_enabled} ? $self->client->model('res.users')->read_one( $self->client->uid, ['totp_enabled'] )->{totp_enabled} : undef };
+    return _check( $n, 'ok', "ok (key-only): the login holds an API key and two-factor is on, so no password hash is paid and it cannot sign in on the web ($said)" ) if !$m->{slow} && $ko;
     return _check( $n, 'ok', "key check is fast ($said): the login pays no password hash (two-factor on, or no password)" ) if !$m->{slow};
-    return _check( $n, 'warn', "key login with a password: about 1 s per cold check (perf-52); $said. Two-factor on the login ends it where the series has auth_totp; on 19 transport = json2 does not pay it (docs/OPS.md, Speed)" );
+    return _check( $n, 'warn', "key login with a password: about 1 s per cold check (perf-52); $said. core.user key-only on the login ends it where the series has auth_totp (oom-accounts: use: service); on 19 transport = json2 does not pay it (docs/OPS.md, Speed)" );
 }
 
 # core.report's render needs a web session; only a password credential opens one
