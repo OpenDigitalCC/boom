@@ -13,6 +13,10 @@ libodoo-oom-perl (0.52) UNRELEASED; urgency=medium
     - `core.user api-key` mints a key for a portal user where the instance's `portal.allow_api_keys` is set (the plan reads
       it; the hold names it where it is unset), proved live on lab18, and takes `expiration` (a date, or `none` where Odoo
       allows it), also in the accounts file's `api_key`. Odoo's default is one day on 18 and 19; the plan says so.
+  * shop pack 1.2.1: `shop.basket_from`'s `lines` is a `rows` parameter (variant, quantity; at most 50) and
+    `shop.availability`'s `variants` is text (ids, comma separated): lazysite feeds a binding's request only into plain
+    and rows parameters, so the browser basket and a product page's availability could not reach them. The pack's own
+    checks are unchanged. The offline test that said json and list could be fed now names what can.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 01 Dec 2026 15:30:00 +0000
 
@@ -59,10 +63,6 @@ libodoo-oom-perl (0.51) trixie; urgency=medium
       pack, recorded by the service login alone, retried, posted by Odoo's cron).
     - Docs: packs/pay/README.md (`pay.settle`), docs/OPS.md ("Acting for no person", `pay_settle`).
 
-  * shop pack 1.2.1: `shop.basket_from`'s `lines` is a `rows` parameter (variant, quantity; at most 50) and
-    `shop.availability`'s `variants` is text (ids, comma separated): lazysite feeds a binding's request only into plain
-    and rows parameters, so the browser basket and a product page's availability could not reach them. The pack's own
-    checks are unchanged. The offline test that said json and list could be fed now names what can.
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 01 Dec 2026 12:00:00 +0000
 
 libodoo-oom-perl (0.50) trixie; urgency=medium
