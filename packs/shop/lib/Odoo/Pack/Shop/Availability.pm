@@ -27,7 +27,8 @@ sub summary ($class) { 'The availability band of each variant, read live from th
 sub acts_for ($class) { 1 }
 sub params ($class) {
     return {
-        variants => { type => 'list', required => 1, help => 'product.product ids, comma separated (at most 200)' },
+        # str, not list: a page fills a plain parameter from its request (lazysite feeds no list parameter)
+        variants => { type => 'str', required => 1, help => 'product.product ids, comma separated (at most 200)' },
         website  => { type => 'int', help => 'the website; default the first' },
     };
 }
@@ -36,7 +37,7 @@ sub fields ($class) { [ { name => 'rows', meaning => 'one row per variant: band,
 
 sub report ($self) {
     Odoo::Pack::Shop::Common->need($self);
-    my @ids = map { /\A[1-9][0-9]*\z/ ? 0 + $_ : Odoo::Error->throw( kind => 'usage', message => "shop.availability: variants must be whole-number ids, got '$_'" ) } @{ $self->param('variants') };
+    my @ids = map { /\A[1-9][0-9]*\z/ ? 0 + $_ : Odoo::Error->throw( kind => 'usage', message => "shop.availability: variants must be whole-number ids, got '$_'" ) } grep { length } split /\s*,\s*/, ( $self->param('variants') // '' );
     Odoo::Error->throw( kind => 'usage', message => 'shop.availability: at most 200 variants at a time' ) if @ids > 200;
     my $web = Odoo::Pack::Shop::Common->website($self);
     my $st  = Odoo::Pack::Shop::Common->stock( $self, \@ids );

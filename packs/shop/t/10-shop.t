@@ -73,7 +73,7 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
 {
     my %packs = $reg->packs;
     ok( $packs{shop}, 'shop loads' );
-    is( $packs{shop}{version}, '1.2.0', 'version 1.2.0' );
+    is( $packs{shop}{version}, '1.2.1', 'version 1.2.1' );
     is_deeply( $packs{shop}{series}, [ 16, 18 ], 'it covers Odoo 16 and 18' );
     my @ops = grep { /^shop\./ } $reg->names;
     is_deeply( \@ops, [ map { "shop.$_" } qw(address availability basket basket_from catalogue confirm delivery delivery_methods line order orders product) ], 'the twelve operations, named shop.<op>' );
@@ -82,7 +82,7 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
         my $cls = $reg->class_for($op);
         is( $cls->acts_for, 1, "$op declares acts_for" );
         is( $cls->pack, undef, "$op needs no profile" );
-        is_deeply( [ grep { !/\A(?:str|int|bool|json|list)\z/ } map { $_->{type} } values %{ $cls->params } ], [], "$op takes only plain parameters, so a binding can feed it" );
+        is_deeply( [ grep { !/\A(?:str|int|bool|rows)\z/ } map { $_->{type} } values %{ $cls->params } ], [], "$op takes only parameters a binding's request can feed (str, int, bool, rows)" );
         is_deeply( [ grep { /\A(?:partner|partner_id|login|uid|person|customer)\z/ } keys %{ $cls->params } ], [], "$op names no person among its parameters" );
     }
     for my $op ( map { "shop.$_" } qw(address basket_from line delivery confirm) ) { ok( $reg->class_for($op)->writes, "$op writes" ) }

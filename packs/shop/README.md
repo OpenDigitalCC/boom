@@ -109,7 +109,7 @@ One template. Parameters: `template` (integer, required), `quantity`, `website`.
 
 ## shop.availability
 
-The band of each variant. Parameters: `variants` (list of ids, at most 200, required), `website`. Report: `count`, `warehouse`, `live`, `rows`: `variant`, `found` (boolean), `template`, `name`, `band`, `orderable`, `reason`, `tracked` (boolean), `low_level` (decimal), `good_level` (decimal or null), `free_qty` (decimal, only where the product shows its availability), `allow_out_of_stock_order`, `message`. A variant that is not there is `found` 0, `none`, not orderable, `no-longer-available`.
+The band of each variant. Parameters: `variants` (text: ids, comma separated, at most 200, required; plain text so a page's request can fill it), `website`. Report: `count`, `warehouse`, `live`, `rows`: `variant`, `found` (boolean), `template`, `name`, `band`, `orderable`, `reason`, `tracked` (boolean), `low_level` (decimal), `good_level` (decimal or null), `free_qty` (decimal, only where the product shows its availability), `allow_out_of_stock_order`, `message`. A variant that is not there is `found` 0, `none`, not orderable, `no-longer-available`.
 
 ## shop.basket
 
@@ -131,7 +131,7 @@ Each is planned (`run`) and applied (`apply`) like any OOM write, by the person 
 
 ## shop.basket_from
 
-At sign-in, the browser's basket becomes the customer's quotation. Parameters: `lines` (json: a list of `{"variant": id, "quantity": number}`, at most 50; the same variant twice is summed), `website`. A new basket is made if there is none (a `custom` change of the operation, which the customer follows; its revert cancels the order); with one, a line of a variant the basket holds has its quantity raised by the quantity given, and other variants are added. Each line is priced by Odoo when it is made. A row that cannot be ordered is held and named, with the reason, and the other rows are made.
+At sign-in, the browser's basket becomes the customer's quotation. Parameters: `lines` (rows of `variant` (integer) and `quantity` (a number, as text or a number), at most 50: a rows parameter, so a page's request can fill it; the same variant twice is summed), `website`. A new basket is made if there is none (a `custom` change of the operation, which the customer follows; its revert cancels the order); with one, a line of a variant the basket holds has its quantity raised by the quantity given, and other variants are added. Each line is priced by Odoo when it is made. A row that cannot be ordered is held and named, with the reason, and the other rows are made.
 
 - Buckets: `basket` (the quotation is made; a support change), `add`, `increase` (`raise <name> from 1 to 3`); hold `unavailable`, whose reason is `<code>: <message>` with the code one of `no-longer-available`, `out-of-stock`, `insufficient-stock` (counting what the basket already holds) or `quantity`.
 - Plan lines: `make the basket of <login> on <website>, in <warehouse>; the customer follows it`; `add 1.25 x <name> at the price Odoo gives the customer`.
