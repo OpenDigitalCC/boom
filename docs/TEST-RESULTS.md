@@ -3113,3 +3113,48 @@ PgBouncer | `pool_mode = transaction`, `default_pool_size` 10, `reserve_pool_siz
 Offline suite, 2026-12-01 (this branch, at the last commit of the code; load average 9 at the start of the first run and 17 at the end of the second): `./scripts/run-tests.sh --summary` with `Cpanel::JSON::XS` 4.39: `Files=214, Tests=15725, Result: PASS` (842 s).
 
 With `ODOO_OOM_JSON=pp` (`JSON::PP`): `Files=214, Tests=15725, Result: PASS` (905 s). The four new files are `t/187-load-set.t`, `t/188-registry-program-index.t`, `t/189-person-key.t` and `t/190-pack-discover-cache.t`.
+
+## 2026-12-01 — perf-52: a key login pays no password hash (K-1 facts, K-2 and K-3 not possible as specified, K-4 measures, K-5 portal keys and expiry)
+
+Targets: lab18 (Odoo 18.0, `https://lab18.localhost:8443`, database `lab18`), demo16 and demo19 of the local cluster (`demo17` was not probed live: README says it shares a name with 18). Only copy logins were written: `lab-keyonly@lab18.local`, `lab-portal@lab18.local`, `lab-nopw@lab18.local` (lab18), `lab-keyonly@demo16.local`, `lab-portal@demo16.local`, `lab-nopw@demo16.local` (demo16) and the three of the same names on demo19 (`@demo19.local`). None of the lab's own logins was changed (the connection login's key was only read, for the "before" measure). No SQL, no `sudo`, no private method, no change to Odoo, its configuration (the config parameter `portal.allow_api_keys` was read on 16 and 19, never written) or the cluster. The host was busy throughout: load average 5-34 (the cold-check measures at 32-34), so every figure is of one moment and the hash cost is a range.
+
+**K-1: the facts.** Written as rows of MAPPER-SPEC section 9 (perf-52 rows) with their grades. In short:
+
+```datatable
+columns: Fact | 16 | 17 | 18 | 19
+widths: 5cm | X | X | X | X
+---
+Password hash checked before the key, on every non-interactive check | source + live (key 1.3-1.7 s, `common.version` 0.3 s) | source only | source + live (key 800-980 ms) | source + live (key 1.0-1.5 s)
+Empty or NULL stored password | source + live: fast refusal (85 ms) | source | source + live: fast refusal (50-70 ms) | source + live: fast refusal (208 ms)
+Clearing a password through the public ORM | not possible, live: `''` stores a hash of the empty string (still 1.2 s a check), `false` and `null` refused by passlib | not possible, source | not possible, live (also the wizard and `new_password`) | not possible, live
+Bearer route that reaches `execute_kw` | none | none | none: only `/json/1/` (view JSON, read-only, needs the export group); live: `call_kw` with a bearer key answers `Odoo Session Expired` | `/json/2`: no hash, live 399-494 ms against 1 218 ms over `/jsonrpc`
+Two-factor on skips the hash | live (215-399 ms) | source | live (26-136 ms; shell 19-114 ms) | live (98-199 ms, one 901 ms on a loaded host)
+```
+
+**K-2: not built, and why.** K-1.2 found no public ORM path that empties a password on any series, so the state "key-only" the spec describes does not exist: `core.user key-only`, the `rotate` and `api-key` set-and-clear plan and the `provision` default for connection logins are not built (the spec: "if no such path exists on a series, record the fact and do not work around it"). The one public mechanism that does skip the hash is two-factor on the login (`auth_totp`), which boom already sets (`core.user totp`, `two_factor: on` in the accounts file). It is a different state from the one the spec names (the password stays, the login can no longer sign in on the web, key rotation needs an administrator's password session to turn it off and on), so it was measured and documented, not made the default: that is the owner's decision (open item in the report). Built, because it needs no password to be cleared: **K-2.4** `oom-ops doctor` (`auth.key_cost`) and `oom-accounts probe` (`key cost:`, kept in `probe.last.json`) measure a cold key check (`Odoo::Ops::KeyCost`: `common.version` as the floor, then two `common.authenticate` calls with the key, never cached) and report `warn` / `WARNING key login with a password: about 1 s per cold check (perf-52)` when the faster of the two is over 500 ms above the floor, and `ok` otherwise (a password's presence is not readable over the public API: the field reads empty). `t/191-key-cost.t`, and a probe block in `t/38-accounts.t`.
+
+**K-3: nothing built.** 18 has no bearer route that reaches `execute_kw` or `call_kw` (above), so there is no transport to add; 16 and 17 have no bearer route; 19's `/json/2` is the existing `json2` transport, which now shows in `doctor` as `auth.key_cost` ok ("checks the key alone").
+
+**K-4: the cold key check, before and after.** Measured as a fresh `odoo shell` in a lab18 pool worker (`docker exec`, read-only, the key passed in an env file removed afterwards; `res.users.check`, whose `ormcache` is empty in a new process, first call = cold, second = cached 0.0 ms) and as `scripts/bench-inprocess.pl --cold` (`core.read hr.department`, six fresh processes, an empty cache directory each, so every process authenticates: the `common.authenticate` row is the cold check plus the request). Load average 32-35 for all four.
+
+```datatable
+columns: Login (lab18) | state | `res.users.check` cold, three fresh shells (ms) | `bench-inprocess.pl --cold`: `common.authenticate` median (ms), two runs | whole call (ms)
+widths: 4cm | 4cm | 3.5cm | 3.5cm | 2cm
+---
+`lzlab-connection@lab18.local` (before) | password hash and key | 890, 1 242, 999 | 1 507, 1 361 | 2 564, 2 418
+`lab-keyonly@lab18.local` (after) | copy login, two-factor on (`two_factor: on` by `oom-accounts provision`) | 114, 19, 83 | 347, 407 | 1 223, 1 437
+```
+
+The same key as the copy had before two-factor (a password, a key): `common.authenticate` 946, 802, 980, 910 ms. Over the wire at the end of the run the floor (`common.version`) was 0.1-0.3 s, so the cold check fell by about 0.8 to 1.1 s, to the floor plus 20-100 ms. 19 over `json2`: a read 399 and 494 ms against 1 218 ms over `/jsonrpc` for the login with a password, same moment. No transport was built for 18.
+
+**K-5: a portal user's key, and what a caller chooses of a key's expiry.**
+
+- `core.user api-key` on a portal user: the plan reads `portal.allow_api_keys` (`ir.config_parameter` `search_read`; any non-empty value is true, as Odoo's check) and plans the mint where it is set; where it is not the hold is `not-internal` and the message names the parameter. Source: the portal module's `check_access_make_key` override is in 16, 17, 18 and 19 (portal group on 16 and 17, `_is_portal()` on 18 and 19). **Live on lab18** (parameter true): `lab-portal@lab18.local`, made as a portal user by `core.user create kind=portal` and given a password from a 0600 file, was given a key; the key authenticates, reads its own row (`share` true) and expires at 2026-12-02 00:00:00. A date of 2026-12-31 was refused by Odoo at apply (`You cannot exceed 1.0 days.`), which is the portal user's group limit. **On demo16 and demo19 the parameter is unset** and was not changed: the live plan there holds `not-internal` naming the parameter, so the mint on 16 and 19 is source-only (16 not proved live at all).
+- The default expiry of an `api-key` row is Odoo's first choice: **one day on 18 and 19** (the lab18 service key's 2026-12-02 00:00 is that), none on 16 and 17. `duration` (days, from Odoo's list, subject to the user's groups) already existed; the new optional `expiration` is a date (`YYYY-MM-DD`, midnight UTC) or `none` (a key that never expires, which Odoo allows an administrator only), not both with `duration`. A date on 16 or 17 is held `invalid` (a key there has no expiry). The plan notes the one-day default when neither is given. The accounts file's `api_key` accepts `expiration` too. Odoo decides what it refuses (limit by group, `none` for a non-administrator); boom does not predict it.
+- Tests: `t/35-core-user.t` (portal hold with the parameter named, planned with it on 16, 18 and 19, the date and `none` carried to the wizard, held cases, 16 date), `t/38-accounts.t` (the accounts file's `expiration`).
+
+**What was not proved live.** 17 (source only). The portal mint on 16 and 19 (the parameter is off there and out of scope to change). `rotate` and the `api-key` action for a portal login's old keys (`api-key-revoke` still holds portal users `not-internal`). `expiration: none` for an administrator (not run live).
+
+**Not found while here (outside this piece).** With a config whose credential is a password (`credential = password`, as the lab's admin config) `core.user`'s "already authenticates" test runs over the administrator's own web session and answers the administrator's uid for any login, so a re-run of `api-key` for an existing key file holds `key-file-exists` ("its key does not authenticate"); an API-key config does not have this. Noted, not changed.
+
+Offline suite, 2026-12-01 (this branch, at the last commit of the code; load average 8-20): `./scripts/run-tests.sh --summary` with `Cpanel::JSON::XS`: `Files=218, Tests=15949, Result: PASS` (936 s). With `ODOO_OOM_JSON=pp`: `Files=218, Tests=15949, Result: PASS` (1 033 s). The new file is `t/191-key-cost.t`; `t/35-core-user.t` and `t/38-accounts.t` grew.

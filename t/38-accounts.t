@@ -8,6 +8,7 @@ use JSON::PP ();
 use lib 't/lib';
 
 use Odoo::Tools::Accounts;
+use Odoo::Ops::KeyCost;
 use Odoo::Client;
 use Odoo::Ops::Config;
 use Odoo::Test::AccountsFixture qw(make_instance ctx_for);
@@ -60,6 +61,9 @@ my $spec_hash = sub ($dir) {
     like( $bad->( 'two-factor without a password', sub { delete $_[0]{accounts}[2]{password} } ), qr/two_factor on needs a password/, 'totp needs password' );
     like( $bad->( 'two_factor maybe', sub { $_[0]{accounts}[2]{two_factor} = 'maybe' } ), qr/two_factor is on or off/, 'on or off' );
     like( $bad->( 'archived with a key', sub { $_[0]{accounts}[0]{active} = JSON::PP::false } ), qr/inactive account cannot sign in/, 'archived key' );
+    like( $bad->( 'expiration not a date', sub { $_[0]{accounts}[0]{api_key} = { name => 'k', expiration => 'soon' } } ), qr/expiration is a date \(YYYY-MM-DD\) or none/, 'expiration is a date or none' );
+    like( $bad->( 'duration and expiration', sub { $_[0]{accounts}[0]{api_key} = { name => 'k', duration => 7, expiration => 'none' } } ), qr/duration or expiration, not both/, 'not both' );
+    is( Odoo::Tools::Accounts->check_spec( do { my $y = $spec_hash->($tmp); $y->{accounts}[0]{api_key} = { name => 'k', expiration => '2999-01-31' }; $y } )->{accounts}[0]{api_key}{expiration}, '2999-01-31', 'a date is kept' );
     like( $bad->( 'a kind', sub { $_[0]{accounts}[0]{kind} = 'robot' } ), qr/internal or portal/, 'kind' );
 
     mkdir "$tmp/loose", 0755;
@@ -150,6 +154,16 @@ for my $series ( 16, 18, 19 ) {
         like( $out, qr/gone\@oom\.example\n\s+sign-in: refused \(credential\)/, 'the archived account as credential' );
         like( $out, qr/person\@oom\.example\n\s+sign-in: signed in as uid \d+, 1 group\(s\)/, 'the person signs in; groups counted' );
         like( $out, qr/key expiry: ${\ ($series >= 18 ? '2027-01-11 00:00:00' : 'never')}/, 'the key expiry' );
+        like( $out, qr/key cost: ok, no password hash is paid; two checks took/, 'a key that checks as fast as a call pays no hash' );
+        {
+            # perf-52: a login whose key check costs a second over the floor is a warning, not a mismatch
+            my ( $t, $n ) = ( 0, 0 );
+            local $Odoo::Ops::KeyCost::NOW = sub { my $i = $n++; $t += ( $i % 2 ) ? ( $i == 1 ? 0.1 : 1.2 ) : 10; return $t };
+            is( $new->()->probe, 0, 'probe still exits 0 when a key login pays the hash' ) or diag $out;
+            like( $out, qr/key cost: WARNING key login with a password: about 1 s per cold check \(perf-52\)/, 'and warns, with the figures' );
+            like( slurp("$dir/probe.last.json"), qr/"warning"\s*:\s*"key login with a password/, 'and keeps the warning' );
+            $new->()->probe;    # the next lines read the plain probe again
+        }
         ok( -e "$dir/probe.last.json" && mode("$dir/probe.last.json") eq '0600', 'the probe is kept, 0600' );
         $nothing_secret->('probe');
         unlike( slurp("$dir/probe.last.json"), qr/@{[ quotemeta $key ]}/, 'and holds no key' );

@@ -63,8 +63,17 @@ C<login>, case-insensitively.
     api-key      mint an API key as the user: password_file (the
                  user's password, which Odoo's identity check asks
                  for), key_file (a new 0600 file for the key), name
-                 (the key's description) and duration (days, where the
-                 series offers the choice). Internal users only.
+                 (the key's description), duration (days, where the
+                 series offers the choice) or expiration (a date,
+                 YYYY-MM-DD, taken as midnight UTC; or none, a key that
+                 never expires; 18 and 19 only, where Odoo's
+                 administrator may have either and a person's groups
+                 limit the date; 16 and 17 keys never expire). With
+                 neither, Odoo's first choice stands: one day on 18
+                 and 19, the plan says so. Internal users, and portal
+                 users where the instance's config parameter
+                 portal.allow_api_keys is set (Odoo's portal module
+                 allows them then; read, never written here).
     totp         two_factor: on | off. On: Odoo's own flow as the user
                  (password_file: the user's password, for the identity
                  check): auth_totp's enable wizard is opened over the
@@ -194,7 +203,7 @@ sub holds ($class) {
         { name => 'no-email', meaning => 'the user (a reset) or the portal partner has no email address' },
         { name => 'login-not-email', meaning => 'a portal login must be the partner\'s email address' },
         { name => 'password-file-missing', meaning => 'the password file the row names cannot be read' },
-        { name => 'not-internal', meaning => 'the user is a portal user; API keys and two-factor are for internal users' },
+        { name => 'not-internal', meaning => 'the user is a portal user; two-factor and key removal are for internal users, and a key only where the config parameter portal.allow_api_keys is set' },
         { name => 'key-file-exists', meaning => 'key_file exists and its key does not authenticate the user; remove it to mint a new one' },
         { name => 'no-totp', meaning => 'this instance has no two-factor (auth_totp is not installed)' },
         { name => 'inactive-user', meaning => 'the user is archived and cannot sign in to set two-factor up; activate it first' },
@@ -223,6 +232,7 @@ sub read_scope ($class) {
         'res.company'     => ['search_read'],
         'ir.model.data'   => ['search_read'],
         'res.users.apikeys' => ['search_read'],
+        'ir.config_parameter' => ['search_read'],
         'res.users.log'   => ['search_count'],
         'hr.employee'     => ['search_read'],
         'res.users.role.line' => ['search_read'],
@@ -391,7 +401,8 @@ sub _plan_row ($self, $plan, $row, $have) {
     return $self->_plan_totp( $plan, $row, $v, $login, $cur ) if $action eq 'totp';
     return $self->_plan_revoke( $plan, $row, $v, $login, $cur ) if $action eq 'api-key-revoke';
     # api-key
-    return _hold( $plan, 'not-internal', $row, "user '$login' is a portal user; Odoo gives API keys to internal users only" ) if $cur->{share};
+    return _hold( $plan, 'not-internal', $row, "user '$login' is a portal user, and this instance's config parameter portal.allow_api_keys is not set: Odoo gives API keys to internal users only unless it is (Settings, Portal: Customer Account, API keys)" )
+        if $cur->{share} && !$self->_portal_keys_allowed;
     return _hold( $plan, 'invalid', $row, 'api-key needs key_file' ) if !defined _s( $v->{key_file} ) || _s( $v->{key_file} ) eq '';
     my $pw = $self->_secret( $v->{password_file}, 'password_file' );
     return _hold( $plan, 'password-file-missing', $row, $pw->{why} ) if !defined $pw->{secret};
@@ -405,11 +416,39 @@ sub _plan_row ($self, $plan, $row, $have) {
     return _hold( $plan, 'two-factor-on', $row, "user '$login' has two-factor on and cannot open the password session a key is minted in; turn it off first" ) if $cur->{totp_enabled};
     my $dur = _s( $v->{duration} );
     return _hold( $plan, 'invalid', $row, "duration '$dur' is not a number of days" ) if defined $dur && $dur ne '' && $dur !~ /^-?\d+\z/;
+    my $series = $self->client->server_series;
+    my $exp = _s( $v->{expiration} );
+    if ( defined $exp && $exp ne '' ) {
+        return _hold( $plan, 'invalid', $row, 'give duration or expiration, not both' ) if defined $dur && $dur ne '';
+        $exp = lc $exp if $exp =~ /^none\z/i;
+        return _hold( $plan, 'invalid', $row, "expiration '$exp' is neither a date (YYYY-MM-DD) nor none" ) if $exp ne 'none' && $exp !~ /^\d{4}-\d\d-\d\d\z/;
+        return _hold( $plan, 'invalid', $row, "Odoo $series gives its API keys no expiry: a key made there never expires, so expiration $exp has nothing to set (leave it out, or none)" )
+            if $series < 18 && $exp ne 'none';
+        $exp = undef if $series < 18;    # none: what a key there is
+        if ( defined $exp && $exp ne 'none' ) {
+            my @t = gmtime;
+            my $today = sprintf '%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3];
+            return _hold( $plan, 'invalid', $row, "expiration $exp is not after today ($today, UTC)" ) if $exp le $today;
+        }
+    }
+    $plan->note( 'api-key: no duration or expiration given: Odoo ' . $series . " gives the key its first choice, one day (it stops working at the next midnight); give expiration (a date, or none where the user is an administrator) or duration (days, as the user's groups allow)" )
+        if $series >= 18 && !$self->{noted_expiry}++ && !( defined $dur && $dur ne '' ) && !( defined $exp && $exp ne '' );
     return $plan->add( bucket => 'api-key', action => 'custom', model => 'res.users', id => $cur->{id}, handler => $self->op_name,
         kind => 'api-key', key => $key, login => $cur->{login}, password_file => $v->{password_file}, key_file => $kf,
         calls => [ [ 'res.users.apikeys.description', 'create' ], [ 'res.users.apikeys.description', 'make_key' ], _identity_calls( $self->client->server_series ) ],
         description => _s( $v->{name} ) // 'oom', ( defined $dur && $dur ne '' ? ( duration => $dur ) : () ),
+        ( defined $exp && $exp ne '' ? ( expiration => $exp ) : () ),
         reason => 'mints a key as the user over a web session; the key goes to key_file only' );
+}
+
+# Odoo's portal module lets a portal user make an API key when the config
+# parameter portal.allow_api_keys holds any value (its check is the value's
+# truth, read in the source of 16 to 19). Not readable, or unset: not allowed.
+sub _portal_keys_allowed ($self) {
+    return $self->{portal_keys} if defined $self->{portal_keys};
+    my $rows = eval { $self->model('ir.config_parameter')->search_read( [ [ 'key', '=', 'portal.allow_api_keys' ] ], ['value'] ) };
+    my $v = ref $rows eq 'ARRAY' && @$rows ? $rows->[0]{value} : undef;
+    return $self->{portal_keys} = ( defined $v && !ref $v && $v ne '' ) ? 1 : 0;
 }
 
 # --- delete ------------------------------------------------------------------
@@ -902,6 +941,11 @@ sub _mint ($class, $client, $login, $pw, $series, $c) {
         my $desc = $as->model('res.users.apikeys.description');
         my %vals = ( name => $c->{description} // 'oom' );
         $vals{duration} = $c->{duration} if defined $c->{duration} && $desc->fields->{duration};
+        if ( defined $c->{expiration} && $desc->fields->{duration} ) {
+            # 18 and 19: '0' is Odoo's persistent key, '-1' its custom date; Odoo decides who may have either
+            if ( $c->{expiration} eq 'none' ) { $vals{duration} = '0' }
+            else { @vals{qw(duration expiration_date)} = ( '-1', "$c->{expiration} 00:00:00" ) }
+        }
         my $wid = $desc->create( \%vals );
         my $act = $desc->call( 'make_key', [ [$wid] ] );
         my $k   = _key_of($act);
