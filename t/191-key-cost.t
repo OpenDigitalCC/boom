@@ -94,6 +94,21 @@ sub check ( $r, $n ) { my ($c) = grep { $_->{name} eq $n } @{ $r->{checks} }; re
     is( $c->{status}, 'ok', 'doctor: a fast key check is ok' );
 }
 {
+    # perf-53: a login whose two-factor is on (key-only) is said so where the public API shows the flag
+    my $orig = \&fake;
+    no warnings 'redefine';
+    local *fake = sub () {
+        my $f = $orig->();
+        $f->{fields}{'res.users'} = { totp_enabled => { type => 'boolean' } };
+        $f->{methods}{'res.users.read'} = sub ( $fk, $a, $k ) { [ { id => 2, login => 'tester', name => 'T', email => 't@ours.example', totp_enabled => 1 } ] };
+        return $f;
+    };
+    local $Odoo::Ops::KeyCost::NOW = clock( 0.1, 0.12, 0.05 );
+    my $c = check( examine(), 'auth.key_cost' );
+    is( $c->{status}, 'ok', 'doctor: a fast key check on a key-only login is ok' );
+    like( $c->{detail} // $c->{message} // '', qr/ok \(key-only\)/, 'and says key-only' ) or diag explain $c;
+}
+{
     my $c = check( examine('json2'), 'auth.key_cost' );
     ok( !$c || $c->{status} eq 'ok' || $c->{status} eq 'skipped', 'doctor: json2 pays no hash, or is not served on 18 so no cost is read' );
 }

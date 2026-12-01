@@ -436,11 +436,27 @@ secret (a session client).
 =cut
 
 sub own_web_session ($self) {
+    my $login  = $self->{login} // $self->{own_login};
+    my $secret = $self->{key} // ( $self->{own_secret_code} ? $self->{own_secret_code}->() : undef );
     Odoo::Error->throw( kind => 'usage', message => 'this client holds no login and key to open a web session with' )
-        if !defined $self->{login} || !defined $self->{key} || $self->{key} eq '';
+        if !defined $login || !defined $secret || $secret eq '';
     my $web = $self->web_session;
-    Odoo::Transport::Session::require_signed_in( $web, $web->authenticate( $self->{db}, $self->{login}, $self->{key} ) );
+    Odoo::Transport::Session::require_signed_in( $web, $web->authenticate( $self->{db}, $login, $secret ) );
     return $web;
+}
+
+=head2 set_own_secret_source($login, $code)
+
+For a client that signs in by password over a web session (so it holds no key): the login, and a code ref that returns
+the password when it is asked for, so that C<own_web_session> and C<own_secret> serve it too. The code reads the
+password file each time; nothing keeps the value. L<Odoo::Ops::Context> sets it for a C<credential = password> config.
+
+=cut
+
+sub set_own_secret_source ($self, $login, $code) {
+    $self->{own_login}       = $login;
+    $self->{own_secret_code} = $code;
+    return $self;
 }
 
 =head2 key_digest
@@ -464,8 +480,9 @@ write it anywhere.
 =cut
 
 sub own_secret ($self) {
-    Odoo::Error->throw( kind => 'usage', message => 'this client holds no key' ) if !defined $self->{key} || $self->{key} eq '';
-    return $self->{key};
+    my $s = $self->{key} // ( $self->{own_secret_code} ? $self->{own_secret_code}->() : undef );
+    Odoo::Error->throw( kind => 'usage', message => 'this client holds no key' ) if !defined $s || $s eq '';
+    return $s;
 }
 
 =head2 session_identity
@@ -517,10 +534,20 @@ credentials. C<< db => >> overrides the database to check against.
 =cut
 
 sub verify_credentials ($self, $login, $secret, %opts) {
-    my $uid = $self->_call(
-        'common', 'authenticate',
-        $opts{db} // $self->{db}, $login, $secret, {},
-    );
+    # a client on a web session would answer for its own session whoever is asked about: the check goes over a wire
+    # of its own (the session's HTTP client, so the same CA), through the same guard and audit
+    my $st = _session_transport( $self->{transport} );
+    my $uid;
+    if ( $st && $st->can('http') ) {
+        require Odoo::Transport::JSONRPC;
+        my $wire = Odoo::Transport::JSONRPC->new( url => $self->{url}, http => $st->http );
+        my $t = $self->{transport};
+        $t = blessed($t) && $t->can('derive') ? $t->derive( $wire, login => $login ) : $wire;
+        $uid = $t->call( 'common', 'authenticate', $opts{db} // $self->{db}, $login, $secret, {} );
+    }
+    else {
+        $uid = $self->_call( 'common', 'authenticate', $opts{db} // $self->{db}, $login, $secret, {} );
+    }
     return ( defined $uid && looks_like_number($uid) && $uid ) ? $uid : undef;
 }
 
