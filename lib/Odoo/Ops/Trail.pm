@@ -63,7 +63,8 @@ my $TOUCHED_CAP = 200;
 my @WHO = qw(actor actor_from os_user login uid host pid instance db);
 # via and acts_for stand on every line of a run that acts for a person (Odoo::Ops::Acting): login and uid are
 # the person's, via the service login that made the writes
-my @COMMON = ( qw(ts event op run outcome), @WHO, qw(via acts_for) );
+# a run that acts for no person (service_only) says person: none and why, and carries no acts_for
+my @COMMON = ( qw(ts event op run outcome), @WHO, qw(via acts_for person reason) );
 
 my %EVENT = (
     command  => [qw(command code exit ms calls params idem repeat)],
@@ -298,7 +299,8 @@ sub who   ($self) {
         $w{login} = $a->{login} if defined $a->{login};
         $w{uid}   = $a->{uid}   if defined $a->{uid};
         $w{via}   = $a->{via}   if defined $a->{via};
-        $w{acts_for} = 1;
+        if ( ( $a->{person} // '' ) eq 'none' ) { $w{person} = 'none'; $w{reason} = $a->{reason} if defined $a->{reason} }
+        else { $w{acts_for} = 1 }
     }
     \%w;
 }

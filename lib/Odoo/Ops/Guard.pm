@@ -297,7 +297,8 @@ sub _audit ($self, $service, $model, $method, $outcome, $cat, $ms, $asked = unde
     my %rec = (
         actor   => $self->{actor},
         login   => ( $acting && defined $acting->{login} ? $acting->{login} : $self->{login} ),
-        ( $acting ? ( via => $acting->{via}, acts_for => 1, client => $self->{acting_client} ) : () ),
+        ( $acting ? ( via => $acting->{via}, client => $self->{acting_client},
+            ( ( $acting->{person} // '' ) eq 'none' ? ( person => 'none', reason => $acting->{reason} ) : ( acts_for => 1 ) ) ) : () ),
         ( defined $self->{for_login} ? ( for_login => $self->{for_login} ) : () ),
         service => $service,
         model   => $model,

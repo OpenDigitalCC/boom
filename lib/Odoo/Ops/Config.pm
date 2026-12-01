@@ -86,6 +86,9 @@ line, C<#> comments, blank lines ignored. Recognised keys:
                           declares acts_for writes with (docs/OPS.md, Acting for a person); it names the
                           same url and db as this config. oomd names it with act_as, a label (default: none)
 
+    pay_settle            on (default) or off: off refuses pay.settle, the pay pack's payment recorded with no customer
+                          session (packs/pay/README.md); for an instance that wants no person-less payment write
+
     field_policy          a YAML file (mode 0600 or 0640) naming fields this config never reads and reports
                           core.report refuses (docs/OPS.md, Field policy); loaded and checked with the config
 
@@ -104,7 +107,7 @@ my %KNOWN = map { $_ => 1 } qw(
     approval plan_ttl mailcatcher record_reads blob_min
     audit_log audit_syslog audit_syslog_facility audit_level audit_required
     cache cache_dir cache_ttl_version cache_ttl_fields_stamp cache_ttl_stamp_denied cache_ttl_fields_unstamped cache_stamp_conf cache_ttl_session data_cache data_cache_max_mb
-    pack_dirs pack act_as_conf namespaces field_policy
+    pack_dirs pack act_as_conf namespaces field_policy pay_settle
 );
 
 sub load ($class, $path) {
@@ -196,6 +199,8 @@ sub new ($class, %conf) {
         if defined $conf{pack} && $conf{pack} !~ /\A\s*[a-z][a-z0-9_-]*(?:\s*,\s*[a-z][a-z0-9_-]*)*\s*\z/;
     Odoo::Error->throw( kind => q(config), message => "namespaces must be a comma list of Perl package names, not '$conf{namespaces}'" )
         if defined $conf{namespaces} && $conf{namespaces} !~ /\A\s*[A-Za-z_]\w*(?:::\w+)*(?:\s*,\s*[A-Za-z_]\w*(?:::\w+)*)*\s*\z/;
+    Odoo::Error->throw( kind => q(config), message => "pay_settle must be on or off, not '$conf{pay_settle}'" )
+        if defined $conf{pay_settle} && $conf{pay_settle} !~ /\A(?:on|off)\z/;
     Odoo::Error->throw( kind => q(config), message => 'act_as_conf must be a path to an ops config, not empty' )
         if defined $conf{act_as_conf} && $conf{act_as_conf} eq '';
     Odoo::Error->throw( kind => q(config), message => 'cache_dir must be a path, not empty' )

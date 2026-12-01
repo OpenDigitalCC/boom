@@ -8,6 +8,7 @@ no warnings 'experimental::signatures';
 use parent 'Odoo::Ops::Operation';
 use Odoo::Error;
 use Odoo::Pack::Pay::Common;
+use Odoo::Util;
 
 =head1 NAME
 
@@ -68,13 +69,23 @@ sub fields ($class) { [] }
 
 my $FIELDS = [qw(provider provider_id order version amount currency payment_intent charge checkout_session balance_transaction fee fee_currency net paid_at livemode postings)];
 
+# the operation whose parameters are being checked (pay.settle shares these checks)
+our $OP = 'pay.record';
+
+# 1 for an operation that records with no person and proves the order by its token (pay.settle overrides)
+sub settle ($class) { 0 }
+
 sub _usage ( $field, $why ) {
-    Odoo::Error->throw( kind => 'usage', message => "pay.record: parameter '$field' $why", fix => 'oom-ops describe pay.record shows each parameter and its format' );
+    Odoo::Error->throw( kind => 'usage', message => "$OP: parameter '$field' $why", fix => 'oom-ops describe pay.record shows each parameter and its format' );
 }
 
 # every format of the spec, refused by field name; returns the checked values
 sub formats ( $class, $p, $stored = 0 ) {
+    local $OP = $class->op_name;
     my %v = %$p;
+    # the token is proved at plan time and is never kept: a stored form has none
+    _usage( access_token => 'must not be empty: the order\'s access token pay.payable took' ) if $class->settle && !$stored && !( defined $v{access_token} && length $v{access_token} );
+    delete $v{access_token};
     _usage( provider => 'must be stripe (the only provider this pack records)' ) if $v{provider} ne 'stripe';
     _usage( provider_id => 'must be a whole number above 0' ) if $v{provider_id} !~ /\A[1-9]\d*\z/;
     _usage( order => 'must be the quotation\'s name' ) if $v{order} !~ /\A\S{1,64}\z/;
@@ -111,7 +122,7 @@ sub _same_amount ( $given, $have, $places ) {
 
 # What every rule of S-4 and S-6 asks of Odoo, in the order of the spec; the same at plan and at apply. $o is an object that answers
 # service_client. Returns { existing, order, lines, version, provider, cur, tx_method } and refuses the first rule that fails.
-sub check ( $class, $o, $p ) {
+sub check ( $class, $o, $p, %opt ) {
     my $C   = 'Odoo::Pack::Pay::Common';
     my $svc = $o->service_client;
     # 1. idempotent on (provider, payment intent): the transaction that holds it answers recorded, unless it is another payment
@@ -128,6 +139,13 @@ sub check ( $class, $o, $p ) {
         _refuse( 'conflict', "the transaction $ex->{reference} already holds payment intent $p->{payment_intent} for another order: field order",
             'the same PaymentIntent is one payment: check the order' ) if !$order || !grep { $_ == $order->{id} } @{ $ex->{sale_order_ids} // [] };
         return { existing => $ex, order => $order };
+    }
+    if ( $class->settle ) {
+        # the token is the customer's authority over the order: proved after the idempotency rule, in constant time, and a wrong token,
+        # an order that holds none and an order that is not there are one answer (the same as pay.payable's). At apply the token is not
+        # held (it is in no plan): it was proved when the plan was made, and the order is read again.
+        $order = undef if $order && exists $opt{token} && !Odoo::Util::const_eq( $opt{token}, Odoo::Pack::Pay::Common::text( $order->{access_token} ) );
+        _refuse( 'not-found', 'no such order for that token', 'check the order\'s name and the access token the customer holds' ) if !$order;
     }
     _refuse( 'not-found', "no order $p->{order}", 'check the order\'s name' ) if !$order;
     my $lines = $C->lines( $o, $order );
@@ -178,23 +196,27 @@ sub plan ($self) {
     my $C = 'Odoo::Pack::Pay::Common';
     my $p = $self->formats( $self->all_params );
     $C->need( $self, $self->service_client );
-    my $c = $self->check( $self, $p );
-    my $plan = $self->new_plan;
+    my $c = $self->check( $self, $p, ( $self->settle ? ( token => $self->param('access_token') ) : () ) );
+    # the plan holds every parameter but the access token
+    my $plan = $self->new_plan( $self->settle ? ( params => { map { $_ => $self->param($_) } grep { $_ ne 'access_token' } keys %{ $self->all_params } } ) : () );
+    my $op = $self->op_name;
     my @calls = ( [ 'payment.transaction', 'search_read' ], [ 'payment.transaction', 'read' ], [ 'payment.transaction', 'create' ], [ 'payment.transaction', 'write' ],
         [ 'sale.order', 'search_read' ], [ 'sale.order.line', 'search_read' ], [ 'res.currency', 'read' ], [ 'payment.provider', 'read' ], [ 'payment.method', 'read' ],
         [ 'account.payment.method.line', 'search_read' ], [ 'account.payment', 'read' ], [ 'sale.order', 'read' ] );
     my %vals = map { $_ => $p->{$_} } @$FIELDS;
     $vals{livemode} = $p->{livemode} ? 'true' : 'false';    # a plan holds text; the apply reads it back (formats, stored)
-    if ( $c->{existing} ) {
-        $plan->add( bucket => 'recorded', action => 'custom', kind => 'record', handler => 'pay.record', model => 'payment.transaction', id => $c->{existing}{id}, key => "payment_intent:$p->{payment_intent}",
+    # a transaction an earlier attempt made and did not get to write done (the answer was lost): pay.settle finishes it
+    my $unfinished = $c->{existing} && $self->settle && ( $c->{existing}{state} // '' ) eq 'draft';
+    if ( $c->{existing} && !$unfinished ) {
+        $plan->add( bucket => 'recorded', action => 'custom', kind => 'record', handler => $op, model => 'payment.transaction', id => $c->{existing}{id}, key => "payment_intent:$p->{payment_intent}",
             vals => \%vals, before => { state => $c->{existing}{state} }, calls => \@calls, irreversible => 'a recorded payment is undone in Odoo (a refund), never by OOM',
             line => "payment intent $p->{payment_intent} is already recorded as $c->{existing}{reference}; nothing is written" );
         return $plan;
     }
-    $plan->add( bucket => 'record', action => 'custom', kind => 'record', handler => 'pay.record', model => 'payment.transaction', key => "payment_intent:$p->{payment_intent}",
-        vals => \%vals, calls => \@calls,
+    $plan->add( bucket => 'record', action => 'custom', kind => 'record', handler => $op, model => 'payment.transaction', key => "payment_intent:$p->{payment_intent}",
+        vals => \%vals, calls => \@calls, ( $unfinished ? ( id => $c->{existing}{id}, before => { state => 'draft' } ) : () ),
         irreversible => 'a posted payment is not undone by OOM: Odoo\'s Refund undoes it, and the transaction is cancelled in Odoo',
-        line => "record $p->{amount} $p->{currency} for $p->{order} (payment intent $p->{payment_intent}) as a done $c->{provider}{name} transaction; Odoo's cron posts the payment on journal $p->{postings}{journal_id}" );
+        line => ( $unfinished ? "finish the transaction $c->{existing}{reference}, which holds payment intent $p->{payment_intent} in draft: write it done" : '' ) || "record $p->{amount} $p->{currency} for $p->{order} (payment intent $p->{payment_intent}) as a done $c->{provider}{name} transaction; Odoo's cron posts the payment on journal $p->{postings}{journal_id}" );
     return $plan;
 }
 
@@ -220,14 +242,19 @@ sub apply_custom ( $class, $client, $c ) {
     my $p = $class->formats( { %{ $c->{vals} } }, 1 );
     my $o = Odoo::Pack::Pay::Common->as($client);
     my $k = $class->check( $o, $p );
+    my $note = join '; ', ( $class->settle ? ( 'Recorded by OOM pay.settle: recorded without a customer session (pay.settle)', 'the payment was taken by Stripe outside Odoo' ) : ('Recorded by OOM pay.record: the payment was taken by Stripe outside Odoo') ), "payment intent $p->{payment_intent}", "charge $p->{charge}",
+        "checkout session $p->{checkout_session}", "balance transaction $p->{balance_transaction}", "fee $p->{fee} $p->{fee_currency}", "net $p->{net} $p->{fee_currency}",
+        "paid at $p->{paid_at}", 'livemode ' . ( $p->{livemode} ? 'true' : 'false' );
     if ( my $ex = $k->{existing} ) {
+        # pay.settle only: a draft with this PaymentIntent is what an earlier attempt made before its answer was lost; the retry writes it done
+        # (the same one public ORM call), never makes a second transaction
+        if ( $class->settle && ( $ex->{state} // '' ) eq 'draft' ) {
+            $client->model('payment.transaction')->write( [ $ex->{id} ], { state => 'done', state_message => $note } );
+        }
         my $r = _report( $client, $ex->{id}, 0 );
         return { id => $ex->{id}, after => { state => $r->{state} }, returned => $r };
     }
     my $order = $k->{order};
-    my $note = join '; ', 'Recorded by OOM pay.record: the payment was taken by Stripe outside Odoo', "payment intent $p->{payment_intent}", "charge $p->{charge}",
-        "checkout session $p->{checkout_session}", "balance transaction $p->{balance_transaction}", "fee $p->{fee} $p->{fee_currency}", "net $p->{net} $p->{fee_currency}",
-        "paid at $p->{paid_at}", 'livemode ' . ( $p->{livemode} ? 'true' : 'false' );
     # a draft first, then its state written done: the two public ORM calls. Odoo makes the reference (for a sale order it is the order's name).
     my $id = $client->model('payment.transaction')->create( {
         provider_id => $p->{provider_id}, payment_method_id => $k->{method}, amount => 0 + $p->{amount}, currency_id => Odoo::Pack::Pay::Common::id_of( $order->{currency_id} ),

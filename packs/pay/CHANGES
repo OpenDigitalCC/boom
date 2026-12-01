@@ -1,3 +1,12 @@
+pay 1.1.0
+  pay.settle (docs/specs/pay-51.md): pay.record for a payment the provider confirmed when no customer is signed in. It runs as the
+  service credential alone (act_as_conf, act_as): person none, reason provider-confirmed in every audit line, no acts_for. One more
+  parameter, access_token, the order's customer access token: proved in constant time at plan time (refused/not-found, one answer for
+  a wrong token and a missing order) and in no plan, journal, audit line, note or answer. pay.record's rules in pay.record's order
+  (idempotent first: a retry is recorded even when the token has since been regenerated), its refusals and its answer. A transaction
+  an earlier attempt made and whose write to done was lost is finished by the retry, never made twice. pay_settle = off in the config
+  refuses it (refused/not-permitted), at plan and at apply. Needs the 0.51 core (service_only operations, person and reason in the audit); oom_min is raised to 0.51 when the release bumps the version.
+
 pay 1.0.0
   The pay pack (docs/specs/pay-48.md), Odoo 18.0 only: any other series is refused not-applicable.
   - pay.payable: whether a quotation (named with its portal token) or the signed-in customer's basket can be paid; the

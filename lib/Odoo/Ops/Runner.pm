@@ -147,6 +147,12 @@ sub apply ($class, $ctx, $plan, %opts) {
         fix     => 'apply with the config of the instance the plan was made for, or plan again with this one: oom-ops run ' . $plan->op . ' ...',
     ) if Odoo::Ops::json()->encode( $plan->instance ) ne Odoo::Ops::json()->encode( $ctx->instance );
 
+    # an operation may refuse a plan its config no longer allows (pay.settle with pay_settle = off): read again at apply
+    if ( !$opts{acting} ) {
+        my $cls = eval { Odoo::Ops::Registry->new->class_for( $plan->op ) };
+        $cls->apply_gate($ctx) if $cls && $cls->can('apply_gate');
+    }
+
     # a plan made for a person is applied with the service credential, by that person only (Odoo::Ops::Acting)
     return Odoo::Ops::Acting->as_service( $ctx, $plan->acts_for, sub ($svc) { $class->apply( $svc, $plan, %opts, acting => 1 ) }, op => $plan->op )
         if $plan->acts_for && !$opts{acting};

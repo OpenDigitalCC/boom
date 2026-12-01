@@ -67,6 +67,11 @@ An operation declares, as class methods:
     acts_for     true for an operation that acts for a person: its writes are made
                  with a service credential, scoped to the person the request's own
                  credential proves (see Odoo::Ops::Acting); else false
+    service_only true for an operation that runs as the service credential alone, for
+                 no person (the audit says person: none and service_reason); it
+                 never declares acts_for. Else false
+    service_reason  the reason such an operation gives for needing no person
+                 (a word: provider-confirmed)
 
 Scope keys are logical profile models (C<lead>) or, where a key
 contains a dot, physical Odoo models (C<ir.module.module>). The guard
@@ -97,6 +102,8 @@ sub holds       ($class) { [] }
 sub fields      ($class) { [] }
 sub buckets_from ($class) { undef }
 sub acts_for    ($class) { 0 }
+sub service_only ($class) { 0 }
+sub service_reason ($class) { undef }
 
 =head2 undo_custom($journal_entry)
 
@@ -155,7 +162,10 @@ sub _need_acts_for ($self, $what) {
 }
 
 sub person ($self) { $self->_need_acts_for('person'); return $self->{ctx}->person }
-sub service_client ($self) { $self->_need_acts_for('service client'); return $self->{ctx}->service_context->client }
+sub service_client ($self) {
+    $self->_need_acts_for('service client') if !$self->service_only;
+    return $self->{ctx}->service_context->client;
+}
 sub own ($self, %a) { $self->_need_acts_for('own'); return Odoo::Ops::Acting->own( $self, %a ) }
 
 sub profile ($self) {
@@ -338,6 +348,7 @@ sub _cache_says ($self, $report) {
 
 sub _run ($self) {
     return Odoo::Ops::Acting->around( $self, sub { $self->_run_scoped } ) if $self->acts_for;
+    return Odoo::Ops::Acting->around_service( $self, sub { $self->_run_scoped } ) if $self->service_only;
     return $self->_run_scoped;
 }
 
@@ -362,7 +373,9 @@ sub _run_scoped ($self) {
         $self->mark_irreversible($plan);
         $plan->note( 'invariants checked at apply: ' . join( ', ', map { "$_->{name} ($_->{model})" } @inv ) ) if @inv;
         if ( my $a = $plan->acts_for ) {
-            $plan->note( "acts for $a->{login} (uid $a->{uid}); the service login $a->{via} applies it, and only $a->{login} may apply it" );
+            $plan->note( ( $a->{person} // '' ) eq 'none'
+                ? "acts for no person ($a->{reason}); the service login $a->{via} applies it"
+                : "acts for $a->{login} (uid $a->{uid}); the service login $a->{via} applies it, and only $a->{login} may apply it" );
         }
         $plan->set_scope($scope);
         return $plan->finalize;
@@ -547,7 +560,7 @@ sub new_plan ($self, %args) {
         created  => Odoo::Ops::iso_time( $self->{ctx}->now ),
         actor    => $self->{ctx}->actor,
         blob_min => $self->{ctx}->config->blob_min,
-        ( $self->acts_for ? ( acts_for => Odoo::Ops::Acting->plan_stamp($self) ) : () ),
+        ( $self->acts_for ? ( acts_for => Odoo::Ops::Acting->plan_stamp($self) ) : $self->service_only ? ( acts_for => Odoo::Ops::Acting->plan_stamp_service($self) ) : () ),
         %args,
     );
 }
