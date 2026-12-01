@@ -7,6 +7,11 @@ models over JSON-RPC or XML-RPC. See `README.md` for the API and
 `ANALYSIS.md` for the design rationale and the assessment of the
 inherited OpusVL source (archived under `inbox/archive/`).
 
+- **Public repository** (github.com/OpenDigitalCC/boom, SHA-256). No
+  client, customer or private host names, client data or client-specific
+  documents in any tracked file or commit message; use generic examples
+  (`example.com`, Contoso). Client material belongs in that client's
+  project folder. The owner pushes; agents do not.
 - Plain packages + signatures, no Moose/Moo (rules/perl.md).
 - Transports die with `Odoo::Error`; only kind `transport` retries.
 - Never log or echo API keys; live test config lives in `tmp/`

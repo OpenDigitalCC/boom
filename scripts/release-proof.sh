@@ -13,7 +13,7 @@ set -uo pipefail
 
 repo=$(cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
 cd -- "$repo" || exit 2
-cfgdir=/srv/projects/odoo/oom/tmp
+cfgdir=/srv/projects/odoo/boom/tmp
 mkdir -p tmp
 
 read -r first < debian/changelog

@@ -36,9 +36,9 @@ use Odoo::Ops::Runs;
 my $name      = 'shop16';
 my $conf_path;
 my $stamp     = 'SHP';
-my $keys_dir  = '/srv/projects/odoo/oom/tmp';
+my $keys_dir  = '/srv/projects/odoo/boom/tmp';
 GetOptions( 'name=s' => \$name, 'conf=s' => \$conf_path, 'stamp=s' => \$stamp, 'keys-dir=s' => \$keys_dir ) or die "usage: shop-seed.pl [--name N] [--conf C] [--stamp S] [--keys-dir D]\n";
-$conf_path //= "/srv/projects/odoo/oom/tmp/ops-$name.conf";
+$conf_path //= "/srv/projects/odoo/boom/tmp/ops-$name.conf";
 
 my $cfg  = Odoo::Ops::Config->load($conf_path);
 my $runs = $cfg->get('runs_dir');

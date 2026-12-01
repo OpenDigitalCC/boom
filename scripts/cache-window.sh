@@ -16,7 +16,7 @@ set -u
 
 container=odoo-cluster-odoo18-a-1
 repo=$(dirname -- "$(readlink -f -- "$0")")/..
-conf=/srv/projects/odoo/oom/tmp/ops-local18.conf
+conf=/srv/projects/odoo/boom/tmp/ops-local18.conf
 outdir=$repo/tmp/results
 log=$outdir/windows.log
 

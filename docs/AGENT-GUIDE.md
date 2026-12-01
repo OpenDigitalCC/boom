@@ -966,7 +966,7 @@ A server that exposes this to an agent would map the calls of this guide one to 
 
 # 10. Working on the OOM source
 
-The installed package has no scripts. These live in the repository (`/srv/projects/odoo/oom` on the development host) and apply only when you are changing OOM itself, under `docs/specs/README.md`. Each runs as `./scripts/<name>` from the repository root with no environment prefix, pipe or `cd` around it: that is the form the permission rules allow without a prompt. A one-off diagnostic goes in `tmp/<name>.sh` and runs as `bash tmp/<name>.sh`; the command line itself carries no loop, no `$(...)` and no pipeline of three stages.
+The installed package has no scripts. These live in the repository (`/srv/projects/odoo/boom` on the development host) and apply only when you are changing OOM itself, under `docs/specs/README.md`. Each runs as `./scripts/<name>` from the repository root with no environment prefix, pipe or `cd` around it: that is the form the permission rules allow without a prompt. A one-off diagnostic goes in `tmp/<name>.sh` and runs as `bash tmp/<name>.sh`; the command line itself carries no loop, no `$(...)` and no pipeline of three stages.
 
 | Script | What it does |
 |---|---|

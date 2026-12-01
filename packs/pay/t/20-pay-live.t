@@ -19,7 +19,7 @@ use JSON::PP ();
 # administrator's config is used for that and for no other write. Stripe is never called: the provider's keys are placeholders, no refund is
 # sent, and every PaymentIntent id is made up under the stamp (pi_MADEUP_...). The quotations are cancelled at the end (the login deletes none).
 #
-#   ODOO_OOM_LIVE_PAY=1 ODOO_OOM_OPS_CONF=/srv/projects/odoo/oom/tmp/ops-shop18.conf [ODOO_OOM_PAY_DIR=<dir with ops-shop18-service.conf and
+#   ODOO_OOM_LIVE_PAY=1 ODOO_OOM_OPS_CONF=/srv/projects/odoo/boom/tmp/ops-shop18.conf [ODOO_OOM_PAY_DIR=<dir with ops-shop18-service.conf and
 #   ops-shop18-consumer.conf>] prove -l packs/pay/t/20-pay-live.t
 #
 # The directory defaults to shop18-secrets beside the ops config. Run from the repository root. FACT lines are what the run saw.

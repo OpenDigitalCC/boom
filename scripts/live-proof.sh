@@ -30,7 +30,7 @@ else
     conf=$repo/tmp/ops-local$series.conf
 fi
 # a worktree has no tmp/: the main checkout's config then (docs/specs/README.md)
-[[ -f $conf ]] || conf=/srv/projects/odoo/oom/tmp/$(basename -- "$conf")
+[[ -f $conf ]] || conf=/srv/projects/odoo/boom/tmp/$(basename -- "$conf")
 if [[ ! -f $conf ]]; then
     echo "live-proof: no config $conf" >&2
     exit 2
@@ -39,7 +39,7 @@ fi
 password_conf=$conf
 if [[ -n $conf_name ]]; then
     keyconf=$repo/tmp/ops-$conf_name-key.conf
-    [[ -f $keyconf ]] || keyconf=/srv/projects/odoo/oom/tmp/ops-$conf_name-key.conf
+    [[ -f $keyconf ]] || keyconf=/srv/projects/odoo/boom/tmp/ops-$conf_name-key.conf
     # LIVE_AS_ADMIN=1 keeps the password (administrator) config for files that need more than the test login holds
     [[ -f $keyconf && ${LIVE_AS_ADMIN:-0} != 1 ]] && conf=$keyconf
 fi
@@ -50,7 +50,7 @@ fi
 export ODOO_OOM_OPS_CONF=$conf
 # t/90 and t/93 read this live config (a key login); a named instance has none, so they skip
 live=$repo/tmp/live-local$series.conf
-[[ -f $live ]] || live=/srv/projects/odoo/oom/tmp/live-local$series.conf
+[[ -f $live ]] || live=/srv/projects/odoo/boom/tmp/live-local$series.conf
 export ODOO_OOM_TEST_CONF=/nonexistent
 [[ -z $conf_name && -f $live ]] && ODOO_OOM_TEST_CONF=$live
 # a custom change declares its calls and an apply makes only those (Odoo::Ops::Guard)
@@ -91,7 +91,7 @@ ODOO_OOM_HD_DIR=$(dirname -- "$conf")
 # the documents test needs a password-credential config beside the key one
 session=$repo/tmp/ops-session$series.conf
 [[ -n $conf_name ]] && session=$password_conf
-[[ -f $session ]] || session=/srv/projects/odoo/oom/tmp/ops-session$series.conf
+[[ -f $session ]] || session=/srv/projects/odoo/boom/tmp/ops-session$series.conf
 if [[ -f $session ]]; then
     export ODOO_OOM_LIVE_REPORT=1
     export ODOO_OOM_LIVE_REPORT_CONF=$session

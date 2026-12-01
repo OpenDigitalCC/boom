@@ -1,7 +1,7 @@
 #!/bin/bash
 # The whole live suite against one local series. Usage: live-series.sh <series>
 S=$1
-O=/srv/projects/odoo/oom    # the configs live in the main checkout's tmp/
+O=/srv/projects/odoo/boom    # the configs live in the main checkout's tmp/
 # run the checkout this script is in (a worktree's tests), not the main one
 cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." || exit 2
 OPS="$O/tmp/ops-local$S.conf"
