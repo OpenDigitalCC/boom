@@ -127,7 +127,7 @@ sub _add_packs ($self, $config, %args) {
         : $config ? $config->pack_dirs
         : do { my $v = $ENV{ODOO_OOM_PACK_DIRS}; defined $v && length $v ? ( grep { length } split /:/, $v ) : ( grep { -d } '/usr/share/odoo-oom/packs' ) };
     my @only = $args{pack} ? @{ $args{pack} } : $config ? $config->pack_only : ();
-    my $d = Odoo::Ops::Pack->discover( \@dirs, only => \@only );
+    my $d = Odoo::Ops::Pack->discover( \@dirs, only => \@only, cache => $self->{cache} );
     $self->{refused} = [ @{ $d->{refused} } ];
     my %keep;
     for my $name ( sort keys %{ $d->{packs} } ) {

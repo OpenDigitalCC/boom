@@ -10,6 +10,7 @@ use File::Spec;
 use Time::HiRes ();
 use JSON::PP ();
 
+use Odoo::Cache;
 use Odoo::Error;
 
 =head1 NAME
@@ -425,6 +426,11 @@ refused (C<core lists hr.leave; a pack may not replace it>). C<only>, the
 config's C<pack>, limits which packs load; a name in it that no directory
 holds is refused as not found.
 
+With C<< cache =E<gt> $cache >> (an L<Odoo::Cache>) the answer is also kept in C<pack-discover.json> in the cache directory, so
+a process of its own for each call does not parse every C<pack.yaml> again; it is used only while the manifests'
+stamps (size, time and content digest), the running OOM version and the names of the model directories the
+"may not replace core" check compares are as they were.
+
 =cut
 
 my %MEMO;
@@ -448,6 +454,21 @@ sub discover ($class, $dirs, %args) {
     my $memo_key = join "\0", @$dirs, '--', sort keys %only;
     my $sig = join ';', map { join ':', $_, $class->file_stamp( File::Spec->catfile( $_, 'pack.yaml' ) ) } map { @{ $seen{$_} } } sort keys %seen;
     return $MEMO{$memo_key}{result} if $MEMO{$memo_key} && $MEMO{$memo_key}{sig} eq $sig;
+    # a process of its own for each call (perf-51): the answer is also kept in the cache directory, while everything the
+    # checks read is as it was: the manifests' stamps, the running version, and the names of the model directories of each
+    # pack and of core that the "may not replace core" check compares
+    my ( $kept_name, $kept_sig ) = ( undef, undef );
+    if ( my $cache = $args{cache} ) {
+        $kept_name = Odoo::Cache->digest( 'pack-discover', $memo_key );
+        $kept_sig  = join ';', $sig, 'oom ' . _running(), $class->_check_inputs( map { @{ $seen{$_} } } sort keys %seen );
+        my $kept = $cache->recall('pack-discover.json');
+        my $e = ref $kept eq 'HASH' ? $kept->{$kept_name} : undef;
+        if ( ref $e eq 'HASH' && ( $e->{signature} // '' ) eq $kept_sig && ref $e->{result} eq 'HASH'
+            && ref $e->{result}{packs} eq 'HASH' && ref $e->{result}{refused} eq 'ARRAY' ) {
+            $MEMO{$memo_key} = { sig => $sig, result => $e->{result} };
+            return $e->{result};
+        }
+    }
     my %packs;
     for my $n ( sort keys %seen ) {
         my @at = @{ $seen{$n} };
@@ -464,7 +485,28 @@ sub discover ($class, $dirs, %args) {
     }
     my $result = { packs => \%packs, refused => \@refused };
     $MEMO{$memo_key} = { sig => $sig, result => $result };
+    if ( defined $kept_name ) {
+        my $kept = $args{cache}->recall('pack-discover.json');
+        $kept = {} if ref $kept ne 'HASH';
+        $kept->{$kept_name} = { signature => $kept_sig, result => $result };
+        $args{cache}->keep( 'pack-discover.json', $kept );
+    }
     return $result;
+}
+
+# what the "a pack may not replace core" check reads besides pack.yaml: the model directories of each pack's behaviours/
+# and profiles/ and of core's (names only)
+sub _check_inputs ($class, @dirs) {
+    require Odoo::Ops::Behaviour;
+    require Odoo::Ops::Profile;
+    my $names = sub ($dir) {
+        opendir my $dh, $dir or return '-';
+        my @n = sort grep { !/^\./ && -d File::Spec->catdir( $dir, $_ ) } readdir $dh;
+        closedir $dh;
+        return join ',', @n;
+    };
+    return ( ( map { my $d = $_; map { "$d/$_=" . $names->( File::Spec->catdir( $d, $_ ) ) } qw(behaviours profiles) } @dirs ),
+        ( map { "core:$_=" . $names->($_) } Odoo::Ops::Behaviour->core_dirs, Odoo::Ops::Profile->core_dirs ) );
 }
 
 sub _msg ($e) { ref $e && $e->can('message') ? $e->message : "$e" =~ s/\s+\z//r }
