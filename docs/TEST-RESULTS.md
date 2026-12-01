@@ -3006,3 +3006,5 @@ operation and the rest | 5
 **P-4.** `Odoo::JSON` (`Cpanel::JSON::XS`, else `JSON::PP`; `ODOO_OOM_JSON=pp` forces `JSON::PP`) and `libcpanel-json-xs-perl` in Recommends were already in 0.49 (`t/100-json-encoders.t`); `JSONRPC`, `Cache` and `Registry` use it. This run only proves the suite under both encoders (see the suite lines below) and doctor reports `config.json: Cpanel::JSON::XS (4.39)`.
 
 Doctor on lab18 as the connection login: `config.fields_cache: by time (300 s; this login may not read ir.model.fields); set cache_stamp_conf ...`.
+
+Offline suite, 2026-12-01: `./scripts/run-tests.sh --summary` with `Cpanel::JSON::XS` 4.39: `Files=210, Tests=15636, Result: PASS`; with `ODOO_OOM_JSON=pp` (`JSON::PP`) every file passed after two tests that compared a JSON boolean to a number were made to read it as a boolean (`t/163-fields43.t`, `packs/credit/t/10-credit.t`; both failed the same way on the tree before this spec).
