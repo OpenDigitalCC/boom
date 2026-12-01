@@ -1106,7 +1106,7 @@ sub revert_plan ($class, $ctx, $journal_path, %o) {
     Odoo::Ops::Runs->refuse_closed( _dir_of($journal_path) );
     my ( $header, $changes ) = Odoo::Ops::Journal->read($journal_path);
     # a run made for a person is undone by that person, planned through the service credential
-    return Odoo::Ops::Acting->as_service( $ctx, $header->{acts_for}, sub ($svc) { $class->revert_plan( $svc, $journal_path, acting => 1 ) }, op => 'revert' )
+    return Odoo::Ops::Acting->as_service( $ctx, $header->{acts_for}, sub ($svc) { $class->revert_plan( $svc, $journal_path, acting => 1 ) }, op => ( $header->{op} // 'revert' ) )
         if $header->{acts_for} && !$o{acting};
     my $other = $class->_journal_owner( $ctx, $header, 'revert' );
 

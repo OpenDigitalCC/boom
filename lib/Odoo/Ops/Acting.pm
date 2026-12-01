@@ -343,8 +343,27 @@ sub _service_info ($class, $src, $reason) {
     return { via => $src->{via}, login => $src->{via}, person => 'none', ( defined $reason ? ( reason => $reason ) : () ) };
 }
 
+# Operations that may run as the service alone, for no person: pay.settle (the owner's ruling of 01/12/2026: a
+# payment the provider confirmed must be recorded, on by default), and whatever the config's service_only_allow names.
+# A pack that declares service_only gains nothing until it is in this list: a person-less write is the operator's choice.
+our @SERVICE_ONLY_DEFAULT = ('pay.settle');
+
+sub service_only_allowed ($class, $ctx, $op) {
+    my %ok = map { $_ => 1 } @SERVICE_ONLY_DEFAULT,
+        grep { length } map { s/\A\s+|\s+\z//gr } split /,/, ( $ctx->config->get('service_only_allow') // '' );
+    return 1 if defined $op && $ok{$op};
+    Odoo::Error->throw(
+        kind    => 'refused',
+        code    => 'not-permitted',
+        message => ( $op // 'this run' ) . ' runs as the service credential for no person, and this instance does not allow it'
+            . ' (only ' . join( ', ', @SERVICE_ONLY_DEFAULT ) . ' and what service_only_allow names may)',
+        fix => 'name the operation in service_only_allow in the config if this instance may run it for no person',
+    );
+}
+
 sub around_service ($class, $op, $code) {
     my $ctx = $op->ctx;
+    $class->service_only_allowed( $ctx, $op->op_name );
     my $src = $class->require_service( $ctx, $op->op_name, service_only => 1 );
     return $class->_with_service( $ctx, $class->_service_info( $src, $op->service_reason ), sub ($svc) { $code->() }, wantarray );
 }
@@ -382,6 +401,7 @@ the audit.
 sub as_service ($class, $ctx, $acts, $code, %o) {
     # a plan or journal of an operation that runs as the service alone (person => 'none') has no person to verify
     if ( ref $acts eq 'HASH' && ( $acts->{person} // '' ) eq 'none' ) {
+        $class->service_only_allowed( $ctx, $o{op} );
         my $src = $class->require_service( $ctx, $o{op} // 'this run', service_only => 1 );
         my $reason = defined $acts->{reason} && $acts->{reason} =~ /\A[a-z][a-z-]{0,39}\z/ ? $acts->{reason} : undef;
         return $class->_with_service( $ctx, $class->_service_info( $src, $reason ), $code, wantarray );

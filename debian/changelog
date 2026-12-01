@@ -13,6 +13,9 @@ libodoo-oom-perl (0.51) UNRELEASED; urgency=medium
       (`Odoo::Ops::Acting->around_service`; a plan's `acts_for` is then `{ person: none, reason, login, uid, via }` and apply, revert
       and resume ask for no person). The audit and the trail carry `person` and `reason`. An operation may declare `apply_gate($ctx)`,
       which the runner calls before an apply. The config key `pay_settle` (`on`, `off`). `oom-ops describe` shows `service_only`.
+    - Core: a `service_only` operation runs only when allowed: `pay.settle` by default (the owner's ruling), any other only when the
+      config key `service_only_allow` (a comma list) names it, else `refused/not-permitted` at run, apply, revert and resume, so a
+      pack gains no person-less write by declaring it (`t/102-service-only-allow.t`).
     - Tests: `packs/pay/t/11-pay-settle.t` (offline) and `packs/pay/t/21-pay-settle-live.t` (lab18: made as the consumer with the shop
       pack, recorded by the service login alone, retried, posted by Odoo's cron).
     - Docs: packs/pay/README.md (`pay.settle`), docs/OPS.md ("Acting for no person", `pay_settle`).

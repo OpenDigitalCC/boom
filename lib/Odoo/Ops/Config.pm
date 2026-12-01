@@ -86,6 +86,9 @@ line, C<#> comments, blank lines ignored. Recognised keys:
                           declares acts_for writes with (docs/OPS.md, Acting for a person); it names the
                           same url and db as this config. oomd names it with act_as, a label (default: none)
 
+    service_only_allow    a comma list of further operations that may run as the service credential for no person
+                          (pay.settle always may, unless pay_settle = off); a pack's service_only operation is
+                          refused not-permitted until named here
     pay_settle            on (default) or off: off refuses pay.settle, the pay pack's payment recorded with no customer
                           session (packs/pay/README.md); for an instance that wants no person-less payment write
 
@@ -107,7 +110,7 @@ my %KNOWN = map { $_ => 1 } qw(
     approval plan_ttl mailcatcher record_reads blob_min
     audit_log audit_syslog audit_syslog_facility audit_level audit_required
     cache cache_dir cache_ttl_version cache_ttl_fields_stamp cache_ttl_stamp_denied cache_ttl_fields_unstamped cache_stamp_conf cache_ttl_session data_cache data_cache_max_mb
-    pack_dirs pack act_as_conf namespaces field_policy pay_settle
+    pack_dirs pack act_as_conf namespaces field_policy pay_settle service_only_allow
 );
 
 sub load ($class, $path) {
