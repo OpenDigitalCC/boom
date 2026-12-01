@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.50) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.50) trixie; urgency=medium
 
   * Documentation brought up to 0.49:
     - README: three packages (the packs package, `oomd` in the tools package), and the packs of `packs/`.

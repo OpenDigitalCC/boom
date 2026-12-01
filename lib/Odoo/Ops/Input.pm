@@ -7,7 +7,7 @@ no warnings 'experimental::signatures';
 
 use Odoo::Error;
 
-our $VERSION = '0.49';
+our $VERSION = '0.50';
 
 =head1 NAME
 
