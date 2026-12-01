@@ -25,7 +25,6 @@ use Odoo::Ops::File;
 use Odoo::Ops::Wire;
 use Odoo::Ops::Calls;
 use Odoo::Ops::Registry;
-use Odoo::Ops::Runner;
 use Odoo::Ops::Runs;
 use Odoo::Ops::Trail;
 use Odoo::Transport;
@@ -677,6 +676,8 @@ sub _apply ($self, $req) {
     }
     $ctx->use_run_dir($dir);
     my $o = ref $req->{options} eq 'HASH' ? $req->{options} : {};
+    # the runner is the writer: a read never loads it
+    require Odoo::Ops::Runner;
     my $result = Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir,
         continue_on_error => $o->{continue_on_error}, batch => $o->{batch} // 1,
         ( $o->{stop_after} ? ( stop_after => $o->{stop_after} ) : () ),
@@ -719,6 +720,7 @@ sub _revert ($self, $req) {
     my $journal = $self->_journal($req);
     my $ctx  = $self->context($req);
     my $plan = $ctx->guard->with_scope( {}, 'revert', sub {
+        require Odoo::Ops::Runner;
         Odoo::Ops::Runner->revert_plan( $ctx, $journal );
     } );
     my $check = $req->{check} ? 1 : 0;
@@ -731,6 +733,7 @@ sub _resume ($self, $req) {
     my $ctx  = $self->context($req);
     my $o    = ref $req->{options} eq 'HASH' ? $req->{options} : {};
     my $names = sub ($v) { ref $v eq 'ARRAY' ? ( grep { defined && !ref && length } @$v ) : () };
+    require Odoo::Ops::Runner;
     my $plan = Odoo::Ops::Runner->resume_plan( $ctx, $journal,
         assume_done     => [ $names->( $o->{assume_done} ) ],
         assume_not_done => [ $names->( $o->{assume_not_done} ) ] );
