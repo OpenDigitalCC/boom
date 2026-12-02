@@ -86,7 +86,7 @@ sub world ($class = __PACKAGE__, %o) {
                 pricelist_id => $m2o->('product.pricelist'), fiscal_position_id => $int->(), website_id => $m2o->('website'), warehouse_id => $m2o->('stock.warehouse'), team_id => $m2o->('crm.team'),
                 carrier_id => $m2o->('delivery.carrier'), amount_untaxed => $num->(), amount_tax => $num->(), amount_total => $num->(), amount_delivery => $num->(),
                 currency_id => $m2o->('res.currency'), partner_credit_warning => $c->(), order_line => $o2m->( 'sale.order.line', 'order_id' ), message_partner_ids => $m2m->('res.partner'),
-                date_order => $c->(), delivery_status => $c->(), invoice_status => $c->(), invoice_ids => $m2m->('account.move'), create_uid => $m2o->('res.users'), write_date => $c->(),
+                access_token => $c->(), date_order => $c->(), delivery_status => $c->(), invoice_status => $c->(), invoice_ids => $m2m->('account.move'), create_uid => $m2o->('res.users'), write_date => $c->(),
             },
             'sale.order.line' => {
                 order_id => $m2o->('sale.order'), product_id => $m2o->('product.product'), name => $c->(), product_uom_qty => $num->(), product_qty => $num->(), product_uom => $m2o->('uom.uom'),

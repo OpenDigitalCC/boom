@@ -1,3 +1,9 @@
+pay 1.2.0
+  pay.payable on the basket path returns access_token (docs/specs/pay-54.md): the found order's portal token, only when the order is payable
+  and holds one, never with order and access_token given, never on a refusal. The operation declares it a secret field (secret_fields,
+  OPS.md): it is in the caller's answer and in no report.json, audit line or other file a run writes. The pack makes no token: shop 1.4.0 gives
+  a basket its token when it makes it, and an older basket answers without the field. Needs the 0.54 core (secret_fields); oom_min is raised to 0.54 when the release bumps the version.
+
 pay 1.1.0
   pay.settle (docs/specs/pay-51.md): pay.record for a payment the provider confirmed when no customer is signed in. It runs as the
   service credential alone (act_as_conf, act_as): person none, reason provider-confirmed in every audit line, no acts_for. One more

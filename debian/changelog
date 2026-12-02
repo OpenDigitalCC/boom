@@ -12,6 +12,16 @@ libodoo-oom-perl (0.54) UNRELEASED; urgency=medium
       `shop.address`'s own (`Odoo::Pack::Shop::Common` `own_address`), not restated.
     - Tests: `packs/shop/t/10-shop.t` (both operations on the 16 and the 18 fake, the fourteen operations), `packs/shop/t/20-shop-live.t`
       (a parent and a child category and a product in the child, made under the run's stamp and removed at the end).
+  * pay-54: a basket's `pay.payable` answer carries the order's access token (docs/specs/pay-54.md; the pay pack is 1.2.0, the shop pack 1.4.0), so a
+    payment started from a basket can be recorded with `pay.settle` with no manual step.
+    - `pay.payable` with no `order` adds `access_token`: the found order's portal token, only when the order is payable and holds one. Called
+      with `order` and `access_token`, or refused (`not-found` included), the answer has none. It stays a read: it makes no token.
+    - The shop pack gives a basket its token when it makes it (`shop.basket_from`, `shop.line`): a random UUID, made as the change is applied, so
+      it is in no plan, journal or note. A basket made earlier has none and is not backfilled.
+    - Core: an operation may declare `secret_fields`; `Odoo::Ops::Service` writes `report.json` without them and the audit read detail drops
+      them, while the caller's answer keeps them (OPS.md, "Secret report fields"). `pay.payable` declares `access_token`.
+    - Tests: `packs/pay/t/10-pay.t` (basket path, named path, refusals, no token held), `packs/pay/t/12-pay-token.t` (every file a run writes is
+      searched for the token), `packs/shop/t/10-shop.t` (the basket's token), `packs/pay/t/22-pay-token-live.t` (shop18).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 02 Dec 2026 10:00:00 +0000
 

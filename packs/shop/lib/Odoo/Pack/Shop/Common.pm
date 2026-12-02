@@ -583,10 +583,26 @@ C<< { id, after, reported =E<gt> 'create' } >>, so the result lists the order am
 
 sub apply_basket ($class, $client, $c) {
     my $m  = $client->model('sale.order');
-    my $id = $m->create( $c->{vals} );
+    # the order's portal token, made as Odoo's _portal_ensure_token does (a random UUID), here at apply so that it is in no plan, journal or note
+    my $id = $m->create( { %{ $c->{vals} }, access_token => $class->new_token } );
     my $row = $m->read_one( $id, [qw(partner_id state website_id)] )
         // Odoo::Error->throw( kind => 'fault', message => "read-back found no record $id on sale.order" );
     return { id => $id, after => $row, reported => 'create' };
+}
+
+=head2 new_token
+
+A fresh order access token: a random version 4 UUID from /dev/urandom, the form Odoo's C<_portal_ensure_token> makes.
+
+=cut
+
+sub new_token ($class) {
+    open my $r, '<:raw', '/dev/urandom' or Odoo::Error->throw( kind => 'config', message => "cannot read /dev/urandom: $!" );
+    read( $r, my $b, 16 ) == 16 or Odoo::Error->throw( kind => 'config', message => 'short read from /dev/urandom' );
+    close $r;
+    substr( $b, 6, 1 ) = chr( ( ord( substr $b, 6, 1 ) & 0x0f ) | 0x40 );
+    substr( $b, 8, 1 ) = chr( ( ord( substr $b, 8, 1 ) & 0x3f ) | 0x80 );
+    return join '-', unpack 'H8 H4 H4 H4 H12', $b;
 }
 
 =head2 undo_basket($journal_entry)

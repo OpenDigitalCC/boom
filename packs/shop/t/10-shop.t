@@ -73,7 +73,7 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
 {
     my %packs = $reg->packs;
     ok( $packs{shop}, 'shop loads' );
-    is( $packs{shop}{version}, '1.3.0', 'version 1.3.0' );
+    is( $packs{shop}{version}, '1.4.0', 'version 1.4.0' );
     is_deeply( $packs{shop}{series}, [ 16, 18 ], 'it covers Odoo 16 and 18' );
     my @ops = grep { /^shop\./ } $reg->names;
     is_deeply( \@ops, [ map { "shop.$_" } qw(address addresses availability basket basket_from catalogue categories confirm delivery delivery_methods line order orders product) ], 'the fourteen operations, named shop.<op>' );
@@ -256,6 +256,8 @@ note "series $series";
     is( $o->{partner_id}, 70, 'for the customer\'s partner' );
     is( $o->{website_id}, 1, 'a website quotation' );
     is_deeply( $o->{message_partner_ids}, [70], '... followed by the customer' );
+    like( $o->{access_token}, qr/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/, 'pay-54: the order holds a fresh access token, a version 4 UUID' );
+    is( scalar( grep { JSON::PP->new->canonical->encode($_) =~ /\Q$o->{access_token}\E/ } @{ $plan->changes } ), 0, '... and the plan does not hold it' );
     my $b = shop( $ctx, 'shop.basket' );
     is( $b->{count}, 1, 'shop.basket finds it' );
     my $row = $b->{rows}[0];

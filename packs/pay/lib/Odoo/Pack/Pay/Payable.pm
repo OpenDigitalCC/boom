@@ -34,9 +34,12 @@ sub params ($class) {
     };
 }
 sub read_scope ($class) { Odoo::Pack::Pay::Common->scope }
+# the basket path's order token is a secret: it is in the caller's answer only, never in report.json or an audit line (docs/specs/pay-54.md)
+sub secret_fields ($class) { ['access_token'] }
 sub fields ($class) {
     return [ { name => 'payable', meaning => '1 when the order can be paid now' }, { name => 'refusal', meaning => 'the reason when it cannot (absent when payable)' },
-        { name => 'order', meaning => 'the order\'s name, when an order was found' }, { name => 'version', meaning => 'the quotation\'s version, v1: and a hash' } ];
+        { name => 'order', meaning => 'the order\'s name, when an order was found' }, { name => 'version', meaning => 'the quotation\'s version, v1: and a hash' },
+        { name => 'access_token', meaning => 'the basket\'s order token, basket path only, when payable and the order holds one; a secret: for the basket\'s owner, kept server-side' } ];
 }
 
 sub report ($self) {
@@ -71,6 +74,9 @@ sub report ($self) {
         validity_date => Odoo::Pack::Pay::Common::text( $o->{validity_date} ), transactions => $txs,
         amount => $C->decimal( $o->{amount_total}, $cur->{places} ), currency => $cur->{code}, partner_name => Odoo::Pack::Pay::Common::name_of( $o->{partner_id} ) // '',
         version => $C->version( $self, $o, $lines ), live => 1,
+        # the basket path (no order given) hands the found order's token to its owner; an order named with its token already has it held.
+        # Only a token the order holds is returned: this read makes none (the shop pack gives a basket its token when it makes it)
+        ( !defined $name && !$why && length Odoo::Pack::Pay::Common::text( $o->{access_token} ) ? ( access_token => Odoo::Pack::Pay::Common::text( $o->{access_token} ) ) : () ),
     };
 }
 
