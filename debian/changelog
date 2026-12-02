@@ -1,3 +1,20 @@
+libodoo-oom-perl (0.54) UNRELEASED; urgency=medium
+
+  * shop-54: the shop's categories and the customer's own addresses (docs/specs/shop-54.md; the shop pack is 1.3.0). The BOOM Lab
+    demo shop derived its category filter from the products it had read and read `res.partner` with a raw `core.read` binding for
+    the checkout's address choice; both are now reads of the pack, with its rules.
+    - `shop.categories` (`website`, `counts`): the website's public product categories as a tree in Odoo's order (`id`, `name`,
+      `parent`, `sequence`, `depth`), and with `counts` the published, saleable products of each category and its children, by
+      the domain `shop.catalogue` uses (so the numbers agree with its `count`). Read as the person.
+    - `shop.addresses` (`website`): the signed-in customer's own addresses, the set `shop.address` accepts as `own` (their partner,
+      their company, and the active invoice, delivery and other addresses of either), each with country, state, email, phone,
+      `is_company`, and `default_invoice` and `default_delivery` as Odoo's own `onchange` of a new order gives them. The rule is
+      `shop.address`'s own (`Odoo::Pack::Shop::Common` `own_address`), not restated.
+    - Tests: `packs/shop/t/10-shop.t` (both operations on the 16 and the 18 fake, the fourteen operations), `packs/shop/t/20-shop-live.t`
+      (a parent and a child category and a product in the child, made under the run's stamp and removed at the end).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Wed, 02 Dec 2026 10:00:00 +0000
+
 libodoo-oom-perl (0.53) trixie; urgency=medium
 
   * perf-53: key-only logins for services (docs/specs/perf-53.md). The owner's ruling: a connection or service login has no
