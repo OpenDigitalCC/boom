@@ -1,6 +1,6 @@
 name: pay
 version: 1.2.0
-oom_min: "0.51"
+oom_min: "0.54"
 namespace: Odoo::Pack::Pay
 series: [18]
 summary: What a card payment taken outside Odoo needs from Odoo 18.0 - an order's payable amount and its quotation version, the postings a site may choose from, and recording the provider's payment for Odoo to post - with every posting the caller's own and nothing defaulted by OOM

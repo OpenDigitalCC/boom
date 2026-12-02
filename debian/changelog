@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.54) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.54) trixie; urgency=medium
 
   * shop-54: the shop's categories and the customer's own addresses (docs/specs/shop-54.md; the shop pack is 1.3.0). The BOOM Lab
     demo shop derived its category filter from the products it had read and read `res.partner` with a raw `core.read` binding for
