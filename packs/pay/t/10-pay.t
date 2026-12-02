@@ -65,7 +65,7 @@ sub version_of ($f) { payable( $f, 'S00001', 'TOK-ALICE-ONE' )->{version} }
 {
     my %packs = $reg->packs;
     ok( $packs{pay}, 'pay loads' );
-    is( $packs{pay}{version}, '1.1.0', 'version 1.1.0' );
+    is( $packs{pay}{version}, '1.2.0', 'version 1.2.0' );
     is_deeply( $packs{pay}{series}, [18], 'it covers Odoo 18 and no other' );
     my @ops = grep { /^pay\./ } $reg->names;
     is_deeply( \@ops, [qw(pay.choices pay.payable pay.record pay.settle)], 'the operations: pay.choices, pay.payable, pay.record and pay.settle (11-pay-settle.t)' );
@@ -206,6 +206,28 @@ for my $s ( 16, 17, 19 ) {
     is( pay( alice($f), 'pay.payable', website => 2 )->{refusal}, 'not-found', 'a basket is of its website: none on the second' );
     is( code_of( caught { pay( alice($f), 'pay.payable', website => 99 ) } ), 'refused/no-website', 'a website that is not there is refused' );
     is( code_of( caught { pay( alice($f), 'pay.payable', website => 2, order => 'S00001', access_token => 'TOK-ALICE-ONE' ) } ), undef // 'no error', 'website with a named order is accepted and ignored' ) if 0;
+    # pay-54: the basket path carries the order's token; the named path, a refusal and an order with no token do not
+    is( $r->{access_token}, 'TOK-ALICE-NINE', 'the basket path returns the found order\'s access token' );
+    ok( !exists payable( $f, 'S00001', 'TOK-ALICE-ONE' )->{access_token}, 'an order named with its token does not add it: the caller already holds it' );
+    is( code_of( caught { payable( $f, 'S00001', 'WRONG' ) } ), 'refused/not-found', 'a wrong token is refused not-found' );
+    ok( !exists $none->{access_token}, 'a basket that is not found carries no token' );
+    ok( !exists pay( alice($f), 'pay.payable', website => 2 )->{access_token}, 'a basket of another website (not found) carries no token' );
+    {
+        my $g = world();
+        $g->{data}{'sale.order'}{9}{access_token} = undef;
+        my $x = pay( alice($g), 'pay.payable' );
+        is( $x->{order}, 'S00009', 'a basket with no token is still reported' );
+        ok( !exists $x->{access_token}, '... without a token: the read makes none' );
+        is( $g->{data}{'sale.order'}{9}{access_token}, undef, '... and writes none' );
+    }
+    {
+        my $g = world();
+        $g->{data}{'sale.order'}{9}{amount_total} = 0;
+        my $x = pay( alice($g), 'pay.payable' );
+        is( $x->{refusal}, 'nothing-to-pay', 'a basket of nothing is refused' );
+        ok( !exists $x->{access_token}, '... with no token' );
+    }
+    is_deeply( $reg->class_for('pay.payable')->secret_fields, ['access_token'], 'pay.payable declares access_token a secret field' );
     # a basket that is no longer a draft is not the basket
     $f->{data}{'sale.order'}{9}{state} = 'cancel';
     is( pay( alice($f), 'pay.payable' )->{order}, 'S00007', 'the next newest draft is the basket once the newest is cancelled' );

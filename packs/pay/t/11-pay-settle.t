@@ -92,7 +92,7 @@ sub writes ($f) { [ grep { $_->[1] eq 'execute_kw' && $_->[6] =~ /\A(?:create|wr
 # ---- the operation ---------------------------------------------------------------------------------------------------------------
 {
     my %packs = $reg->packs;
-    is( $packs{pay}{version}, '1.1.0', 'the pay pack is 1.1.0' );
+    is( $packs{pay}{version}, '1.2.0', 'the pay pack is 1.2.0' );
     my @ops = grep { /^pay\./ } $reg->names;
     is_deeply( \@ops, [qw(pay.choices pay.payable pay.record pay.settle)], 'pay.settle is the new operation, beside pay.record' );
     is_deeply( [ Odoo::Ops::Pack->lint_pack('packs/pay') ], [], 'and only the public contract is used' );

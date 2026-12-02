@@ -104,6 +104,8 @@ sub buckets_from ($class) { undef }
 sub acts_for    ($class) { 0 }
 sub service_only ($class) { 0 }
 sub service_reason ($class) { undef }
+# names of report keys that are secrets (pay-54): the caller's answer keeps them; the run folder's report.json and the audit detail never do
+sub secret_fields ($class) { [] }
 
 =head2 undo_custom($journal_entry)
 
@@ -330,13 +332,21 @@ sub _audit_read ($self, $scope, $report) {
             op => $self->op_name, outcome => 'ok',
             models => [ sort keys %$scope ],
             ( ref $rows eq 'ARRAY' ? ( rows => scalar @$rows ) : () ),
-            ( $self->can('audit_detail') ? $self->audit_detail($report) : () ),
+            ( $self->can('audit_detail') ? $self->_without_secrets( $self->audit_detail($report) ) : () ),
             # whether the answer came from the data cache and how old it was, never the data
             ( $self->_cache_says($report) ),
             params => [ sort keys %{ $self->{params} // {} } ],
         );
     };
     return;
+}
+
+# an audit detail (a flat key => value list) without the operation's secret fields
+sub _without_secrets ($self, @detail) {
+    my %secret = map { $_ => 1 } @{ $self->secret_fields };
+    my @out;
+    while (@detail) { my ( $k, $v ) = splice @detail, 0, 2; push @out, $k, $v if !$secret{$k} }
+    return @out;
 }
 
 # cached and age of a read: its own report's, else those of the reads it composed (Odoo::Ops::Pack->read)

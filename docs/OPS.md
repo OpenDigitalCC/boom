@@ -520,7 +520,9 @@ reads the flag. `--json` prints the same as one object (`will_write`,
 and keeps no `report.json`; the config key `record_reads = 0` does that for
 every read (default `1`: a read is registered like a write, and leaves its
 folder, unless `record_reads = 0` or `--check`; the folder is the registry's,
-not the reader's to open). A read prints one stderr line, once per
+not the reader's to open).
+
+**Secret report fields.** An operation may declare `secret_fields`, a list of report keys that are secrets (`pay.payable` declares `access_token`, pay-54). The caller's answer (`oom-ops` standard output, a library or daemon reply) keeps them. The `report.json` the run keeps is written without them, and the audit's `read` detail never holds a report value, so no file a run writes holds one. A test runs the operation and searches every file under the runs directory and the audit log for the value. The field is for the caller, who must keep it server-side. A read prints one stderr line, once per
 invocation: `fields (what each row key means): oom-ops run <op> --schema
 --conf <conf>`. `oom-ops run <op> --quiet` drops that line (it was chosen over
 printing it once per run directory, which needs state kept between calls and

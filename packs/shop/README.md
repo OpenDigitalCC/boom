@@ -6,7 +6,7 @@ It is for the sites agent. Each operation lists its parameters, what its report 
 
 ```text
 packs/shop/
-  pack.yaml        name shop, version 1.3.0, series [16, 18]
+  pack.yaml        name shop, version 1.4.0, series [16, 18]
   lib/Odoo/Pack/Shop/*.pm
   t/               10-shop.t and 12-shop-3.t (offline, once for each series), 20-shop-live.t and 30-shop-latency-live.t
                    (shop16, and shop18 with ODOO_OOM_SHOP_NAME=shop18)
@@ -144,6 +144,8 @@ The customer's own orders, as the customer: Odoo's record rules say which (a cus
 Each is planned (`run`) and applied (`apply`) like any OOM write, by the person who planned it and no one else, and writes through the service credential. The `order` parameter, where an operation takes one, names a basket of the customer's own (a draft quotation, `own` checked); without it the operation acts on their current basket. Every write names what Odoo made in its result (`created`, and `made:` in the plan's printed lines).
 
 ## shop.basket_from
+
+A basket made by this operation or by `shop.line` holds a fresh `access_token` (a random UUID, as Odoo's portal makes), made when the plan is applied and so in no plan, journal or note. `pay.payable` gives it to the basket's owner for `pay.settle`; the shop report never carries it. A basket made before pack 1.4.0 has none and is not backfilled.
 
 At sign-in, the browser's basket becomes the customer's quotation. Parameters: `lines` (rows of `variant` (integer) and `quantity` (a number, as text or a number), at most 50: a rows parameter, so a page's request can fill it; the same variant twice is summed), `website`. A new basket is made if there is none (a `custom` change of the operation, which the customer follows; its revert cancels the order); with one, a line of a variant the basket holds has its quantity raised by the quantity given, and other variants are added. Each line is priced by Odoo when it is made. A row that cannot be ordered is held and named, with the reason, and the other rows are made.
 

@@ -6,7 +6,7 @@ It is for the sites agent (specs: `docs/specs/pay-48.md`, `docs/specs/pay-51.md`
 
 ```text
 packs/pay/
-  pack.yaml        name pay, version 1.1.0, series [18]
+  pack.yaml        name pay, version 1.2.0, series [18]
   lib/Odoo/Pack/Pay/*.pm
   t/               10-pay.t and 11-pay-settle.t (offline, on an Odoo 18.0 shaped fake that makes the transaction as Odoo does), 20-pay-live.t (shop18 and, for pay.settle, lab18)
 ```
@@ -46,6 +46,7 @@ Report:
 - `state` (text), `validity_date` (text, `YYYY-MM-DD`, or empty), `transactions` (list of `{ id, state }`): the facts the refusal is read from.
 - `amount` (decimal text, the order's `amount_total` to its currency's decimal places), `currency` (the ISO code), `partner_name` (the order's partner, for the Checkout description).
 - `version` (text): the quotation's version, below.
+- `access_token` (text): **a secret.** On the basket path only (no `order` given), when the order is payable and holds a token: the found order's portal token. The caller that asked for the basket is the customer's own session, so the token goes only to the basket's owner; the site keeps it server-side (never in a page, a script, a URL a visitor sees or a browser store) and gives it to `pay.settle` with the payment. It is absent when `order` and `access_token` were given (the caller holds it), on every refusal (`not-found` included), and for an order that holds none. This read makes no token: the shop pack gives a basket its token when it makes the basket (`shop.basket_from`, `shop.line`), so a basket made by an older version of the pack has none, answers without the field, and its payment stays recorded by hand. boom keeps the field out of its own records: it is declared a `secret_fields` of the operation, so `report.json`, the audit log and every other file a run writes hold none of it, and only the answer to the caller carries it (OPS.md, "Secret report fields").
 
 `refusal`, first one that holds, each a fact read from Odoo:
 

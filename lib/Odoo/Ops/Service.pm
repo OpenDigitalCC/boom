@@ -522,7 +522,10 @@ sub _run ($self, $req, %o) {
     if ($dir) {
         $path = File::Spec->catfile( $dir, 'report.json' );
         open my $fh, '>', $path or die "cannot write $path: $!\n";
-        print {$fh} $PRETTY->encode($out);    # the file keeps everything
+        # the file keeps everything but the operation's secret_fields: those reach the caller's answer only
+        my $kept = $out;
+        if ( ref $out eq 'HASH' && @{ $class->secret_fields } ) { $kept = {%$out}; delete $kept->{$_} for @{ $class->secret_fields } }
+        print {$fh} $PRETTY->encode($kept);
         close $fh;
     }
     return { kind => 'report', report => $out, path => $path, schema => $schema, op => $name };
