@@ -61,7 +61,7 @@ sub plan ($self) {
     my ( $inv, $del ) = ( $self->param('invoice'), $self->param('delivery') );
     Odoo::Error->throw( kind => 'usage', message => 'shop.address: give invoice, delivery or add', fix => 'oom-ops describe shop.address lists the parameters' ) if !defined $inv && !defined $del && !defined $add;
     if ( defined $add ) {
-        Odoo::Error->throw( kind => 'usage', message => "shop.address: add is invoice, delivery or other, not '$add'" ) if $add !~ /\A(?:invoice|delivery|other)\z/;
+        Odoo::Error->throw( kind => 'usage', message => "shop.address: add is invoice, delivery or other, not '$add'" ) if !grep { $_ eq $add } $C->address_types;
         for my $k (qw(name street city zip country)) {
             Odoo::Error->throw( kind => 'usage', message => "shop.address: add needs $k" ) if !length( $self->param($k) // '' );
         }
@@ -73,7 +73,7 @@ sub plan ($self) {
         if !$o && ( defined $inv || defined $del || ( defined $add && $add ne 'other' && defined $self->param('order') ) );
     for my $pair ( [ invoice => $inv ], [ delivery => $del ] ) {
         next if !defined $pair->[1];
-        $self->own( model => 'res.partner', ids => [ $pair->[1] ], field => 'commercial_partner_id' );
+        $C->own_address( $self, $pair->[1] );
     }
     my $plan = $self->new_plan;
     my %set;

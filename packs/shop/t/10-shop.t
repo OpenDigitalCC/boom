@@ -73,10 +73,10 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
 {
     my %packs = $reg->packs;
     ok( $packs{shop}, 'shop loads' );
-    is( $packs{shop}{version}, '1.2.1', 'version 1.2.1' );
+    is( $packs{shop}{version}, '1.3.0', 'version 1.3.0' );
     is_deeply( $packs{shop}{series}, [ 16, 18 ], 'it covers Odoo 16 and 18' );
     my @ops = grep { /^shop\./ } $reg->names;
-    is_deeply( \@ops, [ map { "shop.$_" } qw(address availability basket basket_from catalogue confirm delivery delivery_methods line order orders product) ], 'the twelve operations, named shop.<op>' );
+    is_deeply( \@ops, [ map { "shop.$_" } qw(address addresses availability basket basket_from catalogue categories confirm delivery delivery_methods line order orders product) ], 'the fourteen operations, named shop.<op>' );
     is_deeply( [ Odoo::Ops::Pack->lint_pack('packs/shop') ], [], 'and only the public contract is used' );
     for my $op (@ops) {
         my $cls = $reg->class_for($op);
@@ -86,7 +86,7 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
         is_deeply( [ grep { /\A(?:partner|partner_id|login|uid|person|customer)\z/ } keys %{ $cls->params } ], [], "$op names no person among its parameters" );
     }
     for my $op ( map { "shop.$_" } qw(address basket_from line delivery confirm) ) { ok( $reg->class_for($op)->writes, "$op writes" ) }
-    for my $op ( map { "shop.$_" } qw(availability basket catalogue delivery_methods order orders product) ) { ok( !$reg->class_for($op)->writes, "$op only reads" ) }
+    for my $op ( map { "shop.$_" } qw(addresses availability basket catalogue categories delivery_methods order orders product) ) { ok( !$reg->class_for($op)->writes, "$op only reads" ) }
 }
 
 # ---- another series, or a server without the modules: not applicable ----------------------------------------------------------------------------
@@ -384,6 +384,99 @@ note "series $series";
     ( $p, $r ) = go( $carol, 'shop.address', add => 'other', name => 'Carol away', street => '1 Far Road', city => 'Leeds', zip => 'LS1', country => 'GB' );
     is_deeply( $p->buckets, { 'new-address' => 1 }, 'an address can be added with no basket' );
     ok( $r->ok, '... and is' );
+}
+
+# ---- shop.categories: the tree, its order, the counts (docs/specs/shop-54.md) ---------------------------------------------------------------------
+{
+    my $f = world();
+    my $cats = sub ( $login, %p ) { shop( person( cfg(), $f, $login ), 'shop.categories', %p ) };
+    my $r = $cats->($ALICE);
+    is( $r->{live}, 1, 'categories says it is live' );
+    is_deeply( [ map { $_->{id} } @{ $r->{rows} } ], [ 14, 6, 9, 8, 7, 11, 5, 10 ], "$series: the tree, parents before children, siblings by sequence then name" );
+    is_deeply( [ map { $_->{depth} } @{ $r->{rows} } ], [ 0, 0, 1, 1, 1, 2, 0, 1 ], '... with their depth' );
+    is_deeply( [ map { $_->{parent} } @{ $r->{rows} } ], [ undef, undef, 6, 6, 6, 7, undef, 5 ], '... and their parent (null for a top category)' );
+    is_deeply( [ map { $_->{name} } @{ $r->{rows} }[ 0, 1, 2 ] ], [ 'Home', 'Drinks', 'Cold drinks' ], '... named' );
+    is( $r->{count}, 8, '... counted' );
+    ok( !( grep { $_->{id} == 12 || $_->{id} == 13 } @{ $r->{rows} } ), 'a category of another website is not offered, nor its child' );
+    is( scalar( grep { defined $_->{products} } @{ $r->{rows} } ), 0, 'without counts the products are null' );
+    # products: published, saleable, once in a subtree however many of its categories hold them
+    my $T = $f->{data}{'product.template'};
+    $T->{3}{public_categ_ids} = [10];
+    $T->{2}{public_categ_ids} = [11];
+    $T->{6}{public_categ_ids} = [ 7, 9 ];
+    $T->{7}{public_categ_ids} = [7];     # unpublished
+    $T->{10}{public_categ_ids} = [7];    # not for sale
+    $r = $cats->( $ALICE, counts => 1 );
+    my %n = map { $_->{id} => $_->{products} } @{ $r->{rows} };
+    is_deeply( \%n, { 14 => 0, 6 => 2, 9 => 1, 8 => 0, 7 => 2, 11 => 1, 5 => 2, 10 => 1 }, 'with counts: the published, saleable products of a category and its children, a product in two children once' );
+    for my $login ( $ALICE, $BEN, $VIS ) {
+        my $cr = $cats->( $login, counts => 1 );
+        my @bad = grep { shop( person( cfg(), $f, $login ), 'shop.catalogue', category => $_->{id}, page_size => 100 )->{count} != $_->{products} } @{ $cr->{rows} };
+        is( scalar(@bad), 0, "... and they agree with shop.catalogue for every category ($login)" );
+    }
+    is( code_of( caught { $cats->( $ALICE, website => 99 ) } ), 'refused/no-website', 'a website that is not there is refused' );
+    like( msg( caught { $cats->( $ALICE, partner_id => 70 ) } ), qr/unknown parameter 'partner_id'/, 'a person is never a parameter' );
+    is( code_of( caught { shop( person( cfg(), $f, 'shopsvc' ), 'shop.categories' ) } ), 'refused/no-person', 'the service login itself is no person' );
+    is_deeply( [ map { $_->{id} } @{ $cats->($VIS)->{rows} } ], [ 14, 6, 9, 8, 7, 11, 5, 10 ], 'the visitor login reads the same tree' );
+}
+
+# ---- shop.addresses: the customer's own addresses, the same set shop.address accepts -----------------------------------------------------------------
+{
+    my $f = world();
+    my $P = $f->{data}{'res.partner'};
+    @{ $P->{780} }{qw(country_id state_id email phone)} = ( 231, 3, 'inv@alice.example', '0117 000' );
+    $P->{700}{is_company} = JSON::PP::true;
+    $P->{703} = { id => 703, name => 'Colleague', commercial_partner_id => 700, parent_id => 700, type => 'contact' };            # accepted by shop.address, not an address
+    $P->{704} = { id => 704, name => 'Own company', commercial_partner_id => 704, parent_id => 700, type => 'invoice', is_company => JSON::PP::true };   # not the customer's by the rule
+    $P->{705} = { id => 705, name => 'Old', commercial_partner_id => 70, parent_id => 70, type => 'delivery', active => JSON::PP::false };
+    $P->{706} = { id => 706, name => 'Private', commercial_partner_id => 70, parent_id => 70, type => 'private' };
+    $f->{fields}{'res.partner'}{$_} //= { type => 'boolean', store => 1 } for qw(is_company);
+    my $ids = sub ($r) { [ map { $_->{id} } @{ $r->{rows} } ] };
+    my $adr = sub ( $login, %p ) { shop( person( cfg(), $f, $login ), 'shop.addresses', %p ) };
+    my $alice = $adr->($ALICE);
+    is( $alice->{live}, 1, 'addresses says it is live' );
+    is_deeply( $ids->($alice), [ 70, 780, 790 ], "$series: the customer, then their invoice and delivery addresses (not an archived or a private one)" );
+    my ($inv) = grep { $_->{id} == 780 } @{ $alice->{rows} };
+    is_deeply( [ @$inv{qw(type name street city zip email phone is_company)} ], [ 'invoice', 'Alice Consumer (invoice)', '1 Orchard Row', 'Bath', 'BA1', 'inv@alice.example', '0117 000', 0 ], 'an address says what it is' );
+    is_deeply( $inv->{country}, { code => 'GB', name => 'United Kingdom' }, '... its country by code and name' );
+    is( $inv->{state}, 'Somerset', '... its state by name' );
+    is( $inv->{street2}, '', '... an empty text is the empty string' );
+    is( $alice->{rows}[0]{country}, undef, '... and no country is null' );
+    is_deeply( [ map { [ $_->{id}, $_->{default_invoice}, $_->{default_delivery} ] } @{ $alice->{rows} } ], [ [ 70, 0, 0 ], [ 780, 1, 0 ], [ 790, 0, 1 ] ], 'the defaults are the addresses Odoo gives a new order' );
+    my $ben = $adr->($BEN);
+    is_deeply( $ids->($ben), [ 71, 700, 701, 702 ], 'a business contact: themselves, their company, and the company\'s invoice and delivery addresses' );
+    is( ( grep { $_->{id} == 700 } @{ $ben->{rows} } )[0]{is_company}, 1, '... the company is a company' );
+    is_deeply( [ map { [ $_->{id}, $_->{default_invoice}, $_->{default_delivery} ] } @{ $ben->{rows} } ], [ [ 71, 0, 0 ], [ 700, 0, 0 ], [ 701, 0, 1 ], [ 702, 1, 0 ] ], '... with Odoo\'s defaults' );
+    is_deeply( $ids->( $adr->($CAROL) ), [ 72, 720 ], 'another customer has their own' );
+    my %mine = map { $_ => 1 } map { @{ $ids->($_) } } $alice, $ben, $adr->($CAROL);
+    is( scalar( keys %mine ), 3 + 4 + 2, 'no address is in two customers\' lists' );
+    is_deeply( $ids->( $adr->($VIS) ), [73], 'a visitor has their own partner' );
+    # the same set shop.address accepts: every partner the fake holds, asked of shop.address as an invoice address of a basket
+    for my $who ( [ $ALICE, $alice ], [ $BEN, $ben ] ) {
+        my ( $login, $listed ) = @$who;
+        my $ctx = person( cfg(), $f, $login );
+        go( $ctx, 'shop.basket_from', lines => '[{"variant":102,"quantity":1}]' );
+        my @accepted = grep { !caught { shop( $ctx, 'shop.address', invoice => $_ ) } } sort { $a <=> $b } keys %$P;
+        my %is_list = map { $_ => 1 } @{ $ids->($listed) };
+        is_deeply( [ sort { $a <=> $b } grep { $is_list{$_} } @accepted ], [ sort { $a <=> $b } @{ $ids->($listed) } ], "$login: every address listed is one shop.address accepts, and no listed one is refused" );
+        my @more = grep { !$is_list{$_} } @accepted;
+        is_deeply( [ grep { ( $P->{$_}{type} // '' ) =~ /\A(?:invoice|delivery|other)\z/ && ( $P->{$_}{active} // 1 ) } @more ], [], "$login: what is accepted and not listed is no active address of a listed kind" );
+    }
+    is( code_of( caught { shop( person( cfg(), $f, $ALICE ), 'shop.address', invoice => 704 ) } ), 'refused/not-yours', 'the company-in-a-company\'s own commercial partner is refused by the rule' );
+    ok( !( grep { $_->{id} == 704 } @{ $ben->{rows} } ), '... and is not listed' );
+    ok( !( grep { $_->{id} == 703 } @{ $ben->{rows} } ) && !caught { shop( person( cfg(), $f, $BEN ), 'shop.address', invoice => 703 ) }, 'a colleague (type contact) is accepted by shop.address and is not an address' );
+    like( msg( caught { $adr->( $ALICE, partner_id => 72 ) } ), qr/unknown parameter 'partner_id'/, 'a person is never a parameter' );
+    is( code_of( caught { $adr->( $ALICE, website => 99 ) } ), 'refused/no-website', 'a website that is not there is refused' );
+    is( code_of( caught { shop( person( cfg(), $f, 'shopsvc' ), 'shop.addresses' ) } ), 'refused/no-person', 'the service login itself is no person' );
+    my $wc = cfg();
+    my $wx = person( $wc, $f, $ALICE );
+    shop( $wx, 'shop.addresses' );
+    shop( $wx, 'shop.categories', counts => 1 );
+    my @calls = grep { ( $_->{event} // '' ) eq 'call' } lines( $wc->get('audit_log') );
+    ok( @calls > 3, 'the audit has the calls the two reads made (' . scalar(@calls) . ')' );
+    is( scalar( grep { ( $_->{method} // '' ) =~ /\A(?:create|write|unlink)\z/ } @calls ), 0, 'they write nothing' );
+    ok( ( grep { ( $_->{method} // '' ) eq 'onchange' && ( $_->{client} // '' ) eq 'service' } @calls ), 'the defaults are Odoo\'s own onchange, asked through the service credential' );
+    ok( ( grep { ( $_->{model} // '' ) eq 'product.public.category' && ( $_->{client} // '' ) eq 'person' } @calls ), 'the categories are read as the person' );
 }
 
 # ---- shop.delivery_methods, shop.delivery ---------------------------------------------------------------------------------------------------------

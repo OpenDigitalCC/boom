@@ -1,3 +1,12 @@
+shop 1.3.0
+  Two reads the demo shop found missing (docs/specs/shop-54.md):
+  - shop.categories: the website's product categories as a tree (id, name, parent, sequence, depth), in Odoo's order, with
+    the published, saleable products of each and its children when asked (counts), by the domain shop.catalogue uses.
+  - shop.addresses: the signed-in customer's own addresses (their partner, their company, and the invoice, delivery and other
+    addresses of either), the same set shop.address accepts as own, with default_invoice and default_delivery as Odoo's own
+    onchange of a new order gives them.
+  - shop.address and shop.addresses share one own-address rule (Common: own_address, address_types).
+
 shop 1.2.0
   Odoo 18.0 as well as 16 (docs/specs/shop18-48.md): the same operations, parameters, report fields and refusals.
   - 18.0 differences, each read from its source and from shop18 (docs/MAPPER-SPEC.md section 9): no website_sale_delivery,

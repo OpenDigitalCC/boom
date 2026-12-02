@@ -3211,3 +3211,15 @@ At load 6-7 the cold check fell from about 1.0 s to 130 ms (the floor, `common.v
 **Offline.** `t/192-key-only.t` (new: the action's plans and holds on 16, 18 and 19, off and the held off, the four-step rotation, a forced failure at each step then both finishing routes (plan again, apply the same plan again), the holds of a rotation, the accounts file's `use` and `key_only`, `provision` stage 3, probe, handover, `rotate` and the kept `.new` key after a stopped run, a session client's `verify_credentials`, and the secret search), additions to `t/191-key-cost.t` (the doctor's `ok (key-only)`) and the fake's `web_refuses_keys`.
 
 Offline suite, 2026-12-01 (this branch, at the last commit of the code; load average 10 at the start of the first run and 25 at the start of the second): `./scripts/run-tests.sh --summary` with `Cpanel::JSON::XS`: `Files=219, Tests=15978, Result: PASS` (986 s). With `ODOO_OOM_JSON=pp`: `Files=219, Tests=15978, Result: PASS` (977 s). The new file is `t/192-key-only.t`; `t/191-key-cost.t` grew.
+
+## shop-54: shop.categories and shop.addresses (2026-12-02)
+
+From docs/specs/shop-54.md; the shop pack is 1.3.0. Offline: `packs/shop/t/10-shop.t` runs both operations for 16 and for 18 on the shop fixture, which now holds a category tree (a second website's categories among it), partners with country, state and email, and Odoo's default invoice and delivery address in its `onchange` of a new order. Checked: the tree, its order and depth; counts equal to `shop.catalogue`'s `count` for every category and for three logins; the own rule (another customer's addresses never listed; every address listed is one `shop.address` accepts; a colleague of type `contact` accepted by `shop.address` and not listed; a company-in-a-company refused by the rule and not listed; an archived and a private child not listed); the defaults; the person never a parameter; the service login refused as no person; neither operation writes.
+
+Live (`ODOO_OOM_LIVE_SHOP=1`, `packs/shop/t/20-shop-live.t`, which now makes a parent and a child category under its stamp, a product in the child and an unpublished one beside it, and removes the categories at the end):
+
+- shop16: 210 checks passed (2026-12-02).
+- shop18: 210 checks passed (2026-12-02).
+- lab18 (`ODOO_OOM_SHOP_NAME=lab18`): 212 checks passed (2026-12-02).
+
+Findings: a consumer, a business contact and the visitor login read `product.public.category` as themselves on 16 and 18.0, so `shop.categories` needs no service read; a customer reads their own partner, their company and its children as themselves, and the defaults match `address_get` (MAPPER-SPEC section 9, the shop-54 rows). The test's cleanup line `stock.adjust: no product with default_code ...-P1` appears in every run of this file, before and after this change: the products are archived before the stock is cleared (not changed here).

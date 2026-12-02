@@ -527,6 +527,29 @@ sub address ($class, $op, $id) {
         zip => text( $p->{zip} ), country => name_of( $p->{country_id} ) // '', phone => text( $p->{phone} ) };
 }
 
+=head2 address_types, own_address($op, @ids), own_addresses($op, \@ids)
+
+The one rule for "the customer's own address": the types an address can be (C<invoice>, C<delivery>, C<other>: what C<shop.address>
+adds and C<shop.addresses> lists), and C<own_address>, the check C<shop.address> makes on an address it is given (a partner whose
+commercial partner is the person's partner or their commercial partner: C<refused/not-yours> otherwise). C<own_addresses> is the
+same check for a list that may hold a partner the rule refuses: it answers the ids the rule accepts and leaves the others out.
+
+=cut
+
+sub address_types ($class) { return qw(invoice delivery other) }
+
+sub own_address ($class, $op, @ids) { return $op->own( model => 'res.partner', ids => \@ids, field => 'commercial_partner_id' ) }
+
+sub own_addresses ($class, $op, $ids) {
+    return () if !@$ids;
+    my @ok = eval { $class->own_address( $op, @$ids ) };
+    return @ok if !$@;
+    my $e = $@;
+    die $e if !( ref $e && $e->can('code') && ( $e->kind // '' ) eq 'refused' && ( $e->code // '' ) eq 'not-yours' );
+    # one of them is not the person's: ask for each, so the rule itself says which
+    return grep { defined } map { my $one = eval { $class->own_address( $op, $_ ) }; $@ ? () : $one } @$ids;
+}
+
 =head2 add_basket($op, $plan)
 
 Adds to C<$plan> the change that makes the person's basket (a support change, C<ref> C<basket>): a draft C<sale.order> of the
