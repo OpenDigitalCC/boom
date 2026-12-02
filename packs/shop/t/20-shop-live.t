@@ -214,6 +214,43 @@ my %order;
     $order{category} = $cat;
 }
 
+# ---- shop.categories: a parent and a child made under this stamp (the seed has none), a product in the child ----------------------------------
+{
+    my $parent = $odoo->model('product.public.category')->create( { name => "$stamp Shelf", sequence => 9000 } );
+    my $child  = $odoo->model('product.public.category')->create( { name => "$stamp Shelf top", parent_id => $parent, sequence => 1 } );
+    $order{category_parent} = $parent;
+    $order{category_child}  = $child;
+    $odoo->model('product.template')->write( [ $prod{P2}{tmpl} ], { public_categ_ids => [ [ 6, 0, [$child] ] ] } );
+    $odoo->model('product.template')->write( [ $prod{P4}{tmpl} ], { public_categ_ids => [ [ 6, 0, [$child] ] ] } );    # unpublished: never counted
+    for my $role (qw(consumer business visitor)) {
+        SKIP: {
+            skip "no $role login", 8 if !$pw{$role};
+            my $r = run_as( $role => 'shop.categories' );
+            is( $r->{live}, 1, "$role: shop.categories answers live" );
+            my @ids = map { $_->{id} } @{ $r->{rows} };
+            my ($pi) = grep { $ids[$_] == $parent } 0 .. $#ids;
+            ok( defined $pi, "$role: a portal login reads the website's categories (Odoo's own rules)" );
+            is( $ids[ ( $pi // -2 ) + 1 ], $child, '... the child follows its parent' );
+            my %row = map { $_->{id} => $_ } @{ $r->{rows} };
+            is_deeply( [ @{ $row{$parent} }{qw(name parent depth sequence)} ], [ "$stamp Shelf", undef, 0, 9000 ], '... the parent: a top category, as it was made' );
+            is_deeply( [ @{ $row{$child} }{qw(name parent sequence)} ], [ "$stamp Shelf top", $parent, 1 ], '... the child names its parent' );
+            is( $row{$child}{depth}, 1, '... one deeper' );
+            is( $row{$parent}{products}, undef, '... products are null without counts' );
+            my $c = run_as( $role => 'shop.categories', counts => 1 );
+            my %cn = map { $_->{id} => $_->{products} } @{ $c->{rows} };
+            is_deeply( [ @cn{ $parent, $child } ], [ 1, 1 ], '... with counts: the child holds P2 (P4 is unpublished), its parent counts its child\'s' );
+            if ( $role ne 'visitor' ) {
+                # every category's count is what shop.catalogue finds for it
+                my @bad = grep { run_as( $role => 'shop.catalogue', category => $_, page_size => 1 )->{count} != $cn{$_} } sort { $a <=> $b } keys %cn;
+                is_deeply( \@bad, [], "$role: every count agrees with shop.catalogue by category (" . scalar( keys %cn ) . ' categories)' );
+            }
+        }
+    }
+    my %seen = map { $_->{id} => 1 } @{ run_as( consumer => 'shop.categories' )->{rows} };
+    ok( $seen{ $order{category} }, 'the catalogue test\'s category is a top category too' );
+    fact( 'shop.categories', 'a customer and the visitor login read product.public.category as themselves (no service credential); counts agree with shop.catalogue child_of' );
+}
+
 # ---- prices: what the pack shows is what the line charges, for both customers ---------------------------------------------------------
 sub line_price ( $order, $vid ) { my ($l) = @{ $odoo->model('sale.order.line')->search_read( [ [ 'order_id', '=', $order ], [ 'product_id', '=', $vid ] ], [ 'price_unit', 'price_subtotal', 'price_total' ] ) }; $l }
 sub basket_order ($role) { my $b = run_as( $role => 'shop.basket' ); return $b->{count} ? $b->{rows}[0]{order} : undef }
@@ -460,6 +497,50 @@ for my $role (qw(consumer business)) {
     $order{revert_basket2} = $lb;
 }
 
+# ---- shop.addresses: the customer's own, the set shop.address accepts, the defaults Odoo gives ----------------------------------------------------
+{
+    for my $role (qw(consumer business)) {
+        my $p  = $who{$role}{partner};
+        my ($row) = @{ $odoo->model('res.partner')->read( [$p], ['commercial_partner_id'] ) };
+        my @mine = do { my %s; grep { !$s{$_}++ } ( $p, $row->{commercial_partner_id}[0] ) };
+        my $truth = $odoo->model('res.partner')->search( [ '|', [ 'id', 'in', \@mine ], '&', [ 'parent_id', 'in', \@mine ], [ 'type', 'in', [qw(invoice delivery other)] ] ] );
+        my $r = run_as( $role => 'shop.addresses' );
+        is( $r->{live}, 1, "$role: shop.addresses answers live" );
+        is_deeply( [ sort { $a <=> $b } map { $_->{id} } @{ $r->{rows} } ], [ sort { $a <=> $b } @$truth ], "$role: their partner, their company and the invoice, delivery and other addresses of either (" . scalar(@$truth) . ')' );
+        is( $r->{rows}[0]{id}, $p, '... themselves first' );
+
+        my $ag = $odoo->model('res.partner')->call( 'address_get', [ [$p], [qw(invoice delivery)] ] );
+        my @di = map { $_->{id} } grep { $_->{default_invoice} } @{ $r->{rows} };
+        my @dd = map { $_->{id} } grep { $_->{default_delivery} } @{ $r->{rows} };
+        is_deeply( [ \@di, \@dd ], [ [ $ag->{invoice} ], [ $ag->{delivery} ] ], "$role: the defaults are the addresses Odoo\'s address_get gives (invoice $ag->{invoice}, delivery $ag->{delivery})" );
+        my ($one) = grep { $_->{type} eq 'delivery' } @{ $r->{rows} };
+        my ($raw) = @{ $odoo->model('res.partner')->read( [ $one->{id} ], [qw(street city zip country_id email phone is_company)] ) };
+
+        is( $one->{city}, $raw->{city} || '', '... an address says what Odoo holds' );
+        is( $one->{country} ? $one->{country}{code} : undef, $raw->{country_id} ? $odoo->model('res.country')->read_one( $raw->{country_id}[0], ['code'] )->{code} : undef, '... its country by code' );
+        # the same set as shop.address accepts: a basket, then each listed address planned as the invoice address (nothing applied)
+        go_as( $role, 'shop.line', variant => $seed{'SHP-TEA-U'}{id}, quantity => '1' );
+        $order{"basket_$role"} = basket_order($role);
+        my @refused = grep { caught { run_as( $role => 'shop.address', invoice => $_->{id} ) } } @{ $r->{rows} };
+        is( scalar(@refused), 0, '... every address listed is one shop.address accepts' );
+        # another customer's addresses are never listed, and shop.address refuses them
+        my $other = $role eq 'consumer' ? 'business' : 'consumer';
+        my %own = map { $_->{id} => 1 } @{ $r->{rows} };
+        my $theirs = run_as( $other => 'shop.addresses' );
+        is( scalar( grep { $own{ $_->{id} } } @{ $theirs->{rows} } ), 0, "... none of them is in the $other\'s list" );
+        is( code_of( caught { run_as( $role => 'shop.address', invoice => $theirs->{rows}[0]{id} ) } ), 'refused/not-yours', '... and shop.address refuses the other customer\'s' );
+    }
+    my $c = run_as( consumer => 'shop.addresses' );
+    ok( ( grep { $_->{id} == $order{consumer_address} } @{ $c->{rows} } ), 'an address the consumer added is in their list' );
+    SKIP: {
+        skip 'no visitor login', 1 if !$pw{visitor};
+        my $v = run_as( visitor => 'shop.addresses' );
+        ok( $v->{count} >= 1, 'the visitor login has its own partner' );
+    }
+    like( msg( caught { run_as( consumer => 'shop.addresses', partner_id => $who{business}{partner} ) } ), qr/unknown parameter 'partner_id'/, 'a person is never a parameter' );
+    fact( 'shop.addresses', 'a customer reads their own res.partner rows as themselves (the family of their commercial partner); the defaults are the service login\'s onchange of a new sale.order' );
+}
+
 # ---- the audit: the person, and via the service login ----------------------------------------------------------------------------------------
 {
     my @l = lines($audit);
@@ -493,7 +574,7 @@ END {
         eval { admin_go( 'sale.cancel', order => $id ) };
         diag "LEFT sale.order $id: $@" if $@;
     }
-    eval { $odoo->model('product.public.category')->unlink( [ $order{category} ] ) } if $order{category};
+    for my $k (qw(category_child category_parent category)) { eval { $odoo->model('product.public.category')->unlink( [ $order{$k} ] ) } if $order{$k} }
     eval { $odoo->model('res.partner')->write( [ grep { $_ } @order{qw(consumer_address competitor_partner)} ], { active => $F } ) };
     eval { $odoo->model('product.template')->write( [ map { $_->{tmpl} } values %prod ], { active => $F } ) } if %prod;
     eval { admin_go( 'stock.adjust', reason => "$stamp cleared", rows => [ map { { product => $prod{$_}{code}, location => $stock_name, quantity => '0' } } qw(P1 P2 P4) ] ) };

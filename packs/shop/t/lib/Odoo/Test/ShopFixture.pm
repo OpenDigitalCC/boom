@@ -50,8 +50,10 @@ sub world ($class = __PACKAGE__, %o) {
         fields  => {
             'res.users'   => { login => $c->(), name => $c->(), partner_id => $m2o->('res.partner'), active => $bool->() },
             'res.partner' => { name => $c->(), commercial_partner_id => $m2o->('res.partner'), parent_id => $m2o->('res.partner'), type => $c->(), street => $c->(), street2 => $c->(),
-                city => $c->(), zip => $c->(), phone => $c->(), country_id => $m2o->('res.country'), active => $bool->(), display_name => $c->() },
+                city => $c->(), zip => $c->(), phone => $c->(), country_id => $m2o->('res.country'), active => $bool->(), display_name => $c->(),
+                email => $c->(), is_company => $bool->(), state_id => $m2o->('res.country.state') },
             'res.country' => { name => $c->(), code => $c->() },
+            'res.country.state' => { name => $c->() },
             'res.currency' => { name => $c->(), symbol => $c->(), position => $c->(), decimal_places => $int->() },
             'website' => { name => $c->(), warehouse_id => $m2o->('stock.warehouse'), pricelist_id => $m2o->('product.pricelist'), salesteam_id => $m2o->('crm.team'), sequence => $int->() },
             'crm.team' => { name => $c->() },
@@ -61,7 +63,7 @@ sub world ($class = __PACKAGE__, %o) {
             'uom.uom' => { name => $c->(), rounding => $num->() },
             'product.ribbon' => { html => $c->(), bg_color => $c->(), text_color => $c->(), html_class => $c->() },
             'product.tag' => { name => $c->(), ribbon_id => $m2o->('product.ribbon') },
-            'product.public.category' => { name => $c->() },
+            'product.public.category' => { name => $c->(), parent_id => $m2o->('product.public.category'), sequence => $int->(), website_id => $m2o->('website') },
             'product.attribute' => { name => $c->() },
             'product.template.attribute.value' => { name => $c->(), attribute_id => $m2o->('product.attribute') },
             'product.template' => {
@@ -98,6 +100,7 @@ sub world ($class = __PACKAGE__, %o) {
         records => {
             'res.currency' => [ { id => 1, name => 'GBP', symbol => "\x{a3}", position => 'before', decimal_places => 2 } ],
             'res.country' => [ { id => 231, name => 'United Kingdom', code => 'GB' }, { id => 74, name => 'France', code => 'FR' } ],
+            'res.country.state' => [ { id => 3, name => 'Somerset' } ],
             'crm.team' => [ { id => 2, name => 'Website' } ],
             'stock.warehouse' => [ { id => 1, name => 'My Company' }, { id => 2, name => 'Retail Shop' } ],
             'product.pricelist' => [ { id => 1, name => 'Public Pricelist', currency_id => 1 }, { id => 2, name => 'Consumer', currency_id => 1 }, { id => 3, name => 'Business', currency_id => 1 } ],
@@ -106,7 +109,16 @@ sub world ($class = __PACKAGE__, %o) {
             'uom.uom' => [ { id => 1, name => 'Units', rounding => 1 }, { id => 12, name => 'kg', rounding => 0.001 } ],
             'product.ribbon' => [ { id => 4, html => 'New!', bg_color => 'blue', text_color => 'white', html_class => 'o_ribbon_left' } ],
             'product.tag' => [ { id => 1, name => 'New in', ribbon_id => 4 } ],
-            'product.public.category' => [ { id => 5, name => 'Pantry' } ],
+            # a tree: Pantry (with Dry goods), Drinks (Cold drinks first by sequence, then Coffee before Tea by name, Loose tea under Tea), a category of
+            # another website with a child (neither is offered), and one of this website
+            'product.public.category' => [
+                { id => 5, name => 'Pantry', sequence => 10 }, { id => 6, name => 'Drinks', sequence => 10 },
+                { id => 7, name => 'Tea', parent_id => 6, sequence => 20 }, { id => 8, name => 'Coffee', parent_id => 6, sequence => 20 },
+                { id => 9, name => 'Cold drinks', parent_id => 6, sequence => 5 }, { id => 10, name => 'Dry goods', parent_id => 5, sequence => 1 },
+                { id => 11, name => 'Loose tea', parent_id => 7, sequence => 1 },
+                { id => 12, name => 'Another site', sequence => 1, website_id => 2 }, { id => 13, name => 'Its child', parent_id => 12, sequence => 1 },
+                { id => 14, name => 'Home', sequence => 5, website_id => 1 },
+            ],
             'product.attribute' => [ { id => 2, name => 'Size' } ],
             'product.template.attribute.value' => [ { id => 6, name => 'S', attribute_id => 2 }, { id => 7, name => 'M', attribute_id => 2 } ],
             'res.partner' => [
@@ -297,6 +309,30 @@ sub partner_head ($f, $partner) {
     return { pricelist_id => $biz ? 3 : $consumer ? 2 : 1, fiscal_position_id => $biz ? 1 : 0 };
 }
 
+# the invoice and delivery address Odoo gives a new order of a partner: its commercial partner's first invoice and delivery address, else the partner
+sub default_addresses ($f, $partner) {
+    my $pr = $f->{data}{'res.partner'}{$partner} or return ( $partner, $partner );
+    my @kin = grep { ( $_->{active} // 1 ) && ( _id( $_->{parent_id} ) // 0 ) == $pr->{commercial_partner_id} } sort { $a->{id} <=> $b->{id} } values %{ $f->{data}{'res.partner'} };
+    my ($inv) = grep { $_->{type} eq 'invoice' } @kin;
+    my ($del) = grep { $_->{type} eq 'delivery' } @kin;
+    return ( $inv ? $inv->{id} : $partner, $del ? $del->{id} : $partner );
+}
+
+# a category and its descendants (Odoo's child_of on the category tree)
+sub descendants ($f, $root) {
+    my %in = ( $root => 1 );
+    my $grew = 1;
+    while ($grew) {
+        $grew = 0;
+        for my $c ( values %{ $f->{data}{'product.public.category'} // {} } ) {
+            next if $in{ $c->{id} } || !defined $c->{parent_id} || !$in{ _id( $c->{parent_id} ) };
+            $in{ $c->{id} } = 1;
+            $grew = 1;
+        }
+    }
+    return [ sort { $a <=> $b } keys %in ];
+}
+
 sub install ($f) {
     my $portal_partner = sub ($fk) { $PORTAL{ $fk->{caller_uid} // 0 } };
     # ---- what a portal login sees: an order once it follows it, a product once it is published
@@ -313,12 +349,12 @@ sub install ($f) {
             return $fk->call( 'object', 'execute_kw', 'd', $fk->{caller_uid}, 'k', 'sale.order', $m, \@m, $kw );
         };
     }
-    # the fake keeps no tree: a website category's children are the category (the live seed has no nested categories)
+    # child_of on the website categories is the category and its descendants
     for my $m (qw(search_read search_count)) {
         my $key = "product.template.$m";
         $f->{methods}{$key} = sub ( $fk, $margs, $kw ) {
             my @m = @$margs;
-            $m[0] = [ map { ref $_ eq 'ARRAY' && $_->[1] eq 'child_of' ? [ $_->[0], 'in', [ $_->[2] ] ] : $_ } @{ $m[0] // [] } ];
+            $m[0] = [ map { ref $_ eq 'ARRAY' && $_->[1] eq 'child_of' ? [ $_->[0], 'in', descendants( $fk, $_->[2] ) ] : $_ } @{ $m[0] // [] } ];
             local $fk->{methods}{$key};
             return $fk->call( 'object', 'execute_kw', 'd', $fk->{caller_uid}, 'k', 'product.template', $m, \@m, $kw );
         };
@@ -382,11 +418,9 @@ sub install ($f) {
                     my $h = partner_head( $fk, _id( $o->{partner_id} ) );
                     $o->{pricelist_id} //= $h->{pricelist_id};
                     $o->{fiscal_position_id} = $h->{fiscal_position_id} if !defined $o->{fiscal_position_id};
-                    my $pr = $fk->{data}{'res.partner'}{ _id( $o->{partner_id} ) };
-                    my ($inv) = grep { ( _id( $_->{parent_id} ) // 0 ) == $pr->{commercial_partner_id} && $_->{type} eq 'invoice' } values %{ $fk->{data}{'res.partner'} };
-                    my ($del) = grep { ( _id( $_->{parent_id} ) // 0 ) == $pr->{commercial_partner_id} && $_->{type} eq 'delivery' } sort { $a->{id} <=> $b->{id} } values %{ $fk->{data}{'res.partner'} };
-                    $o->{partner_invoice_id} //= ( $inv ? $inv->{id} : $o->{partner_id} );
-                    $o->{partner_shipping_id} //= ( $del ? $del->{id} : $o->{partner_id} );
+                    my ( $inv, $del ) = default_addresses( $fk, _id( $o->{partner_id} ) );
+                    $o->{partner_invoice_id} //= $inv;
+                    $o->{partner_shipping_id} //= $del;
                     $o->{create_uid} = $fk->{caller_uid};
                     $o->{date_order} = '2026-10-19 10:00:00';
                     $o->{delivery_status} = '';
@@ -405,6 +439,8 @@ sub install ($f) {
         my $h = partner_head( $fk, $vals->{partner_id} );
         my %v = ( partner_id => [ $vals->{partner_id}, 'p' ], pricelist_id => [ $h->{pricelist_id}, $fk->{data}{'product.pricelist'}{ $h->{pricelist_id} }{name} ], company_id => [ 1, 'co' ] );
         $v{fiscal_position_id} = $h->{fiscal_position_id} ? [ $h->{fiscal_position_id}, 'fp' ] : JSON::PP::false;
+        my ( $inv, $del ) = default_addresses( $fk, $vals->{partner_id} );
+        @v{qw(partner_invoice_id partner_shipping_id)} = is18($fk) ? ( $inv, $del ) : ( [ $inv, 'a' ], [ $del, 'a' ] );
         my $pl   = _id( $vals->{pricelist_id} ) // 1;    # the quirk: lines are priced under the pricelist the values carry, else the public one
         my $fpos = $vals->{fiscal_position_id} ? 1 : 0;
         my @lines = ( [ 5, 0, 0 ] );
