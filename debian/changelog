@@ -7,13 +7,15 @@ libodoo-oom-perl (0.56) UNRELEASED; urgency=medium
       and result package, and does not call `action_assign` for it. A row naming a package and no product or quantity is the whole package,
       each quant at its full quantity, into the same package. Rows naming nothing still go to Odoo's reservation, as in stock-55.
     - A row the named stock cannot cover is held and nothing else is reserved in its place, never another lot or package: `no-match`,
-      `short-stock`, `reserved-quant`; the rows that stand go on. The answer says per line which quant it took (`lines`). One product named
+      `short-stock`, `reserved-quant`, `needs-17`; the rows that stand go on. The answer says per line which quant it took (`lines`). One product named
       in one row and unnamed in another is a usage error. The revert is unchanged: it cancels the picking if not done.
-    - On 16 a move line made with `reserved_uom_qty` reserves nothing by itself, so the apply raises the quant's `reserved_quantity` and
-      writes the moves `assigned`; on 18 and 19 the line's `quantity` reserves the quant at once. `stock.validate` then moves exactly the pallet.
+    - Named rows need 17 or later: on 18 and 19 a move line made with `quantity` (not picked) reserves the quant at once, and
+      `stock.validate` then moves exactly the pallet. On 16 a move line made with `reserved_uom_qty` reserves nothing and Odoo reserves only
+      through `action_assign`, which chooses the quant, so a row naming a package or lot is held `needs-17` with that reason (OOM does not
+      write Odoo's reservation fields); rows naming nothing go to Odoo as before. Held rows sit beside the reserved picking.
     - The row of `lines` takes `product` and `quantity` as optional (still required without stop=reserved or without a named package or lot).
       FakeOdoo's stock fixture takes a hand-made reserved move line as 16 does. `stock.move.line` behaviour rows for 16, 18 and 19 and MAPPER-SPEC
-      rows record what `t/196-stock-56-live.t` found (47/47 on each of 16, 18 and 19; 17 not probed).
+      rows record what `t/196-stock-56-live.t` found (47/47 on 18 and 19, and the 16 hold on 16; 17 not probed).
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 03 Dec 2026 18:20:00 +0000
 

@@ -61,7 +61,7 @@ reserved), and the apply creates a move line per quant with its lot, package
 and result package, and does not call C<action_assign> for it. A row that names
 a package and no product or quantity moves the whole package: every quant in
 it, each at its full quantity, into the same package. The row is held, with a
-named reason (C<no-match>, C<short-stock>, C<reserved-quant>), when the quants
+named reason (C<no-match>, C<short-stock>, C<reserved-quant>, and C<needs-17> on Odoo 16, which reserves only through its own C<action_assign>), when the quants
 cannot cover it; it never falls back to another lot or package, and the other
 rows go on. The answer says, per line, which quant it took (C<lines>). The
 revert of such a transfer cancels the picking
@@ -118,7 +118,7 @@ sub calls ($class, %o) {
             ( map { [ 'stock.picking', $_ ] } qw(create action_confirm message_post read), ( $o{named} && !$o{unnamed} ? () : 'action_assign' ) ),
             [ 'stock.move', 'search_read' ],
             ( $o{named} ? ( map { [ 'stock.move.line', $_ ] } qw(search_read search create unlink) ) : [ 'stock.move.line', 'search_read' ] ),
-            ( $o{named} ? ( [ 'stock.move', 'write' ], [ 'stock.quant', 'read' ], [ 'stock.quant', 'write' ] ) : () ),
+
             [ 'stock.location', 'read' ],
             [ 'stock.picking.type', 'search' ],
             [ 'product.product', 'read' ],
@@ -229,6 +229,7 @@ sub holds ($class) {
     [
         { name => 'no-match',       meaning => 'no quant of the source location has that package, lot and product with stock; nothing else is reserved in its place' },
         { name => 'short-stock',    meaning => 'the unreserved quantity of the named lot or package is less than the row asks; the reason says how much is free' },
+        { name => 'needs-17',       meaning => 'Odoo 16 reserves only through its own action_assign, which chooses the quant, so a named package or lot cannot be reserved there; 17 or later is needed' },
         { name => 'reserved-quant', meaning => 'what the row names is reserved already (or taken by an earlier row of this transfer); the reason names the quant' },
     ];
 }
@@ -271,10 +272,6 @@ sub scope_for ($self, $phase) {
             $s->{$pm} = [ sort( @{ $s->{$pm} }, qw(action_assign action_cancel search_read) ) ];
             my $ml = $self->physical_model('move_line');
             $s->{$ml} = [ sort( @{ $s->{$ml} // [] }, 'search_read' ) ];
-            # a named line on 16 raises the quant's reservation and the move's state (the apply says so in its calls)
-            my ( $mvm, $qm ) = ( $self->physical_model('move'), $self->physical_model('quant') );
-            $s->{$mvm} = [ sort( @{ $s->{$mvm} // [] }, 'write' ) ];
-            $s->{$qm}  = [ sort( @{ $s->{$qm} // [] }, qw(read write) ) ];
         }
     }
     return $s;
@@ -408,6 +405,10 @@ sub _named_row ($self, $r, $n, $at, $claimed) {
     my $hold = sub ($code, $why) {
         return ( undef, { bucket => $code, code => $code, action => 'hold', key => "row:$n", reason => "row $n ($label) is held: $why; nothing else was reserved in its place" } );
     };
+    # 16 reserves only through Odoo's own action_assign, which chooses the quant: a line made by hand reserves nothing there,
+    # and the reservation fields are Odoo's to write, not a caller's. 17 and later reserve from the line's quantity.
+    return $hold->( 'needs-17', "on Odoo 16 a package or lot cannot be reserved by name: 16 reserves only through Odoo's action_assign, which chooses the quant, and a move line made by hand reserves nothing there; this needs 17 or later (a row naming nothing is reserved by Odoo as usual)" )
+        if !$self->_line_reserves( $self->profile );
     my $quants = $self->model('quant')->search_read( \@dom,
         [ 'id', $f->( quant => 'product' ), $f->( quant => 'lot' ), $f->( quant => 'package' ), $f->( quant => 'quantity' ), $f->( quant => 'reserved' ) ], order => 'id' );
     my $id = sub ($v) { ref $v eq 'ARRAY' ? $v->[0] : ( ref $v ? undef : $v ) };
@@ -590,6 +591,10 @@ sub _reserved ($class, $client, $p, $c, $pid, $lines = [], $named = {}, $prod = 
     return { id => $pid, after => ( $ok ? { name => $answer{name}, state => $answer{state}, moves => $moves } : undef ), returned => \%answer };
 }
 
+# whether a move line made by hand with a quantity reserves its quant (17 and later: the quantity is the reservation, picked
+# not yet set); on 16 the reservation is a separate number only Odoo's assignment sets
+sub _line_reserves ($class, $p) { $p->has_field( move_line => 'picked' ) ? 1 : 0 }
+
 # the named lines: whatever Odoo reserved at confirmation on those moves is let go, and one move line per quant is made with
 # its lot, package and result package. No action_assign: Odoo would choose again. 16 holds the reservation in reserved_uom_qty
 # and 17 and later in quantity (not picked: picked is the person's or stock.validate's to say).
@@ -623,21 +628,6 @@ sub _reserve_named ($class, $client, $p, $c, $pid, $named_lines, $named_products
             product_uom_id   => $prod->{ $l->{product} }{uom_id}[0],
         );
         $line->create( \%ml );
-    }
-    # 16: creating a line with a reserved quantity reserves nothing (only Odoo's own assignment does, and it chooses): the
-    # quants' reserved quantity is raised and the moves read assigned, which the picking's state then follows. 17 and later
-    # take the reservation from the line's quantity.
-    if ( $p->has_field( move_line => 'reserved' ) && !$p->has_field( move_line => 'picked' ) ) {
-        my $quant = $client->model( $p->model_name('quant') );
-        my $rq    = $f->( quant => 'reserved' );
-        my %add;
-        $add{ $_->{quant} } += $_->{quantity} for @$named_lines;
-        for my $qid ( sort { $a <=> $b } keys %add ) {
-            my $now = $quant->read_one( $qid, [$rq] );
-            Odoo::Error->throw( kind => 'fault', message => "quant $qid is gone: its reservation cannot be raised" ) if !$now;
-            $quant->write( $qid, { $rq => 0 + sprintf( '%.3f', ( $now->{$rq} // 0 ) + $add{$qid} ) } );
-        }
-        $move->write( $mv{$_}, { $f->( move => 'state' ) => 'assigned' } ) for sort { $a <=> $b } keys %$named_products;
     }
     return;
 }

@@ -3200,15 +3200,25 @@ product.
 
 A row the named stock cannot cover is held, with a reason that names the row, and nothing else is reserved in
 its place: never another lot, never another package. The other rows of the transfer go on. The holds are
-`no-match` (no quant of `from` has that package, lot and product with stock), `short-stock` (the unreserved
+`needs-17` (Odoo 16, below), `no-match` (no quant of `from` has that package, lot and product with stock), `short-stock` (the unreserved
 quantity is less than the row's: the reason says how much is free) and `reserved-quant` (what matches is
 reserved already, or a quant of a whole package is: the reason names the quant). A quant that an earlier row
 of the same transfer has taken counts as reserved for a later one. The answer's `lines` say, per line,
 which quant it took (`quant`, `product`, `lot`, `package`, `result_package`, `quantity`) beside the usual
 `moves` of planned against reserved. The picking reads `assigned`, and `stock.validate` moves exactly what
-the lines name. Series: on 16 a move line made with `reserved_uom_qty` reserves nothing by itself, so the
-apply raises the quant's `reserved_quantity` and sets the move `assigned` (the picking follows); on 17 and
-later the line's `quantity`, not picked, is the reservation and Odoo does the rest.
+the lines name.
+
+A held row does not block the transfer: the rows that stand are reserved as one picking, and each held row is
+a hold beside it in the plan (the plan's buckets sum to the transfer plus the held rows). If every row is held
+there is no picking.
+
+Series: named rows need 17 or later (live on 18 and 19), where a move line made by hand with a `quantity`
+(not picked) is the reservation and Odoo does the rest. On 16 a row that names a package or lot is held
+`needs-17`: 16 reserves only through Odoo's own `action_assign`, which chooses the quant and lets a caller
+name none, and a move line made by hand with `reserved_uom_qty` reserves nothing there. OOM does not write
+the quants' `reserved_quantity` or the move's state to make it so, and the reason says that 17 or later is
+needed. A row that names nothing is reserved by Odoo on 16 as ever. A caller that moves named pallets on 16
+validates the transfer directly (`stop=validated`).
 
 The revert of a transfer that stopped at reserved is `stock.cancel` of its picking: it let goes of the
 reservation. If the picking has been done since, the revert is refused at apply, naming the picking and

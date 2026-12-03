@@ -444,7 +444,7 @@ refused/expiry-choice  stock.validate: a validation opened the expiry wizard and
 refused/done        stock.cancel (and the revert of a reserved transfer): the picking is done and Odoo cannot cancel it  a done transfer is undone by a return, a separate operation
 refused/not-found   stock.cancel, stock.validate: the picking is gone since the plan  plan again with the ids that exist
 refused/not-reserved  stock.validate: the picking is not assigned any more  plan again; reserve it first (stock.transfer stop=reserved)
-hold/no-match, hold/short-stock, hold/reserved-quant  stock.transfer stop=reserved: a row that names a package or lot finds no stock, too little unreserved, or a reserved quant in the source location; the reason names the row and nothing else is reserved in its place  give the package, lot and quantity the source holds free, or reserve what Odoo may choose (a row naming nothing)
+hold/no-match, hold/short-stock, hold/reserved-quant, hold/needs-17  stock.transfer stop=reserved: a row that names a package or lot finds no stock, too little unreserved, or a reserved quant in the source location, or the series is 16, which reserves only through Odoo's action_assign and cannot reserve a named quant; the reason names the row and nothing else is reserved in its place  give the package, lot and quantity the source holds free; on 16 validate the transfer directly (stop=validated)
 refused/profile     the profile does not match this server          oom-ops doctor; the series is not probed
 refused/max         comms.send: more messages than max              raise max deliberately, naming the number
 refused/over-max    mailing.send: more addresses than --max         raise --max N deliberately, naming the number

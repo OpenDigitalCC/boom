@@ -250,7 +250,19 @@ sub new ($class, %args) {
                 # 16, live: a move line made by hand with a reserved quantity is a line of its move and nothing more. The quant's
                 # reserved quantity and the move's state stay as they were: only Odoo's own assignment sets them
                 my $lid = $fk->_create( 'stock.move.line', { %$vals, state => 'assigned' } );
-                push @{ $fk->record( 'stock.move', $vals->{move_id} )->{move_line_ids} }, $lid;
+                my $mv = $fk->record( 'stock.move', $vals->{move_id} );
+                push @{ $mv->{move_line_ids} }, $lid;
+                if ( $fk->{line_reserves} ) {
+                    # 17 and later (the fake is 16-shaped, so a test that stands for them sets line_reserves): the line's quantity
+                    # is the reservation, taken up on the quant it names, and the move and picking read assigned
+                    my ($q) = grep { $_->{product_id} == $vals->{product_id} && ( $_->{lot_id} // 0 ) == ( $vals->{lot_id} // 0 ) && $_->{location_id} == $vals->{location_id} && ( $_->{package_id} // 0 ) == ( $vals->{package_id} // 0 ) }
+                        values %{ $fk->{data}{'stock.quant'} };
+                    $q->{reserved_quantity} = ( $q->{reserved_quantity} // 0 ) + $vals->{reserved_uom_qty} if $q;
+                    my $have = 0;
+                    $have += $_->{reserved_uom_qty} // 0 for grep { ( $_->{move_id} // 0 ) == $mv->{id} } values %{ $fk->{data}{'stock.move.line'} };
+                    $mv->{state} = $have + 0.001 >= $mv->{product_uom_qty} ? 'assigned' : 'partially_available';
+                    $pk->{state} = 'assigned' if $pk;
+                }
                 $lid;
             }
             else { $fk->_create( 'stock.move.line', $vals ) }

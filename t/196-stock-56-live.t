@@ -10,7 +10,8 @@ use JSON::PP ();
 # package or lot. A whole pallet of two products is reserved (a move line per quant, no action_assign), shown as
 # assigned with the quants' reservation raised and loose stock of the same products left alone, validated with
 # stock.validate and found at the destination in its package, then moved back; a pallet reserved and cancelled
-# leaves its quants unreserved; a lot row; the holds (short-stock, reserved-quant, no-match). Records are stamped
+# leaves its quants unreserved; a lot row; the holds (short-stock, reserved-quant, no-match). On 16 (no picked field) a
+# named row is held needs-17 and nothing is touched. Records are stamped
 # st56-NNNNN; the pickings left open are cancelled, the stock the run made is counted back to zero with
 # stock.adjust and its products archived at the end. FACT lines are what the run saw.
 #
@@ -125,6 +126,8 @@ sub reserve ($label, @rows) {
 }
 sub plan_buckets ( @rows ) { run_op( 'stock.transfer', from => $stock_name, to => $bay_name, reason => "$stamp: plan", stop => 'reserved', lines => \@rows )->buckets }
 
+my $reserves = $f->( move_line => 'picked' ) ? 1 : 0;
+if ($reserves) {
 # --- a whole pallet: reserved as named, validated, moved back ---------------------------------------------
 my ( $res_p, $pid_p, $e_p ) = reserve( 'pallet', { package => "$stamp-PAL" } );
 is( $res_p->verified, 1, 'the reserved pallet is verified' );
@@ -193,6 +196,18 @@ is( reserved_at( $prod{A}, $stock ), 0, 'nothing is reserved' );
     is_deeply( plan_buckets( { product => "$stamp-L", lot => "$stamp-LM", quantity => '4' } ), { 'short-stock' => 1 }, 'lot LM has 3 left: 4 is held short-stock' );
     is_deeply( plan_buckets( { package => "$stamp-PAL", product => "$stamp-L" } ), { 'no-match' => 1 }, 'a product that is not in the package: no-match' );
     is_deeply( plan_buckets( { product => "$stamp-L", lot => "$stamp-LL", quantity => '100' } ), { 'short-stock' => 1 }, 'a quantity over the lot: held, never another lot' );
+}
+
+} else {
+    # 16 reserves only through Odoo's action_assign, which chooses the quant: a named row is held needs-17 and nothing is touched
+    is_deeply( plan_buckets( { package => "$stamp-PAL" } ), { 'needs-17' => 1 }, 'on 16 a row naming a package is held needs-17' );
+    is_deeply( plan_buckets( { product => "$stamp-L", lot => "$stamp-LM", quantity => '5' } ), { 'needs-17' => 1 }, 'and a lot row' );
+    my $pl = run_op( 'stock.transfer', from => $stock_name, to => $bay_name, reason => "$stamp: held", stop => 'reserved', lines => [ { package => "$stamp-PAL" } ] );
+    like( $pl->summary->{held}[0]{reason}, qr/16 reserves only through Odoo's action_assign, which chooses the quant.*needs 17 or later/, 'the reason says 16 cannot and 17 is needed' );
+    is( scalar @{ $pl->changes }, 1, 'no transfer is planned' );
+    is( reserved_at( $prod{A}, $stock, package => $pkg ), 0, 'nothing of the pallet is reserved' );
+    is( reserved_at( $prod{A}, $stock ), 0, 'nor the loose stock' );
+    fact( 'series 16', 'named package and lot rows held needs-17; nothing written' );
 }
 
 # --- clean up: pickings left open cancelled, the stock the run made counted back to zero -----------------------

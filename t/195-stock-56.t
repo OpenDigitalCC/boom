@@ -35,6 +35,7 @@ sub reserved ($fake, $q) { $fake->record( 'stock.quant', $q )->{reserved_quantit
 sub qty ($fake, $q) { $fake->record( 'stock.quant', $q )->{quantity} }
 sub fresh () {
     my $fake = Odoo::Test::StockFixture->new( sales => 1 );
+    $fake->{line_reserves} = 1 if $ENV{STOCK56_SERIES17};
     $fake->record( 'ir.module.module', 3 )->{state} = 'installed';    # product_expiry
     return $fake;
 }
@@ -47,6 +48,29 @@ sub reserve ($fake, @rows) {
     return ( $r, $e->{id}, $e );
 }
 # quants 101 LA loose 40, 103 LB loose 20, 104 LB in PAL-12 60 (all WH/Stock), 102 LA in PAL-11 100 (Bay A)
+
+# --- on 16 a named row is held needs-17 ---------------------------------------------------------------------
+{
+    my $fake = fresh();
+    my $plan = plan_for( $fake, { package => 'PAL-12' } );
+    is_deeply( $plan->buckets, { 'needs-17' => 1 }, 'on 16 a row naming a package is held needs-17' );
+    like( $plan->summary->{held}[0]{reason}, qr/row 1 .* on Odoo 16 a package or lot cannot be reserved by name: 16 reserves only through Odoo's action_assign, which chooses the quant.*needs 17 or later/, 'saying 16 reserves only through action_assign and 17 is needed' );
+    is_deeply( plan_for( $fake, { product => 'C40', lot => 'LB', quantity => '5' } )->buckets, { 'needs-17' => 1 }, 'and a lot row' );
+    is( scalar @{ $plan->changes }, 1, 'no transfer is planned' );
+    my $mixed = plan_for( $fake, { package => 'PAL-12' }, { product => 'P30', quantity => '3' } );
+    is_deeply( $mixed->buckets, { 'needs-17' => 1, transfer => 1 }, 'a row naming nothing still goes to Odoo' );
+    my $r = apply( $fake, $mixed );
+    ok( $r->ok, 'applied' ) or diag why($r);
+    is( reserved( $fake, 104 ), 0, 'the pallet quant is not touched' );
+    is( reserved( $fake, 6 ), 3, 'Odoo reserved the plain row' );
+}
+
+# the rest stands for 17 and later: the fake is 16-shaped, so a line made by hand reserves as it does there
+{
+    no warnings 'redefine';
+    *Odoo::Ops::Stock::Transfer::_line_reserves = sub { 1 };
+    $ENV{STOCK56_SERIES17} = 1;
+}
 
 # --- a whole package: reserved, validated, at the destination ------------------------------------------
 {
