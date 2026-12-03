@@ -237,7 +237,7 @@ sub holds ($class) {
         { name => 'unknown-company', meaning => 'no company has that name' },
         { name => 'no-email', meaning => 'the user (a reset) or the portal partner has no email address' },
         { name => 'login-not-email', meaning => 'a portal login must be the partner\'s email address' },
-        { name => 'password-file-missing', meaning => 'the password file the row names cannot be read' },
+        { name => 'password-file-missing', meaning => 'the password file the row names is missing, empty or unusable: readable by group or other (chmod 600), or not readable by this user; the hold reason says which' },
         { name => 'not-internal', meaning => 'the user is a portal user; two-factor and key removal are for internal users, and a key only where the config parameter portal.allow_api_keys is set' },
         { name => 'key-file-exists', meaning => 'key_file exists and its key does not authenticate the user; remove it to mint a new one' },
         { name => 'no-totp', meaning => 'this instance has no two-factor (auth_totp is not installed)' },
