@@ -187,7 +187,7 @@ sub methods_called ($fake) {
     is( $e->{state_read}, 'state confirmed -> assigned', 'it says what the state was and is' );
     is_deeply( $e->{after}, { ids => [$pid], state => 'assigned' }, 'the after-image is the state' );
 
-    my $mv = $fake->insert( 'stock.move', { name => 'm', product_id => 1, product_uom_qty => 1, picking_id => $pid, state => 'confirmed', location_id => 1, location_dest_id => 5, product_uom => 1 } );
+    my $mv = $fake->insert( 'stock.move', { name => 'm', product_id => 1, product_uom_qty => 1, picking_id => $pid, state => 'assigned', location_id => 1, location_dest_id => 5, product_uom => 1 } );
     my $r2 = apply( $fake, run_op( $fake, 'test.call', model => 'stock.move', id => $mv, method => 'action_assign', declare => 'action_assign,read' ) );
     is( $r2->not_verified, 1, 'a model with no state field stays not verified' );
     my ($e2) = grep { ( $_->{action} // '' ) eq 'call' } @{ journal($r2) };

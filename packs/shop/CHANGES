@@ -1,3 +1,8 @@
+shop 1.5.0
+  The shop's category totals (docs/specs/stock-55.md): shop.categories with counts also reports products_all, the published, saleable
+  products of the website (the count shop.catalogue gives with no category), and products_uncategorised, those of them with no public
+  category. Without counts neither is in the report.
+
 shop 1.4.0
   A basket gets its access token when it is made (docs/specs/pay-54.md): shop.basket_from and shop.line, which make the basket as a custom
   change, create the quotation with a fresh random UUID in sale.order's access_token, as Odoo's _portal_ensure_token does. It is made when the

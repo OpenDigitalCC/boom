@@ -39,6 +39,17 @@ effects:
     fields: [move_line_ids]
     effect: a line added to a done picking becomes a stand-alone done move with no sale line; the goods sit in output on no delivery
     evidence: inherited from 16 (live, SA3), not read in 18.0
+  - on: call
+    method: action_assign
+    effect: after action_confirm, reserves what is free for each move not draft, cancelled or done (a move short stays partly reserved, the picking reads assigned when any move holds stock); raises "Nothing to check the availability for." when no move is open. A type that reserves at confirmation has reserved already; the call finishes the rest
+    evidence: source 18.0 51565b7c7 stock_picking.action_assign / action_cancel, stock_move._action_assign / _action_cancel; live 2026-12-03 on 18 (t/194-stock-55-live.t, a reserved transfer read assigned with 10 of 10 reserved, and assigned with 30 of 40 reserved for a short one)
+  - on: call
+    method: action_cancel
+    effect: on a reserved picking cancels every move and lets go of what it reserved (the move lines are unlinked, the quants' reserved quantity falls); a picking already cancelled is left as it is; a done picking is refused (UserError "You cannot cancel a stock move that has been set to 'Done'. Create a return in order to reverse the moves which took place.")
+    evidence: source 18.0 51565b7c7 stock_picking.action_assign / action_cancel, stock_move._action_assign / _action_cancel; live 2026-12-03 on 18 (t/194-stock-55-live.t, reserved 5 -> cancel, reserved 0; a done picking refused)
+  - on: validate
+    effect: a picking validated with the expiry wizard answered (expiry.picking.confirmation created with the action's context, then process) is done and the wizard's answer is the whole decision; the wizard is asked for every move line whose lot is past its expiry, reserved or picked
+    evidence: source 18.0 51565b7c7 product_expiry stock_picking._pre_action_done_hook / _check_expired_lots; live 2026-12-03 on 18 (t/194-stock-55-live.t, a reserved pallet whose lot expired after it was reserved validated with allow_expired, wizard answered)
 routes:
   validate_loop: { via: button_validate, why: returns True or a wizard action (res_model, context); create the wizard with that context and call process, until done. The immediate-transfer wizard no longer appears; the backorder and expiry wizards still do (18.0) }
   backdate: { via: write date_done; stock.move.date; stock.move.line.date, why: inherited from 16 (SC6), not read in 18.0 }

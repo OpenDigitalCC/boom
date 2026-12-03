@@ -32,7 +32,10 @@ caller's plan decided:
                                    backorder-choice, naming the moves that
                                    are short
     expiry.picking.confirmation    process when allow_expired is set,
-                                   otherwise a fault
+                                   otherwise a fault; with hold_expiry => 1
+                                   it refuses with code expiry-choice
+                                   instead, which the runner holds as it
+                                   holds backorder-choice (stock.validate)
     stock.immediate.transfer       always a fault: it fills the done
                                    quantities from the reservation, the
                                    system's guess becoming the record (SA9);
@@ -77,7 +80,11 @@ sub run ($class, $client, $profile, $pid, %o) {
             $method = $o{backorder} eq 'create' ? 'process' : 'process_cancel_backorder';
         }
         elsif ( $m eq 'expiry.picking.confirmation' ) {
-            Odoo::Error->throw( kind => 'fault', message => "validating picking $pid opened $m: a lot is expired and the plan did not allow it" ) if !$o{allow_expired};
+            if ( !$o{allow_expired} ) {
+                my $why = "validating picking $pid opened $m: a lot is expired and the plan did not allow it";
+                Odoo::Error->throw( kind => 'refused', code => 'expiry-choice', message => $why, fix => 'validate it again with allow_expired=1 if the expired lot may go' ) if $o{hold_expiry};
+                Odoo::Error->throw( kind => 'fault', message => $why );
+            }
             $method = 'process';
         }
         else {

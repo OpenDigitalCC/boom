@@ -23,7 +23,10 @@ is one whose parent is not listed.
 
 With C<counts> each row also holds C<products>: the published, saleable products of the category and of its children, as
 C<shop.catalogue> would find them for this customer (the same domain; a product in two children counts once). Without it
-C<products> is null.
+C<products> is null. Also with C<counts> the report holds two numbers for the shop as a whole, so a page can show "All (n)" and the products that sit in no
+category without reading C<shop.catalogue> a second time: C<products_all>, the published, saleable products of the website (the C<count> that
+C<shop.catalogue> gives with no C<category>), and C<products_uncategorised>, those of them with no public category. Without C<counts> neither is
+in the report.
 
 Read as the person (a customer or the visitor login reads categories and products under Odoo's own rules); nothing here needs
 the service credential beyond what every C<shop.*> operation needs to name the person. Nothing is kept. See
@@ -66,7 +69,8 @@ sub report ($self) {
         $walk->( $_, $depth + 1 ) for @{ $kids{$id} // [] };
     };
     $walk->( $_, 0 ) for @{ $kids{0} // [] };
-    if ( $self->param('counts') && @out ) {
+    my %total;
+    if ( $self->param('counts') ) {
         # the catalogue's own domain, less the category: one read, rolled up the tree (child_of is the category and its children)
         my $tm = $cl->model('product.template');
         my $rows = $tm->search_read(
@@ -74,6 +78,8 @@ sub report ($self) {
             ['public_categ_ids'] );
         my %in;    # category => { template => 1 }, its own products
         for my $t (@$rows) { $in{$_}{ $t->{id} } = 1 for @{ $t->{public_categ_ids} // [] } }
+        # the same set, whole: every template found is in the catalogue's count with no category, and those with no category are the rest
+        %total = ( products_all => scalar @$rows, products_uncategorised => scalar grep { !@{ $_->{public_categ_ids} // [] } } @$rows );
         my $below;
         $below = sub ($id) {
             my %s = %{ $in{$id} // {} };
@@ -82,7 +88,7 @@ sub report ($self) {
         };
         for my $o (@out) { $o->{products} = scalar keys %{ $below->( $o->{id} ) } }
     }
-    return { count => scalar(@out), website => { id => $web->{id}, name => $web->{name} }, rows => \@out, live => 1 };
+    return { count => scalar(@out), website => { id => $web->{id}, name => $web->{name} }, rows => \@out, live => 1, %total };
 }
 
 1;

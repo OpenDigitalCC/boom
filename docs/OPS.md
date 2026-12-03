@@ -348,7 +348,10 @@ oom-ops guide                            where the agent guide is (docs/AGENT-GU
   the same handler, or a plain write or unlink) or `(undef, $reason)`,
   and `revert` adds the change or holds the row with the reason.
   Today: a stock transfer (`stock.net`, `stock.relocate`) is undone by
-  the opposite transfer; `stock.dispatch` and `stock.link_stranded` are
+  the opposite transfer (a transfer that stopped at reserved is undone by
+  cancelling its picking; `stock.validate` and `stock.cancel` are refused, a
+  validated picking being undone by a return and a cancelled one not at all);
+  `stock.dispatch` and `stock.link_stranded` are
   held "undone by a return picking - plan one with stock.return";
   `core.configure` settings, chart and language installs are held (no
   inverse); any other handler without `undo_custom` is held, naming the
@@ -3152,6 +3155,82 @@ at plan naming the row. Odoo's own refusals (stock that is not there, a package
 in two places) come at apply in Odoo's words. A transfer is undone by the
 opposite transfer of the same lines (`oom-ops revert`). Live on 16, 18, 19 and
 hr18 (`t/81-stock-6-live.t`, a pallet of three quants moved and put back).
+
+#### `stop`: a transfer that stays reserved
+
+`stock.transfer` takes one more setting, `stop`: `validated` (the default, everything above, unchanged) or
+`reserved`. With `stop=reserved` the transfer is planned and approved as before, but the apply creates the
+picking and asks Odoo to reserve it (`action_confirm`, then `action_assign`) and does not validate it:
+
+```bash
+oom-ops run stock.transfer --conf $C --set from=WH/Stock --set to='WH/Stock/Bay A' \
+  --set reason='bay A fills tomorrow' --set stop=reserved \
+  --set lines='[{"product":"C40","quantity":"10"}]'
+```
+
+The picking is not an immediate transfer (on 16 an immediate transfer reserves nothing), and Odoo chooses what
+it reserves, so a row names a product and a quantity: a row that names a `lot`, a `package` or a
+`result_package` is refused at plan, naming the row. The change's `returned` holds the picking (`pickings`:
+`id`, `name`, `state`, and `moves`), and per move `planned`, `reserved` and `short`. A move Odoo reserved
+short is reported as short: it is not an error and nothing is decided for the caller (the picking reads
+whatever Odoo says it is, `assigned` on 16 when anything is held). The change is read back as verified while
+the picking is open (`assigned`, `confirmed`, `waiting`). It is journalled like every transfer.
+
+The revert of a transfer that stopped at reserved is `stock.cancel` of its picking: it let goes of the
+reservation. If the picking has been done since, the revert is refused at apply, naming the picking and
+saying Odoo cannot cancel a done picking; a done transfer is undone by a return. The reserved picking is
+finished by id with `stock.validate` or `stock.cancel`.
+
+### `stock.validate`: validate pickings by id
+
+`stock.validate` validates pickings that already exist and are reserved, the ones `stop=reserved` leaves.
+Parameters: `pickings` (one or more ids, comma separated or a JSON list) and, both optional, the two
+decisions Odoo may ask for, passed to `Odoo::Ops::Stock::Validate` exactly as `stock.dispatch` passes
+its own: `backorder` (`create`: the remainder of a short picking becomes a backorder; `cancel`: it is
+closed) and `allow_expired` (answers Odoo's expiry question yes).
+
+    oom-ops run stock.validate --conf C --set pickings=41,42
+    oom-ops run stock.validate --conf C --set pickings=43 --set backorder=create
+    oom-ops run stock.validate --conf C --set pickings=44 --set allow_expired=1
+
+What is reserved is what is validated: on 16 the reserved quantity of each move line is staged as its done
+quantity first (a line that already has a done quantity is left as it is); on 17 and later Odoo takes the
+reserved lines itself. One change (`validate`) is planned per picking. A picking that cannot be validated as
+asked is a hold, named per picking, and nothing is written for it:
+
+```datatable
+columns: Hold | The picking
+widths: 3.2cm | X
+bold: 1
+---
+`not-found` | no picking has that id
+`already-done` | the picking is done
+`cancelled` | the picking is cancelled
+`not-reserved` | the picking is in a state other than `assigned`; the state is named (`confirmed`, `waiting`, `draft`)
+`backorder` | a move is reserved short, Odoo will open `stock.backorder.confirmation`, and the plan has no `backorder`; the reason names the wizard and the setting that answers it
+`expiry` | a reserved lot is past its expiry, Odoo will open `expiry.picking.confirmation`, and the plan has no `allow_expired`; the reason names the lot, the wizard and the setting
+```
+
+The last two are read from the picking as it stands. If Odoo asks at apply what the plan did not expect, the
+change is held then (`backorder-choice` or `expiry-choice`, as the backorder choice is above), the
+quantities staged on 16 are put back, and no wizard is answered for the caller. The change's `returned` is
+the answer per picking: `state` after, `backorders` (`id` and `name` of each backorder Odoo made, only with
+`backorder=create`) and `wizards` answered.
+
+The revert is refused: a validated picking is undone by a return, which is a separate, later operation, not part
+of this one, and `oom-ops revert` holds the change `irreversible` saying so.
+
+### `stock.cancel`: cancel pickings by id
+
+`stock.cancel` cancels pickings by id (`pickings`), through Odoo's `action_cancel`: what the picking reserved
+is let go. One change (`cancel`) is planned per picking. The holds are named per picking, with nothing
+written for them: `not-found`, `done` (Odoo cannot cancel a done picking; a return undoes it) and
+`already-cancelled` (reported as such; a hold, so not an error for the rest of the batch). The change's
+`returned` is the state after (`state`) and the state it had (`state_before`).
+
+The revert is refused: Odoo has no un-cancel, so `oom-ops revert` holds the change `irreversible` and
+says so. A transfer that was cancelled and is wanted after all is a new transfer. Live on 16, 18 and 19
+(`t/194-stock-55-live.t`).
 
 ### `stock.adjust`: a count through Odoo's inventory mode
 

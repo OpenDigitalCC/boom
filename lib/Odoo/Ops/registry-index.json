@@ -131,15 +131,17 @@
          }
       },
       "Odoo::Ops::Stock" : {
-         "files" : "Adjust.pm,Dispatch.pm,Inspect.pm,LinkStranded.pm,Net.pm,Relocate.pm,Transfer.pm,Validate.pm",
+         "files" : "Adjust.pm,Cancel.pm,Dispatch.pm,Inspect.pm,LinkStranded.pm,Net.pm,Pickings.pm,Relocate.pm,Transfer.pm,Validate.pm,ValidatePickings.pm",
          "ops" : {
             "stock.adjust" : "Odoo::Ops::Stock::Adjust",
+            "stock.cancel" : "Odoo::Ops::Stock::Cancel",
             "stock.dispatch" : "Odoo::Ops::Stock::Dispatch",
             "stock.inspect" : "Odoo::Ops::Stock::Inspect",
             "stock.link_stranded" : "Odoo::Ops::Stock::LinkStranded",
             "stock.net" : "Odoo::Ops::Stock::Net",
             "stock.relocate" : "Odoo::Ops::Stock::Relocate",
-            "stock.transfer" : "Odoo::Ops::Stock::Transfer"
+            "stock.transfer" : "Odoo::Ops::Stock::Transfer",
+            "stock.validate" : "Odoo::Ops::Stock::ValidatePickings"
          }
       }
    }

@@ -1,3 +1,33 @@
+libodoo-oom-perl (0.55) UNRELEASED; urgency=medium
+
+  * stock-55: a transfer that stops at reserved, and validate and cancel by id (docs/specs/stock-55.md). The BOOM Lab wall display shows the
+    moves that are about to happen, reserved and not yet validated, and its demo mover built them with the plain client.
+    - `stock.transfer` takes `stop` (`validated`, the default and today's behaviour, or `reserved`). With `reserved` it plans and approves
+      as before, creates the picking, runs `action_confirm` and `action_assign`, and does not validate. The answer is the picking id, name
+      and state and, per move, the quantity reserved against the one planned; a move Odoo reserved short is reported short, not an
+      error. Journalled; its revert cancels the picking, and is refused naming the picking if it is done by then. A row that names a lot
+      or a package is refused at plan: Odoo chooses what it reserves.
+    - `stock.validate` (`pickings`, and the caller's decisions `backorder` and `allow_expired`, passed to `Odoo::Ops::Stock::Validate` as
+      `stock.dispatch` passes its own): validates reserved pickings by id, on 16 staging the reservation as the done quantity. Holds per
+      picking, nothing written for a held one: `not-found`, `already-done`, `cancelled`, `not-reserved` (the state named), `backorder` and
+      `expiry` (the wizard and the setting that answers it named). A wizard Odoo asks at apply that the plan did not expect is held
+      (`backorder-choice`, `expiry-choice`) and the staged quantities put back. Answer per picking: state after, backorders made (id and
+      name), wizards answered. Journalled; its revert is refused: a validated picking is undone by a return, a separate operation.
+    - `stock.cancel` (`pickings`): `action_cancel` by id. Holds `not-found`, `done`, `already-cancelled` (reported, not an error for the
+      batch). Answer: the state after. Journalled; its revert is refused: Odoo has no un-cancel.
+    - `Odoo::Ops::Stock::Validate->run` takes `hold_expiry => 1`: an unanswered expiry wizard then refuses `refused/expiry-choice`, which the
+      runner holds as it holds `backorder-choice`; without it, a fault as before (`stock.dispatch` is unchanged). The stock profiles name
+      `backorder` (`backorder_id`) on the picking.
+    - Behaviours: `stock.picking` rows for `action_cancel` on a reserved picking, `action_assign` after `action_confirm` and `button_validate`
+      answering the expiry wizard, on 16, 18 and 19, from each series' source and the live runs; `docs/MAPPER-SPEC.md` section 9 rows.
+    - Tests: `t/193-stock-55.t` (FakeOdoo now reserves, cancels and makes backorders), `t/194-stock-55-live.t` (16, 18, 19).
+  * stock-55: `shop.categories` with `counts` also reports `products_all` (the published, saleable products of the website, the `count`
+    `shop.catalogue` gives with no category) and `products_uncategorised` (those with no public category), so a category filter shows "All (n)"
+    without a second read; neither is in the report without `counts`. The shop pack is 1.5.0. Tests: `packs/shop/t/10-shop.t`,
+    `packs/shop/t/20-shop-live.t` (shop16, shop18).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 03 Dec 2026 10:00:00 +0000
+
 libodoo-oom-perl (0.54) trixie; urgency=medium
 
   * shop-54: the shop's categories and the customer's own addresses (docs/specs/shop-54.md; the shop pack is 1.3.0). The BOOM Lab

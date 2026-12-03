@@ -37,7 +37,7 @@ sub fields () {
             date_done => { type => 'datetime' }, scheduled_date => { type => 'datetime' }, immediate_transfer => { type => 'boolean' },
             move_ids => { type => 'one2many', relation => 'stock.move', relation_field => 'picking_id' },
             move_line_ids => { type => 'one2many', relation => 'stock.move.line', relation_field => 'picking_id' },
-            sale_id => $m2o->('sale.order'), note => { type => 'html' }, create_date => { type => 'datetime' } },
+            sale_id => $m2o->('sale.order'), note => { type => 'html' }, create_date => { type => 'datetime' }, backorder_id => $m2o->('stock.picking') },
         'res.partner' => { name => $c->() },
         'sale.order'  => { name => $c->(), state => $c->(), partner_id => $m2o->('res.partner'), date_order => { type => 'datetime' },
             picking_ids => { type => 'one2many', relation => 'stock.picking' }, invoice_ids => { type => 'many2many', relation => 'account.move' },
@@ -135,8 +135,46 @@ sub new ($class, %args) {
     # the stock behaviour the write operations rely on: confirming a
     # picking, validating it (quants move by its lines), the chatter
     $f->{methods}{'stock.picking.action_confirm'} = sub ($fk, $args, $kw) {
-        $fk->record( 'stock.picking', $_ )->{state} = 'assigned' for @{ $args->[0] };
+        for my $pid ( @{ $args->[0] } ) {
+            my $pk = $fk->record( 'stock.picking', $pid );
+            if ( $pk->{immediate_transfer} || !grep { ( $_->{picking_id} // 0 ) == $pid } values %{ $fk->{data}{'stock.move'} } ) {
+                # 16: an immediate transfer reserves nothing (SA7); it reads assigned. A picking the tests made with no moves keeps reading assigned too
+                $pk->{state} = 'assigned';
+                next;
+            }
+            for my $m ( grep { ( $_->{picking_id} // 0 ) == $pid && ( !$_->{state} || $_->{state} eq 'draft' ) } values %{ $fk->{data}{'stock.move'} } ) {
+                $m->{state} = 'confirmed';
+            }
+            $pk->{state} = 'confirmed' if !$pk->{state} || $pk->{state} eq 'draft';
+            my $type = $pk->{picking_type_id} ? $fk->record( 'stock.picking.type', $pk->{picking_type_id} ) : undef;
+            _reserve( $fk, $pid ) if $type && ( $type->{reservation_method} // '' ) eq 'at_confirm';
+        }
         return 1;
+    };
+    # Odoo's cancel: what was reserved is let go, a done picking is refused
+    $f->{methods}{'stock.picking.action_cancel'} = sub ($fk, $args, $kw) {
+        for my $pid ( @{ $args->[0] } ) {
+            my $pk = $fk->record( 'stock.picking', $pid ) or die "fake: record $pid gone\n";
+            die "fake: You cannot cancel a stock move that has been set to 'Done'. Create a return in order to reverse the moves which took place.\n" if ( $pk->{state} // '' ) eq 'done';
+            _release( $fk, $_ ) for grep { ( $_->{picking_id} // 0 ) == $pid && ( $_->{state} // '' ) ne 'done' } values %{ $fk->{data}{'stock.move.line'} };
+            for my $m ( grep { ( $_->{picking_id} // 0 ) == $pid } values %{ $fk->{data}{'stock.move'} } ) {
+                $m->{state} = 'cancel';
+                $m->{move_line_ids} = [];
+            }
+            $pk->{state} = 'cancel';
+        }
+        return 1;
+    };
+    # a new picking takes its name from the type's sequence, as Odoo does
+    $f->{methods}{'stock.picking.create'} = sub ($fk, $args, $kw) {
+        my $made = sub ($vals) {
+            my $type = $vals->{picking_type_id} ? $fk->record( 'stock.picking.type', $vals->{picking_type_id} ) : undef;
+            $vals = { %$vals, name => sprintf( 'WH/%s/%05d', $type && $type->{code} eq 'outgoing' ? 'OUT' : 'INT', ++$fk->{picking_seq} + 500 ) } if !defined $vals->{name};
+            return $fk->_create( 'stock.picking', $vals );
+        };
+        my $v = $args->[0];
+        return [ map { $made->($_) } @$v ] if ref $v eq 'ARRAY';
+        return $made->($v);
     };
     $f->{methods}{'stock.picking.message_post'} = sub ($fk, $args, $kw) {
         push @{ $fk->{posted} }, [ ( ref $args->[0] ? $args->[0][0] : $args->[0] ), $kw->{body}, $kw ];
@@ -171,11 +209,15 @@ sub new ($class, %args) {
         };
     };
     $f->{methods}{'stock.backorder.confirmation.process_cancel_backorder'} = $process->( 'stock.backorder.confirmation', skip_backorder => 1 );
-    $f->{methods}{'stock.backorder.confirmation.process'}                  = $process->( 'stock.backorder.confirmation', skip_backorder => 1 );
+    $f->{methods}{'stock.backorder.confirmation.process'}                  = $process->( 'stock.backorder.confirmation', skip_backorder => 1, make_backorder => 1 );
     $f->{methods}{'stock.immediate.transfer.process'}                      = $process->( 'stock.immediate.transfer', skip_immediate => 1 );
     $f->{methods}{'expiry.picking.confirmation.process'}                   = $process->( 'expiry.picking.confirmation', skip_expired => 1 );
     $f->{methods}{'stock.picking.action_assign'} = sub ($fk, $args, $kw) {
-        $fk->record( 'stock.picking', $_ )->{state} = 'assigned' for @{ $args->[0] };
+        for my $pid ( @{ $args->[0] } ) {
+            my $open = grep { ( $_->{picking_id} // 0 ) == $pid && ( $_->{state} // '' ) =~ /\A(?:confirmed|partially_available)\z/ } values %{ $fk->{data}{'stock.move'} };
+            if ($open) { _reserve( $fk, $pid ) }
+            else       { $fk->record( 'stock.picking', $pid )->{state} = 'assigned' if ( $fk->record( 'stock.picking', $pid )->{state} // '' ) !~ /\A(?:done|cancel)\z/ }
+        }
         return 1;
     };
     # a reserved line that goes releases what it reserved
@@ -255,6 +297,7 @@ sub _validate ($fk, $pid, %skip) {
     }
     for my $l (@lines) {
         next if ( $l->{state} // '' ) eq 'done' || !( $l->{qty_done} // 0 );
+        _release( $fk, $l, keep => 1 );
         _move_quant( $fk, $l->{product_id}, $l->{lot_id}, $l->{location_id}, $l->{package_id}, -$l->{qty_done} );
         _move_quant( $fk, $l->{product_id}, $l->{lot_id}, $l->{location_dest_id}, $l->{result_package_id}, $l->{qty_done} );
         $l->{state} = 'done';
@@ -277,6 +320,7 @@ sub _validate ($fk, $pid, %skip) {
     }
     $pk->{state} = 'done';
     $pk->{date_done} = '2026-10-13 12:00:00';
+    _backorder( $fk, $pk, \@moves, \@lines ) if $skip{make_backorder};
     if ( my $push = delete $fk->{push}{$pid} ) {
         # the push rule: a delivery for what the pick moved, its moves carrying the sale lines
         my $did = $fk->insert( 'stock.picking', { name => "WH/OUT/$push->{num}", origin => $pk->{origin}, state => 'assigned', picking_type_id => 2,
@@ -305,6 +349,84 @@ sub _recompute_delivered ($fk) {
         }
         $sl->{qty_delivered} = $q;
     }
+    return;
+}
+
+# --- reservation ------------------------------------------------------------------
+# Odoo's reservation as far as the stock operations see it: each move that is confirmed or partly reserved takes
+# free stock (quantity less reserved, positive) from its source location or a child of it, in quant order, as
+# move lines holding reserved_uom_qty; the move reads assigned, partially_available or confirmed, and the picking
+# assigned when any move holds something (move_type direct).
+sub _under ($fk, $loc, $root) {
+    while ($loc) {
+        return 1 if $loc == $root;
+        $loc = $fk->record( 'stock.location', $loc )->{location_id};
+    }
+    return 0;
+}
+
+sub _reserve ($fk, $pid) {
+    my $pk = $fk->record( 'stock.picking', $pid );
+    for my $m ( sort { $a->{id} <=> $b->{id} } grep { ( $_->{picking_id} // 0 ) == $pid && ( $_->{state} // '' ) =~ /\A(?:confirmed|partially_available)\z/ } values %{ $fk->{data}{'stock.move'} } ) {
+        my $have = 0;
+        $have += $_->{reserved_uom_qty} // 0 for grep { ( $_->{move_id} // 0 ) == $m->{id} } values %{ $fk->{data}{'stock.move.line'} };
+        my $need = $m->{product_uom_qty} - $have;
+        for my $q ( sort { $a->{id} <=> $b->{id} } values %{ $fk->{data}{'stock.quant'} } ) {
+            last if $need < 0.001;
+            next if $q->{product_id} != $m->{product_id} || !_under( $fk, $q->{location_id}, $m->{location_id} );
+            my $free = $q->{quantity} - ( $q->{reserved_quantity} // 0 );
+            next if $free < 0.001;
+            my $take = $free < $need ? $free : $need;
+            my $lid = $fk->insert( 'stock.move.line', { product_id => $m->{product_id}, lot_id => $q->{lot_id}, package_id => $q->{package_id},
+                location_id => $q->{location_id}, location_dest_id => $m->{location_dest_id}, reserved_uom_qty => $take, qty_done => 0,
+                move_id => $m->{id}, picking_id => $pid, product_uom_id => $m->{product_uom}, state => 'assigned',
+                create_date => '2026-10-13 12:00:00', create_uid => 2, write_date => '2026-10-13 12:00:00', write_uid => 2 } );
+            push @{ $m->{move_line_ids} }, $lid;
+            $q->{reserved_quantity} = ( $q->{reserved_quantity} // 0 ) + $take;
+            $have += $take;
+            $need -= $take;
+        }
+        $m->{state} = $have + 0.001 >= $m->{product_uom_qty} ? 'assigned' : $have > 0 ? 'partially_available' : 'confirmed';
+    }
+    my @states = map { $_->{state} // '' } grep { ( $_->{picking_id} // 0 ) == $pid } values %{ $fk->{data}{'stock.move'} };
+    $pk->{state} = ( grep { /\A(?:assigned|partially_available)\z/ } @states ) ? 'assigned' : 'confirmed';
+    return;
+}
+
+# let go of what a move line reserved; keep => 1 leaves the line (it is being validated)
+sub _release ($fk, $l, %o) {
+    if ( ( $l->{reserved_uom_qty} // 0 ) > 0 ) {
+        my ($q) = grep { $_->{product_id} == $l->{product_id} && ( $_->{lot_id} // 0 ) == ( $l->{lot_id} // 0 ) && $_->{location_id} == $l->{location_id} && ( $_->{package_id} // 0 ) == ( $l->{package_id} // 0 ) }
+            values %{ $fk->{data}{'stock.quant'} };
+        if ($q) {
+            $q->{reserved_quantity} -= $l->{reserved_uom_qty};
+            $q->{reserved_quantity} = 0 if $q->{reserved_quantity} < 0;
+        }
+    }
+    delete $fk->{data}{'stock.move.line'}{ $l->{id} } if !$o{keep};
+    return;
+}
+
+# the remainder of a validated picking, as Odoo's backorder wizard "create" makes it: a new picking of the
+# same type holding a move of what was short, which reserves at once when its type does
+sub _backorder ($fk, $pk, $moves, $lines) {
+    my @short;
+    for my $m (@$moves) {
+        next if ( $m->{state} // '' ) eq 'cancel';
+        my $done = $m->{quantity_done} // 0;
+        push @short, [ $m, $m->{product_uom_qty} - $done ] if $m->{product_uom_qty} - $done > 0.001;
+    }
+    return if !@short;
+    my $bid = $fk->insert( 'stock.picking', { name => "$pk->{name}-001", origin => $pk->{origin}, state => 'confirmed', picking_type_id => $pk->{picking_type_id},
+        location_id => $pk->{location_id}, location_dest_id => $pk->{location_dest_id}, backorder_id => $pk->{id}, create_date => '2026-10-13 12:00:00' } );
+    for my $s (@short) {
+        my ( $m, $rest ) = @$s;
+        $fk->insert( 'stock.move', { name => $m->{name}, product_id => $m->{product_id}, product_uom_qty => $rest, quantity_done => 0, product_uom => $m->{product_uom},
+            location_id => $m->{location_id}, location_dest_id => $m->{location_dest_id}, picking_id => $bid, state => 'confirmed', move_orig_ids => [], move_dest_ids => [], move_line_ids => [] } );
+        $m->{product_uom_qty} -= $rest;
+    }
+    my $type = $fk->record( 'stock.picking.type', $pk->{picking_type_id} );
+    _reserve( $fk, $bid ) if $type && ( $type->{reservation_method} // '' ) eq 'at_confirm';
     return;
 }
 
