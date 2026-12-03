@@ -10,6 +10,8 @@ use Odoo::Error;
 use Odoo::Commands qw(x2m_create);
 use Odoo::Ops::Journal;
 use Odoo::Ops::Profile;
+use Odoo::Ops::Stock::Pickings;
+use Odoo::Ops::Stock::Cancel;
 use parent 'Odoo::Ops::Operation';
 
 =head1 NAME
@@ -45,6 +47,18 @@ A validated picking cannot be un-validated; the undo of a transfer is
 the opposite transfer, which the operation plans as its own change
 when asked (C<reverse>).
 
+C<stop> is C<validated> (the default: everything above) or C<reserved>. With
+C<stop: reserved> the transfer is planned and approved as before, the picking
+is created, and Odoo is asked to reserve it (C<action_confirm>, then
+C<action_assign>); it is not validated. The answer is the picking id, name and
+state and, per move, the quantity reserved against the quantity planned. A
+move Odoo reserved short is reported as short: it is not an error, and OOM
+decides nothing about it. Odoo chooses what it reserves, so a row names a
+product and a quantity and no lot or package (a row that names one is refused
+at plan). The revert of such a transfer cancels the picking
+(L<Odoo::Ops::Stock::Cancel>) and is refused, naming the picking, if it has been done since. A reserved
+picking is validated or cancelled by id with C<stock.validate> and C<stock.cancel>.
+
 =cut
 
 my $EPS = 0.001;
@@ -73,9 +87,10 @@ sub change ($op, %t) {
             quantity   => 0 + sprintf( '%.3f', $t{quantity} ),
             note       => $t{note},
             expect     => $t{expect} // [],    # [ { quant => id, quantity => after } ]
+            ( ( $t{stop} // '' ) eq 'reserved' ? ( stop => 'reserved' ) : () ),
         },
-        irreversible => 'a validated transfer is undone by the opposite transfer (oom-ops revert, or reverse=<journal>)',
-        calls        => [ __PACKAGE__->calls ],
+        ( ( $t{stop} // '' ) eq 'reserved' ? () : ( irreversible => 'a validated transfer is undone by the opposite transfer (oom-ops revert, or reverse=<journal>)' ) ),
+        calls        => [ __PACKAGE__->calls( stop => $t{stop} ) ],
     };
 }
 
@@ -87,8 +102,17 @@ C<calls> so its operation's scope is checked when the plan is made.
 
 =cut
 
-sub calls ($class) {
+sub calls ($class, %o) {
     return (
+        ( ( $o{stop} // '' ) eq 'reserved' ? (
+            ( map { [ 'stock.picking', $_ ] } qw(create action_confirm action_assign message_post read) ),
+            [ 'stock.move', 'search_read' ],
+            [ 'stock.move.line', 'search_read' ],
+            [ 'stock.location', 'read' ],
+            [ 'stock.picking.type', 'search' ],
+            [ 'product.product', 'read' ],
+        ) : () ),
+        ( ( $o{stop} // '' ) eq 'reserved' ? () : (
         ( map { [ 'stock.picking', $_ ] } qw(create action_confirm button_validate message_post read) ),
         [ 'stock.move', 'search_read' ],
         ( map { [ 'stock.move.line', $_ ] } qw(search create unlink) ),
@@ -96,6 +120,7 @@ sub calls ($class) {
         [ 'stock.location', 'read' ],
         [ 'stock.picking.type', 'search' ],
         [ 'product.product', 'read' ],
+        ) ),
     );
 }
 
@@ -118,6 +143,19 @@ sub undo_change ($class, $e) {
     my $v = $e->{vals};
     return ( undef, "journal entry $e->{seq} is not a transfer: nothing to undo" )
         if ref $v ne 'HASH' || !$v->{from} || !$v->{to};
+    # a transfer that stopped at reserved is undone by cancelling its picking; stock.cancel refuses it at apply
+    # when the picking has been done since
+    if ( ( $v->{stop} // '' ) eq 'reserved' ) {
+        my $pid = $e->{id};
+        return ( undef, "journal entry $e->{seq} did not record the picking it made: nothing to cancel" ) if !$pid;
+        my $name = ref $e->{returned} eq 'HASH' ? $e->{returned}{name} : $e->{returned};
+        return (
+            {   %{ Odoo::Ops::Stock::Cancel->change( id => $pid, name => $name // "picking $pid", state => undef,
+                    reason => 'cancel ' . ( $name // "picking $pid" ) . " (id $pid), the reserved transfer $e->{key}: what it reserved is let go; refused if it has been done since" ) },
+                bucket => 'undo-reserve', key => 'reverse:' . ( $e->{key} // $e->{seq} ), undoes => $e->{seq},
+            },
+        );
+    }
     my $pkg = $v->{package} || $v->{result_package} || ( $v->{lines} && grep { $_->{package} || $_->{result_package} } @{ $v->{lines} } );
     return (
         {   bucket => 'reverse', action => 'custom', handler => $e->{handler}, kind => 'transfer',
@@ -179,6 +217,7 @@ sub params ($class) {
     {   from   => { type => 'str', required => 1, help => 'complete name of the source location, e.g. WH/Stock/Bay A' },
         to     => { type => 'str', required => 1, help => 'complete name of the destination, e.g. WH/Stock/Bay B' },
         reason => { type => 'str', required => 1, help => 'why: goes on the transfer as its note' },
+        stop   => { type => 'str', default => 'validated', help => 'validated (the default) validates the transfer; reserved creates it, asks Odoo to reserve it and stops, for stock.validate or stock.cancel to finish by id' },
         lines  => { type => 'rows', required => 1, max => 50,
             row  => { product => 'str', lot => 'str?', quantity => 'str', package => 'str?', result_package => 'str?' },
             help => 'product is a default_code, lot a lot name, package and result_package package names, quantity a positive number; a package moved whole names it as both package and result_package' },
@@ -207,6 +246,12 @@ sub scope_for ($self, $phase) {
         my $pm = $self->physical_model('picking');
         $s->{$pm} = [ sort( @{ $s->{$pm} }, qw(action_confirm button_validate message_post) ) ];
         $s->{ $self->physical_model('quant') } = [ sort( @{ $s->{ $self->physical_model('quant') } // [] }, 'read' ) ];
+        # a revert builds the scope with no parameters, and the revert of a reserved transfer is a cancel: both
+        if ( ( $self->param('stop') // 'reserved' ) eq 'reserved' ) {
+            $s->{$pm} = [ sort( @{ $s->{$pm} }, qw(action_assign action_cancel search_read) ) ];
+            my $ml = $self->physical_model('move_line');
+            $s->{$ml} = [ sort( @{ $s->{$ml} // [] }, 'search_read' ) ];
+        }
     }
     return $s;
 }
@@ -216,6 +261,8 @@ sub plan ($self) {
     my $v = $p->validate( $self->client );
     Odoo::Error->throw( kind => 'refused', code => 'profile', message => 'stock profile does not match this server: ' . join( '; ', @{ $v->{missing} } ) ) if !$v->{ok};
     my $f   = sub ($lm, $lf) { $p->field( $lm => $lf ) };
+    my $stop = $self->param('stop') // 'validated';
+    Odoo::Error->throw( kind => 'usage', message => "stock.transfer: stop is 'validated' or 'reserved', got '$stop'" ) if $stop !~ /\A(?:validated|reserved)\z/;
     my %at;
     for my $which (qw(from to)) {
         my $rows = $self->model('location')->search_read( [ [ $f->( location => 'complete_name' ), '=', $self->param($which) ] ], [ 'id', $f->( location => 'usage' ) ], limit => 1 );
@@ -237,6 +284,9 @@ sub plan ($self) {
         my $pr = $self->client->model('product.product')->search_read( [ [ 'default_code', '=', $r->{product} ] ], [ 'id', 'display_name' ] );
         Odoo::Error->throw( kind => 'usage', message => "stock.transfer: lines row $n: no product with default_code '$r->{product}'" ) if @$pr != 1;
         my %l = ( product => $pr->[0]{id}, product_name => $pr->[0]{display_name}, quantity => 0 + $q );
+        Odoo::Error->throw( kind => 'usage', message => "stock.transfer: lines row $n: stop=reserved leaves the choice of lot and package to Odoo's reservation; leave lot, package and result_package out of the row",
+            fix => 'name the product and the quantity only, or stop=validated to move a named lot or package' )
+            if $stop eq 'reserved' && grep { defined $r->{$_} } qw(lot package result_package);
         if ( defined $r->{lot} ) {
             my $lots = $self->model('lot')->search_read( [ [ $f->( lot => 'name' ), '=', $r->{lot} ], [ $f->( lot => 'product' ), '=', $l{product} ] ], ['id'] );
             Odoo::Error->throw( kind => 'usage', message => "stock.transfer: lines row $n: no lot '$r->{lot}' of $r->{product}" ) if @$lots != 1;
@@ -268,9 +318,10 @@ sub plan ($self) {
         bucket => 'transfer', key => 'transfer:' . $self->param('from') . '>' . $self->param('to'),
         reason => "$names from " . $self->param('from') . ' to ' . $self->param('to'),
         from => $at{from}, from_name => $self->param('from'), to => $at{to}, to_name => $self->param('to'),
-        lines => \@lines, quantity => $total, note => $self->param('reason'), expect => \@expect_rows,
+        lines => \@lines, quantity => $total, note => $self->param('reason'), expect => $stop eq 'reserved' ? [] : \@expect_rows, stop => $stop,
     ) } );
     $plan->note( scalar(@lines) . ' line(s) from ' . $self->param('from') . ' to ' . $self->param('to') . '; reason: ' . $self->param('reason') );
+    $plan->note('stop=reserved: the picking is made and reserved by Odoo, and not validated; stock.validate or stock.cancel finishes it by id') if $stop eq 'reserved';
     return $plan;
 }
 
@@ -321,9 +372,12 @@ sub apply ($class, $client, $c, $profile) {
             $f->( move => 'destination' ) => $v->{to},
         } ) } @products ],
     );
-    $pick{ $f->( picking => 'immediate' ) } = JSON::PP::true if $f->( picking => 'immediate' );
+    my $reserve_only = ( $v->{stop} // '' ) eq 'reserved';
+    # 16: an immediate transfer reserves nothing; a transfer that stops at reserved is not one
+    $pick{ $f->( picking => 'immediate' ) } = JSON::PP::true if $f->( picking => 'immediate' ) && !$reserve_only;
     my $pid = $picking->create( \%pick );
     $picking->call( 'action_confirm', [ [$pid] ] );
+    return $class->_reserved( $client, $p, $c, $pid ) if $reserve_only;
     # SA6: the move ids are looked up after confirming, never assumed
     my %mv;
     for my $m ( @{ $move->search_read( [ [ $f->( move => 'picking' ), '=', $pid ] ], [ 'id', $f->( move => 'product' ) ] ) } ) {
@@ -371,6 +425,30 @@ sub apply ($class, $client, $c, $profile) {
         $ok = 0 if abs( $now - $e->{quantity} ) > $EPS;
     }
     return { id => $pid, after => ( $ok ? { %$after, quants => \%got } : undef ), returned => $after->{ $f->( picking => 'name' ) } };
+}
+
+# stop: reserved. Odoo reserves (confirmation did, for a type that reserves at confirmation; action_assign does
+# the rest); what it holds is reported against what was planned. A short move is a fact, never a failure.
+sub _reserved ($class, $client, $p, $c, $pid) {
+    my $v       = $c->{vals};
+    my $f       = sub ($lm, $lf) { $p->field( $lm => $lf ) };
+    my $picking = $client->model( $p->model_name('picking') );
+    $picking->call( 'action_assign', [ [$pid] ] );
+    if ( $v->{note} ) {
+        eval { $picking->call( 'message_post', [$pid], body => $v->{note}, message_type => 'comment', subtype_xmlid => 'mail.mt_note' ) };
+    }
+    my $after = $picking->read_one( $pid, [ $f->( picking => 'name' ), $f->( picking => 'state' ) ] );
+    my $moves = Odoo::Ops::Stock::Pickings->moves( $client, $p, $pid );
+    my %answer = (
+        pickings => [ { id => $pid, name => $after->{ $f->( picking => 'name' ) }, state => $after->{ $f->( picking => 'state' ) }, moves => $moves } ],
+        name     => $after->{ $f->( picking => 'name' ) },
+        state    => $after->{ $f->( picking => 'state' ) },
+        short    => ( grep { $_->{short} } @$moves ) ? JSON::PP::true : JSON::PP::false,
+        moves    => $moves,
+    );
+    # reserved or waiting for stock: either is an open picking the caller finishes; done, cancelled or draft is not what was asked
+    my $ok = ( $answer{state} // '' ) =~ /\A(?:assigned|confirmed|waiting|partially_available)\z/;
+    return { id => $pid, after => ( $ok ? { name => $answer{name}, state => $answer{state}, moves => $moves } : undef ), returned => \%answer };
 }
 
 # the internal picking type of the warehouse that holds a location

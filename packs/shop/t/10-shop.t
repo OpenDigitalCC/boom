@@ -73,7 +73,7 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
 {
     my %packs = $reg->packs;
     ok( $packs{shop}, 'shop loads' );
-    is( $packs{shop}{version}, '1.4.0', 'version 1.4.0' );
+    is( $packs{shop}{version}, '1.5.0', 'version 1.5.0' );
     is_deeply( $packs{shop}{series}, [ 16, 18 ], 'it covers Odoo 16 and 18' );
     my @ops = grep { /^shop\./ } $reg->names;
     is_deeply( \@ops, [ map { "shop.$_" } qw(address addresses availability basket basket_from catalogue categories confirm delivery delivery_methods line order orders product) ], 'the fourteen operations, named shop.<op>' );
@@ -411,6 +411,12 @@ note "series $series";
     $r = $cats->( $ALICE, counts => 1 );
     my %n = map { $_->{id} => $_->{products} } @{ $r->{rows} };
     is_deeply( \%n, { 14 => 0, 6 => 2, 9 => 1, 8 => 0, 7 => 2, 11 => 1, 5 => 2, 10 => 1 }, 'with counts: the published, saleable products of a category and its children, a product in two children once' );
+    my $cat_all = shop( person( cfg(), $f, $ALICE ), 'shop.catalogue', page_size => 100 )->{count};
+    is( $r->{products_all}, $cat_all, 'with counts: products_all is shop.catalogue\'s count with no category' );
+    ok( $r->{products_all} > 0, '... and not an empty shop' );
+    is( $r->{products_uncategorised}, scalar( grep { !@{ $_->{public_categ_ids} // [] } } grep { $_->{sale_ok} && $_->{is_published} && ( !$_->{website_id} || $_->{website_id} == 1 ) } values %$T ), '... products_uncategorised are those with no public category' );
+    ok( $r->{products_uncategorised} > 0 && $r->{products_uncategorised} < $r->{products_all}, '... some, not all (the fixture has both)' );
+    ok( !exists $cats->($ALICE)->{products_all} && !exists $cats->($ALICE)->{products_uncategorised}, 'without counts neither total is in the report' );
     for my $login ( $ALICE, $BEN, $VIS ) {
         my $cr = $cats->( $login, counts => 1 );
         my @bad = grep { shop( person( cfg(), $f, $login ), 'shop.catalogue', category => $_->{id}, page_size => 100 )->{count} != $_->{products} } @{ $cr->{rows} };

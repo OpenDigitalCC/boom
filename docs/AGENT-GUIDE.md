@@ -398,10 +398,6 @@ An error prints on stderr as `oom-ops: kind/code: message`, then `fix: what to d
 oom-ops apply --conf $C --plan $P
 ```
 ```text
-oom-ops: refused/stale: plan is stale: live data differs from the before-image of change(s) 1 (mailing.mailing 545: reply_to: "Administrator" <admin@example.com> -> b@g10-1016.example.com) - re-plan
-fix: plan again (oom-ops run): the record changed between planning and applying
-```
-```text
 kind/code           meaning                                         what to do
 refused/stale       the record changed after the plan; the message names the fields (old -> new)  plan again, read the new plan, approve that one (a re-plan, never a retry of the same plan)
 refused/unknown-outcome  `resume` found a change whose request was sent and no answer came, and the change names no read that tells whether Odoo made it  look in Odoo, then `resume --assume-done KEY` or `--assume-not-done KEY`; the choice is journalled with your login
@@ -444,6 +440,10 @@ refused/blob        a large value the plan holds by reference (blobs/ in its run
 refused/idem-mismatch  the idem key belongs to a run made by another request (other operation, parameters or run)  give this request a key of its own
 refused/scope       an operation reached outside its declared scope a defect: report it, do not work around it
 refused/backorder-choice  stock: a validation opened the backorder wizard and no backorder was chosen; apply holds the change and names the moves short  validate again with backorder=create or backorder=cancel
+refused/expiry-choice  stock.validate: a validation opened the expiry wizard and allow_expired was not given; apply holds the change and the staged quantities are put back  validate again with allow_expired=1 if the expired lot may go
+refused/done        stock.cancel (and the revert of a reserved transfer): the picking is done and Odoo cannot cancel it  a done transfer is undone by a return, a separate operation
+refused/not-found   stock.cancel, stock.validate: the picking is gone since the plan  plan again with the ids that exist
+refused/not-reserved  stock.validate: the picking is not assigned any more  plan again; reserve it first (stock.transfer stop=reserved)
 refused/profile     the profile does not match this server          oom-ops doctor; the series is not probed
 refused/max         comms.send: more messages than max              raise max deliberately, naming the number
 refused/over-max    mailing.send: more addresses than --max         raise --max N deliberately, naming the number

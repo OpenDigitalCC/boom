@@ -35,6 +35,17 @@ effects:
     method: action_confirm
     effect: merges moves of one product with the same locations and reserves stock; the stock pack removes the reserved lines and stages its own
     evidence: live 2026-10-13 (stock.net on 19)
+  - on: call
+    method: action_assign
+    effect: after action_confirm, reserves what is free for each move not draft, cancelled or done (a move short stays partly reserved, the picking reads assigned when any move holds stock); raises "Nothing to check the availability for." when no move is open. A type that reserves at confirmation has reserved already; the call finishes the rest
+    evidence: source 19.0 8aa2b0a27 stock_picking.action_assign / action_cancel, stock_move._action_assign / _action_cancel; live 2026-12-03 on 19 (t/194-stock-55-live.t, a reserved transfer read assigned with 10 of 10 reserved, and assigned with 30 of 40 reserved for a short one)
+  - on: call
+    method: action_cancel
+    effect: on a reserved picking cancels every move and lets go of what it reserved (the move lines are unlinked, the quants' reserved quantity falls); a picking already cancelled is left as it is; a done picking is refused (UserError "You cannot cancel a stock move that has been set to 'Done'. Create a return in order to reverse the moves which took place.")
+    evidence: source 19.0 8aa2b0a27 stock_picking.action_assign / action_cancel, stock_move._action_assign / _action_cancel; live 2026-12-03 on 19 (t/194-stock-55-live.t, reserved 5 -> cancel, reserved 0; a done picking refused)
+  - on: validate
+    effect: a picking validated with the expiry wizard answered (expiry.picking.confirmation created with the action's context, then process) is done and the wizard's answer is the whole decision; the wizard is asked for every move line whose lot is past its expiry, reserved or picked
+    evidence: source 19.0 8aa2b0a27 product_expiry stock_picking._pre_action_done_hook / _check_expired_lots; live 2026-12-03 on 19 (t/194-stock-55-live.t, a reserved pallet whose lot expired after it was reserved validated with allow_expired, wizard answered)
 routes:
   validate_loop: { via: button_validate, why: returns True or a wizard action; same loop as 16 }
 probes: [acting_user_email, "module:product_expiry", "module:stock_account"]

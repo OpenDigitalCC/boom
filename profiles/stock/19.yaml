@@ -54,6 +54,7 @@ models:
       move_lines: move_line_ids
       sale: { name: sale_id, module: sale_stock }
       note: note
+      backorder: backorder_id
       created: create_date
   picking_type:
     model: stock.picking.type

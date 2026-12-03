@@ -236,6 +236,7 @@ my %order;
             is_deeply( [ @{ $row{$child} }{qw(name parent sequence)} ], [ "$stamp Shelf top", $parent, 1 ], '... the child names its parent' );
             is( $row{$child}{depth}, 1, '... one deeper' );
             is( $row{$parent}{products}, undef, '... products are null without counts' );
+            ok( !exists $r->{products_all} && !exists $r->{products_uncategorised}, '... and neither total is in the report' );
             my $c = run_as( $role => 'shop.categories', counts => 1 );
             my %cn = map { $_->{id} => $_->{products} } @{ $c->{rows} };
             is_deeply( [ @cn{ $parent, $child } ], [ 1, 1 ], '... with counts: the child holds P2 (P4 is unpublished), its parent counts its child\'s' );
@@ -243,6 +244,13 @@ my %order;
                 # every category's count is what shop.catalogue finds for it
                 my @bad = grep { run_as( $role => 'shop.catalogue', category => $_, page_size => 1 )->{count} != $cn{$_} } sort { $a <=> $b } keys %cn;
                 is_deeply( \@bad, [], "$role: every count agrees with shop.catalogue by category (" . scalar( keys %cn ) . ' categories)' );
+                # the totals (stock-55): All is the catalogue's count with no category; the rest are the published products in no category
+                my $all = run_as( $role => 'shop.catalogue', page_size => 1 )->{count};
+                is( $c->{products_all}, $all, "$role: products_all is shop.catalogue's count with no category ($all)" );
+                my $none = $odoo->model('product.template')->search( [ [ 'sale_ok', '=', JSON::PP::true ], [ 'is_published', '=', JSON::PP::true ],
+                    '|', [ 'website_id', '=', JSON::PP::false ], [ 'website_id', '=', $c->{website}{id} ], [ 'public_categ_ids', '=', JSON::PP::false ] ] );
+                is( $c->{products_uncategorised}, scalar(@$none), "$role: products_uncategorised are the published, saleable products in no category (" . scalar(@$none) . ')' );
+                ok( $c->{products_uncategorised} <= $c->{products_all}, '... and no more than All' );
             }
         }
     }

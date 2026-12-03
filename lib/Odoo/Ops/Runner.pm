@@ -346,13 +346,13 @@ sub apply ($class, $ctx, $plan, %opts) {
                     };
                     if ( !$ok ) {
                         my $err = $@;
-                        # Odoo asked which way a backorder goes and the change did not say: held, with the moves
-                        # short, for the caller to decide (the transfer stays staged)
-                        if ( blessed($err) && $err->isa('Odoo::Error') && $err->kind eq 'refused' && ( $err->code // '' ) eq 'backorder-choice' ) {
+                        # Odoo asked which way a backorder goes, or whether an expired lot may go, and the change did not say:
+                        # held, with the moves short or the lot named, for the caller to decide (the transfer stays staged)
+                        if ( blessed($err) && $err->isa('Odoo::Error') && $err->kind eq 'refused' && ( $err->code // '' ) =~ /\A(?:backorder|expiry)-choice\z/ ) {
                             $outcome = 'held';
                             $entry{reason} = $err->message . '; fix: ' . $err->fix;
-                            $entry{hold}   = 'backorder-choice';
-                            push @held, { seq => $c->{seq}, key => $c->{key}, bucket => $c->{bucket}, hold => 'backorder-choice', reason => $entry{reason} };
+                            $entry{hold}   = $err->code;
+                            push @held, { seq => $c->{seq}, key => $c->{key}, bucket => $c->{bucket}, hold => $err->code, reason => $entry{reason} };
                         }
                         else { $outcome = $fail->( $c, \%entry, $err ) }
                     }

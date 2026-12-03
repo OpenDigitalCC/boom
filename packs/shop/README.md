@@ -6,7 +6,7 @@ It is for the sites agent. Each operation lists its parameters, what its report 
 
 ```text
 packs/shop/
-  pack.yaml        name shop, version 1.4.0, series [16, 18]
+  pack.yaml        name shop, version 1.5.0, series [16, 18]
   lib/Odoo/Pack/Shop/*.pm
   t/               10-shop.t and 12-shop-3.t (offline, once for each series), 20-shop-live.t and 30-shop-latency-live.t
                    (shop16, and shop18 with ODOO_OOM_SHOP_NAME=shop18)
@@ -105,6 +105,8 @@ Report: `count` (all matches), `page`, `page_size`, `pages`, `currency` (`code`,
 The website's public product categories (`product.public.category`) as Odoo's own shop shows them, so a page can offer them as a filter whatever products it has read. Parameters: `website` (integer), `counts` (boolean, default 0).
 
 Report: `count`, `website` (`id`, `name`), `live`, and `rows`, one per category, a parent before its children and siblings in Odoo's order (`sequence`, then `name`, then `id`): `id`, `name`, `parent` (the parent's id, null for a top category), `sequence` (integer), `depth` (0 for a top category) and `products`. `products` is null; with `counts` it is the number of published, saleable products of the category and of its children, found by the same domain as `shop.catalogue` with `category` (a product in two children counts once), so the number agrees with `shop.catalogue`'s `count` for that category. A category of another website is not listed, nor is one whose parent is not.
+
+With `counts` the report also holds two totals for the whole shop, so a page can show "All (n)" without reading `shop.catalogue` a second time: `products_all`, the published, saleable products of the website, which is the `count` `shop.catalogue` gives with no `category`, and `products_uncategorised`, those of them with no public category. They are in the report with `counts` on, even when the website has no category, and in no report without it.
 
 Read as the person: Odoo lets a customer and the visitor login read `product.public.category` and the products (checked on shop16 and shop18, 02/12/2026), so the service credential is not used beyond naming the person. Counts cost one read of the published products' categories, however many categories there are.
 
