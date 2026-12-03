@@ -23,6 +23,7 @@ run t/89-migration-leftovers-live.t env ODOO_OOM_OPS_CONF="$OPS" ODOO_OOM_LIVE_I
 run t/94-stock-live.t env ODOO_OOM_OPS_CONF="$OPS" ODOO_OOM_LIVE_STOCK=1 prove -l t/94-stock-live.t
 run t/88-stock-dispatch-live.t env ODOO_OOM_OPS_CONF="$OPS" ODOO_OOM_LIVE_STOCK=1 prove -l t/88-stock-dispatch-live.t
 run t/194-stock-55-live.t env ODOO_OOM_OPS_CONF="$OPS" ODOO_OOM_LIVE_STOCK55=1 prove -l t/194-stock-55-live.t
+run t/196-stock-56-live.t env ODOO_OOM_OPS_CONF="$OPS" ODOO_OOM_LIVE_STOCK56=1 prove -l t/196-stock-56-live.t
 run t/35-core-user-live.t env ODOO_OOM_OPS_CONF="$OPS" ODOO_OOM_LIVE_USER=1 prove -l t/35-core-user-live.t
 run t/36-core-attach-live.t env ODOO_OOM_OPS_CONF="$OPS" ODOO_OOM_LIVE_ATTACH=1 prove -l t/36-core-attach-live.t
 printf "doctor: "; perl -Ilib bin/oom-ops doctor --conf "$OPS" 2>&1 | tail -1

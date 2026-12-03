@@ -154,6 +154,10 @@ for my $c (@cmds) {
     for my $c (qw(unknown-record no-active-field)) {
         like( $table, qr/^hold\/\Q$c\E[ \t]/m, "hold/$c is a row" );
     }
+    # the holds of stock.transfer stop=reserved naming a package or lot (docs/specs/stock-56.md), tabled in one row
+    for my $c (qw(no-match short-stock reserved-quant needs-17)) {
+        like( $table, qr/^hold\/no-match, hold\/short-stock, hold\/reserved-quant, hold\/needs-17[ \t].*\bstock\.transfer\b/m, "hold/$c is in the stock-56 row" );
+    }
     like( $table, qr/^refused\/exists[ \t]/m, 'refused/exists is a row' );
     for my $c (qw(state needs-approval untested no-mail not-recipient sent-before unknown-mailing archived no-tracking-image no-tracked-link)) {
         like( $table, qr/^refused\/\Q$c\E[ \t]/m, "refused/$c is a row" );

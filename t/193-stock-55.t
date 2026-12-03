@@ -62,8 +62,8 @@ ok( $reg->class_for($_), "$_ is registered" ) for qw(stock.validate stock.cancel
     ok( !exists $default->changes->[0]{vals}{stop}, 'the default plan is as it was: no stop in it' );
     like( $default->changes->[0]{irreversible}, qr/opposite transfer/, '... and still irreversible by the opposite transfer' );
     like( caught { run_op( $fake, 'stock.transfer', %where, stop => 'sideways', lines => [ { product => 'C40', quantity => '1' } ] ) }, qr/stop is 'validated' or 'reserved', got 'sideways'/, 'any other stop is usage' );
-    like( caught { run_op( $fake, 'stock.transfer', %where, stop => 'reserved', lines => [ { product => 'C40', quantity => '1', lot => 'LA' } ] ) },
-        qr/row 1: stop=reserved leaves the choice of lot and package to Odoo/, 'a row that names a lot is refused, naming the row' );
+    like( caught { run_op( $fake, 'stock.transfer', %where, stop => 'reserved', lines => [ { product => 'C40', quantity => '1', result_package => 'PAL-12' } ] ) },
+        qr/row 1: stop=reserved names a result_package only with a lot or a package/, 'a row that names only a result package is refused, naming the row (stock-56: a lot or package is reserved as named)' );
 
     my ( $r, $pid, $e ) = reserve( $fake, '30' );
     ok( $r->ok, 'applied' ) or diag why($r);

@@ -12,4 +12,8 @@ effects:
     fields: [package_id, result_package_id]
     effect: the "package in two places" refusal counts only quants holding stock, so a line that leaves a negative quant behind in the package's other location does not make validation refuse (on 16 it does)
     evidence: source 19.0 stock_move._action_done; live 2026-10-13 (the mirror reversal ACCEPTED on 19)
+  - on: create
+    fields: [quantity, package_id, lot_id, result_package_id]
+    effect: as 18, a move line made by hand with quantity (picked false) on a confirmed picking reserves the quant it names, the move and the picking read assigned, no action_assign
+    evidence: live 2026-12-03 (demo19, t/196-stock-56-live.t 47/47)
 probes: []

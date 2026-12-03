@@ -246,6 +246,25 @@ sub new ($class, %args) {
                 _move_quant( $fk, $vals->{product_id}, $vals->{lot_id}, $vals->{location_dest_id}, $vals->{result_package_id}, $vals->{qty_done} );
                 $lid;
             }
+            elsif ( $vals->{move_id} && ( $vals->{reserved_uom_qty} // 0 ) > 0 && !( $vals->{qty_done} // 0 ) && ( !$pk || ( $pk->{state} // '' ) !~ /\A(?:done|cancel)\z/ ) ) {
+                # 16, live: a move line made by hand with a reserved quantity is a line of its move and nothing more. The quant's
+                # reserved quantity and the move's state stay as they were: only Odoo's own assignment sets them
+                my $lid = $fk->_create( 'stock.move.line', { %$vals, state => 'assigned' } );
+                my $mv = $fk->record( 'stock.move', $vals->{move_id} );
+                push @{ $mv->{move_line_ids} }, $lid;
+                if ( $fk->{line_reserves} ) {
+                    # 17 and later (the fake is 16-shaped, so a test that stands for them sets line_reserves): the line's quantity
+                    # is the reservation, taken up on the quant it names, and the move and picking read assigned
+                    my ($q) = grep { $_->{product_id} == $vals->{product_id} && ( $_->{lot_id} // 0 ) == ( $vals->{lot_id} // 0 ) && $_->{location_id} == $vals->{location_id} && ( $_->{package_id} // 0 ) == ( $vals->{package_id} // 0 ) }
+                        values %{ $fk->{data}{'stock.quant'} };
+                    $q->{reserved_quantity} = ( $q->{reserved_quantity} // 0 ) + $vals->{reserved_uom_qty} if $q;
+                    my $have = 0;
+                    $have += $_->{reserved_uom_qty} // 0 for grep { ( $_->{move_id} // 0 ) == $mv->{id} } values %{ $fk->{data}{'stock.move.line'} };
+                    $mv->{state} = $have + 0.001 >= $mv->{product_uom_qty} ? 'assigned' : 'partially_available';
+                    $pk->{state} = 'assigned' if $pk;
+                }
+                $lid;
+            }
             else { $fk->_create( 'stock.move.line', $vals ) }
         } ref $v eq 'ARRAY' ? @$v : ($v);
         return ref $v eq 'ARRAY' ? \@made : $made[0];
@@ -260,6 +279,14 @@ sub new ($class, %args) {
             for my $o ( @{ $r->{move_orig_ids} // [] } ) {
                 my $om = $fk->{data}{'stock.move'}{$o} or next;
                 push @{ $om->{move_dest_ids} }, $id if !grep { $_ == $id } @{ $om->{move_dest_ids} // [] };
+            }
+        }
+        if ( exists $vals->{state} ) {
+            # the picking's state is computed from its moves: assigned when any holds stock
+            for my $pid ( grep { $_ } map { $fk->{data}{'stock.move'}{$_}{picking_id} } @$ids ) {
+                my @states = map { $_->{state} // '' } grep { ( $_->{picking_id} // 0 ) == $pid } values %{ $fk->{data}{'stock.move'} };
+                $fk->record( 'stock.picking', $pid )->{state} = ( grep { /\A(?:assigned|partially_available)\z/ } @states ) ? 'assigned' : 'confirmed'
+                    if ( $fk->record( 'stock.picking', $pid )->{state} // '' ) =~ /\A(?:confirmed|assigned)\z/;
             }
         }
         _recompute_delivered($fk) if exists $vals->{sale_line_id};
