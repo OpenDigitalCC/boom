@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.56) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.56) trixie; urgency=medium
 
   * stock-56: `stock.transfer stop=reserved` reserves a named package or lot (docs/specs/stock-56.md). The BOOM Lab wall display moves whole
     pallets and must show them as about to move; stock-55 let Odoo choose what it reserves, so a row that named a lot or package was refused.
