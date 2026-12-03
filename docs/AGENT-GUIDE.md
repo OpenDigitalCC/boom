@@ -444,6 +444,7 @@ refused/expiry-choice  stock.validate: a validation opened the expiry wizard and
 refused/done        stock.cancel (and the revert of a reserved transfer): the picking is done and Odoo cannot cancel it  a done transfer is undone by a return, a separate operation
 refused/not-found   stock.cancel, stock.validate: the picking is gone since the plan  plan again with the ids that exist
 refused/not-reserved  stock.validate: the picking is not assigned any more  plan again; reserve it first (stock.transfer stop=reserved)
+hold/no-match, hold/short-stock, hold/reserved-quant  stock.transfer stop=reserved: a row that names a package or lot finds no stock, too little unreserved, or a reserved quant in the source location; the reason names the row and nothing else is reserved in its place  give the package, lot and quantity the source holds free, or reserve what Odoo may choose (a row naming nothing)
 refused/profile     the profile does not match this server          oom-ops doctor; the series is not probed
 refused/max         comms.send: more messages than max              raise max deliberately, naming the number
 refused/over-max    mailing.send: more addresses than --max         raise --max N deliberately, naming the number
@@ -499,9 +500,8 @@ hold/unknown-purchase.order  purchase.confirm or purchase.cancel: no such purcha
 hold/unknown-account.move   account.post, account.cancel or account.draft: no such move  name one that exists
 refused/conf-differs  take-reset: the config already holds another url, db, login, credential or password_file than the link and form give  correct that line, or give the config of the instance the link is for; nothing was used up
 hold/invalid-token  take-reset or core.user reset-take: Odoo says the signup token is invalid (used, expired or unknown; its page does not say which)  ask for a new link (core.user action=reset)
-hold/not-a-reset-form  reset-take: the URL is not the reset page (a signup link, a login URL)  give the /web/reset_password link
+hold/not-a-reset-form, hold/db-mismatch  reset-take: the URL is not the reset page (a signup link, a login URL), or the link names another database or instance (url-mismatch)  give the /web/reset_password link of this instance, or use the config of the instance the link is for
 hold/login-mismatch  reset-take: --login is not the user the form names, or (hold/needs-login, on 19) the form names no user  give the login the form names; on 19 give --login
-hold/db-mismatch    reset-take: the link names another database or instance (url-mismatch)  use the config of the instance the link is for
 refused/archived    the mailing is archived                         oom-mailshot status ... --archived
 refused/not-recipient  the address has no trace of the mailing     oom-mailshot status ... --traces
 refused/no-mail     the address's trace is cancel, or the catcher holds no mail for it  oom-mailshot status ... --traces

@@ -246,6 +246,13 @@ sub new ($class, %args) {
                 _move_quant( $fk, $vals->{product_id}, $vals->{lot_id}, $vals->{location_dest_id}, $vals->{result_package_id}, $vals->{qty_done} );
                 $lid;
             }
+            elsif ( $vals->{move_id} && ( $vals->{reserved_uom_qty} // 0 ) > 0 && !( $vals->{qty_done} // 0 ) && ( !$pk || ( $pk->{state} // '' ) !~ /\A(?:done|cancel)\z/ ) ) {
+                # 16, live: a move line made by hand with a reserved quantity is a line of its move and nothing more. The quant's
+                # reserved quantity and the move's state stay as they were: only Odoo's own assignment sets them
+                my $lid = $fk->_create( 'stock.move.line', { %$vals, state => 'assigned' } );
+                push @{ $fk->record( 'stock.move', $vals->{move_id} )->{move_line_ids} }, $lid;
+                $lid;
+            }
             else { $fk->_create( 'stock.move.line', $vals ) }
         } ref $v eq 'ARRAY' ? @$v : ($v);
         return ref $v eq 'ARRAY' ? \@made : $made[0];
@@ -260,6 +267,14 @@ sub new ($class, %args) {
             for my $o ( @{ $r->{move_orig_ids} // [] } ) {
                 my $om = $fk->{data}{'stock.move'}{$o} or next;
                 push @{ $om->{move_dest_ids} }, $id if !grep { $_ == $id } @{ $om->{move_dest_ids} // [] };
+            }
+        }
+        if ( exists $vals->{state} ) {
+            # the picking's state is computed from its moves: assigned when any holds stock
+            for my $pid ( grep { $_ } map { $fk->{data}{'stock.move'}{$_}{picking_id} } @$ids ) {
+                my @states = map { $_->{state} // '' } grep { ( $_->{picking_id} // 0 ) == $pid } values %{ $fk->{data}{'stock.move'} };
+                $fk->record( 'stock.picking', $pid )->{state} = ( grep { /\A(?:assigned|partially_available)\z/ } @states ) ? 'assigned' : 'confirmed'
+                    if ( $fk->record( 'stock.picking', $pid )->{state} // '' ) =~ /\A(?:confirmed|assigned)\z/;
             }
         }
         _recompute_delivered($fk) if exists $vals->{sale_line_id};

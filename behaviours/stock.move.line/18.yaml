@@ -11,4 +11,8 @@ effects:
     fields: [package_id, result_package_id]
     effect: a partial take from a package must arrive loose (result_package_id false) or the package ends up in two places and validation refuses; the refusal counts only quants holding stock, so a negative counterpart does not trip it
     evidence: source 18.0 stock_move._action_done; the 16 rule live (SA8, SE2, 2026-10-13); not live on 18
+  - on: create
+    fields: [quantity, package_id, lot_id, result_package_id]
+    effect: a move line made by hand on a confirmed picking, naming a quant's package and lot with quantity (picked false), reserves that quant at once (the quant's reserved_quantity is raised by the quantity, the move reads assigned and so does the picking, with no call to action_assign, and a reservation Odoo made at confirmation on the move is unlinked first, which lets it go. stock.cancel lets the reservation go; stock.validate (picked set by button_validate) moves exactly the named quants
+    evidence: live 2026-12-03 (lab18, t/196-stock-56-live.t 47/47); source 18.0 stock_move_line.create (_synchronize_quant action="reserved")
 probes: []

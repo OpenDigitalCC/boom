@@ -1,3 +1,22 @@
+libodoo-oom-perl (0.56) UNRELEASED; urgency=medium
+
+  * stock-56: `stock.transfer stop=reserved` reserves a named package or lot (docs/specs/stock-56.md). The BOOM Lab wall display moves whole
+    pallets and must show them as about to move; stock-55 let Odoo choose what it reserves, so a row that named a lot or package was refused.
+    - A row that names a package, a lot or both is reserved as named. The plan reads the quants of the source location that match (package,
+      lot, product when given, a positive quantity not already reserved); the apply creates one move line per quant with its lot, package
+      and result package, and does not call `action_assign` for it. A row naming a package and no product or quantity is the whole package,
+      each quant at its full quantity, into the same package. Rows naming nothing still go to Odoo's reservation, as in stock-55.
+    - A row the named stock cannot cover is held and nothing else is reserved in its place, never another lot or package: `no-match`,
+      `short-stock`, `reserved-quant`; the rows that stand go on. The answer says per line which quant it took (`lines`). One product named
+      in one row and unnamed in another is a usage error. The revert is unchanged: it cancels the picking if not done.
+    - On 16 a move line made with `reserved_uom_qty` reserves nothing by itself, so the apply raises the quant's `reserved_quantity` and
+      writes the moves `assigned`; on 18 and 19 the line's `quantity` reserves the quant at once. `stock.validate` then moves exactly the pallet.
+    - The row of `lines` takes `product` and `quantity` as optional (still required without stop=reserved or without a named package or lot).
+      FakeOdoo's stock fixture takes a hand-made reserved move line as 16 does. `stock.move.line` behaviour rows for 16, 18 and 19 and MAPPER-SPEC
+      rows record what `t/196-stock-56-live.t` found (47/47 on each of 16, 18 and 19; 17 not probed).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 03 Dec 2026 18:20:00 +0000
+
 libodoo-oom-perl (0.55) trixie; urgency=medium
 
   * stock-55: a transfer that stops at reserved, and validate and cancel by id (docs/specs/stock-55.md). The BOOM Lab wall display shows the

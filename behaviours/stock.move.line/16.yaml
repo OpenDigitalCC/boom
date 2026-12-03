@@ -10,4 +10,8 @@ effects:
     fields: [package_id, result_package_id]
     effect: a partial take from a package must arrive loose (result_package_id false) or the package ends up in two places and validation refuses
     evidence: clone, then live (SA8, SE2); live 2026-10-13 (stock.net holds split-package)
+  - on: create
+    fields: [reserved_uom_qty, package_id, lot_id, result_package_id]
+    effect: a move line made by hand on a confirmed picking, naming a quant's package and lot with reserved_uom_qty, is a line of its move and no more - the quant's reserved_quantity stays as it was, the move stays confirmed and so does the picking, so Odoo still counts the stock free. It counts as reserved once the quant's reserved_quantity is raised by the line's quantity (a write on stock.quant) and the move's state is written assigned (the picking follows and reads assigned); stock.cancel then lets it go (reserved_quantity back to 0). An action_assign on the picking with such a line makes the move assigned and leaves the quant unreserved, and the cancel that follows is refused ("It is not possible to reserve more products ... than you have in stock"), so stock.transfer never calls action_assign for a named line
+    evidence: live 2026-12-03 (demo16, a probe, then t/196-stock-56-live.t 47/47); not read in the 16.0 source this session
 probes: []

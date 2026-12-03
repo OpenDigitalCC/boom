@@ -3168,13 +3168,47 @@ oom-ops run stock.transfer --conf $C --set from=WH/Stock --set to='WH/Stock/Bay 
   --set lines='[{"product":"C40","quantity":"10"}]'
 ```
 
-The picking is not an immediate transfer (on 16 an immediate transfer reserves nothing), and Odoo chooses what
-it reserves, so a row names a product and a quantity: a row that names a `lot`, a `package` or a
-`result_package` is refused at plan, naming the row. The change's `returned` holds the picking (`pickings`:
+The picking is not an immediate transfer (on 16 an immediate transfer reserves nothing). A row that names a
+product and a quantity leaves the choice to Odoo, which reserves what it likes; a row that names a `package` or
+a `lot` is reserved as named (below). A `result_package` alone, with neither, is refused at plan, naming the
+row. The change's `returned` holds the picking (`pickings`:
 `id`, `name`, `state`, and `moves`), and per move `planned`, `reserved` and `short`. A move Odoo reserved
 short is reported as short: it is not an error and nothing is decided for the caller (the picking reads
 whatever Odoo says it is, `assigned` on 16 when anything is held). The change is read back as verified while
 the picking is open (`assigned`, `confirmed`, `waiting`). It is journalled like every transfer.
+
+##### A named package or lot
+
+With `stop=reserved` a row may name what to reserve, for a caller that moves named pallets (a wall display
+shows the pallet about to move, and `stock.validate` later moves exactly that pallet):
+
+```bash
+oom-ops run stock.transfer --conf $C --set from=WH/Stock --set to='WH/Stock/Bay A' \
+  --set reason='pallet 7 to the bay' --set stop=reserved \
+  --set lines='[{"package":"PAL-7"},{"product":"C40","lot":"L2","quantity":"5"}]'
+```
+
+The plan reads the quants of `from` that match the row (the package and the lot when named, the product when
+given, a positive quantity) and the apply creates one move line per quant, with the quant's lot, its package
+and the result package, and does not call `action_assign` for it. A row that names a `package` and no
+`product` or `quantity` is the whole package: every quant in it, each at its full quantity, into the same
+package (a `result_package` in the row says another one). With a `product` and a `quantity` the quants that
+match are taken in order, and a package or lot with it leaves the result package as the row says (none:
+loose). A `lot` needs the `product`; a `quantity` needs the `product`. One product may not be both named and
+unnamed in one transfer (Odoo's own reservation would take the same stock): that is a usage error naming the
+product.
+
+A row the named stock cannot cover is held, with a reason that names the row, and nothing else is reserved in
+its place: never another lot, never another package. The other rows of the transfer go on. The holds are
+`no-match` (no quant of `from` has that package, lot and product with stock), `short-stock` (the unreserved
+quantity is less than the row's: the reason says how much is free) and `reserved-quant` (what matches is
+reserved already, or a quant of a whole package is: the reason names the quant). A quant that an earlier row
+of the same transfer has taken counts as reserved for a later one. The answer's `lines` say, per line,
+which quant it took (`quant`, `product`, `lot`, `package`, `result_package`, `quantity`) beside the usual
+`moves` of planned against reserved. The picking reads `assigned`, and `stock.validate` moves exactly what
+the lines name. Series: on 16 a move line made with `reserved_uom_qty` reserves nothing by itself, so the
+apply raises the quant's `reserved_quantity` and sets the move `assigned` (the picking follows); on 17 and
+later the line's `quantity`, not picked, is the reservation and Odoo does the rest.
 
 The revert of a transfer that stopped at reserved is `stock.cancel` of its picking: it let goes of the
 reservation. If the picking has been done since, the revert is refused at apply, naming the picking and
