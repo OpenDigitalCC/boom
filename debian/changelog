@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.55) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.55) trixie; urgency=medium
 
   * stock-55: a transfer that stops at reserved, and validate and cancel by id (docs/specs/stock-55.md). The BOOM Lab wall display shows the
     moves that are about to happen, reserved and not yet validated, and its demo mover built them with the plain client.
