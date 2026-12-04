@@ -1,3 +1,19 @@
+libodoo-oom-perl (0.57) UNRELEASED; urgency=medium
+
+  * stock-57: the picking `stock.transfer` creates is in `created`, and the transfer takes an `origin` (docs/specs/stock-57.md). Found when the BOOM Lab
+    demo mover moved onto `stock.transfer`: the picking id was only at `custom->[0]{returned}{pickings}[0]{id}`, and the origin could not be set.
+    - Every picking a transfer creates is in the apply result's `created` (`{ 'stock.picking' => [ids] }`) and in the change's `created` list in
+      `custom` as `{ model, id, name, state }`, for `validated` and `reserved` alike and for a transfer that makes several pickings; a transfer
+      whose rows are all held creates nothing. `custom` keeps what it returned, so no caller breaks.
+    - `stock.transfer` takes an optional `origin` (at most 64 characters; a longer or blank one is refused at plan time, named, never cut), the
+      picking's `origin`; without it the origin is the change key, as before. The plan shows it. `reason` still goes to the chatter note only.
+    - The change key is not the origin: it is held as the change's `key` in the plan and the journal, and nothing reads the picking's `origin` to
+      recognise a change (nothing did), so `origin` cannot disturb a repeat of the same transfer.
+    - `t/197-stock-57.t` offline (35 checks); `t/198-stock-57-live.t` live, proved on 18 (18/18); 16, 17 and 19 not proved live (their stacks were
+      down on 04/12/2026).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 04 Dec 2026 12:46:32 +0000
+
 libodoo-oom-perl (0.56) trixie; urgency=medium
 
   * stock-56: `stock.transfer stop=reserved` reserves a named package or lot (docs/specs/stock-56.md). The BOOM Lab wall display moves whole

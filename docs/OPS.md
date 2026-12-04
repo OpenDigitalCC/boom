@@ -579,8 +579,12 @@ fingerprint) covers the changes, not this commentary.
 
 `apply` prints the counts and what was made, and `result.json` carries the
 same: `created`, `written` and `unlinked` as `{ model => [ids] }` in
-journal order, and `custom: [ { key, kind, returned } ]` for each custom
-change done. `--json` prints the result object.
+journal order, and `custom: [ { key, kind, returned, created } ]` for each custom
+change done (`created`, `[ { model, id, name, state } ]`, is there when the change made
+records: a `core.action` or `core.wizard`, and the picking of every `stock.transfer`). A custom
+change that made a record also puts its id in `created` beside the creates, so a caller finds a
+transfer's picking in `created{'stock.picking'}` and need not know the path into `custom`.
+`--json` prints the result object.
 
 A change that fails says why on the screen, under the counts: one line
 `failed: <model> <id or key>: <Odoo's message, its first line>` per failed
@@ -3224,6 +3228,29 @@ The revert of a transfer that stopped at reserved is `stock.cancel` of its picki
 reservation. If the picking has been done since, the revert is refused at apply, naming the picking and
 saying Odoo cannot cancel a done picking; a done transfer is undone by a return. The reserved picking is
 finished by id with `stock.validate` or `stock.cancel`.
+
+#### The picking in `created`, and `origin`
+
+Every picking a `stock.transfer` creates is in the apply result's `created` (`{ 'stock.picking' => [ids] }`),
+for every `stop` and for a transfer that makes more than one picking, and in the change's `created` list in
+`custom` as `{ model => 'stock.picking', id, name, state }` (the same shape `core.action` gives). `custom`
+still carries what it returned, with the picking under `returned` as before, so no caller breaks. A transfer
+whose rows are all held creates no picking, and `created` has none of it. The journal line holds the picking
+as `id`.
+
+`stock.transfer` takes one more optional setting, `origin`: text of at most 64 characters, the picking's
+`origin` in Odoo, for a caller that wants to find its own pickings again (`--set origin='wallboard demo'`).
+Not given, the picking's origin is the change key (`transfer:FROM>TO`, cut to 64 characters), as before.
+A longer `origin` is refused at plan time (`stock.transfer: origin is N characters; the picking holds at
+most 64`), never cut; a blank one is refused too. The plan shows the origin in its notes and in the change.
+`reason` still goes to the picking's chatter note only.
+
+`origin` is a label and not the idempotency key. The change key (`transfer:FROM>TO`) is held as the change's
+`key` in the plan and in the journal, where the journal line also holds the picking's id; `origin` does not
+alter it, so the same transfer with the same key is the same change whatever its origin. Nothing reads the
+picking's `origin` back to recognise a change (no check did before this), so a caller may set it freely.
+Odoo 16, 17, 18 and 19 are alike in this; on 16 a row held `needs-17` is held as before and what 16 does
+create takes both changes.
 
 ### `stock.validate`: validate pickings by id
 

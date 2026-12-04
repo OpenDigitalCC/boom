@@ -68,6 +68,14 @@ revert of such a transfer cancels the picking
 (L<Odoo::Ops::Stock::Cancel>) and is refused, naming the picking, if it has been done since. A reserved
 picking is validated or cancelled by id with C<stock.validate> and C<stock.cancel>.
 
+Every picking a transfer creates is in the apply result's C<created> (C<< { 'stock.picking' => [ids] } >>)
+and in the change's own C<created> list in C<custom> (C<< { model, id, name, state } >>), for either C<stop>;
+C<custom> still carries what it returned. A transfer whose rows are all held creates nothing.
+
+C<origin> is optional text of at most 64 characters, the picking's C<origin>; a longer or blank one is refused at
+plan time. Not given, the origin is the change key. The key is the change's own C<key> (plan and journal) and
+C<origin> does not alter it; nothing reads the picking's C<origin> back to find a change.
+
 =cut
 
 my $EPS = 0.001;
