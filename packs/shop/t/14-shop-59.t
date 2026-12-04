@@ -97,7 +97,7 @@ for my $series ( 16, 18 ) {
     # ---- the pack
     {
         my %packs = $reg->packs;
-        is( $packs{shop}{version}, '1.7.0', "$series: version 1.7.0" );
+        is( $packs{shop}{version}, '1.8.0', "$series: version 1.8.0" );
         my $pw = $reg->class_for('shop.password');
         ok( $pw->immediate && !$pw->writes, 'shop.password is applied at once' );
         is_deeply( [ sort keys %{ $pw->params } ], ['token'], '... its password is a secret of the request, not a parameter' );

@@ -1,3 +1,14 @@
+libodoo-oom-perl (0.60) trixie; urgency=medium
+
+  * shop-60: the sign-up partner carries the website, the link's validity, and an order mail (docs/specs/shop-60.md). `shop.signup` and
+    `shop.guest_basket` create the partner with `website_id`, so Odoo builds the mailed link from the website's domain. `shop.signup`'s answer
+    gains `valid_hours` (the shorter of Odoo's two link validities; the series' defaults, 4 and 144, because the service login cannot read the
+    settings). `shop.confirm` takes `notify` (off by default): with the outcome `confirmed`, Odoo's own order confirmation mail goes to the
+    order's partner, a guest or a customer. The shop pack is 1.8.0.
+    - `packs/shop/t/16-shop-60.t` (new), `14-shop-59.t`, `10-shop.t` and `20-shop-live.t` (shop16, shop18).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 04 Dec 2026 22:00:00 +0000
+
 libodoo-oom-perl (0.59) trixie; urgency=medium
 
   * shop-59: sign-up and guest checkout in the shop pack (docs/specs/shop-59.md). `shop.signup` makes a portal customer through Odoo's own

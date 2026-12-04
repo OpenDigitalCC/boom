@@ -1,3 +1,11 @@
+shop 1.8.0
+  The sign-up partner carries the website, the link's validity, an order mail (docs/specs/shop-60.md). shop.signup and shop.guest_basket create
+  the partner with website_id, so Odoo builds a mailed link from the website's domain (no ir.default of res.partner.website_id is needed).
+  shop.signup's answer gains valid_hours: the shorter of auth_signup.reset_password.validity.hours and auth_signup.signup.validity.hours, or
+  the series' defaults (4 and 144, so 4) because the service login cannot read them. shop.confirm takes notify (off by default): with the
+  outcome confirmed, Odoo's own order confirmation mail goes to the order's partner (guest or customer), answered as notified; a short
+  order sends nothing.
+
 shop 1.7.0
   Sign-up and the guest's checkout (docs/specs/shop-59.md). New: shop.signup (a portal customer through Odoo's own portal wizard, Odoo's own
   mail, a known address answered the same with Odoo's own invitation mail again (the portal wizard's re-invite) and no new account, at most one mail an address in 10 minutes kept in the

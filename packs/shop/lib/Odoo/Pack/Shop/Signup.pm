@@ -24,7 +24,7 @@ has an account gets Odoo's own invitation mail again (the portal wizard's C<acti
 change whatever the address is, and its result says only that a link was sent, so the answer never says whether the address was
 known. At most one mail is sent to an address in 10 minutes; a second request inside that time gets the same answer and sends nothing.
 The bound is kept in the cache directory (one small file named by a digest of the instance and the address) and in the process's
-memory, never in Odoo. See F<packs/shop/README> for why the portal wizard serves and what the mailed link opens.
+memory, never in Odoo. The answer also carries C<valid_hours>, the shorter of Odoo's two link validities (the same whatever the address). The new partner carries the website (C<website_id>), so Odoo builds the mailed link from the website's domain. See F<packs/shop/README> for why the portal wizard serves and what the mailed link opens.
 
 =cut
 
@@ -40,7 +40,7 @@ sub params ($class) {
     };
 }
 sub read_scope ($class) {
-    Odoo::Pack::Shop::Common->scope( { website => [ 'read', 'search_read' ], 'res.users' => [ 'search', 'search_read', 'read' ], 'portal.wizard.user' => ['search_read'], 'sale.order' => ['onchange'] } );
+    Odoo::Pack::Shop::Common->scope( { website => [ 'read', 'search_read' ], 'res.users' => [ 'search', 'search_read', 'read' ], 'portal.wizard.user' => ['search_read'], 'sale.order' => ['onchange'], 'ir.config_parameter' => ['get_param'] } );
 }
 sub write_scope ($class) {
     return { 'res.partner' => ['create'], 'portal.wizard' => ['create'], 'portal.wizard.user' => [ 'write', 'action_grant_access', 'action_invite_again' ] };
@@ -96,13 +96,16 @@ sub plan ($self) {
     $plan->add( bucket => 'signup', action => 'custom', kind => 'signup', handler => 'shop.signup', model => 'res.partner', key => 'signup',
         vals => { name => $name, email => $email, website_id => $web->{id}, pricelist_id => Odoo::Pack::Shop::Common->public_pricelist($self) },
         calls => [ [ 'res.users', 'search_read' ], [ 'res.users', 'search' ], [ 'res.partner', 'create' ], [ 'portal.wizard', 'create' ],
-            [ 'portal.wizard.user', 'search_read' ], [ 'portal.wizard.user', 'write' ], [ 'portal.wizard.user', 'action_grant_access' ], [ 'portal.wizard.user', 'action_invite_again' ], [ 'res.users', 'read' ] ],
+            [ 'portal.wizard.user', 'search_read' ], [ 'portal.wizard.user', 'write' ], [ 'portal.wizard.user', 'action_grant_access' ], [ 'portal.wizard.user', 'action_invite_again' ], [ 'res.users', 'read' ], [ 'ir.config_parameter', 'get_param' ] ],
         line => "send the link Odoo mails to $email to make or open the account of $name (an invitation for a new address, a reset for one that has an account; at most one mail an address in 10 minutes)" );
     return $plan;
 }
 
-# What the answer is whatever happened: Odoo mailed a link, or the address was mailed a moment ago
-sub _answer ($self) { return { accepted => JSON::PP::true, says => 'we have sent a link to that address' } }
+# What the answer is whatever happened: Odoo mailed a link, or the address was mailed a moment ago. valid_hours is how long the link
+# lives: the shorter of Odoo's two settings, the same for a new address (signup) and a known one (reset).
+sub _answer ($client) {
+    return { accepted => JSON::PP::true, says => 'we have sent a link to that address', valid_hours => Odoo::Pack::Shop::Common->valid_hours($client) };
+}
 
 sub _file ($ctx, $email) {
     my $cfg = $ctx->config;
@@ -130,7 +133,7 @@ sub wants_ctx ($class) { 1 }
 
 sub apply_custom ($class, $client, $c, $ctx = undef) {
     my $v = $c->{vals};
-    my $answer = _answer($class);
+    my $answer = _answer($client);
     return { after => undef, returned => $answer } if $ctx && !_may_mail( $ctx, $v->{email} );
     my $C = 'Odoo::Pack::Shop::Common';
     my $acct = $C->account_of( $client, $v->{email} );
@@ -141,7 +144,9 @@ sub apply_custom ($class, $client, $c, $ctx = undef) {
         return { after => undef, returned => $answer };
     }
     # a consumer, as Odoo's b2c signup makes one: a partner of its own (no parent), the public pricelist (the public user's), no fiscal position
+    # the website is on the partner: Odoo builds a mailed link from the partner's website domain, else web.base.url
     my $pid = $client->model('res.partner')->create( { name => $v->{name}, email => $v->{email}, type => 'contact', is_company => JSON::PP::false,
+        ( $v->{website_id} ? ( website_id => $v->{website_id} ) : () ),
         ( $v->{pricelist_id} ? ( property_product_pricelist => $v->{pricelist_id} ) : () ) } );
     $C->grant_portal( $client, $pid, $v->{email} );
     return { after => undef, returned => $answer };
