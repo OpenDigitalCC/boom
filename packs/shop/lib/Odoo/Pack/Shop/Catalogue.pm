@@ -52,8 +52,7 @@ sub report ($self) {
     Odoo::Error->throw( kind => 'usage', message => 'shop.catalogue: page starts at 1' ) if $page < 1;
     Odoo::Error->throw( kind => 'usage', message => 'shop.catalogue: page_size is 1 to 100' ) if $size < 1 || $size > 100;
     my $web = $C->website($self);
-    my @dom = ( [ 'sale_ok', '=', JSON::PP::true ], [ 'is_published', '=', JSON::PP::true ],
-        '|', [ 'website_id', '=', JSON::PP::false ], [ 'website_id', '=', $web->{id} ] );
+    my @dom = $C->catalogue_domain($web);
     push @dom, [ 'public_categ_ids', 'child_of', $self->param('category') ] if defined $self->param('category');
     if ( length( my $q = $self->param('search') // '' ) ) {
         push @dom, '|', '|', [ 'name', 'ilike', $q ], [ 'default_code', 'ilike', $q ], [ 'description_sale', 'ilike', $q ];

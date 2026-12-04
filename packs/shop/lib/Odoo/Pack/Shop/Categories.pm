@@ -74,7 +74,7 @@ sub report ($self) {
         # the catalogue's own domain, less the category: one read, rolled up the tree (child_of is the category and its children)
         my $tm = $cl->model('product.template');
         my $rows = $tm->search_read(
-            [ [ 'sale_ok', '=', JSON::PP::true ], [ 'is_published', '=', JSON::PP::true ], '|', [ 'website_id', '=', JSON::PP::false ], [ 'website_id', '=', $web->{id} ] ],
+            [ $C->catalogue_domain($web) ],
             ['public_categ_ids'] );
         my %in;    # category => { template => 1 }, its own products
         for my $t (@$rows) { $in{$_}{ $t->{id} } = 1 for @{ $t->{public_categ_ids} // [] } }

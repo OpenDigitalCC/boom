@@ -1,3 +1,13 @@
+libodoo-oom-perl (0.58) trixie; urgency=medium
+
+  * shop-58: the shop's category totals share the catalogue's domain (docs/specs/shop-58.md). `shop.categories` with `counts` already reported
+    `products_all` and `products_uncategorised` (stock-55, the shop pack 1.5.0); the domain they count with was a copy of `shop.catalogue`'s.
+    It is now `Odoo::Pack::Shop::Common->catalogue_domain`, which both operations call, so the two cannot disagree. The shop pack is 1.6.0.
+    - `packs/shop/t/10-shop.t` also checks that All less the uncategorised is the products some category holds, and the shared domain;
+      `packs/shop/t/20-shop-live.t` (shop16, shop18) checks both totals against `shop.catalogue`.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 04 Dec 2026 17:30:00 +0000
+
 libodoo-oom-perl (0.57) trixie; urgency=medium
 
   * stock-57: the picking `stock.transfer` creates is in `created`, and the transfer takes an `origin` (docs/specs/stock-57.md). Found when the BOOM Lab

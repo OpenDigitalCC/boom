@@ -73,7 +73,7 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
 {
     my %packs = $reg->packs;
     ok( $packs{shop}, 'shop loads' );
-    is( $packs{shop}{version}, '1.5.0', 'version 1.5.0' );
+    is( $packs{shop}{version}, '1.6.0', 'version 1.6.0' );
     is_deeply( $packs{shop}{series}, [ 16, 18 ], 'it covers Odoo 16 and 18' );
     my @ops = grep { /^shop\./ } $reg->names;
     is_deeply( \@ops, [ map { "shop.$_" } qw(address addresses availability basket basket_from catalogue categories confirm delivery delivery_methods line order orders product) ], 'the fourteen operations, named shop.<op>' );
@@ -416,6 +416,10 @@ note "series $series";
     ok( $r->{products_all} > 0, '... and not an empty shop' );
     is( $r->{products_uncategorised}, scalar( grep { !@{ $_->{public_categ_ids} // [] } } grep { $_->{sale_ok} && $_->{is_published} && ( !$_->{website_id} || $_->{website_id} == 1 ) } values %$T ), '... products_uncategorised are those with no public category' );
     ok( $r->{products_uncategorised} > 0 && $r->{products_uncategorised} < $r->{products_all}, '... some, not all (the fixture has both)' );
+    is( $r->{products_all} - $r->{products_uncategorised}, scalar( grep { @{ $_->{public_categ_ids} // [] } } grep { $_->{sale_ok} && $_->{is_published} && ( !$_->{website_id} || $_->{website_id} == 1 ) } values %$T ),
+        '... a product in no category is in All and in uncategorised, and in no row: the rest are the ones some category holds' );
+    is_deeply( [ Odoo::Pack::Shop::Common->catalogue_domain( { id => 1 } ) ], [ [ 'sale_ok', '=', JSON::PP::true ], [ 'is_published', '=', JSON::PP::true ], '|', [ 'website_id', '=', JSON::PP::false ], [ 'website_id', '=', 1 ] ],
+        '... both operations take the one domain from Common' );
     ok( !exists $cats->($ALICE)->{products_all} && !exists $cats->($ALICE)->{products_uncategorised}, 'without counts neither total is in the report' );
     for my $login ( $ALICE, $BEN, $VIS ) {
         my $cr = $cats->( $login, counts => 1 );
