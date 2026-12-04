@@ -175,6 +175,19 @@ sub website ($class, $op) {
     return $op->{shop_website} = { id => $w->{id}, name => $w->{name}, warehouse_id => $wh, warehouse => name_of( $w->{warehouse_id} ), pricelist_id => id_of( $w->{pricelist_id} ), team_id => id_of( $w->{salesteam_id} ) };
 }
 
+=head2 catalogue_domain($web)
+
+The domain of the published, saleable products of the website (C<sale_ok>, C<is_published>, and no website or this one), as a
+list. C<shop.catalogue> builds on it and C<shop.categories> counts with it, so the two cannot disagree; each adds its own
+terms (a category, a search) after it.
+
+=cut
+
+sub catalogue_domain ($class, $web) {
+    return ( [ 'sale_ok', '=', JSON::PP::true ], [ 'is_published', '=', JSON::PP::true ],
+        '|', [ 'website_id', '=', JSON::PP::false ], [ 'website_id', '=', $web->{id} ] );
+}
+
 =head2 stock($op, \@variant_ids)
 
 Per variant, read live (never kept): C<< { variant, template, name, code, tracked, free, low, good, band, orderable, reason,
