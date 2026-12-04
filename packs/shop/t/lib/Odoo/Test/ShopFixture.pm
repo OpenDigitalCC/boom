@@ -48,14 +48,16 @@ sub world ($class = __PACKAGE__, %o) {
         series  => $o{series} // 16,
         secrets => { tester => 'pw' },
         fields  => {
-            'res.users'   => { login => $c->(), name => $c->(), partner_id => $m2o->('res.partner'), active => $bool->() },
+            'res.users'   => { login => $c->(), name => $c->(), partner_id => $m2o->('res.partner'), active => $bool->(), share => $bool->() },
+            'portal.wizard' => { partner_ids => $m2m->('res.partner') },
+            'portal.wizard.user' => { wizard_id => $m2o->('portal.wizard'), partner_id => $m2o->('res.partner'), email => $c->() },
             'res.partner' => { name => $c->(), commercial_partner_id => $m2o->('res.partner'), parent_id => $m2o->('res.partner'), type => $c->(), street => $c->(), street2 => $c->(),
                 city => $c->(), zip => $c->(), phone => $c->(), country_id => $m2o->('res.country'), active => $bool->(), display_name => $c->(),
-                email => $c->(), is_company => $bool->(), state_id => $m2o->('res.country.state') },
+                email => $c->(), is_company => $bool->(), state_id => $m2o->('res.country.state'), property_product_pricelist => $m2o->('product.pricelist') },
             'res.country' => { name => $c->(), code => $c->() },
             'res.country.state' => { name => $c->() },
             'res.currency' => { name => $c->(), symbol => $c->(), position => $c->(), decimal_places => $int->() },
-            'website' => { name => $c->(), warehouse_id => $m2o->('stock.warehouse'), pricelist_id => $m2o->('product.pricelist'), salesteam_id => $m2o->('crm.team'), sequence => $int->() },
+            'website' => { name => $c->(), domain => $c->(), warehouse_id => $m2o->('stock.warehouse'), pricelist_id => $m2o->('product.pricelist'), salesteam_id => $m2o->('crm.team'), sequence => $int->() },
             'crm.team' => { name => $c->() },
             'stock.warehouse' => { name => $c->() },
             'product.pricelist' => { name => $c->(), currency_id => $m2o->('res.currency') },
@@ -104,7 +106,7 @@ sub world ($class = __PACKAGE__, %o) {
             'crm.team' => [ { id => 2, name => 'Website' } ],
             'stock.warehouse' => [ { id => 1, name => 'My Company' }, { id => 2, name => 'Retail Shop' } ],
             'product.pricelist' => [ { id => 1, name => 'Public Pricelist', currency_id => 1 }, { id => 2, name => 'Consumer', currency_id => 1 }, { id => 3, name => 'Business', currency_id => 1 } ],
-            'website' => [ { id => 1, name => 'My Website', warehouse_id => 2, pricelist_id => 1, salesteam_id => 2, sequence => 1 } ],
+            'website' => [ { id => 1, name => 'My Website', domain => 'shop.example', warehouse_id => 2, pricelist_id => 1, salesteam_id => 2, sequence => 1 } ],
             'account.tax' => [ { id => 12, name => 'VAT included', price_include => JSON::PP::true }, { id => 10, name => 'VAT excluded', price_include => JSON::PP::false } ],
             'uom.uom' => [ { id => 1, name => 'Units', rounding => 1 }, { id => 12, name => 'kg', rounding => 0.001 } ],
             'product.ribbon' => [ { id => 4, html => 'New!', bg_color => 'blue', text_color => 'white', html_class => 'o_ribbon_left' } ],
@@ -135,12 +137,13 @@ sub world ($class = __PACKAGE__, %o) {
                 { id => 790, name => 'Alice Consumer (deliver)', commercial_partner_id => 70, parent_id => 70, type => 'delivery', street => '7 Hill View', city => 'Bath', zip => 'BA2' },
             ],
             'res.users' => [
-                { id => 2, login => 'tester', name => 'Tester', partner_id => 90, active => 1 },
-                { id => 3, login => 'shopsvc', name => 'Shop Service', partner_id => 90, active => 1 },
-                { id => 7, login => 'alice@x.example', name => 'Alice', partner_id => 70, active => 1 },
-                { id => 8, login => 'ben@bramble.example', name => 'Ben', partner_id => 71, active => 1 },
-                { id => 9, login => 'carol@y.example', name => 'Carol', partner_id => 72, active => 1 },
-                { id => 11, login => 'visitor@shop.example', name => 'Visitor', partner_id => 73, active => 1 },
+                { share => 0, id => 2, login => 'tester', name => 'Tester', partner_id => 90, active => 1 },
+                { share => 0, id => 3, login => 'shopsvc', name => 'Shop Service', partner_id => 90, active => 1 },
+                { share => 1, id => 7, login => 'alice@x.example', name => 'Alice', partner_id => 70, active => 1 },
+                { share => 1, id => 8, login => 'ben@bramble.example', name => 'Ben', partner_id => 71, active => 1 },
+                { share => 1, id => 9, login => 'carol@y.example', name => 'Carol', partner_id => 72, active => 1 },
+                { share => 1, id => 11, login => 'visitor@shop.example', name => 'Visitor', partner_id => 73, active => 1 },
+                { share => 1, id => 12, login => 'public', name => 'Public user', partner_id => 73, active => 0 },
             ],
             'delivery.carrier' => [
                 { id => 2, name => 'Standard courier', delivery_type => 'fixed', is_published => 1, website_published => 1 },
@@ -306,13 +309,13 @@ sub partner_head ($f, $partner) {
     my $c = $p->{commercial_partner_id} // $partner;
     my $biz = $c == 700;
     my $consumer = $c == 70;
-    return { pricelist_id => $biz ? 3 : $consumer ? 2 : 1, fiscal_position_id => $biz ? 1 : 0 };
+    return { pricelist_id => $p->{property_product_pricelist} // ( $biz ? 3 : $consumer ? 2 : 1 ), fiscal_position_id => $biz ? 1 : 0 };
 }
 
 # the invoice and delivery address Odoo gives a new order of a partner: its commercial partner's first invoice and delivery address, else the partner
 sub default_addresses ($f, $partner) {
     my $pr = $f->{data}{'res.partner'}{$partner} or return ( $partner, $partner );
-    my @kin = grep { ( $_->{active} // 1 ) && ( _id( $_->{parent_id} ) // 0 ) == $pr->{commercial_partner_id} } sort { $a->{id} <=> $b->{id} } values %{ $f->{data}{'res.partner'} };
+    my @kin = grep { ( $_->{active} // 1 ) && ( _id( $_->{parent_id} ) // 0 ) == ( $pr->{commercial_partner_id} // $pr->{id} ) } sort { $a->{id} <=> $b->{id} } values %{ $f->{data}{'res.partner'} };
     my ($inv) = grep { $_->{type} eq 'invoice' } @kin;
     my ($del) = grep { $_->{type} eq 'delivery' } @kin;
     return ( $inv ? $inv->{id} : $partner, $del ? $del->{id} : $partner );
@@ -513,6 +516,31 @@ sub install ($f) {
                 $fk->_unlink( 'stock.move.line', $_ ) for grep { $fk->{data}{'stock.move.line'}{$_} } @{ $m->{move_line_ids} // [] };
                 $m->{move_line_ids} = [];
             }
+        }
+        return JSON::PP::true;
+    };
+    # ---- Odoo's portal wizard makes a portal user and mails it; reset_password mails an existing one (the mails are kept in $f->{shop}{mails})
+    $f->{methods}{'portal.wizard.create'} = sub ( $fk, $margs, $kw ) {
+        my $vals = $margs->[0];
+        my @pids = map { @{ $_->[2] } } grep { ref $_ eq 'ARRAY' && $_->[0] == 6 } @{ $vals->{partner_ids} // [] };
+        my $wid = $fk->_create( 'portal.wizard', { partner_ids => [ [ 6, 0, \@pids ] ] } );
+        for my $pid (@pids) { $fk->_create( 'portal.wizard.user', { wizard_id => $wid, partner_id => $pid, email => $fk->{data}{'res.partner'}{$pid}{email} // '' } ) }
+        return $wid;
+    };
+    $f->{methods}{'portal.wizard.user.action_grant_access'} = sub ( $fk, $margs, $kw ) {
+        for my $lid ( @{ $margs->[0] } ) {
+            my $l = $fk->{data}{'portal.wizard.user'}{$lid};
+            my $uid = $fk->_create( 'res.users', { login => lc $l->{email}, name => $fk->{data}{'res.partner'}{ _id( $l->{partner_id} ) }{name}, partner_id => _id( $l->{partner_id} ), active => 1, share => 1 } );
+            push @{ $fk->{shop}{mails} }, { to => lc $l->{email}, kind => 'invitation', user => $uid };
+        }
+        return JSON::PP::true;
+    };
+    $f->{methods}{'portal.wizard.user.action_invite_again'} = sub ( $fk, $margs, $kw ) {
+        for my $lid ( @{ $margs->[0] } ) {
+            my $l = $fk->{data}{'portal.wizard.user'}{$lid};
+            my ($u) = grep { _id( $_->{partner_id} ) == _id( $l->{partner_id} ) } values %{ $fk->{data}{'res.users'} };
+            $fk->_fault('No account found') if !$u;
+            push @{ $fk->{shop}{mails} }, { to => $u->{login}, kind => 'reset', user => $u->{id} };
         }
         return JSON::PP::true;
     };

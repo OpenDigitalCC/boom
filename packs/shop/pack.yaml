@@ -1,6 +1,6 @@
 name: shop
-version: 1.6.0
+version: 1.7.0
 oom_min: "0.36"
 namespace: Odoo::Pack::Shop
 series: [16, 18]
-summary: The online shop as a web page needs it - catalogue, product, availability bands, the customer's basket, address, delivery and confirm - on Odoo 16 and 18.0, every price and every quantity Odoo's, every write scoped to the signed-in customer
+summary: The online shop as a web page needs it - catalogue, product, availability bands, the customer's basket, address, delivery and confirm, and sign-up, a password from a mailed link and a guest's basket by its access token - on Odoo 16 and 18.0, every price and every quantity Odoo's, every write scoped to the signed-in customer

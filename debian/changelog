@@ -1,3 +1,19 @@
+libodoo-oom-perl (0.59) trixie; urgency=medium
+
+  * shop-59: sign-up and guest checkout in the shop pack (docs/specs/shop-59.md). `shop.signup` makes a portal customer through Odoo's own
+    portal wizard (a known address gets the same answer, Odoo's own invitation mail again and no new account; one mail an address in 10 minutes, kept in
+    the pack's cache directory), `shop.password` takes the mailed token and a password that is a secret of the request, and
+    `shop.guest_basket` makes a guest's quotation under a new partner and answers its access token in the custom entry only.
+    `shop.basket`, `shop.line`, `shop.delivery_methods`, `shop.delivery` and `shop.confirm` take an optional `access_token` (visitor login
+    only; else `refused/not-yours`), and `shop.confirm` an `invite`. The shop pack is 1.7.0.
+    - Core: `Odoo::Ops::Pack->take_reset` (reset-take through Odoo's own form, for a pack); an `apply_custom` handler that sets
+      `wants_ctx` is given the run's context; a custom entry's `secret` keys reach the caller and are kept out of the journal and
+      `result.json`.
+    - The mailed link opens Odoo's own page, not the shop's `return_url`: that needs a mail-template or module change (not made).
+    - `packs/shop/t/14-shop-59.t` (new), `10-shop.t` and `20-shop-live.t` (shop16, shop18; mail caught by the mailcatcher).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 04 Dec 2026 19:30:00 +0000
+
 libodoo-oom-perl (0.58) trixie; urgency=medium
 
   * shop-58: the shop's category totals share the catalogue's domain (docs/specs/shop-58.md). `shop.categories` with `counts` already reported

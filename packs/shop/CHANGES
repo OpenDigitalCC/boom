@@ -1,3 +1,15 @@
+shop 1.7.0
+  Sign-up and the guest's checkout (docs/specs/shop-59.md). New: shop.signup (a portal customer through Odoo's own portal wizard, Odoo's own
+  mail, a known address answered the same with Odoo's own invitation mail again (the portal wizard's re-invite) and no new account, at most one mail an address in 10 minutes kept in the
+  pack's cache directory, refused/return-url for a host that is not the website's own), shop.password (immediate, the mailed token and a
+  password that is a secret of the request, taken through Odoo's reset form and proved by signing in; refused/token-invalid says only that
+  the link is not valid or has expired) and shop.guest_basket (a new partner for each guest order, priced as shop.basket_from, the access
+  token in the custom entry only). shop.basket, shop.line, shop.delivery_methods, shop.delivery and shop.confirm take an optional
+  access_token: with it, for the visitor login only, the order must carry the token (constant-time compare), else refused/not-yours.
+  shop.confirm takes invite (off by default): Odoo's own invitation for a guest's address with no account. pay.payable and pay.settle
+  take the guest's order by the same token. The mailed link opens Odoo's own page, not the shop's return_url: that needs a mail template
+  or module change, which the pack does not make (packs/shop/README.md).
+
 shop 1.6.0
   The shop's category totals take the catalogue's own domain (docs/specs/shop-58.md): shop.catalogue and shop.categories both build the
   published, saleable products of the website from Common->catalogue_domain, so products_all (and every category's count) cannot

@@ -32,9 +32,10 @@ sub params ($class) {
         quantity => { type => 'str', required => 1, help => 'the quantity wanted on the basket; 0 removes the line' },
         order    => { type => 'int', help => 'the basket to change (must be the customer\'s own draft quotation); default their current basket' },
         website  => { type => 'int', help => 'the website; default the first' },
+        access_token => { type => 'str', help => 'a guest\'s basket: the order\'s access token (shop.guest_basket gave it), for a request as the visitor login, in place of the customer\'s own; with order' },
     };
 }
-sub read_scope ($class) { Odoo::Pack::Shop::Common->scope( 'stock', 'basket' ) }
+sub read_scope ($class) { Odoo::Pack::Shop::Common->scope( 'stock', 'basket', 'visitor' ) }
 sub write_scope ($class) { { 'sale.order' => [ 'create', 'action_cancel' ], 'sale.order.line' => [ 'create', 'write', 'unlink' ] } }
 sub buckets ($class) {
     return [
@@ -51,9 +52,9 @@ sub plan ($self) {
     $C->need($self);
     my $v = $self->param('variant');
     my $q = $C->quantity( $self, $self->param('quantity') );
-    my $o = $C->target( $self, $self->param('order') );
+    my $o = $C->target( $self, $self->param('order'), $self->param('access_token') );
     my @mine = $o ? grep { !$_->{is_delivery} && $_->{variant} == $v } @{ $C->lines( $self, $o->{id} ) } : ();
-    my $plan = $self->new_plan;
+    my $plan = $self->new_plan( $C->plan_args($self) );
     my ($line) = @mine;
     if ( $q == 0 ) {
         if ( !@mine ) {
