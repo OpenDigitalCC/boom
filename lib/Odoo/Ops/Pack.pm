@@ -79,6 +79,8 @@ C<unreconcile>, C<statement_undo> and C<mail> (the changes of C<account.reconcil
 C<account.unreconcile>, C<account.statement_undo> and C<core.mail> in a pack's plan) and
 C<needs> (what the operation declares to call them), below.
 
+=item * This module's C<take_reset> (the password-reset page taken for a person who holds the token), below.
+
 =item * Its own namespace, C<Odoo::Pack::E<lt>NameE<gt>>.
 
 =back
@@ -328,6 +330,48 @@ sub service_read ($class, $op, $name, %params) {
     Odoo::Error->throw( kind => 'usage', message => 'pack operation ' . $op->op_name . ' reads as the service credential and does not declare acts_for' )
         if !$op->acts_for;
     return $class->_read( $op, $op->ctx->service_context, $name, %params );
+}
+
+=head2 take_reset($op, token =E<gt> T, password =E<gt> P)
+
+What C<core.user>'s C<reset-take> does, for a pack that is handed a password-reset (or signup) token and the new password by the
+person who holds them: Odoo's own reset page is read with the token (a public route, no login), its form is submitted with the
+password, and the password is proved by signing in with it where the form names the login (16 and 18). The password is used and
+kept nowhere: not in a plan, a journal, a note or the answer. A token that is unknown, used or expired is C<refused/token-invalid>
+and the error says nothing more; a password Odoo's policy refuses is C<refused/password-refused>, in Odoo's words. Answers
+C<< { ok =E<gt> 1, login =E<gt> L, verified =E<gt> 1|0 } >> (C<login> is undef where the series' form does not name it, and
+C<verified> is 0 then).
+
+=cut
+
+sub take_reset ($class, $op, %o) {
+    my ( $token, $password ) = @o{qw(token password)};
+    Odoo::Error->throw( kind => 'usage', message => 'take_reset needs a token and a password' )
+        if !defined $token || !length $token || !defined $password || !length $password;
+    require Odoo::Ops::ResetForm;
+    require Odoo::Transport::Session;
+    my $cfg    = $op->ctx->config;
+    my $db     = $cfg->get('db');
+    my $client = $op->client;
+    my $invalid = sub () { Odoo::Error->throw( kind => 'refused', code => 'token-invalid', message => 'the link is not valid or has expired',
+        fix => 'ask for a new link' ) };
+    my $web  = $client->web_session;
+    my $page = Odoo::Ops::ResetForm->read( $web, db => $db, token => $token );
+    $invalid->() if $page->{kind} ne 'form';
+    my $r = Odoo::Ops::ResetForm->submit( $web, $page, password => $password );
+    if ( !$r->{ok} ) {
+        my $why = Odoo::Ops::ResetForm->scrub( $r->{error} // 'Odoo refused the password', $token );
+        $why =~ s/\Q$password\E/***/g;
+        Odoo::Error->throw( kind => 'refused', code => 'password-refused', message => "Odoo refused the password: $why", fix => 'choose another password' );
+    }
+    my ( $login, $verified ) = ( $page->{login}, 0 );
+    if ( defined $login ) {
+        my $as = $client->web_session;
+        my $id = eval { Odoo::Transport::Session::require_signed_in( $as, $as->authenticate( $db, $login, $password ) ) };
+        $verified = $id && $id->{uid} ? 1 : 0;
+        eval { $as->destroy };
+    }
+    return { ok => 1, login => $login, verified => $verified };
 }
 
 =head2 file_stamp($path)

@@ -234,11 +234,13 @@ sub apply ($class, $ctx, $plan, %opts) {
         my ( %counts, %by_bucket, %refs, $verified, $not_verified, $stopped );
         my ( %created, %written, %unlinked, @custom, @failed, @unknown, @held );    # what the result reports back
         my $record = sub ( $c, $entry, $outcome ) {
+            my $secret = delete $entry->{secret};
             $refs{ $c->{ref} } = $entry->{id} if $outcome eq 'done' && defined $c->{ref};
             if ( $outcome eq 'done' ) {
                 my %made = ( create => \%created, write => \%written, unlink => \%unlinked );
                 push @{ $made{ $c->{action} }{ $c->{model} } }, $entry->{id} // $c->{id} if $made{ $c->{action} };
-                push @custom, { key => $c->{key}, kind => $c->{kind}, returned => $entry->{returned}, ( $entry->{created} ? ( created => $entry->{created} ) : () ) } if $c->{action} eq 'custom';
+                push @custom, { key => $c->{key}, kind => $c->{kind}, returned => ( $secret ? { %{ ref $entry->{returned} eq 'HASH' ? $entry->{returned} : {} }, %$secret } : $entry->{returned} ),
+                    ( $secret ? ( secret => [ sort keys %$secret ] ) : () ), ( $entry->{created} ? ( created => $entry->{created} ) : () ) } if $c->{action} eq 'custom';
                 # a created row that brought other records into being says which, in the summary as in the journal
                 push @custom, { key => $c->{key}, kind => 'made alongside', returned => { model => $c->{model}, id => $entry->{id} }, created => $entry->{created} }
                     if $c->{action} eq 'create' && ref $entry->{created} eq 'ARRAY' && @{ $entry->{created} };
@@ -728,7 +730,8 @@ sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
         # OOM_STRICT_CALLS=1 (the offline suite sets it): the apply may make only the calls the change declared
         local $Odoo::Ops::Guard::DECLARED = $ENV{OOM_STRICT_CALLS} && ref $c->{calls} eq 'ARRAY' ? { map { ( "$_->[0].$_->[1]" => 1 ) } @{ $c->{calls} } } : undef;
         delete $client->{answer};
-        my $out = $class->apply_custom( $client, $c );
+        # a handler that keeps state beside Odoo (shop.signup's bound) asks for the run's context; the others take the two arguments they always did
+        my $out = $class->can('wants_ctx') && $class->wants_ctx ? $class->apply_custom( $client, $c, $ctx ) : $class->apply_custom( $client, $c );
         # XML-RPC and a method that answered None (account.post, core.action): it ran. The handler's own read-back
         # of the record's state is the proof; a handler that read nothing back leaves the change not verified.
         if ( ( delete $client->{answer} // '' ) eq 'none-unmarshalled' ) {
@@ -741,6 +744,8 @@ sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
         }
         $entry->{id}       = $out->{id} if defined $out->{id};
         $entry->{returned} = $out->{returned} if exists $out->{returned};
+        # what the change hands the caller and must not keep (an order's access token): in the result in memory, never in the journal or result.json
+        $entry->{secret} = { %{ $out->{secret} } } if ref $out->{secret} eq 'HASH' && %{ $out->{secret} };
         $entry->{reported} = $out->{reported} if defined $out->{reported};
         # what Odoo made as a side effect of the method (core.action, core.wizard): [ { model, id, name, state } ]
         $entry->{created} = $out->{created} if ref $out->{created} eq 'ARRAY' && @{ $out->{created} };

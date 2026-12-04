@@ -6,9 +6,9 @@ It is for the sites agent. Each operation lists its parameters, what its report 
 
 ```text
 packs/shop/
-  pack.yaml        name shop, version 1.6.0, series [16, 18]
+  pack.yaml        name shop, version 1.7.0, series [16, 18]
   lib/Odoo/Pack/Shop/*.pm
-  t/               10-shop.t and 12-shop-3.t (offline, once for each series), 20-shop-live.t and 30-shop-latency-live.t
+  t/               10-shop.t, 12-shop-3.t and 14-shop-59.t (offline, once for each series), 20-shop-live.t and 30-shop-latency-live.t
                    (shop16, and shop18 with ODOO_OOM_SHOP_NAME=shop18)
 ```
 
@@ -182,6 +182,38 @@ The answer is the custom entry of the result (`custom[0].returned`): `outcome` (
 
 The plan holds `empty` for a basket with no lines, carries a note for each line that is short at planning (a fact, not a decision), and a note with the credit warning Odoo computed on the draft (`credit warning (Odoo's, not a block): ...`); the confirm is planned in either case. The bucket is `confirm`. The confirm is not undone by a revert (`revert: none`). The site voids the card on `short`, captures it on `confirmed`, and treats a failed apply as neither.
 
+# Sign-up, the password and the guest's basket (shop 1.7.0)
+
+Three operations let a visitor who has no account sign up, set a password, and check out as a guest, and five operations take the guest's order by its access token.
+
+## shop.signup
+
+Make a portal customer through Odoo's own flow and have Odoo mail the link. Parameters: `name`, `email`, `return_url` (all required), `website`. The request runs as the visitor login: the visitor is portal and `share`, and the service login does the writing. For an address with no account the apply makes a `res.partner` (its own, no parent, the public pricelist, no fiscal position) and grants it portal access through Odoo's portal wizard (`portal.wizard`, `action_grant_access`), which makes the user whose login is the address and sends Odoo's own invitation. For an address that already has a portal account it asks the portal wizard to invite it again (`action_invite_again`), so Odoo mails its own invitation link, to set a password, and makes nothing; an internal user is sent nothing, and a failure of the mail (as with no outgoing mail server) is not allowed to tell a known address from a new one. The service login cannot run `res.users` `action_reset_password`: it writes the partner's `signup_token`, a field only Access Rights may write (`MAPPER-SPEC` section 9), so the wizard, which writes it as Odoo, is the way. The answer is one fixed line for both, `accepted` true with the same words, the same plan lines and the same counts, so the request cannot tell a known address from a new one. At most one mail goes to an address in 10 minutes; the bound is kept in the pack's cache directory (where the pack keeps per-person state), never in Odoo, and a request inside it gets the same answer and sends nothing.
+
+The public pricelist is the one Odoo gives the public user's partner (login `public`: Odoo's own `onchange` of a new order for that partner answers it), not the website's `pricelist_id`, which on Odoo 18.0 is the site's consumer list (shop18: public is "Default", the website's is "Consumer (GBP)"; on shop16 both are "Public Pricelist"). `shop.signup` and `shop.guest_basket` make their partner with it, and a request is the visitor login when it is a portal user whose own pricelist is that one.
+
+Refusals: `usage` for a name that is empty, longer than 128 characters or holds control characters or `<` `>`, and for an email that is not one address (at most 254 characters); `refused/return-url` for a `return_url` whose host is not the website's own domain (the config's base URL for a site with no domain, as on the lab instances).
+
+What the instance needs for the mail. Odoo sends from an outgoing mail server, as the sender its template names: the service login's address. An instance with no mail server, or a service login whose partner has no email, leaves the mail in Odoo's own queue in the `exception` state and the visitor gets none (the pack's answer is the same either way, by design). The lab instances have neither; the live test adds an `ir.mail_server` named `oom-test-<stamp>` and an address on the service login's partner for its run and puts both back.
+
+The mailed link and `return_url`. Odoo builds the link in the mail template from the partner's `signup_url`, which is `/web/signup` (an invitation) or `/web/reset_password` (a reset) on Odoo's own host with a token. `res.partner._get_signup_url_for_action` adds a `redirect` only when it is given a `url` argument, and the stock templates give none. So the link opens Odoo's page, not the shop's, and the pack does not carry `return_url` into the mail: it validates it and keeps it out of the plan's effect. To make the link open the shop page the mail template (or a small Odoo module that passes a `url` to the signup URL) must change. The pack does not change a template.
+
+## shop.password
+
+Set the password from a mailed token. It is `immediate`, in the way of `core.credential`: parameters `token`; the `password` is a secret of the request (`secret_names`), read from it, and is in no plan, journal, run folder, note or report. It takes the token the way Odoo's own page does: it reads `/web/reset_password?token=...` for the form, submits it with the password (`Odoo::Ops::Pack->take_reset`) and proves the result by signing in with the new password. The report is `ok` and `verified`. A token that is expired, used or not a token is `refused/token-invalid` and the message is the one line `the link is not valid or has expired`; a password Odoo's own form refuses is `refused/password-refused` with Odoo's words.
+
+## shop.guest_basket
+
+A basket for a visitor who has no account. Parameters: `lines` (rows of `variant` and `quantity`, as `shop.basket_from`), `email`, `name`, `street`, `city`, `zip`, `country`, `phone`, `website`. A new `res.partner` is made for each guest order (so one guest's address never reaches another's) and the quotation is priced as `shop.basket_from` prices it for the visitor. The answer is the custom entry of the result: `order`, `name` and `access_token`. The token is in that entry only: it is never in the plan, the journal, a note or the report, and the answer is returned to the caller and kept out of `result.json` (the secret rule of the runner: an entry's `secret` keys). A repeat of the same request (the same idempotency key) makes the same order and answers no token. A revert cancels the quotation and archives its partner.
+
+## The access token on the basket operations
+
+`shop.basket`, `shop.line`, `shop.delivery_methods`, `shop.delivery` and `shop.confirm` take an optional `access_token` (and `shop.basket` an `order`, which must come with it). With it, and only for a request as the visitor login, the order must be a draft quotation of the website that carries the token (a constant-time compare); it then stands in for the customer's own order for that call. A wrong token, the token of another order, an order that is not there and a request that is not the visitor login are all `refused/not-yours`, in the words of an order that is not the customer's. A token with no order, or an empty token, is `usage`. `shop.address` and `shop.addresses` are for account holders only and take none. The token is taken out of every plan's params (`Common->plan_args`).
+
+`shop.confirm` also takes `invite` (off by default). With it, an order whose partner's email has no account is invited through Odoo's own invitation (the portal wizard); the answer's `invited` is 1, or 0 for an address that has an account. Without it nothing is made.
+
+`pay.payable` and `pay.settle` take a guest's order unchanged: both find the order by its name and prove the same `access_token` in constant time, with no regard for who the order's partner is (checked live on shop16 and shop18 in `docs/TEST-RESULTS.md`).
+
 # Refusals
 
 ```text
@@ -189,6 +221,9 @@ refused/not-applicable          the server is not Odoo 16, or lacks a module the
 refused/no-service-credential   the config names no act_as_conf or act_as (OOM, before any call)
 refused/no-person               no person: the credential is not accepted, or the request runs as the service login
 refused/not-yours               the order or address named is not the customer's, or is not there (names the model and id only)
+refused/return-url              the return_url's host is not the website's own (shop.signup)
+refused/token-invalid           the reset token is expired, used or not one (shop.password)
+refused/password-refused        Odoo's own form refused the password (shop.password)
 refused/not-a-basket            the order named is not a draft quotation
 refused/no-basket               the customer has no basket to set an address or a delivery method on
 refused/no-website, no-warehouse   the website, or its warehouse, is not there

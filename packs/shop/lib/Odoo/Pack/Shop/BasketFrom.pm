@@ -49,16 +49,16 @@ sub holds ($class) {
 }
 
 sub rows ($class, $op, $raw) {
-    Odoo::Error->throw( kind => 'usage', message => 'shop.basket_from: lines is a list of { "variant": id, "quantity": number }', fix => 'for example [{"variant":2,"quantity":1.25}]' )
+    Odoo::Error->throw( kind => 'usage', message => $op->op_name . ': lines is a list of { "variant": id, "quantity": number }', fix => 'for example [{"variant":2,"quantity":1.25}]' )
         if ref $raw ne 'ARRAY' || !@$raw;
-    Odoo::Error->throw( kind => 'usage', message => 'shop.basket_from: at most 50 lines' ) if @$raw > 50;
+    Odoo::Error->throw( kind => 'usage', message => $op->op_name . ': at most 50 lines' ) if @$raw > 50;
     my ( %q, @order );
     for my $r (@$raw) {
-        Odoo::Error->throw( kind => 'usage', message => 'shop.basket_from: each line is { "variant": id, "quantity": number }' ) if ref $r ne 'HASH';
+        Odoo::Error->throw( kind => 'usage', message => $op->op_name . ': each line is { "variant": id, "quantity": number }' ) if ref $r ne 'HASH';
         my $v = $r->{variant};
-        Odoo::Error->throw( kind => 'usage', message => 'shop.basket_from: variant must be a whole-number id, got \'' . ( $v // '' ) . '\'' ) if !defined $v || ref $v || $v !~ /\A[1-9][0-9]*\z/;
+        Odoo::Error->throw( kind => 'usage', message => $op->op_name . ': variant must be a whole-number id, got \'' . ( $v // '' ) . '\'' ) if !defined $v || ref $v || $v !~ /\A[1-9][0-9]*\z/;
         my $n = Odoo::Pack::Shop::Common->quantity( $op, $r->{quantity}, 'quantity of variant ' . $v );
-        Odoo::Error->throw( kind => 'usage', message => "shop.basket_from: quantity of variant $v must be more than 0" ) if $n <= 0;
+        Odoo::Error->throw( kind => 'usage', message => $op->op_name . ": quantity of variant $v must be more than 0" ) if $n <= 0;
         push @order, 0 + $v if !exists $q{$v};
         $q{$v} += $n;
     }

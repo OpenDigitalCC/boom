@@ -55,6 +55,9 @@ sub code_of ($e) { ref $e && $e->can('code') ? join( '/', $e->kind, $e->code // 
 sub msg ($e) { ref $e && $e->can('message') ? $e->message : "$e" }
 sub lines ($path) { return -e $path ? map { JSON::PP->new->decode($_) } split /\n/, slurp($path) : () }
 sub fact ( $what, $value ) { ( my $v = $value ) =~ s/[^\x00-\x7f]/'/g; diag "FACT $what: $v" }
+sub odoo_for_login ( $site, $cfg, $login, $pw ) {
+    return Odoo::Client->new( url => $site, db => $cfg->get('db'), login => $login, password => $pw, ( defined $cfg->get('ssl_ca_file') ? ( ssl_ca_file => $cfg->get('ssl_ca_file') ) : () ), transport => 'jsonrpc' );
+}
 sub odoo_for ($cfg) {
     my %o = map { $_ => $cfg->get($_) } grep { defined $cfg->get($_) } qw(url db login ssl_ca_file);
     return Odoo::Client->new( %o, api_key_file => $cfg->get('api_key_file'), transport => 'jsonrpc' ) if defined $cfg->get('api_key_file');
@@ -568,6 +571,179 @@ for my $role (qw(consumer business)) {
         for my $p ( $svc_pw, values %pw ) { push @hits, $f if length $p && index( $t, $p ) >= 0 }
     }
     is_deeply( \@hits, [], 'no password (the service\'s or a person\'s) is in the audit, a plan, a journal or a run file' );
+}
+
+# ---- shop-59: sign-up, the password, the guest's basket by its access token (docs/specs/shop-59.md) -----------------------------------------
+# Mail goes to the mailcatcher (Mailpit, http://127.0.0.1:8025): an ir.mail_server named oom-test-<stamp> is added for this run and removed at the end.
+# Every login made is oomu59<stamp>...@shop.example; they are archived at the end and named in the report.
+use HTTP::Tiny ();
+my $MP   = $ENV{ODOO_OOM_MAILPIT} // 'http://127.0.0.1:8025';
+my $http = HTTP::Tiny->new( timeout => 15 );
+my %made59 = ( users => [], partners => [], orders => [], mail_ids => [] );
+my $mail_server = $odoo->model('ir.mail_server')->create( { name => "oom-test-$stamp", smtp_host => 'mailcatcher', smtp_port => 1025, smtp_encryption => 'none', sequence => 1 } );
+# Odoo's mail template sends from the service login's address, and the lab's service login has none: the mail then goes to the exception
+# state. For this run the service login's partner holds an address, and the partner is put back as it was at the end.
+my ($svc_user) = @{ $odoo->model('res.users')->search_read( [ [ 'login', '=', $svc->get('login') ] ], ['partner_id'] ) };
+my $svc_partner = $svc_user->{partner_id}[0];
+my $svc_email_was = $odoo->model('res.partner')->read_one( $svc_partner, ['email'] )->{email};
+$odoo->model('res.partner')->write( [$svc_partner], { email => "oomtest-svc\@shop.example" } );
+sub caught_mail ( $to, $min = 1 ) {
+    for ( 1 .. 12 ) {
+        my $r = $http->get( "$MP/api/v1/search?query=" . ( $to =~ s/([^A-Za-z0-9])/sprintf '%%%02X', ord $1/ger =~ s/^/to%3A/r ) );
+        my $d = $r->{success} ? JSON::PP->new->decode( $r->{content} ) : {};
+        if ( ( my @m = @{ $d->{messages} // [] } ) >= $min ) {
+            push @{ $made59{mail_ids} }, map { $_->{ID} } @m;
+            my @full = map { JSON::PP->new->decode( $http->get("$MP/api/v1/message/$_->{ID}")->{content} ) } @m;
+            return @full;
+        }
+        select undef, undef, undef, 1.5;
+    }
+    return ();
+}
+sub mail_count ($to) { my $r = $http->get( "$MP/api/v1/search?query=" . ( $to =~ s/([^A-Za-z0-9])/sprintf '%%%02X', ord $1/ger =~ s/^/to%3A/r ) ); return $r->{success} ? scalar @{ JSON::PP->new->decode( $r->{content} )->{messages} // [] } : -1 }
+sub link_of ($msg) {
+    my $body = ( $msg->{HTML} // '' ) . ( $msg->{Text} // '' );
+    $body =~ s/&amp;/&/g;
+    my ($u) = $body =~ m{(https?://[^\s"'<>]+/web/(?:signup|reset_password)\?[^\s"'<>]*)};
+    return $u;
+}
+sub token_of ($u) { my ($t) = $u =~ /[?&]token=([^&#\s]+)/; return $t }
+sub users_named ($login) { $odoo->model('res.users')->search_read( [ [ 'login', '=', $login ], [ 'active', 'in', [ $T, $F ] ] ], [ 'login', 'partner_id', 'share', 'active' ] ) }
+my $site = $admin->get('url');
+my ($web) = @{ $odoo->model('website')->search_read( [], [ 'domain', 'pricelist_id' ], limit => 1 ) };
+# the public pricelist: the one the public user's partner holds (on 18.0 the website's own list is the consumer list, not this one)
+my ($pub_user) = @{ $odoo->model('res.users')->search_read( [ [ 'login', '=', 'public' ], [ 'active', 'in', [ $T, $F ] ] ], ['partner_id'] ) };
+my $public_pl = $odoo->model('res.partner')->read_one( $pub_user->{partner_id}[0], ['property_product_pricelist'] )->{property_product_pricelist}[0];
+fact( 'pricelists', "public $public_pl, website $web->{pricelist_id}[0]" );
+my $L = lc "oomu59$stamp\@shop.example";    # Odoo keeps a login in lower case
+my $ret_url = "$site/shop/signup-done";
+my $PW59 = "Pw-$stamp-" . join '', map { ( 'a' .. 'z', 0 .. 9 )[ rand 36 ] } 1 .. 12;
+my $before_users = $odoo->model('res.users')->search_count( [ [ 'active', 'in', [ $T, $F ] ] ] );
+
+my ( $sp, $sr ) = go_as( 'visitor', 'shop.signup', name => "OOM Test $stamp", email => $L, return_url => $ret_url );
+ok( $sr->ok, 'visitor: shop.signup of a new address applies' ) or diag explain $sr->to_hash;
+my $answer_new = $sr->custom->[0]{returned};
+my @made = @{ users_named($L) };
+is( scalar @made, 1, '... exactly one user, whose login is the address' );
+push @{ $made59{users} }, $made[0]{id};
+push @{ $made59{partners} }, $made[0]{partner_id}[0];
+ok( $made[0]{share}, '... a portal user' );
+my $np = $odoo->model('res.partner')->read_one( $made[0]{partner_id}[0], [ 'parent_id', 'property_product_pricelist', 'property_account_position_id', 'email', 'name' ] );
+ok( !$np->{parent_id} && !$np->{property_account_position_id}, '... its own partner, no parent, no fiscal position' );
+is( $np->{property_product_pricelist}[0], $public_pl, '... carrying the public pricelist' );
+fact( 'visitor pricelist', "$np->{property_product_pricelist}[1]" );
+my @mails = caught_mail($L);
+ok( scalar @mails, '... Odoo\'s own mail reached the mailcatcher' );
+my $url = @mails ? link_of( $mails[0] ) : undef;
+ok( $url, '... and holds a signup link' );
+( my $shape = $url // '' ) =~ s/token=[^&]+/token=<held>/;
+fact( 'the mailed link', $shape );
+fact( 'the link opens return_url', ( ( $url // '' ) =~ /\Q$ret_url\E|redirect=/ ? 'yes' : 'no: it opens Odoo\'s own page on its host; the template builds it with no url argument, so no redirect is carried' ) );
+my $tok = $url ? token_of($url) : undef;
+ok( $tok && length $tok, '... with a token' );
+my $pw_ret = eval { $reg->class_for('shop.password')->new( ctx => ctx_as('visitor'), params => { token => $tok } )->perform( password => $PW59 ) };
+is_deeply( $pw_ret, { ok => 1, verified => 1 }, 'visitor: shop.password sets the password from the mailed token' ) or diag msg($@);
+my $signin = eval { odoo_for_login( $site, $admin, $L, $PW59 ) };
+ok( $signin && $signin->uid, '... and the new login signs in with it' );
+my $again = eval { $reg->class_for('shop.password')->new( ctx => ctx_as('visitor'), params => { token => $tok } )->perform( password => "$PW59-2" ); 1 };
+is( code_of($@), 'refused/token-invalid', '... the same token a second time is token-invalid' );
+is( msg($@), 'the link is not valid or has expired', '... and the answer says nothing more' );
+
+# a known address: the same answer, a reset mail, no new account (the consumer's login is an address with an account)
+my $known = $who{consumer}{login};
+my $uc = $odoo->model('res.users')->search_count( [ [ 'active', 'in', [ $T, $F ] ] ] );
+my $mc = mail_count($known);
+my ( $kp, $kr ) = go_as( 'visitor', 'shop.signup', name => "OOM Test $stamp", email => $known, return_url => $ret_url );
+ok( $kr->ok, 'visitor: shop.signup of a known address applies' ) or diag explain $kr->to_hash;
+is_deeply( $kr->custom->[0]{returned}, $answer_new, '... the same answer as for the new address' );
+is_deeply( [ map { $_->{action} } @{ $kp->changes } ], [ map { $_->{action} } @{ $sp->changes } ], '... and the same plan' );
+is( $odoo->model('res.users')->search_count( [ [ 'active', 'in', [ $T, $F ] ] ] ), $uc, '... and no new user' );
+my @km = caught_mail( $known, $mc + 1 );
+ok( scalar(@km) > $mc, '... Odoo\'s mail (the invitation again) reached the mailcatcher' );
+ok( ( grep { link_of($_) } @km ), '... holding Odoo\'s own link to set a password' );
+fact( 'the known address\'s mail', join '; ', map { "[$_->{Subject}] " . ( ( link_of($_) // '' ) =~ s/token=[^&]+/token=<held>/r ) } @km );
+# the bound: at most one mail an address in ten minutes
+my $mb = mail_count($L);
+my ( undef, $br ) = go_as( 'visitor', 'shop.signup', name => "OOM Test $stamp", email => $L, return_url => $ret_url );
+select undef, undef, undef, 4;
+is( mail_count($L), $mb, '... a second request for the same address inside ten minutes sends no mail' );
+is_deeply( $br->custom->[0]{returned}, $answer_new, '... and gets the same answer' );
+is( scalar @{ users_named($L) }, 1, '... and makes no second account' );
+is( code_of( caught { run_as( 'visitor', 'shop.signup', name => "OOM Test $stamp", email => "oomu59$stamp\@shop.example", return_url => 'https://evil.example/x' ) } ), 'refused/return-url', '... a return_url on another host is refused' );
+is( code_of( caught { run_as( 'visitor', 'shop.signup', name => '', email => $L, return_url => $ret_url ) } ), 'usage/', '... a bad name is usage' );
+
+# a guest's order, basket to confirmed, by its access token
+my $GL = lc "oomu59g$stamp\@shop.example";
+my ( $gp, $gr ) = go_as( 'visitor', 'shop.guest_basket', email => $GL, name => "OOM Guest $stamp", street => '5 Quay St', city => 'Bristol', zip => 'BS1 4AA', country => 'GB', lines => [ { variant => $prod{P2}{var}, quantity => '2' } ] );
+ok( $gr->ok, 'visitor: shop.guest_basket applies' ) or diag explain $gr->to_hash;
+my ($ge) = grep { $_->{kind} eq 'guest-basket' } @{ $gr->custom };
+my ( $goid, $gtok ) = ( $ge->{returned}{order}, $ge->{returned}{access_token} );
+ok( $goid && $gtok, '... an order and its access token' );
+push @{ $made59{orders} }, $goid;
+my $gord = $odoo->model('sale.order')->read_one( $goid, [ 'partner_id', 'state', 'pricelist_id', 'access_token' ] );
+push @{ $made59{partners} }, $gord->{partner_id}[0];
+is( $gord->{state}, 'draft', '... a quotation' );
+is( $gord->{access_token}, $gtok, '... holding that token' );
+is( $gord->{pricelist_id}[0], $public_pl, '... at the public pricelist' );
+isnt( $gord->{partner_id}[0], $who{consumer}{partner}, '... for a new partner' );
+my %gt = ( order => $goid, access_token => $gtok );
+my $gb = run_as( 'visitor', 'shop.basket', %gt );
+is( $gb->{rows}[0]{order}, $goid, 'visitor: shop.basket by token shows the guest\'s order' );
+my @wrong = ( [ 'a wrong token', { order => $goid, access_token => 'x' x 36 } ], [ 'another order\'s token', { order => $goid, access_token => $odoo->model('sale.order')->read_one( $goid, ['access_token'] )->{access_token} =~ tr/a-f0-9/0-9a-f/r } ] );
+for my $w (@wrong) { is( code_of( caught { run_as( 'visitor', 'shop.basket', %{ $w->[1] } ) } ), 'refused/not-yours', "... $w->[0] is not-yours" ) }
+is( code_of( caught { run_as( 'visitor', 'shop.line', variant => $prod{P2}{var}, quantity => '1', order => $goid, access_token => 'wrong-token' ) } ), 'refused/not-yours', '... shop.line with a wrong token is not-yours' );
+is( code_of( caught { run_as( 'consumer', 'shop.basket', %gt ) } ), 'refused/not-yours', '... the right token from a request that is not the visitor login is not-yours' );
+my ( $glp, $glr ) = go_as( 'visitor', 'shop.line', variant => $prod{P2}{var}, quantity => '3', %gt );
+ok( $glr->ok, 'visitor: shop.line by token applies' );
+my $gdm = run_as( 'visitor', 'shop.delivery_methods', %gt );
+ok( $gdm->{count} >= 1, '... shop.delivery_methods by token lists ' . $gdm->{count} );
+my ( $gdp, $gdr ) = go_as( 'visitor', 'shop.delivery', carrier => $gdm->{rows}[0]{carrier}, %gt );
+ok( $gdr->ok, '... shop.delivery by token applies' );
+# pay.payable and pay.settle on the guest's order: by the order's name and the same token
+my $gname = $odoo->model('sale.order')->read_one( $goid, ['name'] )->{name};
+if ($s18) {    # the pay pack is proved on Odoo 18 only
+    my $payable = eval { run_as( 'visitor', 'pay.payable', order => $gname, access_token => $gtok ) };
+    ok( $payable && $payable->{order} eq $gname, 'visitor: pay.payable takes the guest\'s order with the same token' ) or diag msg($@);
+    fact( 'pay.payable on the guest order', $payable ? "payable=$payable->{payable} state=$payable->{state}" . ( $payable->{refusal} ? " refusal=$payable->{refusal}" : '' ) : 'none' );
+    is( code_of( caught { run_as( 'visitor', 'pay.payable', order => $gname, access_token => 'x' x 36 ) } ), 'refused/not-found', '... and a wrong token is not-found' );
+}
+my ( $gcp, $gcr ) = go_as( 'visitor', 'shop.confirm', %gt, invite => $T );
+ok( $gcr->ok, 'visitor: shop.confirm by token applies' ) or diag explain $gcr->to_hash;
+is( $gcr->custom->[0]{returned}{outcome}, 'confirmed', '... confirmed' );
+is( $odoo->model('sale.order')->read_one( $goid, ['state'] )->{state}, 'sale', '... and Odoo says it is a sales order' );
+is( $gcr->custom->[0]{returned}{invited}, 1, '... the guest\'s address with no account was invited' );
+my @gm = caught_mail($GL);
+ok( scalar @gm, '... and Odoo\'s own invitation reached the mailcatcher' );
+my @gu = @{ users_named($GL) };
+push @{ $made59{users} }, map { $_->{id} } @gu;
+is( scalar @gu, 1, '... one portal user for the guest\'s address' );
+push @{ $made59{partners} }, $gu[0]{partner_id}[0] if @gu;
+# the password, the token and the mailed token are in no plan, journal, run file or the audit
+{
+    my @hits;
+    File::Find::find( { wanted => sub { push @hits, $File::Find::name if -f && ( -s $_ ) < 5_000_000 && do { my $t = slurp($_); grep { length $_ && index( $t, $_ ) >= 0 } $PW59, $gtok, $tok } }, no_chdir => 1 }, $tmp );
+    is_deeply( \@hits, [], 'no password, guest token or mailed token is in any plan, journal, run file or audit line' );
+}
+$made59{fact} = 1;
+END {
+    local $@;
+    return if !$odoo || !$stamp || !defined $mail_server;
+    for my $oid ( @{ $made59{orders} } ) {
+        my $o = eval { $odoo->model('sale.order')->read_one( $oid, ['state'] ) } or next;
+        next if $o->{state} eq 'cancel';
+        eval { admin_go( 'sale.cancel', order => $oid ) };
+        diag "LEFT sale.order $oid: $@" if $@;
+    }
+    eval { $odoo->model('res.users')->write( [ grep { $_ } @{ $made59{users} } ], { active => $F } ) };
+    diag "LEFT users: $@" if $@;
+    eval { $odoo->model('res.partner')->write( [ grep { $_ } @{ $made59{partners} } ], { active => $F } ) };
+    diag "LEFT partners: $@" if $@;
+    eval { my $mm = $odoo->model('mail.mail')->search( [ [ 'email_to', 'like', "oomu59$stamp" ] ] ); $odoo->model('mail.mail')->unlink($mm) if @$mm };
+    eval { $odoo->model('res.partner')->write( [$svc_partner], { email => $svc_email_was || $F } ) } if $svc_partner;
+    eval { $odoo->model('ir.mail_server')->unlink( [$mail_server] ) } if $mail_server;
+    diag "LEFT ir.mail_server $mail_server: $@" if $@;
+    eval { $http->request( 'DELETE', "$MP/api/v1/messages", { headers => { 'Content-Type' => 'application/json' }, content => JSON::PP->new->encode( { IDs => $made59{mail_ids} } ) } ) } if @{ $made59{mail_ids} };
+    diag "shop-59 run: users oomu59$stamp* archived, mail server removed";
 }
 
 # ---- what the run made is cancelled and archived -----------------------------------------------------------------------------------------------

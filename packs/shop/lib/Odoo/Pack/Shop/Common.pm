@@ -7,6 +7,7 @@ no warnings 'experimental::signatures';
 
 use JSON::PP ();
 use Odoo::Error;
+use Odoo::Util ();
 
 =head1 NAME
 
@@ -141,6 +142,8 @@ my %GROUP = (
     price   => { 'sale.order' => ['onchange'], 'account.tax' => ['read'], 'product.pricelist' => ['read'], 'res.currency' => ['read'] },
     ribbons => { 'product.tag' => ['read'], 'product.ribbon' => ['read'] },
     basket  => { 'sale.order' => [ 'read', 'search_read' ], 'sale.order.line' => ['search_read'] },
+    # who the request is, for a guest's token (visitor): the user's share flag and the pricelist Odoo gives the person's partner
+    visitor => { 'res.users' => [ 'read', 'search_read' ], 'sale.order' => ['onchange'] },
 );
 
 sub scope ($class, @args) {
@@ -477,6 +480,153 @@ sub basket ($class, $op) {
     return $o;
 }
 
+=head2 visitor($op)
+
+1 when the request runs as a visitor login: a portal user (C<share>) whose partner carries the pricelist Odoo gives the website's public
+one (Odoo's own C<onchange> of a new order for that partner answers it, as C<price> does; the website's pricelist is the website's
+C<pricelist_id>). A signed-in customer with a private pricelist, and a staff login, are not. Asked once for each operation.
+
+=cut
+
+sub visitor ($class, $op) {
+    return $op->{shop_visitor} if defined $op->{shop_visitor};
+    my $p   = $op->person;
+    my $svc = $op->service_client;
+    my ($u) = @{ $svc->model('res.users')->read( [ $p->{uid} ], ['share'] ) };
+    return $op->{shop_visitor} = 0 if !$u || !flag( $u->{share} );
+    my $pl     = $class->partner_pricelist( $op, $p->{partner_id} );
+    my $public = $class->public_pricelist($op);
+    return $op->{shop_visitor} = ( defined $pl && defined $public && $pl == $public ) ? 1 : 0;
+}
+
+=head2 partner_pricelist($op, $partner)
+
+The pricelist Odoo's own C<onchange> of a new order gives for C<$partner>, or undef.
+
+=cut
+
+sub partner_pricelist ($class, $op, $partner) {
+    my $svc = $op->service_client;
+    my $S   = $class->series($op);
+    my $r   = $svc->execute_kw( 'sale.order', 'onchange', [ [], { partner_id => $partner }, [], $class->spec( $S, { partner_id => '1', pricelist_id => '1' } ) ], {} );
+    return ref $r eq 'HASH' ? id_of( $r->{value}{pricelist_id} ) : undef;
+}
+
+=head2 public_pricelist($op)
+
+The pricelist a public visitor of the site is priced at: the one Odoo's C<onchange> of a new order gives for the partner of the public user
+(login C<public>). It is not the website's C<pricelist_id>, which on Odoo 18.0 is the site's default selectable list (the lab's consumer list)
+and not the list the public user holds. A new account and a guest are made with it. Asked once for each operation; undef when there is no public user.
+
+=cut
+
+sub public_pricelist ($class, $op) {
+    return $op->{shop_public_pl} if exists $op->{shop_public_pl};
+    my ($u) = @{ $op->service_client->model('res.users')->search_read( [ [ 'login', '=', 'public' ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ], ['partner_id'], limit => 1 ) };
+    return $op->{shop_public_pl} = $u ? $class->partner_pricelist( $op, id_of( $u->{partner_id} ) ) : undef;
+}
+
+=head2 not_yours($model, $id)
+
+The refusal C<own> gives for a record that is not the person's, in its words (C<refused/not-yours>): it says nothing of whose it is,
+or whether it is there.
+
+=cut
+
+sub not_yours ($class, $model, $id) {
+    Odoo::Error->throw( kind => 'refused', code => 'not-yours', message => "$model $id is not yours", fix => 'name only records that belong to the signed-in person' );
+}
+
+=head2 guest_order($op, $order, $token)
+
+The draft order a guest holds by its C<access_token>, for a request as the visitor login only: it stands in for C<own> in that one call.
+The token is compared in constant time with the order's own (C<Odoo::Util::const_eq>); a request that is not the visitor login, an
+order that is not there, an order that holds no token and a wrong token are one answer, C<refused/not-yours>, in C<own>'s words. An
+empty token or no order is C<usage>. The token is never read into the row returned, so it cannot reach a report or a plan.
+
+=cut
+
+sub guest_order ($class, $op, $id, $token) {
+    my $name = $op->op_name;
+    Odoo::Error->throw( kind => 'usage', message => "$name: access_token must not be empty", fix => 'give the token the guest\'s basket was made with, or none' ) if !length $token;
+    Odoo::Error->throw( kind => 'usage', message => "$name: access_token goes with order and names which order it is the token of", fix => 'give order with access_token' )
+        if !defined $id;
+    my $visitor = $class->visitor($op);
+    my ($o) = $visitor ? @{ $op->service_client->model('sale.order')->read( [$id], [ @ORDER_FIELDS, 'access_token' ] ) } : ();
+    my $have = $o ? text( delete $o->{access_token} ) : '';
+    # compared even when there is nothing to compare with, so the time does not say whether the order is there
+    my $same = Odoo::Util::const_eq( $token, $have ) ? 1 : 0;
+    $class->not_yours( $op->physical_model('sale.order'), $id ) if !$visitor || !$o || !length $have || !$same;
+    Odoo::Error->throw( kind => 'refused', code => 'not-a-basket', message => "sale.order $id is " . ( $o->{state} eq 'draft' ? 'not a draft quotation' : "$o->{state}, not a draft quotation" ),
+        fix => 'a basket is a draft quotation' ) if $o->{state} ne 'draft';
+    return $o;
+}
+
+=head2 plan_args($op)
+
+The arguments for C<new_plan> that keep the operation's C<access_token> out of the plan: every other parameter is kept as given.
+
+=cut
+
+sub plan_args ($class, $op) {
+    my %p = %{ $op->all_params };
+    delete $p{access_token};
+    return ( params => \%p );
+}
+
+=head2 grant_portal($client, $partner, $email)
+
+Gives the partner a portal user the way Odoo's portal does and sends Odoo's own invitation mail (C<core.user>, kind portal): a
+C<portal.wizard> for the partner, its line's email set, C<action_grant_access> on the line. Odoo makes the user, signs it up and mails
+the partner. A partner that already has a user (active or not) is left as it is. Answers the user's id.
+
+=cut
+
+sub grant_portal ($class, $client, $partner, $email) {
+    my $users = $client->model('res.users');
+    my $any   = [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ];
+    my $have  = $users->search( [ [ 'partner_id', '=', $partner ], $any ], limit => 1 );
+    return $have->[0] if @$have;
+    my $wid   = $client->model('portal.wizard')->create( { partner_ids => [ [ 6, 0, [$partner] ] ] } );
+    my $lines = $client->model('portal.wizard.user');
+    my $found = $lines->search_read( [ [ 'wizard_id', '=', $wid ], [ 'partner_id', '=', $partner ] ], ['email'] );
+    Odoo::Error->throw( kind => 'fault', message => "the portal wizard made no line for partner $partner" ) if @$found != 1;
+    $lines->write( $found->[0]{id}, { email => $email } ) if lc( text( $found->[0]{email} ) ) ne lc $email;
+    $lines->call( 'action_grant_access', [ [ $found->[0]{id} ] ] );
+    my $made = $users->search( [ [ 'partner_id', '=', $partner ], $any ], limit => 1 );
+    Odoo::Error->throw( kind => 'fault', message => "the portal wizard granted access but no user exists for partner $partner" ) if !@$made;
+    return $made->[0];
+}
+
+=head2 account_of($client, $email)
+
+The user whose login is the address (as given, or in lower case), active or archived, or undef: C<< { id, login, active } >>.
+
+=cut
+
+sub account_of ($class, $client, $email) {
+    my %try = map { $_ => 1 } $email, lc $email;
+    my ($u) = @{ $client->model('res.users')->search_read( [ [ 'login', 'in', [ sort keys %try ] ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ], [qw(login active share partner_id)], limit => 1 ) };
+    return $u;
+}
+
+=head2 invite_again($client, $account)
+
+Odoo's own invitation mail to a portal user again, through the portal wizard's C<action_invite_again> (a link to set a password). The service login cannot
+run C<res.users> C<action_reset_password>: it writes the partner's signup token, a field only Access Rights may write; the wizard does it as Odoo.
+
+=cut
+
+sub invite_again ($class, $client, $account) {
+    my $partner = $account->{partner_id}[0];
+    my $wid   = $client->model('portal.wizard')->create( { partner_ids => [ [ 6, 0, [$partner] ] ] } );
+    my $lines = $client->model('portal.wizard.user');
+    my $found = $lines->search_read( [ [ 'wizard_id', '=', $wid ], [ 'partner_id', '=', $partner ] ], ['email'] );
+    Odoo::Error->throw( kind => 'fault', message => "the portal wizard made no line for partner $partner" ) if @$found != 1;
+    $lines->call( 'action_invite_again', [ [ $found->[0]{id} ] ] );
+    return 1;
+}
+
 =head2 target($op, $order_param)
 
 The order a basket write acts on: the one named (C<own> must say it is the person's, and it must be a draft quotation:
@@ -484,7 +634,8 @@ C<refused/not-a-basket> otherwise) or the person's current basket. Undef when no
 
 =cut
 
-sub target ($class, $op, $id) {
+sub target ($class, $op, $id, $token = undef) {
+    return $class->guest_order( $op, $id, $token ) if defined $token;
     return $class->basket($op) if !defined $id;
     # the rows are read once, in the call that proves the order the person's
     my ($oid) = $op->own( model => 'sale.order', ids => [$id], field => 'partner_id', fields => \@ORDER_FIELDS );

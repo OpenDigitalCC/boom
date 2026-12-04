@@ -31,10 +31,11 @@ sub params ($class) {
         carrier => { type => 'int', required => 1, help => 'the delivery.carrier id (one shop.delivery_methods lists)' },
         order   => { type => 'int', help => 'the basket (the customer\'s own draft quotation); default their current basket' },
         website => { type => 'int', help => 'the website; default the first' },
+        access_token => { type => 'str', help => 'a guest\'s basket: the order\'s access token (shop.guest_basket gave it), for a request as the visitor login, in place of the customer\'s own; with order' },
     };
 }
 sub read_scope ($class) {
-    Odoo::Pack::Shop::Common->scope( 'basket', 'price', { 'choose.delivery.carrier' => ['onchange'], 'delivery.carrier' => ['read'] } );
+    Odoo::Pack::Shop::Common->scope( 'basket', 'price', 'visitor', { 'choose.delivery.carrier' => ['onchange'], 'delivery.carrier' => ['read'] } );
 }
 sub write_scope ($class) { { 'choose.delivery.carrier' => [ 'create', 'button_confirm', 'onchange' ] } }
 sub buckets ($class) { [ { name => 'delivery', meaning => 'the delivery method is set and its line is added to the basket at the price Odoo\'s wizard reads' } ] }
@@ -42,12 +43,12 @@ sub buckets ($class) { [ { name => 'delivery', meaning => 'the delivery method i
 sub plan ($self) {
     my $C = 'Odoo::Pack::Shop::Common';
     $C->need($self);
-    my $o = $C->target( $self, $self->param('order') );
+    my $o = $C->target( $self, $self->param('order'), $self->param('access_token') );
     Odoo::Error->throw( kind => 'refused', code => 'no-basket', message => 'the customer has no basket to set a delivery method on', fix => 'make the basket first (shop.basket_from or shop.line)' ) if !$o;
     my ($car) = grep { $_->{carrier} == $self->param('carrier') } @{ $C->carriers( $self, $o->{id} ) };
     Odoo::Error->throw( kind => 'refused', code => 'carrier-unavailable', message => 'delivery method ' . $self->param('carrier') . ' is not available for this basket',
         fix => 'shop.delivery_methods lists the methods Odoo offers for it' ) if !$car;
-    my $plan = $self->new_plan;
+    my $plan = $self->new_plan( $C->plan_args($self) );
     $plan->add( bucket => 'delivery', action => 'custom', kind => 'delivery', handler => 'shop.delivery', model => 'sale.order', id => $o->{id}, key => "order:$o->{id}",
         vals => { carrier_id => $car->{carrier}, price => $car->{price} }, before => { state => 'draft' },
         calls => [ [ 'choose.delivery.carrier', 'onchange' ], [ 'choose.delivery.carrier', 'create' ], [ 'choose.delivery.carrier', 'button_confirm' ], [ 'choose.delivery.carrier', 'read' ],

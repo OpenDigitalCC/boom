@@ -24,9 +24,15 @@ draft order (reported, never acted on). None is C<count> 0. See F<packs/shop/REA
 sub op_name ($class) { 'shop.basket' }
 sub summary ($class) { 'The customer\'s current basket: their newest draft website quotation, or none' }
 sub acts_for ($class) { 1 }
-sub params ($class) { { website => { type => 'int', help => 'the website; default the first' } } }
+sub params ($class) {
+    return {
+        website => { type => 'int', help => 'the website; default the first' },
+        order   => { type => 'int', help => 'with access_token: the guest\'s basket (the order the token is of)' },
+        access_token => { type => 'str', help => 'a guest\'s basket: the order\'s access token (shop.guest_basket gave it), for a request as the visitor login, in place of the customer\'s own; with order' },
+    };
+}
 sub read_scope ($class) {
-    Odoo::Pack::Shop::Common->scope( qw(stock basket price), { 'res.partner' => ['read'] } );
+    Odoo::Pack::Shop::Common->scope( qw(stock basket price visitor), { 'res.partner' => ['read'] } );
 }
 sub fields ($class) { [ { name => 'rows', meaning => 'the basket as one row, with its lines' } ] }
 
@@ -55,7 +61,10 @@ sub view ($class, $op, $o) {
 sub report ($self) {
     my $C = 'Odoo::Pack::Shop::Common';
     $C->need($self);
-    my $o = $C->basket($self);
+    my $token = $self->param('access_token');
+    Odoo::Error->throw( kind => 'usage', message => 'shop.basket: order goes with access_token and means nothing without it', fix => 'omit order for the customer\'s current basket' )
+        if defined $self->param('order') && !defined $token;
+    my $o = defined $token ? $C->target( $self, $self->param('order'), $token ) : $C->basket($self);
     return { count => 0, rows => [], live => 1 } if !$o;
     return { count => 1, rows => [ $self->view( $self, $o ) ], live => 1 };
 }
