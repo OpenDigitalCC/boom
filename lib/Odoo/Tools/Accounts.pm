@@ -30,7 +30,7 @@ use Odoo::Ops::Runner;
 use Odoo::Ops::Runs;
 use Odoo::Ops::KeyCost;
 
-our $VERSION = '0.59';
+our $VERSION = '0.60';
 
 =head1 NAME
 
