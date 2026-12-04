@@ -3,7 +3,7 @@ package Odoo::Ops::Version;
 use strict;
 use warnings;
 
-our $VERSION = '0.57';
+our $VERSION = '0.59';
 
 =head1 NAME
 

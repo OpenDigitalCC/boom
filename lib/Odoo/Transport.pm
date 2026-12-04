@@ -8,7 +8,7 @@ no warnings 'experimental::signatures';
 use HTTP::Tiny;
 use Scalar::Util ();
 
-our $VERSION = '0.57';
+our $VERSION = '0.59';
 
 use Odoo::Error;
 

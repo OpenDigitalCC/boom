@@ -9,7 +9,7 @@ use Scalar::Util qw(blessed);
 
 use Odoo::Error;
 
-our $VERSION = '0.57';
+our $VERSION = '0.59';
 
 =head1 NAME
 
