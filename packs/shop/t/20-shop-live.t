@@ -724,6 +724,112 @@ push @{ $made59{partners} }, $gu[0]{partner_id}[0] if @gu;
     File::Find::find( { wanted => sub { push @hits, $File::Find::name if -f && ( -s $_ ) < 5_000_000 && do { my $t = slurp($_); grep { length $_ && index( $t, $_ ) >= 0 } $PW59, $gtok, $tok } }, no_chdir => 1 }, $tmp );
     is_deeply( \@hits, [], 'no password, guest token or mailed token is in any plan, journal, run file or audit line' );
 }
+# ---- shop-60: the partner carries the website, the link's validity, an order mail on confirm (docs/specs/shop-60.md) ---------------------------------
+# Same mailcatcher and mail server as the shop-59 part above. Logins and partners made are oomu60<stamp>...@shop.example, archived at the end with the
+# shop-59 ones and named in the report. The website's domain is set for one test and put back (here and, if the run dies, in the END below).
+my $LOGIN60 = sub ($tag) { lc "oomu60$tag$stamp\@shop.example" };
+my %made60 = ( domain_was => $web->{domain}, domain_set => 0 );
+my $set_domain = sub ($d) { $odoo->model('website')->write( [ $web->{id} ], { domain => $d } ); $made60{domain_set} = 1 };
+my $website_id = $web->{id};
+# the test is meaningful only where Odoo's own default does not give a new partner a website
+my $fid60 = $odoo->model('ir.model.fields')->search( [ [ 'model', '=', 'res.partner' ], [ 'name', '=', 'website_id' ] ], limit => 1 )->[0];
+my $defaults60 = $fid60 ? scalar @{ $odoo->model('ir.default')->search( [ [ 'field_id', '=', $fid60 ] ] ) } : -1;
+fact( 'ir.default of res.partner.website_id', $defaults60 == 0 ? 'none on this instance, so a partner carries the website only if the pack sets it' : "$defaults60 present: the website checks below are skipped" );
+cmp_ok( $fid60 // 0, '>', 0, 'shop-60: res.partner has a website_id field' );
+SKIP: {
+    skip 'an ir.default of res.partner.website_id exists on this instance: it would hide whether the pack sets the website', 7 if $defaults60 != 0;
+    my $A = $LOGIN60->('a');
+    my ( undef, $ar ) = go_as( 'visitor', 'shop.signup', name => "OOM Test60 $stamp", email => $A, return_url => $ret_url );
+    ok( $ar->ok, 'shop-60 visitor: shop.signup applies' );
+    my @ua = @{ users_named($A) };
+    push @{ $made59{users} }, map { $_->{id} } @ua;
+    push @{ $made59{partners} }, map { $_->{partner_id}[0] } @ua;
+    is( scalar @ua, 1, '... one portal user' );
+    is( $odoo->model('res.partner')->read_one( $ua[0]{partner_id}[0], ['website_id'] )->{website_id}[0], $website_id, '... its partner reads back with the website' );
+    # the link is on the website's own domain
+    my $dom = "http://oom60-$stamp.localhost:8099";
+    $set_domain->($dom);
+    my $B = $LOGIN60->('b');
+    my ( undef, $br ) = go_as( 'visitor', 'shop.signup', name => "OOM Test60b $stamp", email => $B, return_url => "$dom/shop/signup-done" );
+    ok( $br->ok, 'shop-60 visitor: shop.signup applies with the website\'s domain set' ) or diag explain $br->to_hash;
+    my @ub = @{ users_named($B) };
+    push @{ $made59{users} }, map { $_->{id} } @ub;
+    push @{ $made59{partners} }, map { $_->{partner_id}[0] } @ub;
+    my @bm = caught_mail($B);
+    my $blink = @bm ? link_of( $bm[0] ) : undef;
+    ok( $blink, '... and Odoo\'s mail reached the mailcatcher with a link' );
+    ( my $shape60 = $blink // '' ) =~ s/token=[^&]+/token=<held>/;
+    fact( 'the mailed link with the website domain set', $shape60 );
+    ok( ( $blink // '' ) =~ m{\A\Q$dom\E/web/(?:signup|reset_password)\?}, '... the link is on the website\'s domain' );
+    # a guest's partner carries the website too
+    my ( undef, $gr ) = go_as( 'visitor', 'shop.guest_basket', email => $LOGIN60->('g'), name => "OOM Guest60 $stamp", street => '5 Quay St', city => 'Bristol', zip => 'BS1 4AA', country => 'GB', lines => [ { variant => $prod{P2}{var}, quantity => '1' } ] );
+    my $ge = $gr->custom->[0]{returned};
+    push @{ $made59{orders} }, $ge->{order};
+    push @{ $made59{partners} }, $ge->{partner};
+    is( $odoo->model('res.partner')->read_one( $ge->{partner}, ['website_id'] )->{website_id}[0], $website_id, 'shop-60 visitor: a guest\'s new partner reads back with the website' );
+    $odoo->model('website')->write( [ $web->{id} ], { domain => $made60{domain_was} || $F } );
+    $made60{domain_set} = 0;
+    is( $odoo->model('website')->read_one( $web->{id}, ['domain'] )->{domain} || '', $made60{domain_was} || '', '... the website\'s domain is put back' );
+}
+
+# the link's validity: the shorter of Odoo's two settings, or the series' defaults when the login cannot read them
+{
+    my $reset = $odoo->model('ir.config_parameter')->call( 'get_param', ['auth_signup.reset_password.validity.hours'] );
+    my $signup = $odoo->model('ir.config_parameter')->call( 'get_param', ['auth_signup.signup.validity.hours'] );
+    fact( 'the settings as the administrator reads them', 'reset ' . ( $reset || 'unset (4)' ) . ', signup ' . ( $signup || 'unset (144)' ) );
+    my $C = $LOGIN60->('v');
+    my ( undef, $vr ) = go_as( 'visitor', 'shop.signup', name => "OOM Test60v $stamp", email => $C, return_url => $ret_url );
+    push @{ $made59{users} }, map { $_->{id} } @{ users_named($C) };
+    push @{ $made59{partners} }, map { $_->{partner_id}[0] } @{ users_named($C) };
+    my $vh = $vr->custom->[0]{returned}{valid_hours};
+    is( $vh, 4, 'shop-60 visitor: the answer carries valid_hours, 4: the series\' default, as the service login cannot read the settings' );
+    my ( undef, $kr ) = go_as( 'visitor', 'shop.signup', name => "OOM Test60v $stamp", email => $who{consumer}{login}, return_url => $ret_url );
+    is( $kr->custom->[0]{returned}{valid_hours}, $vh, '... and a known address gets the same valid_hours' );
+}
+
+# an order mail on confirm: a guest order with notify reaches the mailcatcher, one without does not
+{
+    my $order60 = sub ($tag) {
+        my $addr = $LOGIN60->($tag);
+        my ( undef, $r ) = go_as( 'visitor', 'shop.guest_basket', email => $addr, name => "OOM Guest60$tag $stamp", street => '5 Quay St', city => 'Bristol', zip => 'BS1 4AA', country => 'GB', lines => [ { variant => $prod{P1}{var}, quantity => '1' } ] );
+        my $e = $r->custom->[0]{returned} // {};
+        diag explain $r->to_hash if !$e->{order};
+        push @{ $made59{orders} }, $e->{order};
+        push @{ $made59{partners} }, $e->{partner};
+        my %t = ( order => $e->{order}, access_token => $e->{access_token} );
+        my $dm = run_as( 'visitor', 'shop.delivery_methods', %t );
+        go_as( 'visitor', 'shop.delivery', carrier => $dm->{rows}[0]{carrier}, %t ) if $dm->{count};
+        return ( $addr, \%t );
+    };
+    my ( $addr_n, $t_n ) = $order60->('n');
+    my ( undef, $cn ) = go_as( 'visitor', 'shop.confirm', %$t_n, notify => $T );
+    ok( $cn->ok, 'shop-60 visitor: shop.confirm with notify applies' ) or diag explain $cn->to_hash;
+    is( $cn->custom->[0]{returned}{outcome}, 'confirmed', '... confirmed' );
+    is( $cn->custom->[0]{returned}{notified}, 1, '... and says it notified' );
+    { no warnings 'once'; diag 'notify refused: ' . substr( $Odoo::Pack::Shop::Common::LAST_NOTIFY_ERROR // '', 0, 400 ) if !$cn->custom->[0]{returned}{notified} }
+    my @nm = caught_mail($addr_n);
+    ok( scalar @nm, '... Odoo\'s order confirmation reached the mailcatcher, to the guest' );
+    fact( 'the order mail', join '; ', map { "[$_->{Subject}]" } @nm );
+    ok( ( grep { ( $_->{Subject} // '' ) =~ /Order|S\d{3,}/i } @nm ), '... it is the order confirmation (its subject names the order)' );
+    my ( $addr_o, $t_o ) = $order60->('o');
+    my ( undef, $co ) = go_as( 'visitor', 'shop.confirm', %$t_o );
+    is( $co->custom->[0]{returned}{outcome}, 'confirmed', 'shop-60 visitor: a guest order confirmed without notify is confirmed' );
+    ok( !exists $co->custom->[0]{returned}{notified}, '... with no notified in the answer' );
+    select undef, undef, undef, 6;
+    is( mail_count($addr_o), 0, '... and nothing reached the mailcatcher' );
+}
+$made60{done} = 1;
+END {
+    local $@;
+    return if !$odoo || !$stamp || !$web;
+    if ( $made60{domain_set} ) {
+        eval { $odoo->model('website')->write( [ $web->{id} ], { domain => $made60{domain_was} || $F } ) };
+        diag $@ ? "LEFT website domain not restored: $@" : 'shop-60 run: the website\'s domain put back';
+    }
+    # only the mail rows this run's addresses made
+    eval { my $mm = $odoo->model('mail.mail')->search( [ [ 'email_to', 'ilike', "oomu60" ], [ 'email_to', 'ilike', $stamp ] ] ); $odoo->model('mail.mail')->unlink($mm) if @$mm };
+}
+
 $made59{fact} = 1;
 END {
     local $@;

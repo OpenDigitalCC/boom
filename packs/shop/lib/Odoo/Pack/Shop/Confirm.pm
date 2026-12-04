@@ -33,13 +33,16 @@ sub params ($class) {
     return {
         order   => { type => 'int', required => 1, help => 'the basket to confirm (the customer\'s own draft quotation)' },
         website => { type => 'int', help => 'the website; default the first' },
+        notify  => { type => 'bool', help => 'when the order is confirmed, send Odoo\'s own order confirmation mail to the order\'s partner (a guest or a customer), the way Odoo\'s shop sends it; default off. A short order sends nothing' },
         invite  => { type => 'bool', help => 'when the order is confirmed and its partner\'s email has no account, send Odoo\'s own invitation for that partner (a guest can then see the order under an account); default off' },
         access_token =>{ type => 'str', help => 'a guest\'s basket: the order\'s access token (shop.guest_basket gave it), for a request as the visitor login, in place of the customer\'s own; with order' },
     };
 }
 sub read_scope ($class) { Odoo::Pack::Shop::Common->scope( 'stock', 'basket', 'visitor', { 'stock.move' => ['search_read'], 'stock.move.line' => ['search_read'], 'res.partner' => ['read'], 'res.users' => [ 'search', 'search_read' ], 'portal.wizard.user' => ['search_read'] } ) }
 sub write_scope ($class) {
-    return { 'sale.order' => [ 'action_confirm', 'action_cancel' ], 'portal.wizard' => ['create'], 'portal.wizard.user' => [ 'write', 'action_grant_access' ] };
+    return { 'portal.wizard' => ['create'], 'portal.wizard.user' => [ 'write', 'action_grant_access' ],
+        'sale.order' => [ 'action_confirm', 'action_cancel', 'action_quotation_send', 'message_post_with_template' ],
+        'mail.template' => ['send_mail'] };
 }
 sub buckets ($class) { [ { name => 'confirm', meaning => 'the order is confirmed; if a line is short it is cancelled and the answer says short' } ] }
 sub holds ($class) { [ { name => 'empty', meaning => 'the basket has no lines to confirm' } ] }
@@ -64,9 +67,10 @@ sub plan ($self) {
     my $warn = Odoo::Pack::Shop::Common::text( $o->{partner_credit_warning} );
     $plan->note("credit warning (Odoo's, not a block): $warn") if length $warn;
     $plan->add( bucket => 'confirm', action => 'custom', kind => 'confirm', handler => 'shop.confirm', model => 'sale.order', id => $o->{id}, key => "order:$o->{id}",
-        vals => { order => $o->{id}, ( $self->param('invite') ? ( invite => 1 ) : () ) }, before => { state => 'draft' },
+        vals => { order => $o->{id}, ( $self->param('invite') ? ( invite => 1 ) : () ), ( $self->param('notify') ? ( notify => 1 ) : () ) }, before => { state => 'draft' },
         calls => [ [ 'sale.order', 'read' ], [ 'sale.order.line', 'search_read' ], [ 'product.product', 'read' ], [ 'sale.order', 'action_confirm' ], [ 'sale.order', 'action_cancel' ],
             [ 'stock.move', 'search_read' ], [ 'stock.move.line', 'search_read' ],
+            ( $self->param('notify') ? ( [ 'sale.order', 'action_quotation_send' ], [ 'sale.order', 'message_post_with_template' ], [ 'mail.template', 'send_mail' ] ) : () ),
             ( $self->param('invite') ? ( [ 'res.partner', 'read' ], [ 'res.users', 'search_read' ], [ 'res.users', 'search' ], [ 'portal.wizard', 'create' ], [ 'portal.wizard.user', 'search_read' ],
                 [ 'portal.wizard.user', 'write' ], [ 'portal.wizard.user', 'action_grant_access' ] ) : () ) ],
         line => 'confirm the basket (' . ( Odoo::Pack::Shop::Common::text( $o->{name} ) || "order $o->{id}" ) . ', ' . scalar(@lines) . ' lines); if any line is not fully reserved, cancel it and answer short' );
@@ -131,12 +135,15 @@ sub apply_custom ($class, $client, $c) {
             $invited = 1;
         }
     }
+    # Odoo's own order confirmation mail, once the order stands confirmed; a mail that fails does not undo the confirm, the answer says `notified` 0
+    my $notified;
+    $notified = Odoo::Pack::Shop::Common->send_confirmation( $client, $id ) ? 1 : 0 if $c->{vals}{notify} && !$short && $after->{state} =~ /\A(?:sale|done)\z/;
     Odoo::Error->throw( kind => 'fault', message => "shop.confirm: order $o->{name} is short and Odoo did not cancel it (it is $after->{state})",
         fix => 'cancel the order in Odoo before any card is captured: its reservation is still held' ) if $short && $after->{state} ne 'cancel';
     return {
         id => $id, after => { state => $after->{state} },
         returned => { outcome => $short ? 'short' : 'confirmed', order => $id, name => Odoo::Pack::Shop::Common::text( $o->{name} ), state => $after->{state}, cancelled => $short ? 1 : 0,
-            fully_reserved => $short ? 0 : 1, lines => \@out, ( defined $invited ? ( invited => $invited ) : () ) },
+            fully_reserved => $short ? 0 : 1, lines => \@out, ( defined $invited ? ( invited => $invited ) : () ), ( defined $notified ? ( notified => $notified ) : () ) },
     };
 }
 

@@ -53,7 +53,7 @@ sub world ($class = __PACKAGE__, %o) {
             'portal.wizard.user' => { wizard_id => $m2o->('portal.wizard'), partner_id => $m2o->('res.partner'), email => $c->() },
             'res.partner' => { name => $c->(), commercial_partner_id => $m2o->('res.partner'), parent_id => $m2o->('res.partner'), type => $c->(), street => $c->(), street2 => $c->(),
                 city => $c->(), zip => $c->(), phone => $c->(), country_id => $m2o->('res.country'), active => $bool->(), display_name => $c->(),
-                email => $c->(), is_company => $bool->(), state_id => $m2o->('res.country.state'), property_product_pricelist => $m2o->('product.pricelist') },
+                email => $c->(), is_company => $bool->(), website_id => $m2o->('website'), state_id => $m2o->('res.country.state'), property_product_pricelist => $m2o->('product.pricelist') },
             'res.country' => { name => $c->(), code => $c->() },
             'res.country.state' => { name => $c->() },
             'res.currency' => { name => $c->(), symbol => $c->(), position => $c->(), decimal_places => $int->() },
@@ -544,6 +544,21 @@ sub install ($f) {
         }
         return JSON::PP::true;
     };
+    # Odoo's own settings are the administrator's: the shop's service login is refused, which is what the pack finds live (shop16, shop18)
+    $f->{methods}{'ir.config_parameter.get_param'} = sub ( $fk, $margs, $kw ) { $fk->_access_fault( 'System Parameter', 'ir.config_parameter', ['Administration/Settings'] ) };
+    # the order confirmation mail: Odoo picks its template for a confirmed order, and the series' public call posts it (16 message_post_with_template, 18 message_post_with_source)
+    $f->{methods}{'sale.order.action_quotation_send'} = sub ( $fk, $margs, $kw ) { return { type => 'ir.actions.act_window', context => { default_template_id => 12 } } };
+    my $mail = sub ( $fk, $oid, $tid, $kw ) {
+        my $o  = $fk->{data}{'sale.order'}{$oid};
+        my $pa = $fk->{data}{'res.partner'}{ _id( $o->{partner_id} ) };
+        push @{ $fk->{shop}{mails} }, { to => lc( $pa->{email} // '' ), kind => 'order-confirmation', order => $oid, template => $tid, force_send => ( ( $kw->{context}{force_send} || $kw->{force_send} ) ? 1 : 0 ) };
+        return 1;
+    };
+    $f->{methods}{'sale.order.message_post_with_template'} = sub ( $fk, $margs, $kw ) {
+        $fk->_fault("The method 'sale.order.message_post_with_template' does not exist") if $fk->{series} == 18;
+        return $mail->( $fk, $margs->[0][0], $margs->[1], $kw );
+    };
+    $f->{methods}{'mail.template.send_mail'} = sub ( $fk, $margs, $kw ) { return $mail->( $fk, $margs->[1], $margs->[0][0], $kw ) };
     # the shop login holds Sales User: Odoo lets it unlink an order line but not a quotation (checked live on shop16, docs/TEST-RESULTS.md)
     $f->{methods}{'sale.order.unlink'} = sub ( $fk, $margs, $kw ) { $fk->_access_fault( 'Sales Order', 'sale.order', ['Sales/Administrator'] ) };
     $f->{methods}{'sale.order.message_subscribe'} = sub ( $fk, $margs, $kw ) { return JSON::PP::true };

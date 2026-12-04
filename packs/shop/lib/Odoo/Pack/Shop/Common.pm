@@ -68,11 +68,12 @@ my %GATE;    # "url|db" => time the server was last seen to hold them
 #   ribbon      the fields of product.ribbon, whether it is read as the service login (18: internal users only), and whether a tag carries
 #               one (16: product.tag.ribbon_id; 18: no)
 #   move_qty    the quantity a stock.move.line holds once reserved: 16 reserved_qty, 18 quantity
+#   notify_call the public call that posts a template's mail on an order: 16 message_post_with_template; 18 has no public one that takes a template id (message_post_with_source wants a record), so mail.template send_mail
 #   line_demand the sale.order.line field that holds the demand in the product's unit: 16 product_qty; 18 has none (shop.confirm uses the moves)
 my %SERIES = (
-    16 => { stored => [qw(detailed_type)], warehouse => 'warehouse', move_qty => 'reserved_qty', line_demand => 'product_qty', nested_spec => 0, tag_ribbon => 1, ribbon_service => 0,
+    16 => { stored => [qw(detailed_type)], notify_call => 'with_template', warehouse => 'warehouse', move_qty => 'reserved_qty', line_demand => 'product_qty', nested_spec => 0, tag_ribbon => 1, ribbon_service => 0,
         ribbon_fields => [qw(html bg_color text_color html_class)] },
-    18 => { stored => [qw(type is_storable)], warehouse => 'warehouse_id', move_qty => 'quantity', line_demand => undef, nested_spec => 1, tag_ribbon => 0, ribbon_service => 1,
+    18 => { stored => [qw(type is_storable)], notify_call => 'send_mail', warehouse => 'warehouse_id', move_qty => 'quantity', line_demand => undef, nested_spec => 1, tag_ribbon => 0, ribbon_service => 1,
         ribbon_fields => [qw(name bg_color text_color position)] },
 );
 
@@ -625,6 +626,57 @@ sub invite_again ($class, $client, $account) {
     Odoo::Error->throw( kind => 'fault', message => "the portal wizard made no line for partner $partner" ) if @$found != 1;
     $lines->call( 'action_invite_again', [ [ $found->[0]{id} ] ] );
     return 1;
+}
+
+=head2 valid_hours($client)
+
+How long a mailed sign-up or reset link lives, in hours: the shorter of Odoo's two settings,
+C<auth_signup.reset_password.validity.hours> and C<auth_signup.signup.validity.hours>, read through C<ir.config_parameter>
+C<get_param> as the service login. That login holds no Settings rights, so Odoo refuses the read and the series' defaults are taken
+(4 and 144, so 4); a login that may read them gets the site's own. The same whatever the address.
+
+=cut
+
+our $LAST_NOTIFY_ERROR;    # why the last send_confirmation was refused, for a test or a log
+my %VALIDITY_DEFAULT = ( 'auth_signup.reset_password.validity.hours' => 4, 'auth_signup.signup.validity.hours' => 144 );
+
+sub valid_hours ($class, $client) {
+    my @h;
+    for my $k ( sort keys %VALIDITY_DEFAULT ) {
+        my $v = eval { $client->model('ir.config_parameter')->call( 'get_param', [$k] ) };
+        push @h, ( defined $v && !ref $v && $v =~ /\A\s*(\d+(?:\.\d+)?)\s*\z/ && $1 > 0 ) ? 0 + $1 : $VALIDITY_DEFAULT{$k};
+    }
+    my ($min) = sort { $a <=> $b } @h;
+    return $min;
+}
+
+=head2 send_confirmation($client, $order)
+
+Odoo's own order confirmation mail for a confirmed order, to the order's partner, the way Odoo's shop sends it: the template Odoo
+picks for a confirmed order (C<action_quotation_send>'s C<default_template_id>: the site's default confirmation template, else
+C<sale.mail_template_sale_confirmation>), posted on the order with the layout and the force-send context of Odoo's
+C<_send_order_notification_mail> (that method is private, so it cannot be called remotely). The call is the series' public one:
+C<message_post_with_template> on 16, C<mail.template> C<send_mail> on 18.0 (C<message_post_with_source> takes a record, which a remote call cannot give). Answers true when Odoo accepted the call, false when
+there is no template to send or Odoo refused (the order stays confirmed either way).
+
+=cut
+
+sub send_confirmation ($class, $client, $order) {
+    my $m = $client->model('sale.order');
+    my $tid = eval {
+        my $act = $m->call( 'action_quotation_send', [ [$order] ] );
+        my $c   = ref $act eq 'HASH' && ref $act->{context} eq 'HASH' ? $act->{context} : {};
+        id_of( $c->{default_template_id} );
+    };
+    return 0 if !$tid;
+    my %kw = ( email_layout_xmlid => 'mail.mail_notification_layout_with_responsible_signature' );
+    my $ok = eval {
+        if ( $class->series($client)->{notify_call} eq 'with_template' ) { $m->call( 'message_post_with_template', [ [$order], $tid ], email_layout_xmlid => $kw{email_layout_xmlid}, context => { force_send => JSON::PP::true } ) }
+        else { $client->model('mail.template')->call( 'send_mail', [ [$tid], $order ], %kw, force_send => JSON::PP::true ) }
+        1;
+    };
+    $LAST_NOTIFY_ERROR = $ok ? undef : "$@";
+    return $ok ? 1 : 0;
 }
 
 =head2 target($op, $order_param)

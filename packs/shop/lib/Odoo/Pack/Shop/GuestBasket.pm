@@ -91,7 +91,7 @@ sub plan ($self) {
     }
     return $plan if !@todo;
     $plan->add( bucket => 'basket', action => 'custom', kind => 'guest-basket', handler => $self->op_name, model => 'sale.order', key => 'basket', ref => 'basket', support => 1,
-        vals => { partner => { name => $g{name}, email => $g{email}, type => 'contact', street => $g{street}, city => $g{city}, zip => $g{zip}, country_id => $country->{id},
+        vals => { partner => { name => $g{name}, email => $g{email}, type => 'contact', website_id => $web->{id}, street => $g{street}, city => $g{city}, zip => $g{zip}, country_id => $country->{id},
                 ( length $g{street2} ? ( street2 => $g{street2} ) : () ), ( length $g{phone} ? ( phone => $g{phone} ) : () ),
                 ( $C->public_pricelist($self) ? ( property_product_pricelist => $C->public_pricelist($self) ) : () ) },
             order => { website_id => $web->{id}, warehouse_id => $web->{warehouse_id}, ( $web->{team_id} ? ( team_id => $web->{team_id} ) : () ) } },
