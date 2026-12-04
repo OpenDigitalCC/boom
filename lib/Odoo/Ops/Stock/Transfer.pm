@@ -95,6 +95,7 @@ sub change ($op, %t) {
             ( $lines ? ( lines => $lines ) : () ),
             quantity   => 0 + sprintf( '%.3f', $t{quantity} ),
             note       => $t{note},
+            ( defined $t{origin} ? ( origin => $t{origin} ) : () ),    # the caller's label; the key is the change's own `key`, never read back from here
             expect     => $t{expect} // [],    # [ { quant => id, quantity => after } ]
             ( ( $t{stop} // '' ) eq 'reserved' ? ( stop => 'reserved' ) : () ),
         },
@@ -238,6 +239,7 @@ sub params ($class) {
     {   from   => { type => 'str', required => 1, help => 'complete name of the source location, e.g. WH/Stock/Bay A' },
         to     => { type => 'str', required => 1, help => 'complete name of the destination, e.g. WH/Stock/Bay B' },
         reason => { type => 'str', required => 1, help => 'why: goes on the transfer as its note' },
+        origin => { type => 'str', help => "optional label (at most 64 characters) written to the picking's origin, for finding it in Odoo; without it the origin is the change key. It is not the idempotency key: the key is the change's own and origin does not alter it" },
         stop   => { type => 'str', default => 'validated', help => 'validated (the default) validates the transfer; reserved creates it, asks Odoo to reserve it and stops, for stock.validate or stock.cancel to finish by id' },
         lines  => { type => 'rows', required => 1, max => 50,
             row  => { product => 'str?', lot => 'str?', quantity => 'str?', package => 'str?', result_package => 'str?' },
@@ -284,6 +286,12 @@ sub plan ($self) {
     my $f   = sub ($lm, $lf) { $p->field( $lm => $lf ) };
     my $stop = $self->param('stop') // 'validated';
     Odoo::Error->throw( kind => 'usage', message => "stock.transfer: stop is 'validated' or 'reserved', got '$stop'" ) if $stop !~ /\A(?:validated|reserved)\z/;
+    my $origin = $self->param('origin');
+    if ( defined $origin ) {
+        Odoo::Error->throw( kind => 'usage', message => 'stock.transfer: origin is empty', fix => 'give a label of 1 to 64 characters, or leave origin out to use the change key' ) if $origin !~ /\S/;
+        Odoo::Error->throw( kind => 'usage', message => 'stock.transfer: origin is ' . length($origin) . ' characters; the picking holds at most 64', fix => 'shorten origin to 64 characters or fewer; it is never cut' )
+            if length($origin) > 64;
+    }
     my %at;
     for my $which (qw(from to)) {
         my $rows = $self->model('location')->search_read( [ [ $f->( location => 'complete_name' ), '=', $self->param($which) ] ], [ 'id', $f->( location => 'usage' ) ], limit => 1 );
@@ -358,8 +366,9 @@ sub plan ($self) {
         bucket => 'transfer', key => 'transfer:' . $self->param('from') . '>' . $self->param('to'),
         reason => "$names from " . $self->param('from') . ' to ' . $self->param('to'),
         from => $at{from}, from_name => $self->param('from'), to => $at{to}, to_name => $self->param('to'),
-        lines => \@lines, quantity => $total, note => $self->param('reason'), expect => $stop eq 'reserved' ? [] : \@expect_rows, stop => $stop,
+        lines => \@lines, quantity => $total, note => $self->param('reason'), expect => $stop eq 'reserved' ? [] : \@expect_rows, stop => $stop, origin => $origin,
     ) } );
+    $plan->note( 'origin: ' . ( defined $origin ? $origin : 'transfer:' . $self->param('from') . '>' . $self->param('to') . ' (the change key)' ) ) if @lines;
     $plan->add(%$_) for @held;
     $plan->note( scalar(@lines) . ' line(s) from ' . $self->param('from') . ' to ' . $self->param('to') . '; reason: ' . $self->param('reason') . ( @held ? '; ' . scalar(@held) . ' row(s) held' : '' ) );
     $plan->note('stop=reserved: the picking is made and reserved by Odoo, and not validated; stock.validate or stock.cancel finishes it by id') if $stop eq 'reserved';
@@ -497,7 +506,7 @@ sub apply ($class, $client, $c, $profile) {
         $f->( picking => 'type' )        => $type_id,
         $f->( picking => 'source' )      => $v->{from},
         $f->( picking => 'destination' ) => $v->{to},
-        $f->( picking => 'origin' )      => substr( $c->{key} // 'oom', 0, 64 ),
+        $f->( picking => 'origin' )      => defined $v->{origin} ? $v->{origin} : substr( $c->{key} // 'oom', 0, 64 ),
         $f->( picking => 'moves' )       => [ map { x2m_create( {
             $f->( move => 'name' ) ? ( $f->( move => 'name' ) => $prod{$_}{display_name} ) : (),
             $f->( move => 'product' )     => $_,
@@ -560,7 +569,8 @@ sub apply ($class, $client, $c, $profile) {
         $got{ $e->{quant} } = $now;
         $ok = 0 if abs( $now - $e->{quantity} ) > $EPS;
     }
-    return { id => $pid, after => ( $ok ? { %$after, quants => \%got } : undef ), returned => $after->{ $f->( picking => 'name' ) } };
+    return { id => $pid, after => ( $ok ? { %$after, quants => \%got } : undef ), returned => $after->{ $f->( picking => 'name' ) },
+        $class->_made( $p, $pid, $after ) };
 }
 
 # stop: reserved. Odoo reserves (confirmation did, for a type that reserves at confirmation; action_assign does
@@ -588,7 +598,17 @@ sub _reserved ($class, $client, $p, $c, $pid, $lines = [], $named = {}, $prod = 
     );
     # reserved or waiting for stock: either is an open picking the caller finishes; done, cancelled or draft is not what was asked
     my $ok = ( $answer{state} // '' ) =~ ( @named && !( grep { !$_->{named} } @$lines ) ? qr/\Aassigned\z/ : qr/\A(?:assigned|confirmed|waiting|partially_available)\z/ );
-    return { id => $pid, after => ( $ok ? { name => $answer{name}, state => $answer{state}, moves => $moves } : undef ), returned => \%answer };
+    return { id => $pid, after => ( $ok ? { name => $answer{name}, state => $answer{state}, moves => $moves } : undef ), returned => \%answer,
+        $class->_made( $p, $pid, $after ) };
+}
+
+# The picking this transfer created, told where ids are told: `reported` puts its id in the result's created
+# ({ model => [ids] }) and `created` is the change's own list, [ { model, id, name, state } ]. custom keeps what it
+# returns, so no caller breaks.
+sub _made ($class, $p, $pid, $after) {
+    my $f = sub ($lm, $lf) { $p->field( $lm => $lf ) };
+    return ( reported => 'create',
+        created => [ { model => $p->model_name('picking'), id => $pid, name => $after->{ $f->( picking => 'name' ) }, state => $after->{ $f->( picking => 'state' ) } } ] );
 }
 
 # whether a move line made by hand with a quantity reserves its quant (17 and later: the quantity is the reservation, picked
