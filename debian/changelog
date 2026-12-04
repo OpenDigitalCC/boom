@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.57) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.57) trixie; urgency=medium
 
   * stock-57: the picking `stock.transfer` creates is in `created`, and the transfer takes an `origin` (docs/specs/stock-57.md). Found when the BOOM Lab
     demo mover moved onto `stock.transfer`: the picking id was only at `custom->[0]{returned}{pickings}[0]{id}`, and the origin could not be set.
