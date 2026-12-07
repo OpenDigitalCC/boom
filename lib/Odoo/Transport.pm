@@ -6,6 +6,7 @@ use feature qw(signatures);
 no warnings 'experimental::signatures';
 
 use HTTP::Tiny;
+use Odoo::Transport::HTTP;
 use Scalar::Util ();
 
 our $VERSION = '0.60';
@@ -35,12 +36,19 @@ CA to trust; C<ssl_verify =E<gt> 0> switches verification off (lab use).
 answer dies as kind C<refused> - by name, not as a retryable transport
 failure.
 
+=item * Nagle is off (C<TCP_NODELAY>) on every connection. HTTP::Tiny
+writes a request's headers and its body separately; with Nagle on, the
+body waits for the peer's delayed ACK, about 40 ms on every call. Measured
+2026-12-07 against Odoo 18 behind its proxy: a call that does no work
+44 ms with Nagle, 24 ms without; a 13-call catalogue page about 250 ms
+quicker.
+
 =back
 
 =cut
 
 sub http_client (%args) {
-    return HTTP::Tiny->new(
+    return Odoo::Transport::HTTP->new(
         timeout      => $args{timeout} // 120,
         # peer verification stays on; a private CA (an internal
         # certificate authority in front of a test Odoo) is named,
