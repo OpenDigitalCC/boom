@@ -185,9 +185,9 @@ my %paths;
     fact( "series $series request " . ( $_ + 1 ) . ' of the last change (in order)', $last[$_] ) for 0 .. $#last;
 }
 
-# the number this work sets (docs/TEST-RESULTS.md names each request): 5 for the plan, 3 for the apply
-my $WANT_RT = 8;
-is( median(@rtp), 5, 'the plan of a change is five requests' );
+# the number this work sets (docs/TEST-RESULTS.md names each request): 4 for the plan (the website is kept for 60 s, docs/specs/shop-61.md; it was 5 before), 3 for the apply
+my $WANT_RT = 7;
+is( median(@rtp), 4, 'the plan of a change is four requests' );
 is( median(@rta), 3, 'the apply of a change is three requests' );
 cmp_ok( $maxrt, '<=', $WANT_RT, "a change makes at most $WANT_RT requests ($maxrt)" );
 cmp_ok( $mg, '<=', 40, 'OOM adds at most 40 ms to the requests of a change (' . sprintf( '%.0f', $mg ) . ' ms)' );

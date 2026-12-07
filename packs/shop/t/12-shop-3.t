@@ -137,8 +137,8 @@ for my $how ( [ 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25},{
     go( $ctx, 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25}]' );
     my $from = mark($ctx);
     my $plan = shop( $ctx, 'shop.line', variant => 101, quantity => '2' );
-    is_deeply( requests( $ctx, $from ), [ 'website.search_read', 'sale.order.search_read', 'sale.order.line.search_read', 'product.product.read', 'uom.uom.read' ],
-        'a plan reads the website, the basket, its lines, the variant (with its template fields) and the unit: five requests' ) or diag explain requests( $ctx, $from );
+    is_deeply( requests( $ctx, $from ), [ 'sale.order.search_read', 'sale.order.line.search_read', 'product.product.read', 'uom.uom.read' ],
+        'a plan reads the basket, its lines, the variant (with its template fields) and the unit: four requests (the website was kept by the call before)' ) or diag explain requests( $ctx, $from );
     $from = mark($ctx);
     my ($r) = apply( $ctx, $plan );
     ok( $r->ok, 'the change applies' );
@@ -148,7 +148,7 @@ for my $how ( [ 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25},{
     # a line removed needs no stock at all
     $from = mark($ctx);
     shop( $ctx, 'shop.line', variant => 101, quantity => '0' );
-    is_deeply( requests( $ctx, $from ), [ 'website.search_read', 'sale.order.search_read', 'sale.order.line.search_read' ], 'removing a line reads the website, the basket and its lines, and no stock' );
+    is_deeply( requests( $ctx, $from ), [ 'sale.order.search_read', 'sale.order.line.search_read' ], 'removing a line reads the basket and its lines (the website is kept), and no stock' );
 
     # the order named: one read proves it the person's and gives the rows
     $from = mark($ctx);

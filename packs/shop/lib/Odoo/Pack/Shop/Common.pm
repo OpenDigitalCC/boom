@@ -60,6 +60,46 @@ my %STANDS_ON = (
 );
 my %GATE;    # "url|db" => time the server was last seen to hold them
 
+# Settings rows (the website, a pricelist, a currency, a tax) kept in this worker's memory for a short time, so a call does not ask Odoo again
+# for what only a person editing the shop's settings changes. Memory only, never a file: nothing about a customer is kept (a row is a setting
+# of the shop, read through the service login). The key names the server and the service login the row was read as, so two servers or two
+# logins never share a row.
+our $KEEP = 60;    # seconds a settings row is used again (docs/specs/shop-61.md); packs/shop/README says what a person editing the settings sees
+my %KEPT;          # key => { at => time kept, value => the row }
+
+=head2 forget
+
+Drops every settings row kept in this process (see C<$KEEP>). The kept rows are used for 60 seconds and then asked again, so nothing needs this
+in service; a test that builds a new server on the same address calls it.
+
+=cut
+
+sub forget ($class) { %KEPT = (); return 1 }
+
+sub _key ( $op, $what ) {
+    my $cfg = $op->ctx->config;
+    return join "\x1f", ( map { $cfg->get($_) // '' } qw(url db) ), ( $op->ctx->service_context->config->get('login') // '' ), @$what;
+}
+
+# the kept row, or undef when it is not kept (or its time is up)
+sub _peek ( $op, $what ) {
+    my $k   = $KEPT{ _key( $op, $what ) };
+    my $now = $op->ctx->now;
+    return $k && $now >= $k->{at} && $now - $k->{at} < $KEEP ? $k->{value} : undef;
+}
+
+sub _kept ( $op, $what, $fetch ) {
+    my $key = _key( $op, $what );
+    my $now = $op->ctx->now;
+    my $k   = $KEPT{$key};
+    return $k->{value} if $k && $now >= $k->{at} && $now - $k->{at} < $KEEP;
+    my $value = $fetch->();
+    return $value if !defined $value;
+    delete $KEPT{$_} for grep { $now - $KEPT{$_}{at} >= $KEEP || $KEPT{$_}{at} > $now } keys %KEPT;
+    $KEPT{$key} = { at => $now, value => $value };
+    return $value;
+}
+
 # What differs between the series the pack is proved on (docs/MAPPER-SPEC.md section 9, the shop18-48 rows). Everything else is the
 # same call with the same fields.
 #   stored      the fields that say a product is one Odoo keeps stock of: 16 has the template's detailed_type ('product'), 18 has type
@@ -162,21 +202,25 @@ sub scope ($class, @args) {
 
 The shop's website and warehouse: C<< { id, name, warehouse_id, warehouse, pricelist_id } >>. The website is the
 operation's C<website> parameter, else the first by sequence. The warehouse is the website's own
-C<warehouse_id> (what C<website_sale_stock> reads); a website with none is C<refused/no-warehouse>.
+C<warehouse_id> (what C<website_sale_stock> reads); a website with none is C<refused/no-warehouse>. The row is kept in the worker's memory
+for C<$KEEP> (60) seconds, as are the pricelist, currency and tax rows of C<price> and C<currency>: settings of the shop, never a customer's.
 
 =cut
 
 sub website ($class, $op) {
     return $op->{shop_website} if $op->{shop_website};
     my $id = $op->param('website');
-    my ($w) = @{ $op->service_client->model('website')->search_read( ( defined $id ? [ [ 'id', '=', $id ] ] : [] ),
-            [qw(name warehouse_id pricelist_id salesteam_id)], order => 'sequence, id', limit => 1 ) };
-    Odoo::Error->throw( kind => 'refused', code => 'no-website', message => defined $id ? "website $id is not there" : 'the server has no website',
-        fix => 'make the website in Odoo (the website_sale module), or name one with the website parameter' ) if !$w;
-    my $wh = id_of( $w->{warehouse_id} );
-    Odoo::Error->throw( kind => 'refused', code => 'no-warehouse', message => "website $w->{name} has no warehouse",
-        fix => 'set the website\'s warehouse in Odoo (Website settings, Shop, Warehouse): every availability is read for it' ) if !$wh;
-    return $op->{shop_website} = { id => $w->{id}, name => $w->{name}, warehouse_id => $wh, warehouse => name_of( $w->{warehouse_id} ), pricelist_id => id_of( $w->{pricelist_id} ), team_id => id_of( $w->{salesteam_id} ) };
+    my $w = _kept( $op, [ 'website', $id // '' ], sub {
+        my ($w) = @{ $op->service_client->model('website')->search_read( ( defined $id ? [ [ 'id', '=', $id ] ] : [] ),
+                [qw(name warehouse_id pricelist_id salesteam_id)], order => 'sequence, id', limit => 1 ) };
+        Odoo::Error->throw( kind => 'refused', code => 'no-website', message => defined $id ? "website $id is not there" : 'the server has no website',
+            fix => 'make the website in Odoo (the website_sale module), or name one with the website parameter' ) if !$w;
+        my $wh = id_of( $w->{warehouse_id} );
+        Odoo::Error->throw( kind => 'refused', code => 'no-warehouse', message => "website $w->{name} has no warehouse",
+            fix => 'set the website\'s warehouse in Odoo (Website settings, Shop, Warehouse): every availability is read for it' ) if !$wh;
+        return { id => $w->{id}, name => $w->{name}, warehouse_id => $wh, warehouse => name_of( $w->{warehouse_id} ), pricelist_id => id_of( $w->{pricelist_id} ), team_id => id_of( $w->{salesteam_id} ) };
+    } );
+    return $op->{shop_website} = {%$w};
 }
 
 =head2 catalogue_domain($web)
@@ -397,7 +441,13 @@ sub price ($class, $op, $partner, $rows) {
     for my $g (@got) { for my $c ( @{ $g->[2]{tax_id} // [] } ) { $taxid{ $c->[1] } = 1 if $c->[0] == 4 } }
     my %incl;
     if (%taxid) {
-        $incl{ $_->{id} } = flag( $_->{price_include} ) for @{ $svc->model('account.tax')->read( [ sort { $a <=> $b } keys %taxid ], ['price_include'] ) };
+        # a tax's price_include is a setting of the shop's taxes: kept by id, only the ids not kept are read (together)
+        my @ask = grep { !defined _peek( $op, [ 'tax', $_ ] ) } sort { $a <=> $b } keys %taxid;
+        if (@ask) {
+            my %read = map { $_->{id} => flag( $_->{price_include} ) } @{ $svc->model('account.tax')->read( \@ask, ['price_include'] ) };
+            _kept( $op, [ 'tax', $_ ], sub { $read{$_} } ) for grep { defined $read{$_} } @ask;
+        }
+        $incl{$_} = _peek( $op, [ 'tax', $_ ] ) // 0 for keys %taxid;
     }
     my @lines;
     for my $i ( 0 .. $#got ) {
@@ -411,13 +461,10 @@ sub price ($class, $op, $partner, $rows) {
     my $plid = id_of( $v->{pricelist_id} );
     my ( $cur, $plname );
     if ($plid) {
-        my ($pl) = @{ $svc->model('product.pricelist')->read( [$plid], [qw(name currency_id)] ) };
+        my $pl = _kept( $op, [ 'pricelist', $plid ], sub { ( @{ $svc->model('product.pricelist')->read( [$plid], [qw(name currency_id)] ) } )[0] } );
         # 16's onchange answers a many2one as [ id, name ]; 18's answers the id alone (MAPPER-SPEC section 9), so the name is the pricelist's own
         $plname = $pl ? text( $pl->{name} ) : undef;
-        if ( $pl && id_of( $pl->{currency_id} ) ) {
-            my ($c) = @{ $svc->model('res.currency')->read( [ id_of( $pl->{currency_id} ) ], [qw(name symbol position decimal_places)] ) };
-            $cur = { code => $c->{name}, symbol => text( $c->{symbol} ), position => text( $c->{position} ), places => $c->{decimal_places} + 0 } if $c;
-        }
+        $cur = $class->currency( $op, id_of( $pl->{currency_id} ) ) if $pl && id_of( $pl->{currency_id} );
     }
     return { lines => \@lines, pricelist => $plid ? { id => $plid, name => name_of( $v->{pricelist_id} ) // $plname } : undef,
         fiscal_position => id_of( $v->{fiscal_position_id} ), currency => $cur };
@@ -724,8 +771,11 @@ The currency as C<< { code, symbol, position, places } >>, read through the serv
 
 sub currency ($class, $op, $id) {
     return undef if !$id;
-    my ($c) = @{ $op->service_client->model('res.currency')->read( [$id], [qw(name symbol position decimal_places)] ) };
-    return $c ? { code => $c->{name}, symbol => text( $c->{symbol} ), position => text( $c->{position} ), places => $c->{decimal_places} + 0 } : undef;
+    my $c = _kept( $op, [ 'currency', $id ], sub {
+        my ($c) = @{ $op->service_client->model('res.currency')->read( [$id], [qw(name symbol position decimal_places)] ) };
+        return $c ? { code => $c->{name}, symbol => text( $c->{symbol} ), position => text( $c->{position} ), places => $c->{decimal_places} + 0 } : undef;
+    } );
+    return $c ? {%$c} : undef;
 }
 
 =head2 address($op, $id)

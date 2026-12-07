@@ -90,9 +90,24 @@ A price is what Odoo would charge: its own `onchange` of a new `sale.order` for 
 - `get_contextual_price` was not used: it takes no partner, fiscal position or tax and differs from the line for a business customer (survey, `docs/reviews/ecommerce-survey-16-2026-10.md` section 4.2).
 - Proof: on shop16, for both seeded customers, `shop.product` and `shop.catalogue` give the `price_unit` and `price_total` of the order line `shop.basket_from` and `shop.line` made, at every quantity tried (`packs/shop/t/20-shop-live.t`).
 
+# What is kept
+
+The pack keeps a few rows of the shop's settings in the worker's memory, so a call does not ask Odoo again for what only a person editing the shop's settings changes (1.9.0, `docs/specs/shop-61.md`). They are kept for 60 seconds, then asked again; the figure is `$Odoo::Pack::Shop::Common::KEEP` (a pack has no config of its own). They are kept in memory only: nothing is written to a file, and nothing about a customer is kept; each row is a setting of the shop, read through the service login.
+
+- **The website** (its name, warehouse, pricelist and sales team), for each website the `website` parameter names (or the first by sequence).
+- **A pricelist** (its name and currency), **a currency** (its code, symbol, position and places) and **a tax's `price_include`**, each by its id, the rows the price needs to say what it is for.
+
+A row is kept for the server (its URL and database) and the service login it was read as, so two servers or two logins never share one. A refusal (no website, no warehouse) is not kept. What a person sees: a website's warehouse or pricelist, a pricelist's currency or a tax's price-include flag changed in Odoo is seen by the shop within a minute (in the worker that kept it, each worker has its own memory), and a product's price, its stock and its publishing are never kept, so they are seen at once. The price itself is asked of Odoo on every call: only the rows around it are kept.
+
+Why memory: the nearest pattern, the sign-up's 10-minute bound, is kept in the pack's cache directory because it must be shared between workers and outlive them; these rows are cheap to ask again and a stale one is harmless for a minute, so a file would only add a read and a lock.
+
+`shop.catalogue` also saves its count: a first page that holds fewer rows than `page_size` is every row there is, so `count` is its length and Odoo's `search_count` is not asked; a full first page and any later page are counted as before.
+
+The price is still two `onchange` calls (the partner, then the lines): one call with both prices lines differently (the business customer's without his fiscal position, on 16 the total without tax even for a consumer; on 18.0 a consumer's pricelist rule is lost) (`docs/MAPPER-SPEC.md` section 9).
+
 # Reads
 
-All reads answer `live` 1 and cache nothing. Types are portable: `text`, `integer`, `decimal`, `boolean` (1 or 0), `list`, `map`; an empty text is the empty string and an absent id is null.
+All reads answer `live` 1. What a read keeps of the shop's settings in the worker's memory is in "What is kept" below; nothing of a customer is kept. Types are portable: `text`, `integer`, `decimal`, `boolean` (1 or 0), `list`, `map`; an empty text is the empty string and an absent id is null.
 
 ## shop.catalogue
 
@@ -158,7 +173,7 @@ At sign-in, the browser's basket becomes the customer's quotation. Parameters: `
 
 Set a variant's quantity on the basket: `variant` (integer, required), `quantity` (text, a number; `0` removes the line), `order`, `website`. With no basket a new one is made. The shop's rules are refused as errors, because a customer's one request is one answer: `refused/no-longer-available`, `refused/out-of-stock`, `refused/insufficient-stock` (`<name>: 5 asked, 4 free`) and `refused/quantity` (`<name> is sold in multiples of 0.001 kg, not 2.3456`). Removing a line is never refused. The line is unlinked from the draft order (Sales User may); the order is not deleted, and a basket with no line left stays the customer's basket.
 
-- A basket the change makes is reverted by cancelling it, not deleting it ("The service login's rights"). A change of the quantity of a line on a basket that exists is 8 requests to Odoo: for the plan the website, the basket, its lines, the variant (read with its template's fields) and its unit; for the apply the line read for the stale check, written and read back. A removal needs no stock: its plan is three requests. The customer's own verification is remembered by `oomd` with the session. With `order` named, one read proves the order the customer's and gives its rows.
+- A basket the change makes is reverted by cancelling it, not deleting it ("The service login's rights"). A change of the quantity of a line on a basket that exists is 7 requests to Odoo (8 until 1.9.0, when the website's own row was read for each plan; it is kept now): for the plan the basket, its lines, the variant (read with its template's fields) and its unit; for the apply the line read for the stale check, written and read back. A removal needs no stock: its plan is three requests. The customer's own verification is remembered by `oomd` with the session. With `order` named, one read proves the order the customer's and gives its rows.
 - Buckets: `basket` (support), `add`, `change` (`set <name> from 1.25 to 2.5`), `remove` (a second line of the same variant, which Odoo's own shop never makes, is removed with it), `unchanged` (a skip: the basket already holds that quantity or has no line to remove).
 
 ## shop.address

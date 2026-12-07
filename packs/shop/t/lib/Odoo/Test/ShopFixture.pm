@@ -35,6 +35,9 @@ my %PORTAL = ( 7 => 70, 8 => 71, 9 => 72, 11 => 73 );    # portal uid => its par
 my %RULE  = ( '2:102' => [ fixed => 5.9 ], '3:101' => [ percent => 10 ] );
 
 sub world ($class = __PACKAGE__, %o) {
+    # a new server on the same address: what the shop kept of the last one (the website, a pricelist) is not this one's
+    require Odoo::Pack::Shop::Common;
+    Odoo::Pack::Shop::Common->forget;
     my $c   = sub { { type => 'char', store => 1 } };
     my $num = sub { { type => 'float', store => 1 } };
     my $int = sub { { type => 'integer', store => 1 } };
