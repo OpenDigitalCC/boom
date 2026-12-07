@@ -834,6 +834,25 @@ what a C<stamp_source> hands to the clients of other logins.
 
 sub fields_stamp ($self) { return $self->_fields_stamp }
 
+=head2 warm
+
+Asks for what a first request would otherwise ask for, by the code a request
+takes: the uid (the sign-in, kept in the uid file of the cache directory for a
+key), the server version (kept the same way) and, for a client that has a
+cache and a login, the state of C<ir.model.fields> (or the refusal to read it),
+held in the C<stamp_memory> a resident program lends. Dies when the sign-in or
+the version cannot be had (Odoo down, a key refused), before the state is read,
+so a failure of the connection is never remembered as a refusal to read.
+
+=cut
+
+sub warm ($self) {
+    $self->uid;
+    $self->version;
+    $self->_stamp_for( $self->{login} ) if $self->{cache} && defined $self->{login};
+    return;
+}
+
 sub _fields_stamp ($self) {
     my $ask = sub ( $method, $domain, $kw ) {
         $self->_call( 'object', 'execute_kw', $self->{db}, $self->uid, $self->{key}, 'ir.model.fields', $method, [$domain], $kw );

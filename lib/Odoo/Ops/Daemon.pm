@@ -108,10 +108,32 @@ is refused.
                        config's own api_key_file
     act_as             the label of one of those credentials (or conn): the service credential an
                        operation that declares acts_for writes with (docs/OPS.md, Acting for a person)
+    warm               1 (default) or 0: a worker signs in and reads what a request would otherwise
+                       ask for first, before it says READY; 0 makes no call before the first request
+    warm_models        a comma list of models whose fields_get a worker reads while it warms (for the
+                       conn credential and the act_as one), default none
+    warm_timeout       seconds a worker's warm-up may take in all, 1 to 600, default 20; a worker that
+                       is not warm by then says READY all the same
+
+=head2 Warm-up
+
+A worker that is forked cold would pay, on the first request it serves, for everything a worker keeps: the
+sign-in of each credential it uses, the server version, the state of C<ir.model.fields> (or the refusal to
+read it) and the C<fields_get> of each model. With C<warm = 1> the worker does that itself, after its
+operations load and before it says C<READY>: for C<conn> and for the C<act_as> credential (a session credential
+is a person's and is never warmed) it builds the connection the way a request with that credential would, and
+asks for the uid, the version and the state of C<ir.model.fields>; for each of C<warm_models> it reads the
+fields. What it primes is what a request later reads (the worker's memory and the cache directory), so the
+first request makes none of those calls. A failure (Odoo down, a key refused, C<warm_timeout> reached) is
+swallowed: the worker says C<READY> as before and the first request meets the real error in its own words.
+Nothing the warm-up does is logged. A worker started by a reload, and one that replaces a worker retired by
+C<max_requests>, warms the same way; a replacement is handed no request until it says C<READY>. The cost is
+that a start, or a reload, takes up to C<warm_timeout> seconds longer (the workers warm side by side, so
+not per worker); the 30 seconds a reload waits and the 30 the start allows the workers both include it.
 
 =cut
 
-my %KEYS = map { $_ => 1 } qw(workers max_requests shutdown_deadline socket log credentials act_as);
+my %KEYS = map { $_ => 1 } qw(workers max_requests shutdown_deadline socket log credentials act_as warm warm_models warm_timeout);
 my $MAX_LINE   = 64 * 1024 * 1024;
 my $MAX_QUEUE  = 1024;
 my $CLIENT_IDLE = 120;
@@ -163,7 +185,22 @@ sub load_config ($class, $name, $path) {
         max_requests => $int->( 'max_requests', 500, 1, 1_000_000 ),
         deadline     => $int->( 'shutdown_deadline', 30, 1, 3600 ),
         credentials  => {},
+        warm         => 1,
+        warm_models  => [],
+        warm_timeout => $int->( 'warm_timeout', 20, 1, 600 ),
     );
+    if ( defined $x->{warm} ) {
+        Odoo::Error->throw( kind => 'config', message => "warm must be 1 or 0, not '$x->{warm}'" ) if $x->{warm} !~ /\A[01]\z/;
+        $c{warm} = 0 + $x->{warm};
+    }
+    if ( defined $x->{warm_models} ) {
+        my @m = grep { length } map { s/^\s+|\s+\z//gr } split /,/, $x->{warm_models};
+        for my $m (@m) {
+            Odoo::Error->throw( kind => 'config', message => "warm_models: '$m' is not a model name (a comma list such as res.partner,product.product)" )
+                if $m !~ /\A[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*\z/;
+        }
+        $c{warm_models} = \@m;
+    }
     for my $k (qw(socket log)) {
         next if !defined $x->{$k};
         Odoo::Error->throw( kind => 'config', message => "$k must be an absolute path, not '$x->{$k}'" ) if $x->{$k} !~ m{\A/};
@@ -614,8 +651,10 @@ sub _worker_main ($self, $sock, $conf, $gen, $check) {
         syswrite( $sock, 'FAIL' . "\t" . substr( $why, 0, 500 ) . "\n" );
         POSIX::_exit(1);
     }
+    # warm before READY: a failure is never a reason to refuse; the first request meets it in its own words
+    if ( $conf->{warm} ) { eval { $svc->warm( timeout => $conf->{warm_timeout}, models => $conf->{warm_models} ) } }
     syswrite( $sock, "READY\n" );
-    my $stamp  = $ENV{OOMD_TEST_STAMP_GENERATION} ? 1 : 0;
+    my $stamp = $ENV{OOMD_TEST_STAMP_GENERATION} ? 1 : 0;
     my $served = 0;
     my $max    = $conf->{max_requests};
     while ( defined( my $line = <$sock> ) ) {
@@ -780,7 +819,7 @@ sub _dispatch ($self) {
     # while a reload builds its workers no request is handed on: it waits, and is served by the generation that follows
     return if $self->{pending};
     while ( @{ $self->{queue} } ) {
-        my ($w) = grep { !$_->{busy} && !$_->{retiring} && !$_->{closed} } @{ $self->{workers} };
+        my ($w) = grep { $_->{ready} && !$_->{busy} && !$_->{retiring} && !$_->{closed} } @{ $self->{workers} };
         last if !$w;
         my $job = shift @{ $self->{queue} };
         my $c = $job->{client};
