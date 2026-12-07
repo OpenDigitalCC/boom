@@ -431,6 +431,49 @@ sub _stamp_source ($self, $req = undef) {
     return ( stamp_source => sub { my $s = eval { $src->() }; return $s }, stamp_source_name => 'daemon' );
 }
 
+# ---- warm-up ------------------------------------------------------------------------------------
+
+=head2 warm(timeout =E<gt> SECONDS, models =E<gt> [MODEL, ...])
+
+What a daemon's worker does before it says C<READY> (docs/OPS.md, oomd): for the C<conn> credential and the
+C<act_as> one (a session is a person's, and there is none yet) it builds the context a request with that
+credential builds and asks the client to C<warm> (the uid, the version, the state of C<ir.model.fields>), then
+reads the fields of each model named. Every failure is swallowed, one credential at a time; the whole is
+bounded by C<timeout> seconds. Returns the labels that were warmed. A service that is not a daemon's does nothing.
+
+=cut
+
+sub warm ($self, %o) {
+    return () if $self->{mode} ne 'daemon';
+    my @labels = ( 'conn', ( defined $self->{act_as} && $self->{act_as} ne 'conn' ? $self->{act_as} : () ) );
+    my @models = @{ $o{models} // [] };
+    my $secs   = $o{timeout} // 20;
+    $secs = 1 if $secs < 1;
+    my ( $late, @done );
+    {
+        # re-armed when it fires: a retry inside the client that swallowed the first die meets the limit again
+        local $SIG{ALRM} = sub { $late = 1; alarm 1; die "warm-up limit\n" };
+        alarm( int( $secs + 0.999 ) );
+        eval {
+        for my $label (@labels) {
+            last if $late;
+            my $ok = eval {
+                Odoo::Ops::Trail->aside( sub {
+                    my $client = $self->_context( { credential => { label => $label } } )->client;
+                    $client->warm;
+                    # a refused model (or one the server lacks) does not stop the rest
+                    for my $m (@models) { last if $late; eval { $client->model($m)->fields } }
+                } );
+                1;
+            };
+            push @done, $label if $ok && !$late;
+        }
+        };
+        alarm 0;
+    }
+    return @done;
+}
+
 # ---- packs --------------------------------------------------------------------------------------
 
 # A pack whose version or files changed since this worker last looked is loaded again, that pack alone

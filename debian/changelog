@@ -6,6 +6,12 @@ libodoo-oom-perl (0.61) UNRELEASED; urgency=medium
     a keyed read 51 -> 29 ms, a 13-call shop catalogue page about 250 ms quicker. A socket that refuses the option is used as it is.
     - `t/26-transport-nodelay.t` (new).
 
+  * perf-61: oomd workers start warm (docs/specs/perf-61.md). Before it says `READY` a worker signs in the `conn` and `act_as` credentials, asks
+    for the server version and the state of `ir.model.fields`, and reads the `fields_get` of each model of the new config key `warm_models`, by
+    the code a request takes, so the first request makes none of those calls. `warm` (default 1; 0 is the old behaviour), `warm_models` and
+    `warm_timeout` (default 20 s) are the keys. A failure never stops a worker, and a worker is handed no request until it says `READY`.
+    - `t/199-oomd-warm.t` (new), `t/200-oomd-warm-live.t` (new, gated by `ODOO_OOM_LIVE_SHOP_LATENCY=1`).
+
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 07 Dec 2026 17:10:00 +0000
 
 libodoo-oom-perl (0.60) trixie; urgency=medium
