@@ -3269,3 +3269,22 @@ Facts the run saw: the service login cannot read `ir.config_parameter` (nor `ir.
 `./scripts/test-leftovers.sh` after the runs: 0 mail servers named `oom-test-*` and 0 active stamped logins on shop16 and on shop18; the run's users and partners are archived, its orders cancelled.
 
 Offline: `packs/shop/t/16-shop-60.t` (50 checks over both series: the website on both partners, `valid_hours` and its fallbacks, `notify` for a guest and a customer, none when off or short, a refused mail leaves the order confirmed), `packs/shop/t/10-shop.t` and `14-shop-59.t` at 1.8.0.
+
+## perf-61: oomd workers start warm (2026-12-07)
+
+Live, `ODOO_OOM_LIVE_SHOP_LATENCY=1 ODOO_OOM_SHOP_NAME=<name> prove -lv t/200-oomd-warm-live.t`: 8/8 on shop16 (Odoo 16) and 8/8 on shop18 (Odoo 18.0); 17 and 19 not probed (the shop is on 16 and 18). The test starts two private daemons of one worker over the same shop, one with `warm = 0` and one with `warm = 1` and `warm_models` set to the models the cold worker's first request read the fields of (14 on shop16, 13 on shop18), and sends each a `shop.catalogue` (page size 50) with a consumer's web session, the service login's key being `act_as`. HTTP requests are counted at HTTP::Tiny (`Odoo::Test::HttpCount`). The ready time is from the start of `oomd` to its ready line. Load average (1 minute) is read at the end of each daemon's measurement, so it is the host's, with another agent's suites running beside; one run of each, so the figures are what they were on the day.
+
+```datatable
+columns: Series | Worker | Ready after | HTTP before the first request | First catalogue | Second catalogue | Load
+widths: 1.5cm | 2cm | 2.5cm | 3cm | 3.5cm | 3.5cm | 1.5cm
+bold: 1
+---
+18 | cold (`warm = 0`) | 458 ms | 0 | 2859 ms, 34 requests | 600 ms, 12 requests | 5.02
+18 | warm (`warm = 1`) | 2677 ms | 32 | 754 ms, 16 requests | 651 ms, 12 requests | 4.70
+16 | cold (`warm = 0`) | 727 ms | 0 | 2894 ms, 37 requests | 653 ms, 13 requests | 5.65
+16 | warm (`warm = 1`) | 2961 ms | 34 | 824 ms, 19 requests | 660 ms, 13 requests | 5.52
+```
+
+Facts the run saw: the warm-up moves about 2.1 s (both series) from the first request to the start, and the first request of a warm worker is within 100 to 170 ms of a second one. The first request of a warm worker still makes 16 (shop18) and 19 (shop16) HTTP requests against 12 and 13 for the second: the difference is the consumer's own session, which no worker can warm (`get_session_info`, a read of the person's `res.partner`, and the person's own `fields_get`, kept per login),. The cold first request makes a sign-in (`/web/session/authenticate`), reads `ir.model.fields` three times (the state), a `fields_get` for each of the 13 or 14 models and the version; the warm first request makes none of those but the person's. The time the daemon takes to say ready rose from 0.5 to 0.7 s to about 2.7 to 3.0 s with one worker; with several workers warming side by side the ready line waits for the slowest, not their sum (not measured here). The `warm_timeout` default of 20 s and a reload's 30 s wait hold when Odoo answers; a slow Odoo that uses all 20 s per worker leaves 10 s for the registry build of a reload.
+
+Offline: `t/199-oomd-warm.t` (40 checks over a fake that logs every call: with `warm = 1` each credential signs in once before the first request (conn, the `act_as` credential and the worker's own connection that reads the state of `ir.model.fields`: three sign-ins) and the first request signs in no more and asks for the version no more; with `warm = 0` nothing is called before the first request; an unreachable Odoo still gives `READY`, the first request reports the transport error and a later one is served (the failed warm-up left no refusal); a slow Odoo with `warm_timeout = 1` still gives `READY` within seconds; `warm_models` primes those models' fields files and a request reads them no more; a replacement worker (`max_requests = 1`) and a reload's workers serve with no sign-in of their own; a bad `warm`, `warm_timeout` or `warm_models` is refused naming the key).
