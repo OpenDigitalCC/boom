@@ -58,9 +58,19 @@ sub report ($self) {
         push @dom, '|', '|', [ 'name', 'ilike', $q ], [ 'default_code', 'ilike', $q ], [ 'description_sale', 'ilike', $q ];
     }
     my $m     = $self->client->model('product.template');
-    my $total = $m->count( \@dom );
-    my $rows  = $total ? $m->search_read( \@dom, [qw(name default_code description_sale website_ribbon_id product_tag_ids public_categ_ids product_variant_ids)],
-        order => 'website_sequence, id', limit => $size, offset => ( $page - 1 ) * $size ) : [];
+    # the first page is read first: one that holds fewer rows than page_size is every row there is, so the total is its length and Odoo is not asked
+    # to count. A full first page, and every later page, is counted as before (a short or empty later page does not say how many rows precede it).
+    my @fields = qw(name default_code description_sale website_ribbon_id product_tag_ids public_categ_ids product_variant_ids);
+    my @read   = ( \@dom, \@fields, order => 'website_sequence, id', limit => $size, offset => ( $page - 1 ) * $size );
+    my ( $total, $rows );
+    if ( $page == 1 ) {
+        $rows  = $m->search_read(@read);
+        $total = @$rows < $size ? scalar(@$rows) : $m->count( \@dom );
+    }
+    else {
+        $total = $m->count( \@dom );
+        $rows  = $total ? $m->search_read(@read) : [];
+    }
     my @all = map { @{ $_->{product_variant_ids} // [] } } @$rows;
     my $st  = $C->stock( $self, \@all );
     my $rb  = $C->ribbons( $self, $rows );

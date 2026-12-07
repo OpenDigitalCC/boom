@@ -3269,3 +3269,31 @@ Facts the run saw: the service login cannot read `ir.config_parameter` (nor `ir.
 `./scripts/test-leftovers.sh` after the runs: 0 mail servers named `oom-test-*` and 0 active stamped logins on shop16 and on shop18; the run's users and partners are archived, its orders cancelled.
 
 Offline: `packs/shop/t/16-shop-60.t` (50 checks over both series: the website on both partners, `valid_hours` and its fallbacks, `notify` for a guest and a customer, none when off or short, a refused mail leaves the order confirmed), `packs/shop/t/10-shop.t` and `14-shop-59.t` at 1.8.0.
+
+## shop-61: fewer Odoo round trips per shop call (2026-12-07)
+
+Request counts, HTTP requests counted at `HTTP::Tiny` (`Odoo::Test::HttpCount`), one consumer context kept for the calls (as a worker keeps one), the field cache warm, 8 products, 12 a page. Before is the main checkout at the 0.61 base (`4706c35`), after is this branch; the answers (the report of a read, the changes of a plan) are equal field for field in every row, compared as canonical JSON.
+
+```datatable
+columns: Call | shop16 before | shop16 after | shop18 before | shop18 after
+widths: X | 2.5cm | 2.5cm | 2.5cm | 2.5cm
+---
+shop.catalogue, a warm page of 12 | 13 | 8 | 12 | 7
+shop.catalogue, a search | 11 | 6 | 11 | 6
+shop.catalogue, page 2 of 3 | 11 | 7 | 11 | 7
+shop.catalogue, page_size 100 (one short page) | 13 | 8 | 12 | 7
+shop.line plan, a warm change | 4 | 3 | 4 | 3
+shop.basket, warm | 2 | 1 | 2 | 1
+shop.line through oomd, plan then apply (`30-shop-latency-live.t`) | 5 + 3 | 4 + 3 | 5 + 3 | 4 + 3
+```
+
+Saved on a warm page: the website, the pricelist, the currency and the taxes (4 requests) and the count when the page is short (1); on a full first page or a later page only the first four. Through oomd (`ODOO_OOM_LIVE_SHOP_LATENCY=1 ... 30-shop-latency-live.t`, the load average 4.1 to 5.6 on the host) a change of a quantity: shop16 465 ms median before (plan 264, apply 199), 407 ms after (plan 207, apply 192); shop18 494 ms before (plan 302, apply 179), 424 ms after (plan 236, apply 193). The test's check that OOM adds at most 40 ms to the requests fails on the base as it does after (129 and 75 ms before, 129 and 78 ms after, on a loaded shared host): it is a timing check and is not changed.
+
+Live, `ODOO_OOM_LIVE_SHOP=1 prove -l packs/shop/t/20-shop-live.t`: 282/282 on shop16 (load 5.5 before, 6.4 after) and 284/284 on shop18 (load 4.7 before, 5.4 after); `ODOO_OOM_LIVE_SHOP=1 ... prove -l packs/shop/t/32-shop-61-live.t` (new): 14/14 on each. Offline: `packs/shop/t/18-shop-61.t` (82 checks over both series: the website, pricelist, currency and tax read once within the time and again after it, a changed setting seen only after it, the kept row a copy, a refusal not kept, another customer's pricelist kept apart, no count on a short first page, a full first page, a later page and an empty answer counted or not as before) and the whole suite `./scripts/run-tests.sh --summary`: Files=231, Tests=16705, PASS.
+
+Facts the run saw:
+
+- One `sale.order` `onchange` with the partner and the lines together is not the two calls: shop16 108 of 108 probe cases differ, shop18 36 of 81 (`docs/MAPPER-SPEC.md` section 9). The pack keeps two calls.
+- The readiness gate (`Common::need`) costs no request beyond the field cache: with the field definitions warm it makes none, 300 s later or not (measured on shop18 with the clock moved 6 s and 301 s on: 12 requests a catalogue page both times, as with the gate valid). With the field cache cold the gate asks for the 5 models it stands on (`product.ribbon`, `product.template`, `choose.delivery.carrier`, `sale.order`, `delivery.carrier`) once, 5 of the 14 `fields_get` of the first call, and two of them (`choose.delivery.carrier`, `delivery.carrier`) are asked for nothing else. The gate is not changed.
+- The role logins of the shop labs authenticate by web session only (the password is refused over RPC, "key-only"): a script that signs in over `common.authenticate` with the role password gets "authentication failed", the config's own credential (a session) works. The service login is used through its API key file.
+- The service login's `ops-<name>-service.conf` names its password; the measurements here used a copy naming its API key (`ODOO_OOM_SHOP_SERVICE_KEY_CONF` for `32-shop-61-live.t`).

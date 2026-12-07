@@ -5,6 +5,12 @@ libodoo-oom-perl (0.61) UNRELEASED; urgency=medium
     waited for the peer's delayed ACK: about 40 ms a call). Measured against Odoo 18 behind its proxy: a call that does no work 44 -> 24 ms,
     a keyed read 51 -> 29 ms, a 13-call shop catalogue page about 250 ms quicker. A socket that refuses the option is used as it is.
     - `t/26-transport-nodelay.t` (new).
+  * shop-61: fewer Odoo round trips per shop call (docs/specs/shop-61.md). The shop pack keeps the website row and the pricelist, currency and tax rows
+    of a price in the worker's memory for 60 seconds, and `shop.catalogue` does not count when its first page is short. A warm `shop.catalogue` page
+    (12 a page, 8 products) is 8 requests on shop16 (13 before) and 7 on shop18 (12), a `shop.line` change 7 (8); the answers are equal field for field.
+    The price is still two `onchange` calls: one with the partner and the lines prices lines differently, on 16 and on 18.0
+    (MAPPER-SPEC section 9). The readiness gate costs no request beyond the field cache. The shop pack is 1.9.0.
+    - `packs/shop/t/18-shop-61.t` (new), `12-shop-3.t`, `30-shop-latency-live.t`.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 07 Dec 2026 17:10:00 +0000
 

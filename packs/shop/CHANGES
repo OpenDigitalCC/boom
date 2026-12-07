@@ -1,3 +1,11 @@
+shop 1.9.0
+  Fewer Odoo round trips per call (docs/specs/shop-61.md). The website row, and the pricelist, currency and tax rows the price reads, are kept in
+  the worker's memory for 60 seconds (memory only, keyed by server and service login, nothing of a customer): a warm shop.catalogue makes 8 requests
+  on shop16 and 7 on shop18 where it made 13 and 12,, a shop.line change 7 where it made 8 (the plan 4, the apply 3). shop.catalogue does
+  not ask Odoo to count when the first page holds fewer rows than page_size: count and pages are the same. The price is still two onchange calls: one
+  call with the partner and the lines together prices lines differently, on 16 and on 18.0 (MAPPER-SPEC section 9). A person changing a website's
+  warehouse or pricelist, a pricelist's currency or a tax's price-include flag in Odoo is seen within a minute. Common->forget drops what is kept.
+
 shop 1.8.0
   The sign-up partner carries the website, the link's validity, an order mail (docs/specs/shop-60.md). shop.signup and shop.guest_basket create
   the partner with website_id, so Odoo builds a mailed link from the website's domain (no ir.default of res.partner.website_id is needed).
