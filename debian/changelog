@@ -11,7 +11,6 @@ libodoo-oom-perl (0.61) UNRELEASED; urgency=medium
     The price is still two `onchange` calls: one with the partner and the lines prices lines differently, on 16 and on 18.0
     (MAPPER-SPEC section 9). The readiness gate costs no request beyond the field cache. The shop pack is 1.9.0.
     - `packs/shop/t/18-shop-61.t` (new), `12-shop-3.t`, `30-shop-latency-live.t`.
-
   * perf-61: oomd workers start warm (docs/specs/perf-61.md). Before it says `READY` a worker signs in the `conn` and `act_as` credentials, asks
     for the server version and the state of `ir.model.fields`, and reads the `fields_get` of each model of the new config key `warm_models`, by
     the code a request takes, so the first request makes none of those calls. `warm` (default 1; 0 is the old behaviour), `warm_models` and
