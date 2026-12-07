@@ -113,7 +113,18 @@ for my $series ( 16, 18, 19 ) {
         my ($pwf4) = add_user( $w, 'nopw@oom.example' );
         is_deeply( plan_of( $w, { %$row, login => 'nopw@oom.example', password_file => "$w->{dir}/missing" } )->buckets, { 'password-file-missing' => 1 }, 'the identity check needs the password file' );
         # portal and unknown
-        is_deeply( plan_of( $w, { %$row, login => 'portal@acme.example' } )->buckets, { 'not-internal' => 1 }, 'a portal user is held not-internal' );
+        my $ph = plan_of( $w, { %$row, login => 'portal@acme.example' } );
+        is_deeply( $ph->buckets, { 'not-internal' => 1 }, 'a portal user is held not-internal where portal.allow_api_keys is not set' );
+        like( $ph->changes->[0]{reason}, qr/portal\.allow_api_keys/, 'and the hold names the parameter' );
+        # Odoo asks only totp_enabled for key-only RPC, so where portal keys are allowed a portal user goes on to the
+        # checks an internal user meets (proved live on shop18, 07/12/2026: a key check 754 -> 51 ms)
+        {
+            $w->{fake}{fields}{'ir.config_parameter'} //= { key => { type => 'char' }, value => { type => 'char' } };
+            my $pid = $w->{fake}->_create( 'ir.config_parameter', { key => 'portal.allow_api_keys', value => 'True' } );
+            my $pb = plan_of( $w, { %$row, login => 'portal@acme.example' } )->buckets;
+            ok( !$pb->{'not-internal'}, 'a portal user is not held not-internal where portal.allow_api_keys is set' ) or diag explain $pb;
+            $w->{fake}->_unlink( 'ir.config_parameter', $pid );
+        }
         is_deeply( plan_of( $w, { %$row, login => 'ghost@oom.example' } )->buckets, { 'unknown-user' => 1 }, 'an unknown login is held' );
         # inactive
         my ($pwf5) = add_user( $w, 'idle@oom.example' );

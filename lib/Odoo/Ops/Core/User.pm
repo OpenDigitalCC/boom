@@ -117,6 +117,10 @@ C<login>, case-insensitively.
                  makes impossible: web sign-in, and minting a key
                  without an administrator (the api-key action with
                  key_only: yes does the turning off and on in one run).
+                 A portal login (a shop's visitor) may be made key-only
+                 where the instance lets portal users hold API keys
+                 (portal.allow_api_keys): Odoo asks only whether
+                 two-factor is on (proved on 18, 07/12/2026).
                  Held no-key where the login holds no unexpired key;
                  already on is unchanged; not-applicable where the
                  instance has no auth_totp (it names the module).
@@ -238,7 +242,7 @@ sub holds ($class) {
         { name => 'no-email', meaning => 'the user (a reset) or the portal partner has no email address' },
         { name => 'login-not-email', meaning => 'a portal login must be the partner\'s email address' },
         { name => 'password-file-missing', meaning => 'the password file the row names is missing, empty or unusable: readable by group or other (chmod 600), or not readable by this user; the hold reason says which' },
-        { name => 'not-internal', meaning => 'the user is a portal user; two-factor and key removal are for internal users, and a key only where the config parameter portal.allow_api_keys is set' },
+        { name => 'not-internal', meaning => 'the user is a portal user; two-factor and key removal are for internal users, and a key or key-only only where the config parameter portal.allow_api_keys is set' },
         { name => 'key-file-exists', meaning => 'key_file exists and its key does not authenticate the user; remove it to mint a new one' },
         { name => 'no-totp', meaning => 'this instance has no two-factor (auth_totp is not installed)' },
         { name => 'no-key', meaning => 'key-only on: the login holds no unexpired API key, so it would be left with no way in; mint one first' },
@@ -499,7 +503,9 @@ sub _plan_row ($self, $plan, $row, $have) {
 sub _plan_rotate ($self, $plan, $row, $v, $login, $cur, $kf, $minted) {
     my $key = "user:$login";
     return _hold( $plan, 'not-applicable', $row, $self->_no_totp_reason ) if !$self->model('res.users')->fields->{totp_enabled};
-    return _hold( $plan, 'not-internal', $row, "user '$login' is a portal user; key-only is for internal users" ) if $cur->{share};
+    # Odoo asks only totp_enabled for API-key-only RPC (auth_totp _rpc_api_keys_only), so a portal user may be key-only where it may hold a key
+    return _hold( $plan, 'not-internal', $row, "user '$login' is a portal user, and this instance's config parameter portal.allow_api_keys is not set: a portal user holds API keys only where it is" )
+        if $cur->{share} && !$self->_portal_keys_allowed;
     return _hold( $plan, 'inactive-user', $row, "user '$login' is inactive and cannot sign in to mint a key; activate it first" ) if !$cur->{active};
     my $dur = _s( $v->{duration} );
     return _hold( $plan, 'invalid', $row, "duration '$dur' is not a number of days" ) if defined $dur && $dur ne '' && $dur !~ /^-?\d+\z/;
@@ -702,7 +708,9 @@ sub _plan_key_only ($self, $plan, $row, $v, $login, $cur) {
     my $want = $raw =~ /^(on|1|yes|true)\z/ ? 1 : $raw =~ /^(off|0|no|false)\z/ ? 0 : undef;
     return _hold( $plan, 'invalid', $row, "key-only needs key_only on or off, got '$raw'" ) if !defined $want;
     return _hold( $plan, 'not-applicable', $row, $self->_no_totp_reason ) if !$self->model('res.users')->fields->{totp_enabled};
-    return _hold( $plan, 'not-internal', $row, "user '$login' is a portal user; key-only is for internal users" ) if $cur->{share};
+    # Odoo asks only totp_enabled for API-key-only RPC (auth_totp _rpc_api_keys_only), so a portal user may be key-only where it may hold a key
+    return _hold( $plan, 'not-internal', $row, "user '$login' is a portal user, and this instance's config parameter portal.allow_api_keys is not set: a portal user holds API keys only where it is" )
+        if $cur->{share} && !$self->_portal_keys_allowed;
     my $now = $cur->{totp_enabled} ? 1 : 0;
     return $plan->add( bucket => 'unchanged', action => 'skip', id => $cur->{id}, key => $key, reason => $want ? 'already key-only (two-factor on)' : 'not key-only (two-factor off)' )
         if $now == $want;
