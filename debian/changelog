@@ -1,3 +1,13 @@
+libodoo-oom-perl (0.61) UNRELEASED; urgency=medium
+
+  * Speed: Nagle off on every connection to Odoo. `Odoo::Transport::http_client` builds an `Odoo::Transport::HTTP`, HTTP::Tiny with
+    `TCP_NODELAY` set on each connection it opens (HTTP::Tiny writes a request's headers and body separately, and with Nagle on the body
+    waited for the peer's delayed ACK: about 40 ms a call). Measured against Odoo 18 behind its proxy: a call that does no work 44 -> 24 ms,
+    a keyed read 51 -> 29 ms, a 13-call shop catalogue page about 250 ms quicker. A socket that refuses the option is used as it is.
+    - `t/26-transport-nodelay.t` (new).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 07 Dec 2026 17:10:00 +0000
+
 libodoo-oom-perl (0.60) trixie; urgency=medium
 
   * shop-60: the sign-up partner carries the website, the link's validity, and an order mail (docs/specs/shop-60.md). `shop.signup` and
