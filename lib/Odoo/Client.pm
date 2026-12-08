@@ -15,7 +15,7 @@ use Odoo::Error;
 use Odoo::Model;
 use Odoo::Portable;
 
-our $VERSION = '0.60';
+our $VERSION = '0.61';
 
 =head1 NAME
 

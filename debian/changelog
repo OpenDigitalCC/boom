@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.61) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.61) trixie; urgency=medium
 
   * Speed: Nagle off on every connection to Odoo. `Odoo::Transport::http_client` builds an `Odoo::Transport::HTTP`, HTTP::Tiny with
     `TCP_NODELAY` set on each connection it opens (HTTP::Tiny writes a request's headers and body separately, and with Nagle on the body

@@ -3315,3 +3315,24 @@ bold: 1
 Facts the run saw: the warm-up moves about 2.1 s (both series) from the first request to the start, and the first request of a warm worker is within 100 to 170 ms of a second one. The first request of a warm worker still makes 16 (shop18) and 19 (shop16) HTTP requests against 12 and 13 for the second: the difference is the consumer's own session, which no worker can warm (`get_session_info`, a read of the person's `res.partner`, and the person's own `fields_get`, kept per login),. The cold first request makes a sign-in (`/web/session/authenticate`), reads `ir.model.fields` three times (the state), a `fields_get` for each of the 13 or 14 models and the version; the warm first request makes none of those but the person's. The time the daemon takes to say ready rose from 0.5 to 0.7 s to about 2.7 to 3.0 s with one worker; with several workers warming side by side the ready line waits for the slowest, not their sum (not measured here). The `warm_timeout` default of 20 s and a reload's 30 s wait hold when Odoo answers; a slow Odoo that uses all 20 s per worker leaves 10 s for the registry build of a reload.
 
 Offline: `t/199-oomd-warm.t` (40 checks over a fake that logs every call: with `warm = 1` each credential signs in once before the first request (conn, the `act_as` credential and the worker's own connection that reads the state of `ir.model.fields`: three sign-ins) and the first request signs in no more and asks for the version no more; with `warm = 0` nothing is called before the first request; an unreachable Odoo still gives `READY`, the first request reports the transport error and a later one is served (the failed warm-up left no refusal); a slow Odoo with `warm_timeout = 1` still gives `READY` within seconds; `warm_models` primes those models' fields files and a request reads them no more; a replacement worker (`max_requests = 1`) and a reload's workers serve with no sign-in of their own; a bad `warm`, `warm_timeout` or `warm_models` is refused naming the key).
+
+## Release proof 0.61 (2026-12-08)
+
+`scripts/release-proof.sh` on ai-dev, then the failed steps again. Passed: offline; series, proof, credit and recon on 16 and 18; pay18; shop16 and shop18 `20-shop-live.t`; oomhr18 (69 files) once the environment below was put right; oomhr18 `t/60` as its key login and as admin.
+
+Not the code, and put right on the instance: the oomhr18 admin password file had stayed in the retired oom tree (re-minted); a run killed by ai-dev's overnight stall on 07/12 had left public holidays, `timesheet_sheets_autodraft` on, and records under the fixed stamp `hx2-1017` that its own clean-up could not delete while autodraft sheets held them (removed over RPC; `t/60` then 0 failed both ways). The killed run had also left a test `oomd` holding the heavy lock; heavy runs now take it with `flock -o`, so a daemon they leave cannot keep it.
+
+**Known failure, released by the owner's decision (08/12):** `packs/shop/t/30-shop-latency-live.t` "OOM adds at most 40 ms to the requests of a change" fails on this host for 0.60 and 0.61 alike. Same window, alternated, shop16, load 6.3 to 6.7:
+
+```datatable
+columns: Run | Code | OOM adds (median, min-max) | A change through oomd (median) | Requests per change
+widths: 1.5cm | 3cm | 4.5cm | 4.5cm | X
+bold: 1
+---
+a | 0.60 (07f4ed0) | 95 ms (74-162) | 636 ms | 8
+a | 0.61 (main) | 99 ms (69-137) | 410 ms | 7
+b | 0.60 (07f4ed0) | 97 ms (67-151) | 606 ms | 8
+b | 0.61 (main) | 87 ms (67-143) | 405 ms | 7
+```
+
+OOM's own share is unchanged; the change is about a third faster on 0.61. In the proof runs: shop16 70 and 76 ms, shop18 72 and 186 ms. The check is kept as written and is to be rerun on the quiet aidev-odoodev-1 rig.

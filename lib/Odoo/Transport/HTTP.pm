@@ -8,7 +8,7 @@ no warnings 'experimental::signatures';
 use parent 'HTTP::Tiny';
 use Socket qw(IPPROTO_TCP TCP_NODELAY);
 
-our $VERSION = '0.60';
+our $VERSION = '0.61';
 
 =head1 NAME
 

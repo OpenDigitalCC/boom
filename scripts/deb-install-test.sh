@@ -55,8 +55,10 @@ printf 'url = https://odoo.invalid\ndb = d\nlogin = u\napi_key_file = /tmp/oomd-
 export XDG_RUNTIME_DIR=/tmp/oomd-smoke/run XDG_STATE_HOME=/tmp/oomd-smoke/state XDG_CACHE_HOME=/tmp/oomd-smoke/cache
 oomd --name smoke --config /tmp/oomd-smoke/oomd.conf --foreground > /tmp/oomd-smoke/ready.txt 2>&1 &
 pid=$!
+# up to 30 s: a worker warms before READY (warm = 1, the default since 0.61) and, with this unreachable Odoo, says READY
+# once warm_timeout (20 s) is spent; a failed warm-up must never stop the daemon (perf-61)
 i=0
-while [ $i -lt 100 ] && ! grep -q '^oomd smoke ready ' /tmp/oomd-smoke/ready.txt 2>/dev/null; do sleep 0.1; i=$((i+1)); done
+while [ $i -lt 300 ] && ! grep -q '^oomd smoke ready ' /tmp/oomd-smoke/ready.txt 2>/dev/null; do sleep 0.1; i=$((i+1)); done
 grep -q '^oomd smoke ready ' /tmp/oomd-smoke/ready.txt || { echo "oomd did not become ready"; cat /tmp/oomd-smoke/ready.txt; exit 1; }
 oomd --check --name smoke || { echo "oomd --check failed"; exit 1; }
 oomd --check --socket /tmp/oomd-smoke/run/oomd/smoke.sock || { echo "oomd --check --socket failed"; exit 1; }
