@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.62) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.62) trixie; urgency=medium
 
   * shop-62 piece 1: `shop.abandoned` (docs/specs/shop-62.md, SM1480 decision 7). The website's draft and sent quotations whose `write_date` is older than `days`
     (default 30, at least 1; `limit` default 200, at most 1000) and that carry no payment (no `payment.transaction` pending, authorized or done, and no draft one

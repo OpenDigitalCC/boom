@@ -3348,3 +3348,7 @@ b | 0.61 (main) | 87 ms (67-143) | 405 ms | 7
 ```
 
 OOM's own share is unchanged; the change is about a third faster on 0.61. In the proof runs: shop16 70 and 76 ms, shop18 72 and 186 ms. The check is kept as written and is to be rerun on the quiet aidev-odoodev-1 rig.
+
+## 0.62 release proof (10/12/2026)
+
+Offline 237 files, 17,037 tests, PASS. Live on ai-dev's cluster: series, proof, credit and recon on 16 (proof 70 files, 2,880 tests) and 18 (70 files, 2,924 tests), oomhr18 (the key login and t/60 as administrator), pay18: all PASS. shop16 and shop18 `20-shop-live.t` PASS. `30-shop-latency-live.t` fails only its OOM-share check, as at 0.61: in the proof shop16 83 ms and shop18 75 ms, run alone at load 5 to 6 shop16 102 ms (75-395) and shop18 87 ms (69-127), against the 40 ms limit. 0.62 changes nothing on a change's path (`shop.line`, the core library; `Common->need` keeps its default), so the figure is the host's, as in the 0.60/0.61 table above. The check stays as written and is rerun when the test matrix is on aidev-ctr-1.
