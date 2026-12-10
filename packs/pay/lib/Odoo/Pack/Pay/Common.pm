@@ -147,6 +147,50 @@ sub named ( $class, $op, $name, $token ) {
     return Odoo::Util::const_eq( $token, text( $o->{access_token} ) ) ? $o : undef;
 }
 
+=head2 service_only($client, $op_name)
+
+Refuses C<refused/service-only> unless the credential C<$client> holds is not a portal or public login: C<pay.link> runs as the service login itself
+and is never run by a visitor or a signed-in customer. Odoo's own answer is asked, the login's C<res.users> C<share> flag read as that login; a
+login that cannot be read is refused the same, since it cannot be shown to be staff.
+
+=cut
+
+sub service_only ( $class, $client, $name ) {
+    my ($u) = eval { @{ $client->model('res.users')->read( [ $client->uid ], ['share'] ) } };
+    Odoo::Error->throw( kind => 'refused', code => 'service-only', message => "$name runs as the service login: a visitor's or a customer's login may not run it",
+        fix => 'run it from the site\'s server or its operator page with the service credential' ) if !$u || flag( $u->{share} );
+    return 1;
+}
+
+=head2 new_token
+
+A fresh order access token: a random version 4 UUID from /dev/urandom, the form Odoo's C<_portal_ensure_token> makes (the shop pack makes a
+basket's the same way).
+
+=cut
+
+sub new_token ($class) {
+    open my $r, '<:raw', '/dev/urandom' or Odoo::Error->throw( kind => 'config', message => "cannot read /dev/urandom: $!" );
+    read( $r, my $b, 16 ) == 16 or Odoo::Error->throw( kind => 'config', message => 'short read from /dev/urandom' );
+    close $r;
+    substr( $b, 6, 1 ) = chr( ( ord( substr $b, 6, 1 ) & 0x0f ) | 0x40 );
+    substr( $b, 8, 1 ) = chr( ( ord( substr $b, 8, 1 ) & 0x3f ) | 0x80 );
+    return join '-', unpack 'H8 H4 H4 H4 H12', $b;
+}
+
+=head2 site($client, $id)
+
+The website C<$id>, else the first by sequence, as C<< { id, name, domain } >> (C<domain> as Odoo holds it: a host, or a host with a scheme). C<refused/no-website> when there is none.
+
+=cut
+
+sub site ( $class, $client, $id ) {
+    my ($w) = @{ $client->model('website')->search_read( ( defined $id ? [ [ 'id', '=', $id ] ] : [] ), [qw(name domain)], order => 'sequence, id', limit => 1 ) };
+    Odoo::Error->throw( kind => 'refused', code => 'no-website', message => defined $id ? "website $id is not there" : 'the server has no website',
+        fix => 'make the website in Odoo (the website_sale module), or name one with the website parameter' ) if !$w;
+    return { id => $w->{id}, name => text( $w->{name} ), domain => text( $w->{domain} ) };
+}
+
 =head2 by_name($op, $name)
 
 The order called C<$name>, whatever its token (C<pay.record> names an order it was told of by the caller that holds the token), or undef.

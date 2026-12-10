@@ -61,7 +61,9 @@ sub world ($class = __PACKAGE__, %o) {
             'res.country.state' => { name => $c->() },
             'res.currency' => { name => $c->(), symbol => $c->(), position => $c->(), decimal_places => $int->() },
             'website' => { name => $c->(), domain => $c->(), warehouse_id => $m2o->('stock.warehouse'), pricelist_id => $m2o->('product.pricelist'), salesteam_id => $m2o->('crm.team'), sequence => $int->() },
-            'crm.team' => { name => $c->() },
+            'crm.team' => { name => $c->(), user_id => $m2o->('res.users') },
+            'payment.transaction' => { state => $c->(), provider_reference => $c->(), sale_order_ids => $m2m->('sale.order') },
+            'mail.activity' => { res_model => $c->(), res_id => $int->(), activity_type => $c->(), summary => $c->(), note => $c->(), user_id => $m2o->('res.users') },
             'stock.warehouse' => { name => $c->() },
             'product.pricelist' => { name => $c->(), currency_id => $m2o->('res.currency') },
             'account.tax' => { name => $c->(), price_include => $bool->() },
@@ -91,7 +93,7 @@ sub world ($class = __PACKAGE__, %o) {
                 pricelist_id => $m2o->('product.pricelist'), fiscal_position_id => $int->(), website_id => $m2o->('website'), warehouse_id => $m2o->('stock.warehouse'), team_id => $m2o->('crm.team'),
                 carrier_id => $m2o->('delivery.carrier'), amount_untaxed => $num->(), amount_tax => $num->(), amount_total => $num->(), amount_delivery => $num->(),
                 currency_id => $m2o->('res.currency'), partner_credit_warning => $c->(), order_line => $o2m->( 'sale.order.line', 'order_id' ), message_partner_ids => $m2m->('res.partner'),
-                access_token => $c->(), date_order => $c->(), delivery_status => $c->(), invoice_status => $c->(), invoice_ids => $m2m->('account.move'), create_uid => $m2o->('res.users'), write_date => $c->(),
+                access_token => $c->(), date_order => $c->(), delivery_status => $c->(), invoice_status => $c->(), invoice_ids => $m2m->('account.move'), create_uid => $m2o->('res.users'), write_date => $c->(), user_id => $m2o->('res.users'),
             },
             'sale.order.line' => {
                 order_id => $m2o->('sale.order'), product_id => $m2o->('product.product'), name => $c->(), product_uom_qty => $num->(), product_qty => $num->(), product_uom => $m2o->('uom.uom'),
@@ -433,6 +435,13 @@ sub install ($f) {
                     $o->{invoice_status} = 'no';
                     $o->{partner_credit_warning} = '';
                 }
+                # Odoo works the addresses and the pricelist out again from a partner written on an order, unless the write names them
+                if ( $m eq 'write' && exists $vals->{partner_id} ) {
+                    my ( $inv, $del ) = default_addresses( $fk, _id( $vals->{partner_id} ) );
+                    $o->{partner_invoice_id}  = $inv if !exists $vals->{partner_invoice_id};
+                    $o->{partner_shipping_id} = $del if !exists $vals->{partner_shipping_id};
+                    $o->{pricelist_id} = partner_head( $fk, _id( $vals->{partner_id} ) )->{pricelist_id} if !exists $vals->{pricelist_id};
+                }
                 reprice( $fk, $id );
             }
             return $r;
@@ -521,6 +530,17 @@ sub install ($f) {
             }
         }
         return JSON::PP::true;
+    };
+    # Odoo's own action_draft: a cancelled quotation is a draft again
+    $f->{methods}{'sale.order.action_draft'} = sub ( $fk, $margs, $kw ) {
+        for my $oid ( @{ $margs->[0] } ) { my $o = $fk->{data}{'sale.order'}{$oid}; $fk->_fault('Only cancelled quotations can be set to draft') if $o->{state} ne 'cancel'; $o->{state} = 'draft' }
+        return JSON::PP::true;
+    };
+    # the activity every record with a chatter can schedule (mail.activity.mixin.activity_schedule): the type by its xml id, an assignee, which Odoo requires (its default is the caller)
+    $f->{methods}{'sale.order.activity_schedule'} = sub ( $fk, $margs, $kw ) {
+        $fk->_fault('fake: the activity was refused') if $fk->{shop}{refuse_activity};
+        my $oid = $margs->[0][0];
+        return [ $fk->_create( 'mail.activity', { res_model => 'sale.order', res_id => $oid, activity_type => $kw->{act_type_xmlid}, summary => $kw->{summary}, note => $kw->{note}, user_id => $kw->{user_id} || $fk->{caller_uid} } ) ];
     };
     # ---- Odoo's portal wizard makes a portal user and mails it; reset_password mails an existing one (the mails are kept in $f->{shop}{mails})
     $f->{methods}{'portal.wizard.create'} = sub ( $fk, $margs, $kw ) {

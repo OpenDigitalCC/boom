@@ -117,15 +117,16 @@ my %SERIES = (
         ribbon_fields => [qw(name bg_color text_color position)] },
 );
 
-=head2 need($op)
+=head2 need($op, $client)
 
 Refuses C<refused/not-applicable> unless the server is Odoo 16 or 18 and holds what the shop pack stands on (the models and fields
 of C<website_sale>, C<website_sale_stock>, C<delivery>, C<sale_stock> and, on 16, C<website_sale_delivery>, asked of Odoo with
-C<fields_get>). Asked once in five minutes.
+C<fields_get>). Asked once in five minutes. An operation that acts for a person asks with the service credential (the default); one that runs as the
+service login itself (C<shop.abandoned>, C<shop.guest_match>) passes its own client.
 
 =cut
 
-sub need ($class, $op) {
+sub need ($class, $op, $client = undef) {
     my $series = $op->client->server_series;
     Odoo::Error->throw( kind => 'refused', code => 'not-applicable',
         message => $op->op_name . " is not applicable here: the shop pack is proved on Odoo 16 and 18 and this server is $series",
@@ -136,7 +137,7 @@ sub need ($class, $op) {
     my @lack;
     for my $c ( @{ $STANDS_ON{$series} } ) {
         my ( $module, $model, $field ) = @$c;
-        my $f = eval { $op->service_client->model($model)->fields };
+        my $f = eval { ( $client // $op->service_client )->model($model)->fields };
         push @lack, $module if !$f || ( defined $field && !$f->{$field} );
     }
     my %seen;
@@ -583,6 +584,36 @@ or whether it is there.
 
 sub not_yours ($class, $model, $id) {
     Odoo::Error->throw( kind => 'refused', code => 'not-yours', message => "$model $id is not yours", fix => 'name only records that belong to the signed-in person' );
+}
+
+=head2 service_only($client, $op_name)
+
+Refuses C<refused/service-only> unless the credential C<$client> holds is not a portal or public login: the operations that run as the
+service login itself (C<shop.abandoned>, C<shop.guest_match>) are never run by a visitor or a signed-in customer. Odoo's own answer is
+asked: the login's C<res.users> C<share> flag, read as that login; a login that cannot be read is refused the same, since it cannot be shown
+to be staff. The words say nothing of any customer.
+
+=cut
+
+sub service_only ($class, $client, $name) {
+    my ($u) = eval { @{ $client->model('res.users')->read( [ $client->uid ], ['share'] ) } };
+    Odoo::Error->throw( kind => 'refused', code => 'service-only', message => "$name runs as the service login: a visitor's or a customer's login may not run it",
+        fix => 'run it from the site\'s server with its service credential, never with a customer\'s or a visitor\'s' ) if !$u || flag( $u->{share} );
+    return 1;
+}
+
+=head2 site($client, $id)
+
+The website C<$id>, else the first by sequence, as C<< { id, name } >> for an operation that runs as the service login and keeps no row;
+C<refused/no-website> when there is none.
+
+=cut
+
+sub site ($class, $client, $id) {
+    my ($w) = @{ $client->model('website')->search_read( ( defined $id ? [ [ 'id', '=', $id ] ] : [] ), ['name'], order => 'sequence, id', limit => 1 ) };
+    Odoo::Error->throw( kind => 'refused', code => 'no-website', message => defined $id ? "website $id is not there" : 'the server has no website',
+        fix => 'make the website in Odoo (the website_sale module), or name one with the website parameter' ) if !$w;
+    return { id => $w->{id}, name => text( $w->{name} ) };
 }
 
 =head2 guest_order($op, $order, $token)

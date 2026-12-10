@@ -1,3 +1,10 @@
+pay 1.3.0
+  pay.link (docs/specs/shop-62.md, SM1480 decision 5): the address of the site's pay page for an order, https://<the website's domain><path>?order=<name>&access_token=<token>,
+  the values URL-encoded. Parameters order (by name, as pay.payable takes it), path (starting with /) and website. The order must be payable as pay.payable decides it
+  (the same refusals); a website with no domain is refused/no-domain. An order with no access_token is given one when the plan is applied (a random UUID, as the shop pack
+  makes a basket's). url and access_token are secret fields: in the caller's answer only, in no plan, journal, result, audit or run file. It runs as the service login itself:
+  a request as a visitor's or a customer's login is refused/service-only (new).
+
 pay 1.2.0
   pay.payable on the basket path returns access_token (docs/specs/pay-54.md): the found order's portal token, only when the order is payable
   and holds one, never with order and access_token given, never on a refusal. The operation declares it a secret field (secret_fields,

@@ -6,9 +6,9 @@ It is for the sites agent (specs: `docs/specs/pay-48.md`, `docs/specs/pay-51.md`
 
 ```text
 packs/pay/
-  pack.yaml        name pay, version 1.2.0, series [18]
+  pack.yaml        name pay, version 1.3.0, series [18]
   lib/Odoo/Pack/Pay/*.pm
-  t/               10-pay.t and 11-pay-settle.t (offline, on an Odoo 18.0 shaped fake that makes the transaction as Odoo does), 20-pay-live.t (shop18 and, for pay.settle, lab18)
+  t/               10-pay.t, 11-pay-settle.t, 12-pay-token.t and 13-pay-link.t (offline, on an Odoo 18.0 shaped fake that makes the transaction as Odoo does), 20-pay-live.t (shop18 and, for pay.settle, lab18), 21-pay-settle-live.t, 22-pay-token-live.t and 23-pay-link-live.t
 ```
 
 The pack is for Odoo 18.0. A server that is not Odoo 18, or whose `payment`, `sale`, `account_payment` or `website_sale` models are missing, is refused `refused/not-applicable` by every operation, naming the series or the module. 16, 17 and 19 are not probed (the owner's ruling of 30/11/2026).
@@ -22,6 +22,8 @@ The pack is for Odoo 18.0. A server that is not Odoo 18, or whose `payment`, `sa
 `pay.payable` and `pay.record` declare `acts_for` as the shop pack does (`packs/shop/README.md`, "Who each call runs as"): the request carries the credential of the signed-in customer, Odoo says who that is, and the reads go through the service login (`act_as_conf`). A request that runs as the service login itself is `refused/no-person`; a configuration without a service credential is `refused/no-service-credential`. The audit names the person (`login`, `uid`) and the service login (`via`). No parameter names a person.
 
 `pay.choices` acts for no one: it runs as the login of the configuration, for a site's settings screen.
+
+`pay.link` (1.3.0) acts for no person either, and runs as the login of the configuration, which is the service login (staff tooling, or the site's operator page, never a visitor): a request as a portal or public login (Odoo's own `share` flag of the login, read as that login; a login that cannot be read is refused the same) is `refused/service-only`, at the plan and again at the apply.
 
 `pay.settle` acts for no person either, and is not the same as `pay.choices`: it runs as the **service credential alone** (`act_as_conf` in-process, `act_as` through `oomd`), with `person: none` in the audit. It declares `service_only`, not `acts_for`, so it never asks for a person: a call made with a person's session is accepted and the person is not used. Every call to Odoo goes through the service login. Without a service credential it is `refused/no-service-credential`. It is available wherever a service credential is configured; no other setting enables it. A config may turn it off, `pay_settle = off` (default `on`), for an instance that wants no person-less payment write: the operation is then `refused/not-permitted`, naming the key, at plan and again at apply.
 
@@ -161,6 +163,18 @@ The plan is the one change, bucket `record` (bucket `recorded` when the PaymentI
 
 The answer is `pay.record`'s, the custom entry of the result (`custom[0].returned`): `outcome` (`recorded`), `created`, `transaction`, `reference`, `state`, `provider_reference`, `post_processed`, `payment`, `payment_state`, `journal`, `order`, `order_state`.
 
+## pay.link
+
+The address of the site's pay page for an order, with the order's access token, so that staff tooling or the site's operator page can send a customer to pay (1.3.0, `docs/specs/shop-62.md`, SM1480 decision 5). Parameters: `order` (the quotation's name, required, as `pay.payable` takes it), `path` (the site's pay page path, required: it starts with `/` and holds no query, fragment, space or control character, at most 512 characters; else `usage`), `website` (integer; default the first by sequence, as elsewhere in the pack).
+
+It is planned and applied like any write, because an order with no `access_token` is given one at the apply. The answer is the custom entry of the result (`custom[0].returned`, with the two secrets): `order` (the name), `url` and `access_token`.
+
+- **The url** is `https://<the website's domain><path>?order=<name>&access_token=<token>`, the name and the token URL-encoded (UTF-8; letters, digits and `-._~` are kept, every other byte is `%XX`), the path as given. Odoo holds a website's `domain` as a host, or as a host with a scheme and a slash (`https://shop.example/`); the host is what is used, with `https://`. A website with no `domain` is `refused/no-domain`, naming it.
+- **The order must be payable as `pay.payable` decides it**: the same facts, in the same order, and the refusal is that word (`refused/cancelled`, `already-paid`, `not-a-quotation`, `expired`, `nothing-to-pay`); an order that is not there is `refused/not-found`. It is checked again at the apply.
+- **The token.** An order that holds none is given one, made as the shop pack makes a basket's: a random version 4 UUID from `/dev/urandom`, the form Odoo's `_portal_ensure_token` makes, written with the order's own `write` and read back. It is made at the apply, so it is in no plan, journal or note. An order that holds one keeps it: the link uses it and nothing is written.
+- **Secrets.** `url` and `access_token` are the operation's `secret_fields` (`docs/OPS.md`, "Secret report fields"): the caller's answer carries them, and the result's custom entry lists them as `secret`, so `result.json`, the journal, the plan, the audit log and every other file a run writes hold neither. The link is for the customer it is sent to: the caller keeps it server-side until then.
+- **Plan line.** `make the pay link for S00042 at shop.example/pay`, and when the order holds no token `; the order has no access token, one is made when this is applied`. Bucket `link`. There is no revert: a token that was made stays on the order, which Odoo does not mind.
+
 # What the operator makes in Odoo
 
 OOM holds no configuration and never makes any of this at call time. On a site's Odoo 18.0 the operator makes, once:
@@ -183,15 +197,17 @@ Odoo's Refund is offered on the payment that the cron makes from OOM's transacti
 refused/not-applicable   the server is not Odoo 18, or lacks a model the pack stands on (names it)
 refused/no-service-credential   the config names no act_as_conf or act_as (pay.payable, pay.record, pay.settle)
 refused/no-person        no person: the credential is not accepted, or the request runs as the service login (pay.payable, pay.record; pay.settle asks for no person)
-refused/not-found        a named order that is not there or whose token does not match (pay.payable, pay.settle); an order that is not there (pay.record)
+refused/not-found        a named order that is not there or whose token does not match (pay.payable, pay.settle); an order that is not there (pay.record, pay.link)
 refused/not-permitted    the login cannot read payment.provider (pay.record, pay.settle); pay_settle is off (pay.settle)
 refused/no-provider, refused/provider-disabled, refused/no-payment-method   the provider id is not a Stripe provider of this Odoo, is disabled, or has no card method (pay.record, pay.settle)
 refused/conflict         the PaymentIntent is held for another amount, currency or order (pay.record, pay.settle)
 refused/changed         the quotation's version is not the one given (pay.record, pay.settle)
 refused/amount-mismatch  the amount or currency is not the order's (pay.record, pay.settle)
-refused/cancelled, refused/already-paid, refused/not-a-quotation, refused/expired, refused/nothing-to-pay   the order cannot be paid (pay.record, pay.settle)
+refused/cancelled, refused/already-paid, refused/not-a-quotation, refused/expired, refused/nothing-to-pay   the order cannot be paid (pay.record, pay.settle, pay.link)
 refused/postings-mismatch   the postings are not the provider's own (pay.record, pay.settle)
-refused/no-website       the website is not there (pay.payable, a basket)
+refused/no-website       the website is not there (pay.payable, a basket; pay.link)
+refused/no-domain        the website has no domain to put the link on (pay.link)
+refused/service-only     a request as a visitor's or a customer's login for pay.link, which runs as the service login
 usage                    a parameter is missing, mistyped, empty or unknown (an empty access_token included); a person, a journal or a posting is never a parameter
 ```
 
@@ -202,15 +218,17 @@ sale.order            read, search_read
 sale.order.line       search_read
 payment.transaction   search_read, read; create and write (pay.record)
 res.currency          read
-website               search_read
+website               search_read (pay.payable's basket; pay.link: name and domain)
+res.users             read (pay.link: the login's own share flag)
+sale.order            write (pay.link: the access token of an order that holds none)
 payment.provider      read (pay.record)
 payment.method, account.payment   read (pay.record)
 account.journal, account.payment.method.line   search_read (pay.choices)
 payment.provider      search_read (pay.choices; an access refusal is reported, not raised: providers is null)
 ```
 
-Only pay.record and pay.settle write, and only the transaction (pay.settle: through the service login, with the same calls as pay.record). No call reaches a payment provider, and OOM never runs a cron.
+pay.record and pay.settle write the transaction (pay.settle: through the service login, with the same calls as pay.record); pay.link writes one field, the access token of an order that holds none. No call reaches a payment provider, and OOM never runs a cron.
 
 # Tests
 
-`./scripts/run-tests.sh --pack pay` runs `packs/pay/t/10-pay.t` and `11-pay-settle.t` (pay.settle: the service login alone and `person: none` in the audit, the token and its one answer, `pay.record`'s refusals, a retry, a timeout then a retry, `pay_settle = off`, the token in no file) against the fake. `20-pay-live.t` runs on shop18 (`ODOO_OOM_LIVE_PAY=1`, `ODOO_OOM_OPS_CONF`, `ODOO_OOM_PAY_DIR`; it is part of `scripts/release-proof.sh`): quotations made under a stamp and a made-up PaymentIntent id (`pi_MADEUP_...`), never a call to Stripe. With `ODOO_OOM_PAY_SETTLE_CONF` (the service config) it also runs `pay.settle` on lab18: a quotation made as the consumer with the shop pack, recorded by the service login alone, retried, and posted by Odoo's cron. The test harness, not OOM, runs Odoo's post-processing cron once as Odoo's administrator, in place of the ten minutes Odoo waits.
+`./scripts/run-tests.sh --pack pay` runs `packs/pay/t/10-pay.t`, `11-pay-settle.t`, `12-pay-token.t` and `13-pay-link.t` (pay.settle: the service login alone and `person: none` in the audit, the token and its one answer, `pay.record`'s refusals, a retry, a timeout then a retry, `pay_settle = off`, the token in no file) against the fake. `20-pay-live.t` runs on shop18 (`ODOO_OOM_LIVE_PAY=1`, `ODOO_OOM_OPS_CONF`, `ODOO_OOM_PAY_DIR`; it is part of `scripts/release-proof.sh`): quotations made under a stamp and a made-up PaymentIntent id (`pi_MADEUP_...`), never a call to Stripe. With `ODOO_OOM_PAY_SETTLE_CONF` (the service config) it also runs `pay.settle` on lab18: a quotation made as the consumer with the shop pack, recorded by the service login alone, retried, and posted by Odoo's cron. The test harness, not OOM, runs Odoo's post-processing cron once as Odoo's administrator, in place of the ten minutes Odoo waits.

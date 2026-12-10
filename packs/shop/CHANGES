@@ -1,3 +1,17 @@
+shop 1.10.0
+  Abandoned baskets, oversold after payment, a guest matched to a customer (docs/specs/shop-62.md).
+  shop.abandoned: the website's draft and sent quotations untouched for more than `days` (default 30, at least 1; `limit` default 200, at most 1000) that
+  carry no payment (no payment.transaction pending, authorized or done, and no draft one holding a provider's reference, which pay.settle leaves for its
+  retry), oldest first. A plan of one `cancel` line for each order; the apply is Odoo's own action_cancel with the context that stops its confirmation
+  wizard, never an unlink; an order written, moved out of draft or sent, or paid between the plan and the apply is skipped with a note; the revert is
+  action_draft. It runs as the service login itself: a request as a visitor's or a customer's login is refused/service-only (new).
+  shop.confirm takes `paid`: a paid order short of stock stays confirmed, the outcome is `oversold` (not cancelled), and one To Do mail.activity is scheduled with
+  Odoo's activity_schedule for the salesperson, else the team leader, else the service login; `flagged` and `flag_note` say whether Odoo accepted it.
+  shop.guest_match: after the site has confirmed the guest's email, the order moves to the one existing customer holding it (matched, none or ambiguous); the guest's
+  partner becomes a delivery address of the customer and stays the order's delivery address. Revert restores. New refusal refused/not-a-guest.
+  shop.guest_match counts no guest partner (website set, no parent, no user) as a customer, so a returning guest is matched, not ambiguous. shop.confirm takes
+  `assign_to` (a login, internal users only, usage otherwise): the oversold activity goes to it before the salesperson and the team leader.
+
 shop 1.9.0
   Fewer Odoo round trips per call (docs/specs/shop-61.md). The website row, and the pricelist, currency and tax rows the price reads, are kept in
   the worker's memory for 60 seconds (memory only, keyed by server and service login, nothing of a customer): a warm shop.catalogue makes 8 requests

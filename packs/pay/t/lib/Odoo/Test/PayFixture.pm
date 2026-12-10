@@ -46,10 +46,10 @@ sub world ($class = __PACKAGE__, %o) {
         series  => $o{series} // 18,
         secrets => { tester => 'pw' },
         fields  => {
-            'res.users'    => { login => $c->(), name => $c->(), partner_id => $m2o->('res.partner'), active => $bool->() },
+            'res.users'    => { login => $c->(), name => $c->(), partner_id => $m2o->('res.partner'), active => $bool->(), share => $bool->() },
             'res.partner'  => { name => $c->(), commercial_partner_id => $m2o->('res.partner'), active => $bool->() },
             'res.currency' => { name => $c->(), decimal_places => $int->() },
-            'website'      => { name => $c->(), sequence => $int->() },
+            'website'      => { name => $c->(), domain => $c->(), sequence => $int->() },
             'sale.order'   => {
                 name => $c->(), state => $sel->(), partner_id => $m2o->('res.partner'), currency_id => $m2o->('res.currency'), pricelist_id => $m2o->('product.pricelist'),
                 fiscal_position_id => $m2o->('account.fiscal.position'), carrier_id => $m2o->('delivery.carrier'), amount_untaxed => $num->(), amount_tax => $num->(), amount_total => $num->(),
@@ -76,7 +76,7 @@ sub world ($class = __PACKAGE__, %o) {
         },
         records => {
             'res.currency' => [ { id => 1, name => 'GBP', decimal_places => 2 }, { id => 2, name => 'JPY', decimal_places => 0 } ],
-            'website'      => [ { id => 1, name => 'My Website', sequence => 1 }, { id => 2, name => 'Second', sequence => 2 } ],
+            'website'      => [ { id => 1, name => 'My Website', domain => 'shop.example', sequence => 1 }, { id => 2, name => 'Second', sequence => 2 }, { id => 3, name => 'Third', domain => 'https://third.example/', sequence => 3 } ],
             'product.pricelist' => [ { id => 1, name => 'Public' }, { id => 2, name => 'Consumer' } ],
             'account.fiscal.position' => [ { id => 1, name => 'Business' } ],
             'delivery.carrier' => [ { id => 2, name => 'Standard courier' }, { id => 3, name => 'Parcel' } ],
@@ -88,9 +88,9 @@ sub world ($class = __PACKAGE__, %o) {
                 { id => 74, name => 'Dave Nobasket', commercial_partner_id => 74 }, { id => 90, name => 'Pay Service', commercial_partner_id => 90 },
             ],
             'res.users' => [
-                { id => 2, login => 'tester', name => 'Tester', partner_id => 90, active => 1 }, { id => 3, login => 'paysvc', name => 'Pay Service', partner_id => 90, active => 1 },
-                { id => 7, login => 'alice@x.example', name => 'Alice', partner_id => 70, active => 1 }, { id => 9, login => 'carol@y.example', name => 'Carol', partner_id => 72, active => 1 },
-                { id => 12, login => 'dave@z.example', name => 'Dave', partner_id => 74, active => 1 },
+                { id => 2, login => 'tester', name => 'Tester', partner_id => 90, active => 1, share => 0 }, { id => 3, login => 'paysvc', name => 'Pay Service', partner_id => 90, active => 1, share => 0 },
+                { id => 7, login => 'alice@x.example', name => 'Alice', partner_id => 70, active => 1, share => 1 }, { id => 9, login => 'carol@y.example', name => 'Carol', partner_id => 72, active => 1, share => 1 },
+                { id => 12, login => 'dave@z.example', name => 'Dave', partner_id => 74, active => 1, share => 1 },
             ],
             'account.journal' => [
                 { id => 6, name => 'Bank', type => 'bank', sequence => 10, inbound_payment_method_line_ids => [ 1, 5 ] },
