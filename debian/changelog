@@ -15,10 +15,12 @@ libodoo-oom-perl (0.62) UNRELEASED; urgency=medium
     customer holding that address (trimmed, without case, by commercial partner); the guest's partner becomes a delivery address of the customer and stays the
     delivery address; none or more than one is `none` or `ambiguous` and nothing is written. Token compared in constant time; service login only; revert restores
     the partners, parent and type. New refusals `refused/not-a-guest` and `refused/service-only`.
+    Guest partners (website set, no parent, no user) are not counted as customers, so a returning guest is matched. `shop.confirm` also takes `assign_to`
+    (an internal user's login, else `usage`), first in the order for the oversold activity's assignee.
   * shop-62 piece 4: `pay.link` (pay pack 1.3.0, Odoo 18). The site's pay page address for an order, `https://<domain><path>?order=<name>&access_token=<token>`
     URL-encoded; the order must be payable as `pay.payable` decides; an order with no token is given a random UUID at the apply; `url` and `access_token` are
     secret fields (in no plan, journal, result or audit file). New refusal `refused/no-domain`. `packs/pay/t/13-pay-link.t`, `packs/pay/t/23-pay-link-live.t` (new).
-  * Live: shop16 321/321, shop18 323/323, pay (shop18) 21/21; offline suite Files=237, Tests=17013, PASS. docs/TEST-RESULTS.md, docs/MAPPER-SPEC.md section 9, docs/OPS.md.
+  * Live: shop16 322/322, shop18 324/324, pay (shop18) 21/21; offline suite Files=237, Tests=17037, PASS. docs/TEST-RESULTS.md, docs/MAPPER-SPEC.md section 9, docs/OPS.md.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Thu, 10 Dec 2026 09:00:00 +0000
 

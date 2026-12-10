@@ -9,6 +9,8 @@ shop 1.10.0
   Odoo's activity_schedule for the salesperson, else the team leader, else the service login; `flagged` and `flag_note` say whether Odoo accepted it.
   shop.guest_match: after the site has confirmed the guest's email, the order moves to the one existing customer holding it (matched, none or ambiguous); the guest's
   partner becomes a delivery address of the customer and stays the order's delivery address. Revert restores. New refusal refused/not-a-guest.
+  shop.guest_match counts no guest partner (website set, no parent, no user) as a customer, so a returning guest is matched, not ambiguous. shop.confirm takes
+  `assign_to` (a login, internal users only, usage otherwise): the oversold activity goes to it before the salesperson and the team leader.
 
 shop 1.9.0
   Fewer Odoo round trips per call (docs/specs/shop-61.md). The website row, and the pricelist, currency and tax rows the price reads, are kept in

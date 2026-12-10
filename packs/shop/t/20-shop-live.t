@@ -1006,6 +1006,16 @@ mkdir "$tmp/runs-service";
     my $gn = $guest62->( 'n', $prod{P1}{var}, '1' );
     my ( undef, $nres ) = go_as( 'service', 'shop.guest_match', order => $gn->{order}, access_token => $gn->{token} );
     is_deeply( $nres->custom->[0]{returned}, { outcome => 'none', order => $gn->{order} }, '... a guest nobody holds the address of: none' );
+    # a returning guest: two earlier guest orders left guest partners with the address; they are not customers, so the one real customer is matched
+    my $raddr = lc "oomu62r$stamp\@shop.example";
+    my $cust3 = $odoo->model('res.partner')->create( { name => "$stamp Returning Customer", email => $raddr } );
+    push @{ $made62{partners} }, $cust3;
+    my @earlier = map { $guest62->( "r$_", $prod{P1}{var}, '1' ) } 1 .. 2;
+    $odoo->model('res.partner')->write( [ map { $_->{partner} } @earlier ], { email => $raddr } );
+    my $gr = $guest62->( 'rg', $prod{P1}{var}, '1' );
+    $odoo->model('res.partner')->write( [ $gr->{partner} ], { email => $raddr } );
+    my ( undef, $rres ) = go_as( 'service', 'shop.guest_match', order => $gr->{order}, access_token => $gr->{token} );
+    is_deeply( [ @{ $rres->custom->[0]{returned} }{qw(outcome partner)} ], [ 'matched', $cust3 ], 'shop-62: a returning guest with two earlier guest orders and one real customer: matched, not ambiguous' );
 }
 
     END {

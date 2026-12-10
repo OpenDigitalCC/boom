@@ -3299,7 +3299,7 @@ Facts the run saw:
 - The service login's `ops-<name>-service.conf` names its password; the measurements here used a copy naming its API key (`ODOO_OOM_SHOP_SERVICE_KEY_CONF` for `32-shop-61-live.t`).
 ## shop-62: abandoned baskets, oversold after payment, a guest matched to a customer, the pay link (2026-12-10)
 
-Live, as the service, visitor and consumer logins through OOM, the harness reading as the administrator. Shop: `ODOO_OOM_LIVE_SHOP=1 prove -l packs/shop/t/20-shop-live.t` (the shop-62 section), 321/321 on shop16 (Odoo 16) and 323/323 on shop18 (Odoo 18.0). Pay: `ODOO_OOM_LIVE_PAY=1 prove -l packs/pay/t/23-pay-link-live.t`, 21/21 on shop18 only (the pay pack is Odoo 18 only).
+Live, as the service, visitor and consumer logins through OOM, the harness reading as the administrator. Shop: `ODOO_OOM_LIVE_SHOP=1 prove -l packs/shop/t/20-shop-live.t` (the shop-62 section), 322/322 on shop16 (Odoo 16) and 324/324 on shop18 (Odoo 18.0). Pay: `ODOO_OOM_LIVE_PAY=1 prove -l packs/pay/t/23-pay-link-live.t`, 21/21 on shop18 only (the pay pack is Odoo 18 only).
 
 How `shop.abandoned` is proved, since it selects quotations older than `days` (at least 1) and no live quotation is a day old: the run makes a website of its own (`oom-test-<stamp>`, holding only this run's three quotations) and plans with the test harness's clock two days on (the context's `now`, which no operation takes as a parameter). The plan, the apply, the skip of an order written between the plan and the apply and the revert are then the real operation on quotations the run made; no other order on the instance can be selected, and nothing in Odoo is aged or changed to make it so. One of the three carries a pending `payment.transaction` that the run makes with Odoo's own create and a write of its state, and is left out of the plan; the second is written between the plan and the apply and is skipped with a note; the third is cancelled by `action_cancel` and is a draft again after the revert. A request as the visitor and as the consumer is `refused/service-only`.
 
@@ -3307,7 +3307,7 @@ Facts the run saw: Odoo requires an assignee for a `mail.activity`; with no sale
 
 `./scripts/test-leftovers.sh` after the runs: 0 mail servers named `oom-test-*` and 0 active stamped logins on shop16 and on shop18; the run's orders are cancelled, its partners archived and its websites removed.
 
-Offline: `packs/shop/t/22-shop-62.t` (198 checks, once for each series: the selection and its exclusions, the skip, the revert, `paid` and `oversold` with and without a refused activity, the match, `none`, `ambiguous`, the revert, the token and the visitor), `packs/pay/t/13-pay-link.t` (56 checks: the url, its encoding, the token made, the refusals, the secret in no file the run writes) and the whole suite (`./scripts/run-tests.sh --summary`): Files=237, Tests=17013, PASS.
+Offline: `packs/shop/t/22-shop-62.t` (222 checks, once for each series: the selection and its exclusions, the skip, the revert, `paid` and `oversold` with and without a refused activity, the match, `none`, `ambiguous`, the revert, the token and the visitor), `packs/pay/t/13-pay-link.t` (56 checks: the url, its encoding, the token made, the refusals, the secret in no file the run writes) and the whole suite (`./scripts/run-tests.sh --summary`): Files=237, Tests=17037, PASS.
 
 ## perf-61: oomd workers start warm (2026-12-07)
 

@@ -247,6 +247,23 @@ for my $series ( 16, 18 ) {
             apply( $bk2, $p2 );
             is( $acts->($f)->[0]{user_id}, 3, "$series: with neither the activity is left to Odoo's default assignee, the service login" );
         }
+        # assign_to: first in the order, before the salesperson and the team leader; an unknown or non-internal login is usage at the plan
+        {
+            my $f = world();
+            $f->record( 'crm.team', 2 )->{user_id} = 2;
+            my ( $bk2, $bo2 ) = $short_order->( $f, user_id => 2 );
+            my $p2 = shop( $bk2, 'shop.confirm', order => $bo2, paid => 1, assign_to => 'shopsvc' );
+            $compete->($f);
+            my ($r2) = apply( $bk2, $p2 );
+            is( $acts->($f)->[0]{user_id}, 3, "$series: assign_to comes before the salesperson and the team leader" );
+            is( $r2->custom->[0]{returned}{flagged}, 1, '... flagged 1' );
+            for my $bad ( [ 'an unknown login' => 'nobody@example.com' ], [ 'a portal login' => 'carol@y.example' ], [ 'an archived login' => 'public' ] ) {
+                my $f3 = world();
+                my ( $bk3, $bo3 ) = $short_order->($f3);
+                is( code_of( caught { shop( $bk3, 'shop.confirm', order => $bo3, paid => 1, assign_to => $bad->[1] ) } ), 'usage', "$series: $bad->[0] is usage at the plan" );
+                is( state( $f3, $bo3 ), 'draft', '... and nothing was confirmed' );
+            }
+        }
         # Odoo refuses the activity: still confirmed, flagged 0, and says why
         {
             my $f = world();
@@ -341,6 +358,30 @@ for my $series ( 16, 18 ) {
         is_deeply( $r, { outcome => 'ambiguous', order => $ret2->{order} }, "$series: two commercial partners: ambiguous, nothing changed" );
         is( $f2->record( 'sale.order', $ret2->{order} )->{partner_id}, $gp2, '... the order is as it was' );
         is( $f2->record( 'res.partner', $gp2 )->{parent_id}, undef, '... and so is the guest' );
+        # a returning guest: two earlier unmatched guest orders (guest partners, same address) and one real customer is one match; two real customers stay ambiguous
+        {
+            my ( $f4, $ret4, $gp4 ) = $mk->();
+            for my $k ( 1, 2 ) {
+                my %g = ( lines => [ { variant => 101, quantity => '1' } ], email => 'gail@example.com', name => "Guest Gail $k", street => '5 Quay St', city => 'Bristol', zip => 'BS1 4AA', country => 'GB', website => 1 );
+                go( person( cfg(), $f4, 'visitor@shop.example' ), 'shop.guest_basket', %g );
+            }
+            my %t4 = ( order => $ret4->{order}, access_token => $ret4->{access_token}, website => 1 );
+            my @same = grep { lc( $f4->record( 'res.partner', $_ )->{email} // '' ) eq 'gail@example.com' && $_ != $gp4 } @{ $f4->all_ids('res.partner') };
+            is( scalar @same, 2, "$series: two earlier guest partners hold the address" );
+            $f4->record( 'res.partner', 72 )->{email} = 'gail@example.com';
+            my $r4 = $outcome->( $f4, %t4 );
+            is_deeply( [ @$r4{qw(outcome partner)} ], [ 'matched', 72 ], '... they are not customers: the one real customer is matched' );
+            my ( $f5, $ret5 ) = $mk->();
+            go( person( cfg(), $f5, 'visitor@shop.example' ), 'shop.guest_basket', lines => [ { variant => 101, quantity => '1' } ], email => 'gail@example.com', name => 'Guest Gail 2', street => '5 Quay St', city => 'Bristol', zip => 'BS1 4AA', country => 'GB', website => 1 );
+            $f5->record( 'res.partner', $_ )->{email} = 'gail@example.com' for 70, 72;
+            is( $outcome->( $f5, order => $ret5->{order}, access_token => $ret5->{access_token}, website => 1 )->{outcome}, 'ambiguous', "$series: two real customers stay ambiguous beside a guest partner" );
+            # a partner shop.signup made (website, a login) counts; so does a customer staff made (no website); a guest with a parent is a delivery address of its customer
+            my ( $f6, $ret6 ) = $mk->();
+            my $su = $f6->insert( 'res.partner', { name => 'Signed up', email => 'gail@example.com', website_id => 1, active => 1 } );
+            $f6->insert( 'res.users', { login => 'gail@example.com', name => 'Signed up', partner_id => $su, active => 1, share => 1 } );
+            $f6->record( 'res.partner', 72 )->{email} = 'gail@example.com';
+            is( $outcome->( $f6, order => $ret6->{order}, access_token => $ret6->{access_token}, website => 1 )->{outcome}, 'ambiguous', "$series: a partner with a login counts as a customer, beside one staff made" );
+        }
         # the customer's own record may be an archived one: not a customer
         my ( $f3, $ret3, $gp3 ) = $mk->();
         $f3->record( 'res.partner', 70 )->{email} = 'gail@example.com';

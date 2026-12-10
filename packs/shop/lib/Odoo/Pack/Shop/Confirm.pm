@@ -36,6 +36,7 @@ sub params ($class) {
         order   => { type => 'int', required => 1, help => 'the basket to confirm (the customer\'s own draft quotation)' },
         website => { type => 'int', help => 'the website; default the first' },
         paid    => { type => 'bool', help => 'the customer has paid (the site calls this after its payment provider says paid): a short order is not cancelled but stays confirmed, the answer is oversold and one To Do activity is made on the order for staff; default off, when a short order is cancelled' },
+        assign_to => { type => 'str', help => 'with paid: the login of an internal user the oversold activity is assigned to, before the order\'s salesperson, the sales team\'s leader and the service login; an unknown, archived or non-internal login is usage' },
         notify  => { type => 'bool', help => 'when the order is confirmed (or oversold), send Odoo\'s own order confirmation mail to the order\'s partner (a guest or a customer), the way Odoo\'s shop sends it; default off. A short order that is cancelled sends nothing' },
         invite  => { type => 'bool', help => 'when the order is confirmed and its partner\'s email has no account, send Odoo\'s own invitation for that partner (a guest can then see the order under an account); default off' },
         access_token =>{ type => 'str', help => 'a guest\'s basket: the order\'s access token (shop.guest_basket gave it), for a request as the visitor login, in place of the customer\'s own; with order' },
@@ -56,6 +57,14 @@ sub plan ($self) {
     my $o = $C->target( $self, $self->param('order'), $self->param('access_token') );
     my @lines = grep { !$_->{is_delivery} } @{ $C->lines( $self, $o->{id} ) };
     my $plan = $self->new_plan( $C->plan_args($self) );
+    my $assign = $self->param('assign_to');
+    my $assignee;
+    if ( defined $assign && length $assign ) {
+        # an internal user: active, and not a portal or public login (share); checked at the plan so a wrong login is a usage error before anything is confirmed
+        my ($u) = @{ $self->service_client->model('res.users')->search_read( [ [ 'login', '=', $assign ], [ 'active', '=', JSON::PP::true ] ], [ 'share' ], limit => 1 ) };
+        Odoo::Error->throw( kind => 'usage', message => 'shop.confirm: assign_to is not the login of an internal user', fix => 'give the login of an active internal (not portal or public) user' ) if !$u || Odoo::Pack::Shop::Common::flag( $u->{share} );
+        $assignee = $u->{id};
+    }
     if ( !@lines ) {
         $plan->add( bucket => 'empty', action => 'hold', key => "order:$o->{id}", reason => 'the basket has no lines to confirm' );
         return $plan;
@@ -70,7 +79,7 @@ sub plan ($self) {
     my $warn = Odoo::Pack::Shop::Common::text( $o->{partner_credit_warning} );
     $plan->note("credit warning (Odoo's, not a block): $warn") if length $warn;
     $plan->add( bucket => 'confirm', action => 'custom', kind => 'confirm', handler => 'shop.confirm', model => 'sale.order', id => $o->{id}, key => "order:$o->{id}",
-        vals => { order => $o->{id}, ( $self->param('invite') ? ( invite => 1 ) : () ), ( $self->param('notify') ? ( notify => 1 ) : () ), ( $self->param('paid') ? ( paid => 1 ) : () ) }, before => { state => 'draft' },
+        vals => { order => $o->{id}, ( $self->param('invite') ? ( invite => 1 ) : () ), ( $self->param('notify') ? ( notify => 1 ) : () ), ( $self->param('paid') ? ( paid => 1 ) : () ), ( $assignee && $self->param('paid') ? ( assign_to => $assignee ) : () ) }, before => { state => 'draft' },
         calls => [ [ 'sale.order', 'read' ], [ 'sale.order.line', 'search_read' ], [ 'product.product', 'read' ], [ 'sale.order', 'action_confirm' ], [ 'sale.order', 'action_cancel' ],
             [ 'stock.move', 'search_read' ], [ 'stock.move.line', 'search_read' ],
             ( $self->param('paid') ? ( [ 'sale.order', 'activity_schedule' ], [ 'crm.team', 'read' ] ) : () ),
@@ -148,7 +157,7 @@ sub apply_custom ($class, $client, $c) {
         fix => 'cancel the order in Odoo before any card is captured: its reservation is still held' ) if $short && !$oversold && $after->{state} ne 'cancel';
     # the flag for staff: one To Do activity on the order, made by Odoo's own activity_schedule; a refusal leaves the order confirmed and says why
     my ( $flagged, $flag_note );
-    ( $flagged, $flag_note ) = $class->flag_oversold( $client, $o, \@out ) if $oversold;
+    ( $flagged, $flag_note ) = $class->flag_oversold( $client, $o, \@out, $c->{vals}{assign_to} ) if $oversold;
     return {
         id => $id, after => { state => $after->{state} },
         returned => { outcome => $oversold ? 'oversold' : $short ? 'short' : 'confirmed', order => $id, name => Odoo::Pack::Shop::Common::text( $o->{name} ), state => $after->{state},
@@ -164,13 +173,13 @@ sub _html ($s) { $s =~ s/&/&amp;/g; $s =~ s/</&lt;/g; $s =~ s/>/&gt;/g; return $
 # else left to Odoo's own default (an activity must have an assignee, so Odoo gives it to the login that makes it). Odoo's own activity_schedule makes it
 # (the public method of every record that has activities; it finds the To Do type by its xml id). Answers ( 1 ) or ( 0, why ): a refusal is not an error,
 # the order stands confirmed and paid.
-sub flag_oversold ($class, $client, $o, $lines) {
+sub flag_oversold ($class, $client, $o, $lines, $assignee = undef) {
     my $name = Odoo::Pack::Shop::Common::text( $o->{name} );
     my @short = grep { $_->{short} } @$lines;
     my $note = "<p>Paid order $name is short of stock:</p><ul>" . join( '', map { '<li>' . _html( _title($_) ) . ': short by ' . Odoo::Pack::Shop::Common::_n( $_->{short} )
         . ' (wanted ' . Odoo::Pack::Shop::Common::_n( $_->{demand} ) . ', reserved ' . Odoo::Pack::Shop::Common::_n( $_->{reserved} ) . ')</li>' } @short ) . '</ul>';
     my $ok = eval {
-        my $who = Odoo::Pack::Shop::Common::id_of( $o->{user_id} );
+        my $who = $assignee || Odoo::Pack::Shop::Common::id_of( $o->{user_id} );
         if ( !$who ) {
             my $team = Odoo::Pack::Shop::Common::id_of( $o->{team_id} );
             my ($t) = $team ? @{ $client->model('crm.team')->read( [$team], ['user_id'] ) } : ();

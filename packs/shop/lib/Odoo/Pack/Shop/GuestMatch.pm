@@ -47,7 +47,7 @@ sub params ($class) {
     };
 }
 sub read_scope ($class) {
-    return Odoo::Pack::Shop::Common->scope( { 'sale.order' => ['read'], 'res.partner' => [ 'read', 'search_read' ], 'res.users' => [ 'read', 'search' ] } );
+    return Odoo::Pack::Shop::Common->scope( { 'sale.order' => ['read'], 'res.partner' => [ 'read', 'search_read' ], 'res.users' => [ 'read', 'search', 'search_read' ] } );
 }
 sub write_scope ($class) { return { 'sale.order' => ['write'], 'res.partner' => ['write'] } }
 sub buckets ($class) { [ { name => 'match', meaning => 'the order moves to the one customer who holds the guest\'s email address; nothing is written when there is none or more than one' } ] }
@@ -61,10 +61,18 @@ sub _text ($v) { $v = '' if !defined $v || ref $v; $v =~ s/\A\s+|\s+\z//g; retur
 sub find ($class, $client, $guest, $email) {
     my $addr = lc _text($email);
     return ('none') if !length $addr;
-    my $rows = $client->model('res.partner')->search_read( [ [ 'email', 'ilike', $addr ], [ 'id', '!=', $guest ] ], [qw(email commercial_partner_id)], order => 'id' );
+    my $rows = $client->model('res.partner')->search_read( [ [ 'email', 'ilike', $addr ], [ 'id', '!=', $guest ] ], [qw(email commercial_partner_id website_id parent_id)], order => 'id' );
+    my @same = grep { lc _text( $_->{email} ) eq $addr } @$rows;
+    # a guest partner is the shape shop.guest_basket makes (website set, no parent, no login, active); a leftover one from an earlier unmatched order is not a customer
+    # and must not make a returning guest ambiguous. A partner made by shop.signup has a login, and a customer staff made has no website: both still count.
+    my %has_login;
+    if ( my @maybe = map { $_->{id} } grep { Odoo::Pack::Shop::Common::id_of( $_->{website_id} ) && !Odoo::Pack::Shop::Common::id_of( $_->{parent_id} ) } @same ) {
+        $has_login{ Odoo::Pack::Shop::Common::id_of( $_->{partner_id} ) } = 1
+            for @{ $client->model('res.users')->search_read( [ [ 'partner_id', 'in', \@maybe ], [ 'active', 'in', [ JSON::PP::true, JSON::PP::false ] ] ], ['partner_id'] ) };
+    }
     my %c;
-    for my $r (@$rows) {
-        next if lc _text( $r->{email} ) ne $addr;
+    for my $r (@same) {
+        next if Odoo::Pack::Shop::Common::id_of( $r->{website_id} ) && !Odoo::Pack::Shop::Common::id_of( $r->{parent_id} ) && !$has_login{ $r->{id} };
         my $cp = Odoo::Pack::Shop::Common::id_of( $r->{commercial_partner_id} ) // $r->{id};
         next if $cp == $guest;
         $c{$cp} = 1;
@@ -113,7 +121,7 @@ sub plan ($self) {
     $plan->note("planning found: $outcome" . ( $outcome eq 'matched' ? ' (one customer holds the address)' : '; nothing will be written' ));
     $plan->add( bucket => 'match', action => 'custom', kind => 'guest-match', handler => $self->op_name, model => 'sale.order', id => $id, key => "order:$id",
         vals => { order => $id, guest => $o->{partner_id}[0] },
-        calls => [ [ 'sale.order', 'read' ], [ 'res.partner', 'read' ], [ 'res.partner', 'search_read' ], [ 'res.users', 'search' ], [ 'res.users', 'read' ], [ 'res.partner', 'write' ], [ 'sale.order', 'write' ] ],
+        calls => [ [ 'sale.order', 'read' ], [ 'res.partner', 'read' ], [ 'res.partner', 'search_read' ], [ 'res.users', 'search' ], [ 'res.users', 'search_read' ], [ 'res.users', 'read' ], [ 'res.partner', 'write' ], [ 'sale.order', 'write' ] ],
         line => "match the guest of order $id to the one existing customer who holds the guest's email address, if there is exactly one (the guest's address stays the delivery address; nothing is archived)" );
     return $plan;
 }
