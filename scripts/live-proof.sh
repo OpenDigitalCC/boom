@@ -16,6 +16,7 @@ cd -- "$repo"
 # certificate against SSL_CERT_FILE (the cluster's CA); a caller's own values stand
 export ODOO_OOM_MAILCATCHER=${ODOO_OOM_MAILCATCHER:-https://mail.aidev-ctr-1.aidev-lan.lab.hps}
 export SSL_CERT_FILE=${SSL_CERT_FILE:-/srv/projects/odoo/hosting/tmp/ctr1-ca.pem}
+export ODOO_OOM_MAILPIT=${ODOO_OOM_MAILPIT:-$ODOO_OOM_MAILCATCHER}
 
 series=16
 conf_name=
