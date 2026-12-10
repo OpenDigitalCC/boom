@@ -852,6 +852,179 @@ END {
     diag "shop-59 run: users oomu59$stamp* archived, mail server removed";
 }
 
+# ---- shop-62: abandoned baskets, oversold after payment, a guest matched to a customer (docs/specs/shop-62.md) --------------------------------------
+# shop.abandoned selects quotations older than `days` (at least 1), and no live quotation is a day old, so the run makes its own website
+# (oom-test-<stamp>, which holds nothing but this run's quotations), and the selecting plan is made with the test harness's clock two days on
+# (the Context's `now`, which no operation takes as a parameter). The apply, the skip of an order written since the plan and the revert are then
+# the real thing on quotations the run made; no other order is selected, so none is cancelled that the run did not make. Nothing is set in Odoo to age them.
+my %made62 = ( orders => [], partners => [], website => undef, activities => [], tx => [] );
+mkdir "$tmp/runs-service";
+{
+    my $site62 = $odoo->model('website')->create( { name => "oom-test-$stamp", domain => "oom62-$stamp.localhost", warehouse_id => $wh->{id} } );
+    $made62{website} = $site62;
+    $pw{service} = $svc_pw;
+    my $svc_now = sub ( $op, %p ) {
+        my $c = ctx_as('service');
+        $c->{now} = sub { time + 2 * 86400 };
+        return $reg->class_for($op)->new( ctx => $c, params => \%p )->run;
+    };
+    my $guest62 = sub ( $tag, $variant, $qty, %o ) {
+        my $addr = lc "oomu62$tag$stamp\@shop.example";
+        my ( undef, $r ) = go_as( 'visitor', 'shop.guest_basket', email => $addr, name => "OOM Guest62$tag $stamp", street => '5 Quay St', city => 'Bristol', zip => 'BS1 4AA', country => 'GB',
+            lines => [ { variant => $variant, quantity => $qty } ], ( $o{website} ? ( website => $o{website} ) : () ) );
+        my $e = $r->custom->[0]{returned};
+        die 'shop.guest_basket made no order: ' . JSON::PP->new->canonical->encode( $r->to_hash ) if !$e->{order};
+        push @{ $made62{orders} },   $e->{order};
+        push @{ $made62{partners} }, $e->{partner};
+        return { order => $e->{order}, token => $e->{access_token}, partner => $e->{partner}, addr => $addr };
+    };
+    my @ab = map { $guest62->( "a$_", $prod{P1}{var}, '1', website => $site62 ) } 1 .. 3;
+    my $st = sub ($id) { $odoo->model('sale.order')->read_one( $id, ['state'] )->{state} };
+    is_deeply( [ map { $st->( $_->{order} ) } @ab ], [qw(draft draft draft)], 'shop-62: three quotations on the run\'s own website' );
+
+    # a payment on the third: Odoo's own pending transaction (where the instance lets this run make one)
+    my $tx_ok = 0;
+    {
+        # 16 and 18 both have payment.provider; 18 also asks the transaction for a payment method
+        my ( $pm_model, $pf ) = ( 'payment.provider', 'provider_id' );
+        my $id = eval {
+            my ($prov) = @{ $odoo->model($pm_model)->search_read( [], ['name'], order => 'id', limit => 1 ) };
+            die "no $pm_model on this instance\n" if !$prov;
+            my $cur = $odoo->model('res.currency')->search( [ [ 'name', '=', 'GBP' ] ], limit => 1 )->[0] // 1;
+            my $pmid = $s18 ? $odoo->model('payment.method')->search( [], limit => 1 )->[0] : undef;
+            $odoo->model('payment.transaction')->create( { $pf => $prov->{id}, reference => "oom62-$stamp", amount => 1, currency_id => $cur, partner_id => $ab[2]{partner},
+                sale_order_ids => [ [ 6, 0, [ $ab[2]{order} ] ] ], ( $pmid ? ( payment_method_id => $pmid ) : () ), ( operation => 'online_redirect' ) } );
+        };
+        my $err = $@;
+        if ( $id && eval { $odoo->model('payment.transaction')->write( [$id], { state => 'pending' } ); 1 } ) { $tx_ok = 1; push @{ $made62{tx} }, $id }
+        else { fact( 'a pending payment.transaction', 'not made on this instance: ' . substr( $err || $@ // '', 0, 200 ) ) }
+    }
+    ok( $tx_ok, 'shop-62: the third quotation carries a pending payment.transaction (Odoo\'s own)' ) or diag 'the payment part of the selection is not proved on this series';
+
+    my $ab_plan = $svc_now->( 'shop.abandoned', website => $site62, days => 1 );
+    my @sel = map { $_->{id} } @{ $ab_plan->changes };
+    is_deeply( [ sort { $a <=> $b } @sel ], [ sort { $a <=> $b } map { $_->{order} } @ab[ 0 .. ( $tx_ok ? 1 : 2 ) ] ], 'shop-62: shop.abandoned selects the unpaid quotations of the website' . ( $tx_ok ? ' and not the one with a pending payment' : '' ) );
+    is_deeply( [ map { $_->{bucket} } @{ $ab_plan->changes } ], [ ('cancel') x scalar(@sel) ], '... in the bucket cancel' );
+    is_deeply( [ map { $st->( $_->{order} ) } @ab ], [qw(draft draft draft)], '... and the plan wrote nothing' );
+    is( scalar @{ $svc_now->( 'shop.abandoned', website => $site62, days => 5 )->changes }, 0, '... days 5 selects none of them: they were made a moment ago' );
+    is( code_of( caught { run_as( 'visitor', 'shop.abandoned', website => $site62, days => 1 ) } ), 'refused/service-only', '... a request as the visitor login is refused/service-only' );
+    is( code_of( caught { run_as( 'consumer', 'shop.abandoned', website => $site62, days => 1 ) } ), 'refused/service-only', '... and so is one as a customer' );
+    # an order written between the plan and the apply is skipped
+    $odoo->model('sale.order')->write( [ $ab[1]{order} ], { client_order_ref => "oom62-$stamp" } );
+    my ( $ares, $adir ) = apply_as( 'service', $ab_plan );
+    ok( $ares->ok, 'shop-62: the apply works' ) or diag explain $ares->to_hash;
+    is_deeply( [ map { $st->( $_->{order} ) } @ab ], [ 'cancel', 'draft', ( $tx_ok ? 'draft' : 'cancel' ) ], '... the untouched quotation is cancelled by Odoo\'s own action_cancel, the one written since the plan is skipped, the paid one is not in the plan' );
+    my %ret = map { $_->{returned}{order} => $_->{returned} } @{ $ares->custom };
+    like( $ret{ $ab[1]{order} }{skipped} // '', qr/written since the plan/, '... the skip says why' );
+    is( $odoo->model('sale.order')->search_count( [ [ 'id', 'in', [ map { $_->{order} } @ab ] ] ] ), 3, '... no order was deleted' );
+    # the revert is Odoo's own action_draft
+    my $rplan = Odoo::Ops::Runner->revert_plan( ctx_as('service'), "$adir/journal.jsonl" );
+    my $rdir  = sprintf '%s/runs-service/rev%03d', $tmp, ++$n;
+    mkdir $rdir;
+    my $rres = Odoo::Ops::Runner->apply( ctx_as('service'), $rplan, dir => $rdir );
+    ok( $rres->ok, 'shop-62: the revert works' ) or diag explain $rres->to_hash;
+    is( $st->( $ab[0]{order} ), 'draft', '... the cancelled quotation is a draft again' );
+    # with a fresh plan the whole of it is cancelled and put back
+    my ( $p2, $r2, $d2 ) = ( undef, undef, undef );
+    $p2 = $svc_now->( 'shop.abandoned', website => $site62, days => 1 );
+    ( $r2, $d2 ) = apply_as( 'service', $p2 );
+    is_deeply( [ map { $st->( $_->{order} ) } @ab ], [ ( 'cancel', 'cancel', ( $tx_ok ? 'draft' : 'cancel' ) ) ], '... a second plan and apply cancels both unpaid quotations' );
+    fact( 'shop.abandoned', 'selected ' . scalar(@sel) . ' of 3 quotations on the run\'s website; the payment ' . ( $tx_ok ? 'kept one out' : 'part not proved' ) );
+
+    # ---- shop.confirm with paid: a stocked product with less free stock than the line reads back confirmed with one activity
+    my $tid5 = $odoo->model('product.template')->create( { name => "$stamp P5 goods", default_code => "$stamp-P5", list_price => 10, ( $s18 ? ( type => 'consu', is_storable => $T ) : ( detailed_type => 'product' ) ),
+        sale_ok => $T, is_published => $T, available_threshold => 5, show_availability => $T, allow_out_of_stock_order => $F, taxes_id => [ [ 6, 0, [$vat_in] ] ] } );
+    my ($v5) = @{ $odoo->model('product.product')->search( [ [ 'product_tmpl_id', '=', $tid5 ] ] ) };
+    $prod{P5} = { code => "$stamp-P5", tmpl => $tid5, var => $v5 };
+    set_stock( P5 => 10 );
+    my $g5 = $guest62->( 'p', $v5, '6' );
+    my %t5 = ( order => $g5->{order}, access_token => $g5->{token} );
+    my $confirm_plan = run_as( 'visitor', 'shop.confirm', %t5, paid => $T );
+    my $comp_partner = $odoo->model('res.partner')->create( { name => "$stamp Competitor62" } );
+    push @{ $made62{partners} }, $comp_partner;
+    my $comp = $odoo->model('sale.order')->create( { partner_id => $comp_partner, warehouse_id => $wh->{id}, order_line => [ [ 0, 0, { product_id => $v5, product_uom_qty => 8 } ] ] } );
+    push @{ $made62{orders} }, $comp;
+    ok( admin_go( 'sale.confirm', order => $comp )->ok, 'shop-62: a competing order for 8 of 10 is confirmed' );
+    is( free_of($v5), 2, '... 2 are free, read by hand, and the guest wants 6' );
+    my ($pres) = apply_as( 'visitor', $confirm_plan );
+    ok( $pres->ok, 'shop-62: shop.confirm with paid applies' ) or diag explain $pres->to_hash;
+    my $pret = $pres->to_hash->{custom}[0]{returned};
+    is_deeply( [ @$pret{qw(outcome cancelled fully_reserved flagged state)} ], [ 'oversold', 0, 0, 1, 'sale' ], '... the outcome is oversold: not cancelled, flagged 1, confirmed' );
+    my ($pl) = grep { $_->{variant} == $v5 } @{ $pret->{lines} };
+    is_deeply( [ @$pl{qw(demand reserved short)} ], [ 6, 2, 4 ], '... the line detail is the one short gives: wanted 6, reserved 2, short 4' );
+    is( $odoo->model('sale.order')->read_one( $g5->{order}, ['state'] )->{state}, 'sale', '... Odoo holds the order as confirmed' );
+    my $acts = $odoo->model('mail.activity')->search_read( [ [ 'res_model', '=', 'sale.order' ], [ 'res_id', '=', $g5->{order} ] ], [ 'summary', 'activity_type_id', 'user_id', 'note' ] );
+    push @{ $made62{activities} }, map { $_->{id} } @$acts;
+    is( scalar @$acts, 1, '... one mail.activity on the order' );
+    is( $acts->[0]{summary}, 'Oversold: paid order short of stock', '... with the summary asked for' );
+    like( $acts->[0]{activity_type_id}[1] // '', qr/To.?Do/i, '... of type To Do' );
+    like( $acts->[0]{note} // '', qr/short by 4/, '... the note names the quantity' );
+    my $so5 = $odoo->model('sale.order')->read_one( $g5->{order}, [ 'user_id', 'team_id' ] );
+    fact( 'oversold activity', 'assigned to uid ' . ( $acts->[0]{user_id}[0] // '-' ) . '; the order\'s salesperson ' . ( $so5->{user_id} ? $so5->{user_id}[0] : 'none' ) . ', team ' . ( $so5->{team_id} ? $so5->{team_id}[1] : 'none' ) . ', the service login uid ' . $svc_uid );
+    $order{s62_oversold} = $g5->{order};
+    $order{s62_competitor} = $comp;
+
+    # ---- shop.guest_match
+    my $caddr = lc "oomu62c$stamp\@shop.example";
+    my $cust = $odoo->model('res.partner')->create( { name => "$stamp Match Customer", email => $caddr } );
+    push @{ $made62{partners} }, $cust;
+    my $gm = $guest62->( 'c', $prod{P1}{var}, '1' );
+    $odoo->model('res.partner')->write( [ $gm->{partner} ], { email => uc $caddr } );    # Odoo keeps the address as typed; the match is without case
+    my %tm = ( order => $gm->{order}, access_token => $gm->{token} );
+    my $before = $odoo->model('sale.order')->read_one( $gm->{order}, [qw(partner_id partner_invoice_id partner_shipping_id pricelist_id)] );
+    is( code_of( caught { run_as( 'visitor', 'shop.guest_match', %tm ) } ), 'refused/service-only', 'shop-62: shop.guest_match as the visitor login is refused/service-only' );
+    is( code_of( caught { run_as( 'service', 'shop.guest_match', order => $gm->{order}, access_token => 'x' x 36 ) } ), 'refused/not-yours', '... a wrong token is refused/not-yours' );
+    my ( $mplan, $mres, $mdir ) = ( undef, undef, undef );
+    $mplan = run_as( 'service', 'shop.guest_match', %tm );
+    ( $mres, $mdir ) = apply_as( 'service', $mplan );
+    ok( $mres->ok, '... shop.guest_match applies' ) or diag explain $mres->to_hash;
+    my $mret = $mres->custom->[0]{returned};
+    is_deeply( [ @$mret{qw(outcome order partner)} ], [ 'matched', $gm->{order}, $cust ], '... one customer holds the address (the case differs): matched, with the customer\'s id' );
+    my $after = $odoo->model('sale.order')->read_one( $gm->{order}, [qw(partner_id partner_invoice_id partner_shipping_id pricelist_id message_partner_ids)] );
+    is_deeply( [ $after->{partner_id}[0], $after->{partner_invoice_id}[0], $after->{partner_shipping_id}[0] ], [ $cust, $cust, $gm->{partner} ], '... the order\'s partner and invoice address are the customer, its delivery address the guest\'s own' );
+    my $gp = $odoo->model('res.partner')->read_one( $gm->{partner}, [qw(parent_id type active street)] );
+    is_deeply( [ $gp->{parent_id}[0], $gp->{type}, $gp->{active} ? 1 : 0, $gp->{street} ], [ $cust, 'delivery', 1, '5 Quay St' ], '... the guest\'s partner is a delivery address of the customer, kept, with the address typed' );
+    ok( ( grep { $_ == $cust } @{ $after->{message_partner_ids} } ), '... and the customer follows the order' );
+    fact( 'guest_match: Odoo\'s own recompute', "pricelist before $before->{pricelist_id}[1], after $after->{pricelist_id}[1]; shipping address kept " . ( $after->{partner_shipping_id}[0] == $gm->{partner} ? 'yes' : 'no' ) );
+    unlike( JSON::PP->new->canonical->encode( $mres->to_hash ), qr/Match Customer|\Q$caddr\E/i, '... the result names neither the customer nor the address' );
+    # the revert puts both back
+    my $rp = Odoo::Ops::Runner->revert_plan( ctx_as('service'), "$mdir/journal.jsonl" );
+    my $rd = sprintf '%s/runs-service/gm%03d', $tmp, ++$n;
+    mkdir $rd;
+    my $rr = Odoo::Ops::Runner->apply( ctx_as('service'), $rp, dir => $rd );
+    ok( $rr->ok, 'shop-62: the guest match is reverted' ) or diag explain $rr->to_hash;
+    my $back = $odoo->model('sale.order')->read_one( $gm->{order}, [qw(partner_id partner_invoice_id partner_shipping_id)] );
+    is_deeply( [ map { $back->{$_}[0] } qw(partner_id partner_invoice_id partner_shipping_id) ], [ ( $gm->{partner} ) x 3 ], '... the order\'s partners are the guest\'s again' );
+    my $gp2 = $odoo->model('res.partner')->read_one( $gm->{partner}, [qw(parent_id type)] );
+    ok( !$gp2->{parent_id} && $gp2->{type} eq 'contact', '... and the guest\'s partner has no parent and type contact' );
+    # a second customer with the address: ambiguous; a guest nobody holds: none
+    my $cust2 = $odoo->model('res.partner')->create( { name => "$stamp Match Customer Two", email => $caddr } );
+    push @{ $made62{partners} }, $cust2;
+    my ( undef, $ares2 ) = go_as( 'service', 'shop.guest_match', %tm );
+    is_deeply( [ @{ $ares2->custom->[0]{returned} }{qw(outcome order)} ], [ 'ambiguous', $gm->{order} ], 'shop-62: two customers hold the address: ambiguous, nothing changed' );
+    is( $odoo->model('sale.order')->read_one( $gm->{order}, ['partner_id'] )->{partner_id}[0], $gm->{partner}, '... the order is the guest\'s still' );
+    my $gn = $guest62->( 'n', $prod{P1}{var}, '1' );
+    my ( undef, $nres ) = go_as( 'service', 'shop.guest_match', order => $gn->{order}, access_token => $gn->{token} );
+    is_deeply( $nres->custom->[0]{returned}, { outcome => 'none', order => $gn->{order} }, '... a guest nobody holds the address of: none' );
+}
+
+    END {
+        local $@;
+        return if !$odoo || !$stamp || !$made62{website};
+        for my $oid ( @{ $made62{orders} } ) {
+            my $o = eval { $odoo->model('sale.order')->read_one( $oid, ['state'] ) } or next;
+            next if $o->{state} eq 'cancel';
+            eval { admin_go( 'sale.cancel', order => $oid ) };
+            diag "LEFT sale.order $oid: $@" if $@;
+        }
+        eval { $odoo->model('mail.activity')->unlink( $made62{activities} ) } if @{ $made62{activities} };
+        eval { $odoo->model('payment.transaction')->write( [ @{ $made62{tx} } ], { state => 'cancel' } ) } if @{ $made62{tx} };
+        eval { $odoo->model('res.partner')->write( [ grep { $_ } @{ $made62{partners} } ], { active => $F, website_id => JSON::PP::false } ) };    # a partner holds the website by a foreign key, which stops the unlink
+        diag "LEFT partners: $@" if $@;
+        eval { $odoo->model('website')->unlink( [ $made62{website} ] ) } if $made62{website};
+        diag "LEFT website $made62{website}: $@" if $@;
+        diag "shop-62 run: orders cancelled, partners archived, website removed";
+    }
 # ---- what the run made is cancelled and archived -----------------------------------------------------------------------------------------------
 END {
     local $@;
@@ -867,7 +1040,7 @@ END {
     for my $k (qw(category_child category_parent category)) { eval { $odoo->model('product.public.category')->unlink( [ $order{$k} ] ) } if $order{$k} }
     eval { $odoo->model('res.partner')->write( [ grep { $_ } @order{qw(consumer_address competitor_partner)} ], { active => $F } ) };
     eval { $odoo->model('product.template')->write( [ map { $_->{tmpl} } values %prod ], { active => $F } ) } if %prod;
-    eval { admin_go( 'stock.adjust', reason => "$stamp cleared", rows => [ map { { product => $prod{$_}{code}, location => $stock_name, quantity => '0' } } qw(P1 P2 P4) ] ) };
+    eval { admin_go( 'stock.adjust', reason => "$stamp cleared", rows => [ map { { product => $prod{$_}{code}, location => $stock_name, quantity => '0' } } grep { $prod{$_} } qw(P1 P2 P4 P5) ] ) };
     diag "stamp $stamp: orders cancelled, products archived" . ( $@ ? " (cleanup: $@)" : '' );
 }
 
