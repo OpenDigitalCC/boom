@@ -899,6 +899,8 @@ Trace ids: `oom-ops run mailing.status --conf $C --set mailing=$ID --set traces=
 
 The catcher. Where the config's `mailcatcher` names a Mailpit, `http://127.0.0.1:8025/api/v1/search?query=subject:...` lists caught mail as JSON, with `messages_count` the number of matches and `total` the whole box, and `/api/v1/message/<ID>` has one in full. Only a flow of primitives needs the API: `oom-mailshot test` already shows the caught copy. It is a development aid, never a target: on a real instance there is no catcher and you use `mailing.preview`.
 
+On the live cluster of the project (aidev-ctr-1) the catcher is `https://mail.aidev-ctr-1.aidev-lan.lab.hps`, with the same API; a config names it as `mailcatcher = https://mail.aidev-ctr-1.aidev-lan.lab.hps`, and the certificate is checked against the cluster CA (`ssl_ca_file` of the config; `SSL_CERT_FILE` for the live tests, which `scripts/live-proof.sh` sets).
+
 A sent mailing is the record of what went out and is kept. `mailing.delete --set mailing=$ID` deletes a draft (a revert recreates it with a new id) and holds anything else as `sent-kept`, naming the traces and the contacts they point at, because Odoo deletes a mailing's traces with it:
 
 ```bash
