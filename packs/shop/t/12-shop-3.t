@@ -137,8 +137,8 @@ for my $how ( [ 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25},{
     go( $ctx, 'shop.basket_from', lines => '[{"variant":101,"quantity":1.25}]' );
     my $from = mark($ctx);
     my $plan = shop( $ctx, 'shop.line', variant => 101, quantity => '2' );
-    is_deeply( requests( $ctx, $from ), [ 'sale.order.search_read', 'sale.order.line.search_read', 'product.product.read', 'uom.uom.read' ],
-        'a plan reads the basket, its lines, the variant (with its template fields) and the unit: four requests (the website was kept by the call before)' ) or diag explain requests( $ctx, $from );
+    is_deeply( requests( $ctx, $from ), [ 'sale.order.search_read', 'sale.order.line.search_read', 'product.product.read' ],
+        'a plan reads the basket, its lines and the variant (with its template fields and the unit\'s name): three requests (the website and the unit\'s rounding were kept by the call before, shop-64)' ) or diag explain requests( $ctx, $from );
     $from = mark($ctx);
     my ($r) = apply( $ctx, $plan );
     ok( $r->ok, 'the change applies' );

@@ -1,3 +1,18 @@
+shop 1.12.0
+  free_qty on the catalogue's rows, max_age on the catalogue, the product and the categories, fewer calls (docs/specs/shop-64.md).
+  shop.catalogue rows carry free_qty: the first variant's free stock in the website's warehouse (context warehouse on 16, warehouse_id on 18.0), read live,
+  given whether or not the product shows its availability; null for a template with no variant. orderable, reason and band are unchanged.
+  shop.catalogue, shop.product and shop.categories take max_age (seconds; absent or 0 live, as before): with data_cache = 1 the product, price and category
+  data may come from the data cache under Odoo's signal, as core.read's; free_qty, the stock part of orderable and reason out-of-stock are read live in a read
+  of their own. A price (the two onchange answers) is kept per login, partner, pricelist, fiscal position and lines, under the signals of product.template,
+  product.product, product.pricelist, product.pricelist.item and account.tax (the partner's under res.partner, product.pricelist, account.fiscal.position), through
+  the new core helper Odoo::Ops::Pack->service_keep. An answer read with max_age says cached, age, checked and parts (products, prices, categories; stock always
+  cached 0, live required). The ops declare read_group of the signal models.
+  Fewer Odoo calls (WORKLIST B5): the unit's name is the variant's uom_id label and its rounding a kept settings row; ribbons, tags' ribbons (16) and category
+  names are kept by id for 60 s like the website; shop.product reads its variants, accessories and alternatives' variants in one product.product search_read and
+  its alternatives and the accessories' templates in one product.template search_read. A person's second catalogue read is 7 calls (was 11), a product read 8 (was 12),
+  the two identity calls included. Needs the 0.64 core (Odoo::Ops::Pack->keep); oom_min is raised when the release bumps the version.
+
 shop 1.11.0
   The service operations on the service_only path, shop.confirm_paid, a guest from an email or a phone, the basket's version, shop.price_lines (docs/specs/shop-63.md).
   shop.abandoned, shop.guest_match (and pay.link, pay 1.4.0) declare service_only and not acts_for, as pay.settle does: the service credential from act_as

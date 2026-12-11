@@ -85,7 +85,7 @@ for my $series ( 16, 18 ) {
     # ---- the pack
     {
         my %packs = $reg->packs;
-        is( $packs{shop}{version}, '1.11.0', "$series: shop is 1.11.0" );
+        is( $packs{shop}{version}, '1.12.0', "$series: shop is 1.12.0" );
         is_deeply( [ Odoo::Ops::Pack->lint_pack('packs/shop') ], [], '... and only the public contract is used' );
         for my $op (qw(shop.abandoned shop.guest_match)) {
             my $c = $reg->class_for($op);
