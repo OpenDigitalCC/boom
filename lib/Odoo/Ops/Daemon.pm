@@ -114,6 +114,9 @@ is refused.
                        conn credential and the act_as one), default none
     warm_timeout       seconds a worker's warm-up may take in all, 1 to 600, default 20; a worker that
                        is not warm by then says READY all the same
+    pack_check         seconds between two looks of a worker at its packs, 0 to 86400, default 60; a pack
+                       changed on disk is served from its new code by a worker's first request after its
+                       next look (0: every request looks, as before 0.64); a reload is seen at once
 
 =head2 Warm-up
 
@@ -133,7 +136,7 @@ not per worker); the 30 seconds a reload waits and the 30 the start allows the w
 
 =cut
 
-my %KEYS = map { $_ => 1 } qw(workers max_requests shutdown_deadline socket log credentials act_as warm warm_models warm_timeout);
+my %KEYS = map { $_ => 1 } qw(workers max_requests shutdown_deadline socket log credentials act_as warm warm_models warm_timeout pack_check);
 my $MAX_LINE   = 64 * 1024 * 1024;
 my $MAX_QUEUE  = 1024;
 my $CLIENT_IDLE = 120;
@@ -188,6 +191,7 @@ sub load_config ($class, $name, $path) {
         warm         => 1,
         warm_models  => [],
         warm_timeout => $int->( 'warm_timeout', 20, 1, 600 ),
+        pack_check   => $int->( 'pack_check', 60, 0, 86400 ),
     );
     if ( defined $x->{warm} ) {
         Odoo::Error->throw( kind => 'config', message => "warm must be 1 or 0, not '$x->{warm}'" ) if $x->{warm} !~ /\A[01]\z/;
@@ -642,7 +646,7 @@ sub _worker_main ($self, $sock, $conf, $gen, $check) {
     open STDERR, '>',  '/dev/null';
     srand();
     require Odoo::Ops::Service;
-    my $svc = Odoo::Ops::Service->new( config => $conf->{config}, mode => 'daemon', credentials => $conf->{credentials}, name => $self->{name}, act_as => $conf->{act_as} );
+    my $svc = Odoo::Ops::Service->new( config => $conf->{config}, mode => 'daemon', credentials => $conf->{credentials}, name => $self->{name}, act_as => $conf->{act_as}, pack_check => $conf->{pack_check} );
     $sock->autoflush(1);
     my $why = eval { $self->_worker_check( $conf, $check ) };
     $why = 'the operations do not load: ' . ( ref $@ && $@->can('message') ? $@->message : "$@" ) if $@;

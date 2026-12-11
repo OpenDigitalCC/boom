@@ -388,7 +388,8 @@ sub report { { word => '$word', pid => \$\$ } }
 PM
     };
     $put->( '1.0.0', 'first' );
-    oomd_start( $w, name => 'pk', extra => "workers = 1\npack_dirs = $packs\n" );
+    # pack_check = 0: the worker looks at its packs on every request, so the next request sees the change (t/202 has the default's minute)
+    oomd_start( $w, name => 'pk', extra => "workers = 1\npack_dirs = $packs\npack_check = 0\n" );
     my $r = oomd_ask( $w, 'pk', { op => 'hello.say' } );
     is( $r->{result}{report}{word}, 'first', 'a pack operation is served' );
     my $pid1 = $r->{result}{report}{pid};
