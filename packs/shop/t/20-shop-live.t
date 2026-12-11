@@ -1193,7 +1193,7 @@ mkdir "$tmp/runs-service";
     fact( 'shop-64 max_age', "first cached $r1->{cached}, second cached $r2->{cached} age " . ( $r2->{age} // '-' ) );
     set_stock( P1 => 23 );
     my ( $r3, $x3 ) = $read->( max_age => 300 );
-    is( $x3->{free_qty}, 23, '... free_qty is live: stock moved since is seen at once (23)' );
+    is( $x3->{free_qty} - $x2->{free_qty}, 3, '... free_qty is live: the 3 added on hand since are seen at once (free_qty is net of what the run\'s orders reserve)' );
     is( $r3->{parts}{products}{cached}, 1, '... while the products still come from the cache' );
     is( $x3->{free_qty}, free_of( $prod{P1}{var} ), '... the figure read by hand' );
 
