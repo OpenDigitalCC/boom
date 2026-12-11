@@ -82,7 +82,7 @@ sub held ($plan) { [ grep { $_->{action} eq 'hold' } @{ $plan->changes } ] }
 sub bucket_of ($plan) { join ',', map { "$_->{bucket}" } grep { $_->{action} ne 'skip' || 1 } @{ $plan->changes } }
 
 # ---- the mail catcher: an outgoing server that points at it, made for the run when the instance has none ------------------
-my $catcher = $admin->get('mailcatcher') // 'http://127.0.0.1:8025';
+my $catcher = $admin->get('mailcatcher') // $ENV{ODOO_OOM_MAILCATCHER} // 'http://127.0.0.1:8025';
 my $http = HTTP::Tiny->new( timeout => 10 );
 my ( $catcher_up, $server ) = Odoo::Test::HelpdeskMail::prepare( $odoo, $catcher, $stamp );
 my $tpl_ok = Odoo::Test::HelpdeskMail::template_mail_can_go($odoo);

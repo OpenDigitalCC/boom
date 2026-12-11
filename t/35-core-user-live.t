@@ -179,7 +179,7 @@ ok( !( grep { $_ == $pm } @{ $odoo->model('res.users')->read_one( $u{ lc $intern
 
 # --- reset-take: a reset link becomes a password, through Odoo's public reset page ------------------------------
 {
-    my $catcher = $cfg->get('mailcatcher') // 'http://127.0.0.1:8025';
+    my $catcher = $cfg->get('mailcatcher') // $ENV{ODOO_OOM_MAILCATCHER} // 'http://127.0.0.1:8025';
     my $rt = Odoo::Test::ResetLive::reset_user( $cfg, $odoo, $stamp );
     ok( $rt->{created}->ok && $rt->{reset}->ok, 'reset-take: a user made with core.user create, Odoo\'s reset mail sent with core.user reset' )
         or diag explain [ map { grep { $_->{error} } @{ journal($_) } } @$rt{qw(created reset)} ];

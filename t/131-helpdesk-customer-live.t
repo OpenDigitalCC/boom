@@ -62,10 +62,10 @@ plan skip_all => "the ops-hd$series-*.conf configs are of another instance than 
     if grep { my $c = Odoo::Ops::Config->load("$dir/ops-hd$series-$_.conf"); ( $c->get('url') // '' ) ne ( $admin->get('url') // '' ) || ( $c->get('db') // '' ) ne ( $admin->get('db') // '' ) } qw(a1 a2 b1 svc);
 my $tmp = tempdir( 'hd131-XXXX', DIR => $admin->get('runs_dir') // '/tmp', CLEANUP => 0 );
 my $stamp = 'HC' . substr( time, -6 );
-my ( $catcher_up, $mail_server ) = Odoo::Test::HelpdeskMail::prepare( $odoo, $admin->get('mailcatcher') // 'http://127.0.0.1:8025', $stamp );
+my ( $catcher_up, $mail_server ) = Odoo::Test::HelpdeskMail::prepare( $odoo, $admin->get('mailcatcher') // $ENV{ODOO_OOM_MAILCATCHER} // 'http://127.0.0.1:8025', $stamp );
 my $tpl_ok = Odoo::Test::HelpdeskMail::template_mail_can_go($odoo);
 diag 'the company has no email and the instance sets no mail.catchall.domain and mail.default.from: Odoo leaves a stage template\'s mail in state exception, so its catcher checks are skipped' if $catcher_up && !$tpl_ok;
-my $catcher = $admin->get("mailcatcher") // "http://127.0.0.1:8025";
+my $catcher = $admin->get('mailcatcher') // $ENV{ODOO_OOM_MAILCATCHER} // 'http://127.0.0.1:8025';
 my $reg = Odoo::Ops::Registry->new;
 my $audit = "$tmp/audit.jsonl";
 my $svc_conf = Odoo::Ops::Config->load("$dir/ops-hd$series-svc.conf");
