@@ -65,7 +65,7 @@ sub version_of ($f) { payable( $f, 'S00001', 'TOK-ALICE-ONE' )->{version} }
 {
     my %packs = $reg->packs;
     ok( $packs{pay}, 'pay loads' );
-    is( $packs{pay}{version}, '1.3.0', 'version 1.3.0' );
+    is( $packs{pay}{version}, '1.4.0', 'version 1.4.0' );
     is_deeply( $packs{pay}{series}, [18], 'it covers Odoo 18 and no other' );
     my @ops = grep { /^pay\./ } $reg->names;
     is_deeply( \@ops, [qw(pay.choices pay.link pay.payable pay.record pay.settle)], 'the operations: pay.choices, pay.link (13-pay-link.t), pay.payable, pay.record and pay.settle (11-pay-settle.t)' );

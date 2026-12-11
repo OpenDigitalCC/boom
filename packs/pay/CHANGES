@@ -1,3 +1,10 @@
+pay 1.4.0
+  pay.link is on the service_only path as pay.settle is (docs/specs/shop-63.md): the service credential from act_as or act_as_conf, the request's own credential
+  accepted and not used, person none and the reason staff-pay-link in the audit, allowed only when the config's service_only_allow names pay.link (else
+  refused/not-permitted at run, apply, revert and resume). Pay::Common->service_only and refused/service-only are removed: a caller that ran pay.link with the service
+  login's own credential now needs act_as (or act_as_conf) and service_only_allow. The quotation's version moves to Odoo::Ops::OrderVersion, which the shop pack
+  calls too; pay.payable's answer is byte-identical. Needs the 0.63 core; oom_min is raised when the release bumps the version.
+
 pay 1.3.0
   pay.link (docs/specs/shop-62.md, SM1480 decision 5): the address of the site's pay page for an order, https://<the website's domain><path>?order=<name>&access_token=<token>,
   the values URL-encoded. Parameters order (by name, as pay.payable takes it), path (starting with /) and website. The order must be payable as pay.payable decides it
