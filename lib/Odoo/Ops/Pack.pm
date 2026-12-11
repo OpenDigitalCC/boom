@@ -332,6 +332,39 @@ sub service_read ($class, $op, $name, %params) {
     return $class->_read( $op, $op->ctx->service_context, $name, %params );
 }
 
+=head2 keep($op, key =E<gt> [...], models =E<gt> [...], max_age =E<gt> N, fetch =E<gt> sub) / service_keep(...)
+
+An answer a pack computes from several calls (a price, which is Odoo's C<onchange> and no model's rows), kept in the
+data cache (L<Odoo::Cache::Data>, C<answer>) as a read with C<max_age> is: served while the signal of every model in
+C<models> is the one it was filled under and it is at most C<max_age> seconds behind, else C<fetch> is called and its
+value kept. C<key> says what was asked (plain values); the url, db and login are added. C<keep> keeps it in the files
+of the login the operation runs as, C<service_keep> (an operation that declares C<acts_for>) in the service
+credential's, where the key must name whom it is for. The operation declares C<read_group> of each model in
+C<models>. The pack, not core, decides what it keeps: a stock figure, a reservation or an order state is never given
+to it. Answers C<< { value, cached, age, checked } >>, and the composing operation's audit line says C<cached> and
+C<age> as for C<read>. Absent or 0 C<max_age>: C<fetch> is called and nothing is kept.
+
+=cut
+
+sub keep ($class, $op, %o) { return $class->_keep( $op, $op->ctx, %o ) }
+
+sub service_keep ($class, $op, %o) {
+    Odoo::Error->throw( kind => 'usage', message => 'pack operation ' . $op->op_name . ' keeps an answer as the service credential and does not declare acts_for' )
+        if !$op->acts_for;
+    return $class->_keep( $op, $op->ctx->service_context, %o );
+}
+
+sub _keep ($class, $op, $ctx, %o) {
+    Odoo::Error->throw( kind => 'usage', message => 'keep needs key, models and fetch' ) if ref $o{fetch} ne 'CODE' || ref $o{models} ne 'ARRAY' || ref $o{key} ne 'ARRAY';
+    my $got = $ctx->data_cache->answer( key => $o{key}, models => $o{models}, max_age => $o{max_age}, fetch => $o{fetch} );
+    if ( defined $o{max_age} && $o{max_age} > 0 ) {
+        my $n = $op->{cache_note} //= { cached => 0 };
+        $n->{cached} = 1 if $got->{cached};
+        $n->{age} = $got->{age} if $got->{cached} && ( !defined $n->{age} || $got->{age} > $n->{age} );
+    }
+    return $got;
+}
+
 =head2 take_reset($op, token =E<gt> T, password =E<gt> P)
 
 What C<core.user>'s C<reset-take> does, for a pack that is handed a password-reset (or signup) token and the new password by the
@@ -700,7 +733,7 @@ sub lint_file ($class, $path, $own) {
             push @bad, "$path:$.: calls $mod\::$sub, a private sub of core";
         }
         push @bad, "$path:$.: calls SUPER::$1, a private sub of core" if $code =~ /\bSUPER::(_\w+)/;
-        $acting //= $.  if $code =~ /->\s*(?:service_client|person|own|service_read)\b|\bservice_read\b/;
+        $acting //= $.  if $code =~ /->\s*(?:service_client|person|own|service_read|service_keep)\b|\bservice_(?:read|keep)\b/;
         $declares = 1  if $code =~ /\bsub\s+(?:acts_for|service_only)\b[^{]*\{\s*(?:return\s+)?[1-9]/;
     }
     close $fh;

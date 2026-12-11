@@ -284,6 +284,38 @@ sub read ( $self, %a ) {
     return { rows => $rows, cached => 0 };
 }
 
+=head2 answer(%args)
+
+An answer that is not one model's rows (a price Odoo computed, made of several reads and calls), kept as C<read>
+keeps rows: C<key> (a list of plain values that says what was asked; the url, db and login are added), C<models>
+(every model whose signal the answer depends on, at least one), C<max_age> and C<fetch> (a coderef that answers the
+value live, any JSON). The caller decides what may be kept: the never-cached list is not consulted, so a caller keeps
+no stock figure, reservation or order state here. Returns C<< { value, cached, age, checked } >>, the words C<read>
+uses. Off, with no C<max_age>, or when a signal cannot be read, it is live and nothing is kept.
+
+=cut
+
+sub answer ( $self, %a ) {
+    my ( $models, $max_age ) = @a{qw(models max_age)};
+    my $live = sub { return { value => $a{fetch}->(), cached => 0 } };
+    return $live->() if !$self->{on} || !defined $max_age || $max_age < 1 || ref $models ne 'ARRAY' || !@$models;
+    my $key = $self->_digest( 'an', $self->{url}, $self->{db}, $self->{login}, $self->{lang}, Odoo::Ops::json()->encode( $a{key} // [] ) );
+    my $path = File::Spec->catfile( $self->_ldir, 'rd-' . substr( $key, 0, 40 ) . '.json' );
+    my @sig = eval { map { $self->_signal( $_, $max_age ) } @$models };
+    return $live->() if @sig != @$models;
+    my $sig = join ';', map { "$models->[$_]=$sig[$_][0]|$sig[$_][1]" } 0 .. $#$models;
+    my ($newest) = sort { $b cmp $a } grep { length } map { $_->[0] } @sig;
+    my $now   = $self->{now}->();
+    my $entry = $self->_recall($path);
+    if ( $entry && ( $entry->{sig} // '' ) eq $sig && exists $entry->{value} && defined $entry->{stored} && $now >= $entry->{stored} && $self->_settled($entry) ) {
+        return { value => $entry->{value}, cached => 1, age => $now - $entry->{stored}, checked => 'signal' };
+    }
+    my $value  = $a{fetch}->();
+    my $stored = $self->{now}->();
+    $self->_sweep($stored) if $self->_keep( $path, { stored => $stored, sig => $sig, newest => $newest // '', model => $models->[0], value => $value } );
+    return { value => $value, cached => 0 };
+}
+
 # an answer filled within the settle window of the newest write_date could miss a second write of that second
 sub _settled ( $self, $entry ) {
     my $nw = $entry->{newest};
