@@ -25,12 +25,17 @@ that stops Odoo asking for confirmation, never an C<unlink>. An order that chang
 moved, its state left C<draft> or C<sent>, or it gained a payment) is skipped with a note and is not cancelled. The revert is Odoo's
 C<action_draft> on the orders the apply cancelled.
 
-It runs as the service login itself, for no person: the site's scheduler calls it, and the pack never runs a job of its own. A request as
-a visitor's or a customer's login is C<refused/service-only>. See F<packs/shop/README>.
+It runs as the service credential alone, for no person (it declares C<service_only>, as C<pay.settle> does): C<act_as> through C<oomd>,
+C<act_as_conf> in process, with C<person: none> and the reason C<abandoned-basket> in every audit line. The config's C<service_only_allow> must name
+it, else it is C<refused/not-permitted> (at run, apply, revert and resume). The request's own credential, a portal login's included, is accepted
+and not used. The site's scheduler calls it, and the pack never runs a job of its own. See F<packs/shop/README>.
 
 =cut
 
 sub op_name ($class) { 'shop.abandoned' }
+sub acts_for ($class) { 0 }
+sub service_only ($class) { 1 }
+sub service_reason ($class) { 'abandoned-basket' }
 sub summary ($class) { 'Cancel the website\'s quotations untouched for days and carrying no payment (the site\'s scheduler runs it)' }
 sub params ($class) {
     return {
@@ -40,7 +45,7 @@ sub params ($class) {
     };
 }
 sub read_scope ($class) {
-    return Odoo::Pack::Shop::Common->scope( { 'sale.order' => [ 'read', 'search_read' ], 'payment.transaction' => ['search_read'], 'res.users' => ['read'] } );
+    return Odoo::Pack::Shop::Common->scope( { 'sale.order' => [ 'read', 'search_read' ], 'payment.transaction' => ['search_read'] } );
 }
 sub write_scope ($class) { return { 'sale.order' => [ 'action_cancel', 'action_draft' ] } }
 sub buckets ($class) { [ { name => 'cancel', meaning => 'an untouched, unpaid quotation is cancelled by Odoo\'s own action (never deleted)' } ] }
@@ -68,9 +73,8 @@ sub _stamp ($t) {
 
 sub plan ($self) {
     my $C = 'Odoo::Pack::Shop::Common';
-    my $client = $self->client;
+    my $client = $self->service_client;
     $C->need( $self, $client );
-    $C->service_only( $client, $self->op_name );
     my ( $days, $limit ) = ( $self->param('days'), $self->param('limit') );
     Odoo::Error->throw( kind => 'usage', message => "shop.abandoned: days must be at least 1, got $days", fix => 'give a whole number of days, 1 or more' ) if $days < 1;
     Odoo::Error->throw( kind => 'usage', message => "shop.abandoned: limit must be 1 to 1000, got $limit", fix => 'give a whole number from 1 to 1000' ) if $limit < 1 || $limit > 1000;
@@ -97,7 +101,7 @@ sub plan ($self) {
         $plan->add( bucket => 'cancel', action => 'custom', kind => 'cancel-abandoned', handler => $self->op_name, model => 'sale.order', id => $o->{id}, key => "order:$o->{id}",
             vals => { order => $o->{id}, name => Odoo::Pack::Shop::Common::text( $o->{name} ), partner => $partner, amount_total => Odoo::Pack::Shop::Common::num( $o->{amount_total} ),
                 write_date => Odoo::Pack::Shop::Common::text( $o->{write_date} ) },
-            calls => [ [ 'sale.order', 'read' ], [ 'payment.transaction', 'search_read' ], [ 'sale.order', 'action_cancel' ], [ 'res.users', 'read' ] ],
+            calls => [ [ 'sale.order', 'read' ], [ 'payment.transaction', 'search_read' ], [ 'sale.order', 'action_cancel' ] ],
             line => 'cancel the quotation ' . ( Odoo::Pack::Shop::Common::text( $o->{name} ) || "order $o->{id}" ) . " (order $o->{id}, $partner, "
                 . sprintf( '%.2f', Odoo::Pack::Shop::Common::num( $o->{amount_total} ) ) . ( length $cur ? " $cur" : '' ) . ", last changed $o->{write_date}); a quotation is cancelled, never deleted" );
     }
@@ -110,9 +114,7 @@ sub _skip ($o, $why) {
 }
 
 sub apply_custom ($class, $client, $c) {
-    my $C = 'Odoo::Pack::Shop::Common';
     my $kind = $c->{kind} // '';
-    $C->service_only( $client, 'shop.abandoned' );
     my $id = $c->{id};
     if ( $kind eq 'draft-abandoned' ) {
         $client->model('sale.order')->call( 'action_draft', [ [$id] ] );
@@ -145,7 +147,7 @@ sub undo_custom ($class, $entry) {
         action => 'custom', handler => $entry->{handler}, kind => 'draft-abandoned', bucket => 'undo-cancel',
         model => 'sale.order', id => $entry->{id}, key => "undo:sale.order $entry->{id}",
         vals => { order => $entry->{id} },
-        calls => [ [ 'sale.order', 'action_draft' ], [ 'sale.order', 'read' ], [ 'res.users', 'read' ] ],
+        calls => [ [ 'sale.order', 'action_draft' ], [ 'sale.order', 'read' ] ],
         line => "set the quotation sale.order $entry->{id} to draft again with Odoo's action_draft (cancel -> draft)" . ( ( $r->{was} // '' ) eq 'sent' ? '; it was sent, Odoo gives back a draft' : '' ),
         reason => "sale.order $entry->{id} is a draft again; it was cancelled by shop.abandoned",
     };

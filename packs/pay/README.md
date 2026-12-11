@@ -6,7 +6,7 @@ It is for the sites agent (specs: `docs/specs/pay-48.md`, `docs/specs/pay-51.md`
 
 ```text
 packs/pay/
-  pack.yaml        name pay, version 1.3.0, series [18]
+  pack.yaml        name pay, version 1.4.0, series [18]
   lib/Odoo/Pack/Pay/*.pm
   t/               10-pay.t, 11-pay-settle.t, 12-pay-token.t and 13-pay-link.t (offline, on an Odoo 18.0 shaped fake that makes the transaction as Odoo does), 20-pay-live.t (shop18 and, for pay.settle, lab18), 21-pay-settle-live.t, 22-pay-token-live.t and 23-pay-link-live.t
 ```
@@ -23,7 +23,7 @@ The pack is for Odoo 18.0. A server that is not Odoo 18, or whose `payment`, `sa
 
 `pay.choices` acts for no one: it runs as the login of the configuration, for a site's settings screen.
 
-`pay.link` (1.3.0) acts for no person either, and runs as the login of the configuration, which is the service login (staff tooling, or the site's operator page, never a visitor): a request as a portal or public login (Odoo's own `share` flag of the login, read as that login; a login that cannot be read is refused the same) is `refused/service-only`, at the plan and again at the apply.
+`pay.link` (1.3.0) acts for no person either. Since 1.4.0 it is on the framework's `service_only` path as `pay.settle` is: the service credential alone (`act_as` through `oomd`, `act_as_conf` in process), `person: none` and the reason `staff-pay-link` in every audit line, and the request's own credential, a portal login's included, accepted and not used. Unlike `pay.settle` it is not allowed by default: the config's `service_only_allow` must name `pay.link`, else it is `refused/not-permitted`, at the run and again at the apply, the revert and the resume. Before 1.4.0 it checked the calling login's `share` flag and refused a portal login with `refused/service-only`; that refusal is gone, and a caller that ran `pay.link` with the service login's own credential now needs `act_as` (or `act_as_conf`) and `service_only_allow`.
 
 `pay.settle` acts for no person either, and is not the same as `pay.choices`: it runs as the **service credential alone** (`act_as_conf` in-process, `act_as` through `oomd`), with `person: none` in the audit. It declares `service_only`, not `acts_for`, so it never asks for a person: a call made with a person's session is accepted and the person is not used. Every call to Odoo goes through the service login. Without a service credential it is `refused/no-service-credential`. It is available wherever a service credential is configured; no other setting enables it. A config may turn it off, `pay_settle = off` (default `on`), for an instance that wants no person-less payment write: the operation is then `refused/not-permitted`, naming the key, at plan and again at apply.
 
@@ -71,7 +71,7 @@ The order of the reasons is fixed as above, so an order paid and then confirmed 
 
 ## The version
 
-`version` is `v1:` and the hex SHA-256 of a canonical JSON document (keys sorted, UTF-8) of what the customer is asked to pay for, which the caller compares for equality only and never opens. The order's `write_date` cannot stand for it: a line written on its own does not move the order's (`docs/MAPPER-SPEC.md` section 9).
+`version` (1.4.0: the definition is `Odoo::Ops::OrderVersion`, which the shop pack's `shop.basket` calls too, so the two answer the same value for one order) is `v1:` and the hex SHA-256 of a canonical JSON document (keys sorted, UTF-8) of what the customer is asked to pay for, which the caller compares for equality only and never opens. The order's `write_date` cannot stand for it: a line written on its own does not move the order's (`docs/MAPPER-SPEC.md` section 9).
 
 ```text
 the order   currency (id), pricelist (id), fiscal_position (id), carrier (id, null where there is none), amount_untaxed, amount_tax, amount_total
@@ -207,7 +207,7 @@ refused/cancelled, refused/already-paid, refused/not-a-quotation, refused/expire
 refused/postings-mismatch   the postings are not the provider's own (pay.record, pay.settle)
 refused/no-website       the website is not there (pay.payable, a basket; pay.link)
 refused/no-domain        the website has no domain to put the link on (pay.link)
-refused/service-only     a request as a visitor's or a customer's login for pay.link, which runs as the service login
+refused/not-permitted     pay.link when the config's service_only_allow does not name it (and pay.settle with pay_settle = off)
 usage                    a parameter is missing, mistyped, empty or unknown (an empty access_token included); a person, a journal or a posting is never a parameter
 ```
 
@@ -219,7 +219,6 @@ sale.order.line       search_read
 payment.transaction   search_read, read; create and write (pay.record)
 res.currency          read
 website               search_read (pay.payable's basket; pay.link: name and domain)
-res.users             read (pay.link: the login's own share flag)
 sale.order            write (pay.link: the access token of an order that holds none)
 payment.provider      read (pay.record)
 payment.method, account.payment   read (pay.record)

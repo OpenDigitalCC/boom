@@ -7,6 +7,7 @@ no warnings 'experimental::signatures';
 
 use JSON::PP ();
 use Odoo::Error;
+use Odoo::Ops::OrderVersion;
 use Odoo::Util ();
 
 =head1 NAME
@@ -122,7 +123,7 @@ my %SERIES = (
 Refuses C<refused/not-applicable> unless the server is Odoo 16 or 18 and holds what the shop pack stands on (the models and fields
 of C<website_sale>, C<website_sale_stock>, C<delivery>, C<sale_stock> and, on 16, C<website_sale_delivery>, asked of Odoo with
 C<fields_get>). Asked once in five minutes. An operation that acts for a person asks with the service credential (the default); one that runs as the
-service login itself (C<shop.abandoned>, C<shop.guest_match>) passes its own client.
+service credential alone (C<service_only>: C<shop.abandoned>, C<shop.guest_match>, C<shop.confirm_paid>) passes its C<service_client>.
 
 =cut
 
@@ -586,22 +587,6 @@ sub not_yours ($class, $model, $id) {
     Odoo::Error->throw( kind => 'refused', code => 'not-yours', message => "$model $id is not yours", fix => 'name only records that belong to the signed-in person' );
 }
 
-=head2 service_only($client, $op_name)
-
-Refuses C<refused/service-only> unless the credential C<$client> holds is not a portal or public login: the operations that run as the
-service login itself (C<shop.abandoned>, C<shop.guest_match>) are never run by a visitor or a signed-in customer. Odoo's own answer is
-asked: the login's C<res.users> C<share> flag, read as that login; a login that cannot be read is refused the same, since it cannot be shown
-to be staff. The words say nothing of any customer.
-
-=cut
-
-sub service_only ($class, $client, $name) {
-    my ($u) = eval { @{ $client->model('res.users')->read( [ $client->uid ], ['share'] ) } };
-    Odoo::Error->throw( kind => 'refused', code => 'service-only', message => "$name runs as the service login: a visitor's or a customer's login may not run it",
-        fix => 'run it from the site\'s server with its service credential, never with a customer\'s or a visitor\'s' ) if !$u || flag( $u->{share} );
-    return 1;
-}
-
 =head2 site($client, $id)
 
 The website C<$id>, else the first by sequence, as C<< { id, name } >> for an operation that runs as the service login and keeps no row;
@@ -792,6 +777,20 @@ sub lines ($class, $op, $order_id, %o) {
         price_unit => num( $_->{price_unit} ), price_subtotal => num( $_->{price_subtotal} ), price_total => num( $_->{price_total} ),
         discount => num( $_->{discount} ), is_delivery => flag( $_->{is_delivery} ),
     } } grep { !text( $_->{display_type} ) } @$rows ];
+}
+
+=head2 version($op, $order)
+
+The quotation's C<version>, C<v1:> and a hash, the very value C<pay.payable> gives for the same order: the order row (as C<basket> and C<target> read it)
+and every one of its lines (sections, notes and the delivery line too), read through the service credential, handed to L<Odoo::Ops::OrderVersion>, the one
+definition the pay pack also calls. Nothing is copied.
+
+=cut
+
+sub version ($class, $op, $o) {
+    my $ids = $o->{order_line} // [];
+    my $rows = @$ids ? $op->service_client->model('sale.order.line')->search_read( [ [ 'order_id', '=', $o->{id} ] ], [ Odoo::Ops::OrderVersion->line_fields ], order => 'id' ) : [];
+    return Odoo::Ops::OrderVersion->version( $o, $rows );
 }
 
 =head2 currency($op, $id)

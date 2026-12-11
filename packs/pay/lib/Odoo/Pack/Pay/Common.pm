@@ -5,9 +5,8 @@ use warnings;
 use feature qw(signatures);
 no warnings 'experimental::signatures';
 
-use Digest::SHA ();
-use Encode ();
 use Odoo::Error;
+use Odoo::Ops::OrderVersion;
 use Odoo::Util;
 
 =head1 NAME
@@ -96,7 +95,8 @@ sub scope ( $class, %more ) {
 # the fields of an order the pack reads. carrier_id is the delivery module's: asked for only where the server has it.
 my @ORDER_FIELDS = qw(name state partner_id currency_id pricelist_id fiscal_position_id amount_untaxed amount_tax amount_total
     validity_date access_token order_line website_id);
-my @LINE_FIELDS = qw(product_id product_uom_qty product_uom price_unit discount tax_id price_subtotal price_total display_type is_delivery);
+# the lines are read with the fields the shared version reads, so pay's and the shop's versions agree
+my @LINE_FIELDS = grep { $_ ne 'id' } Odoo::Ops::OrderVersion->line_fields;
 
 sub order_fields ( $class, $client ) {
     my $f = eval { $client->model('sale.order')->fields } // {};
@@ -145,21 +145,6 @@ sub named ( $class, $op, $name, $token ) {
     my ($o) = @{ $svc->model('sale.order')->search_read( [ [ 'name', '=', $name ] ], $class->order_fields($svc), order => 'id', limit => 1 ) };
     return undef if !$o;
     return Odoo::Util::const_eq( $token, text( $o->{access_token} ) ) ? $o : undef;
-}
-
-=head2 service_only($client, $op_name)
-
-Refuses C<refused/service-only> unless the credential C<$client> holds is not a portal or public login: C<pay.link> runs as the service login itself
-and is never run by a visitor or a signed-in customer. Odoo's own answer is asked, the login's C<res.users> C<share> flag read as that login; a
-login that cannot be read is refused the same, since it cannot be shown to be staff.
-
-=cut
-
-sub service_only ( $class, $client, $name ) {
-    my ($u) = eval { @{ $client->model('res.users')->read( [ $client->uid ], ['share'] ) } };
-    Odoo::Error->throw( kind => 'refused', code => 'service-only', message => "$name runs as the service login: a visitor's or a customer's login may not run it",
-        fix => 'run it from the site\'s server or its operator page with the service credential' ) if !$u || flag( $u->{share} );
-    return 1;
 }
 
 =head2 new_token
@@ -274,37 +259,14 @@ sub today ($class) {
 
 =head2 version($op, $order, $lines)
 
-The quotation's version: C<v1:> and the hex SHA-256 of a canonical JSON document (keys sorted) of what the customer is asked to pay for. The order's
-C<write_date> cannot stand for it: a line written on its own does not move the order's (docs/MAPPER-SPEC.md section 9).
-
-=over 4
-
-=item * the order: C<currency> (id), C<pricelist> (id), C<fiscal_position> (id), C<carrier> (id; null on a server with no
-delivery module), C<amount_untaxed>, C<amount_tax>, C<amount_total>;
-
-=item * its lines, by id: C<product> (id), C<quantity>, C<uom> (id), C<price_unit>, C<discount>, C<taxes> (ids, sorted),
-C<subtotal>, C<total>, C<display_type> (text, empty for a product line) and C<delivery> (1 or 0).
-
-=back
-
-A number is written as the number Odoo returned, with no trailing zeros (C<2.0> is C<2>), so the same quotation gives the same
-version over JSON-RPC and XML-RPC. Changing this list changes every version, and so changes the C<v1> before the hash.
+The quotation's version: C<v1:> and the hex SHA-256 of a canonical JSON document of what the customer is asked to pay for (the order's currency, pricelist,
+fiscal position, carrier and three amounts, and each line's product, quantity, unit, price, discount, taxes, subtotal, total, type and delivery flag). The
+definition is L<Odoo::Ops::OrderVersion>, shared with the shop pack's C<shop.basket>, so the two answer the same value for one order; this method is its
+call with the pack's signature.
 
 =cut
 
-sub version ( $class, $op, $o, $lines ) {
-    my $n = sub ($v) { return 0 + num($v) };
-    my $doc = {
-        currency => id_of( $o->{currency_id} ), pricelist => id_of( $o->{pricelist_id} ), fiscal_position => id_of( $o->{fiscal_position_id} ),
-        carrier => id_of( $o->{carrier_id} ), amount_untaxed => $n->( $o->{amount_untaxed} ), amount_tax => $n->( $o->{amount_tax} ), amount_total => $n->( $o->{amount_total} ),
-        lines => [ map { +{
-            product => id_of( $_->{product_id} ), quantity => $n->( $_->{product_uom_qty} ), uom => id_of( $_->{product_uom} ), price_unit => $n->( $_->{price_unit} ),
-            discount => $n->( $_->{discount} ), taxes => [ sort { $a <=> $b } map { 0 + $_ } @{ $_->{tax_id} // [] } ], subtotal => $n->( $_->{price_subtotal} ),
-            total => $n->( $_->{price_total} ), display_type => text( $_->{display_type} ), delivery => flag( $_->{is_delivery} ),
-        } } sort { $a->{id} <=> $b->{id} } @$lines ],
-    };
-    return 'v1:' . Digest::SHA::sha256_hex( _canon($doc) );
-}
+sub version ( $class, $op, $o, $lines ) { return Odoo::Ops::OrderVersion->version( $o, $lines ) }
 
 =head2 verdict($order, $transactions)
 
@@ -324,18 +286,6 @@ sub verdict ( $class, $o, $txs ) {
     return 'expired' if length $valid && $valid lt $class->today;
     return 'nothing-to-pay' if abs( num( $o->{amount_total} ) ) < 1e-9;
     return undef;
-}
-
-# canonical JSON of the version document, written here so that the hash does not depend on which JSON encoder the process loaded:
-# keys sorted, no spaces, a number as Perl prints it, a text as UTF-8 with the JSON escapes
-sub _canon ($v) {
-    return 'null' if !defined $v;
-    return '[' . join( ',', map { _canon($_) } @$v ) . ']' if ref $v eq 'ARRAY';
-    return '{' . join( ',', map { _canon("$_") . ':' . _canon( $v->{$_} ) } sort keys %$v ) . '}' if ref $v eq 'HASH';
-    return "$v" if $v =~ /\A-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\z/;    # the document holds numbers and the one text display_type, never a number written as text
-    ( my $s = "$v" ) =~ s/(["\\])/\\$1/g;
-    $s =~ s/([\x00-\x1f])/sprintf( '\\u%04x', ord $1 )/ge;
-    return '"' . Encode::encode( 'UTF-8', $s ) . '"';
 }
 
 1;

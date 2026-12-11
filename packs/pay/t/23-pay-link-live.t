@@ -77,7 +77,7 @@ sub role_cfg ($role) {
     my $c = $cfg{$role};
     return Odoo::Ops::Config->new( ( map { $_ => $c->get($_) } grep { defined $c->get($_) } qw(url db login credential password_file api_key_file ssl_ca_file ssl_verify) ),
         runs_dir => "$tmp/runs-$role", allow_writes => 1, approval => 'none', actor => "live-pay62:$role", cache => 0,
-        act_as_conf => "$dir/ops-$name-service.conf", audit_log => $audit, audit_level => 'transaction' );
+        act_as_conf => "$dir/ops-$name-service.conf", service_only_allow => 'pay.link', audit_log => $audit, audit_level => 'transaction' );
 }
 sub ctx_of ($role) {
     Odoo::Ops::Trail->reset;
@@ -136,8 +136,11 @@ is( $again->custom->[0]{returned}{access_token}, $held, 'asked again the order\'
 is( code_of( caught { plan_as( 'service', 'pay.link', order => $oname, path => '/pay', website => $site2 ) } ), 'refused/no-domain', 'a website with no domain is refused/no-domain' );
 is( code_of( caught { plan_as( 'service', 'pay.link', order => 'S99999999', path => '/pay', website => $site ) } ), 'refused/not-found', 'an order that is not there is refused/not-found' );
 is( code_of( caught { plan_as( 'service', 'pay.link', order => $oname, path => 'pay', website => $site ) } ), 'usage/', 'a path with no leading slash is usage' );
-is( code_of( caught { plan_as( 'visitor', 'pay.link', order => $oname, path => '/pay', website => $site ) } ), 'refused/service-only', 'a request as the visitor login is refused/service-only' );
-is( code_of( caught { plan_as( 'consumer', 'pay.link', order => $oname, path => '/pay', website => $site ) } ), 'refused/service-only', 'a request as the consumer is refused/service-only' );
+for my $who (qw(visitor consumer)) {
+    my $wp = plan_as( $who, 'pay.link', order => $oname, path => '/pay', website => $site );
+    is( $wp->acts_for->{person}, 'none', "a request as the $who login runs with the service credential, for no person" );
+    is( $wp->acts_for->{reason}, 'staff-pay-link', '... reason staff-pay-link' );
+}
 $odoo->execute_kw( 'sale.order', 'action_cancel', [ [$oid] ], { context => { disable_cancel_warning => 1 } } );
 is( code_of( caught { plan_as( 'service', 'pay.link', order => $oname, path => '/pay', website => $site ) } ), 'refused/cancelled', 'a cancelled order is refused/cancelled' );
 

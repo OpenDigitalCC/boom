@@ -39,7 +39,7 @@ my $n = 0;
 sub cfg (%o) {
     $n++;
     return Odoo::Ops::Config->new( url => 'https://odoo.example', db => 'd', login => 'tester', runs_dir => "$tmp/runs$n", allow_writes => 1, approval => 'none', pack_dirs => 'packs',
-        audit_log => "$tmp/audit$n.jsonl", audit_level => 'transaction', actor => 'caller', cache => 0, act_as_conf => $svc_conf, %o );
+        audit_log => "$tmp/audit$n.jsonl", audit_level => 'transaction', actor => 'caller', cache => 0, act_as_conf => $svc_conf, service_only_allow => 'shop.abandoned, shop.guest_match', %o );
 }
 sub person ( $cfg, $fake, $login ) {
     Odoo::Ops::Trail->reset;
@@ -84,12 +84,14 @@ for my $series ( 16, 18 ) {
     # ---- the pack
     {
         my %packs = $reg->packs;
-        is( $packs{shop}{version}, '1.10.0', "$series: shop is 1.10.0" );
+        is( $packs{shop}{version}, '1.11.0', "$series: shop is 1.11.0" );
         is_deeply( [ Odoo::Ops::Pack->lint_pack('packs/shop') ], [], '... and only the public contract is used' );
         for my $op (qw(shop.abandoned shop.guest_match)) {
             my $c = $reg->class_for($op);
-            ok( $c->writes && !$c->acts_for && !$c->service_only, "$op writes, as the service login itself (no person)" );
+            ok( $c->writes && !$c->acts_for && $c->service_only, "$op writes, as the service credential alone (service_only, no person)" );
         }
+        is( $reg->class_for('shop.abandoned')->service_reason, 'abandoned-basket', 'abandoned: the audit reason is abandoned-basket' );
+        is( $reg->class_for('shop.guest_match')->service_reason, 'guest-email-confirmed', 'guest_match: the audit reason is guest-email-confirmed' );
         is( $reg->class_for('shop.abandoned')->params->{days}{default}, 30, 'abandoned: days defaults to 30' );
         is( $reg->class_for('shop.abandoned')->params->{limit}{default}, 200, '... and limit to 200' );
         is( $reg->class_for('shop.confirm')->params->{paid}{type}, 'bool', 'shop.confirm takes paid, a boolean' );
@@ -134,11 +136,21 @@ for my $series ( 16, 18 ) {
         is( code_of( caught { shop( svc($f), 'shop.abandoned', website => 99 ) } ), 'refused/no-website', '... a website that is not there is refused' );
         is( scalar @{ shop( svc($f), 'shop.abandoned', days => 90 )->changes }, 0, '... nothing found is an empty plan' );
 
-        # who may run it
+        # who may run it: the service credential alone; the request's own credential, a portal login's included, is accepted and not used
         for my $who ( $VIS, $ALICE ) {
-            my $e = caught { shop( person( cfg(), $f, $who ), 'shop.abandoned' ) };
-            is( code_of($e), 'refused/service-only', "$series: a request as $who is refused/service-only" );
-            unlike( msg($e), qr/Alice|Consumer|partner 7/, '... and the words name no customer' );
+            my $p2 = shop( person( cfg(), $f, $who ), 'shop.abandoned' );
+            is_deeply( ids_of($p2), ids_of($plan), "$series: a request as $who runs it with the service credential: the same plan" );
+            is( $p2->acts_for->{person}, 'none', '... person none in the plan' );
+            is( $p2->acts_for->{reason}, 'abandoned-basket', '... and the reason abandoned-basket' );
+        }
+        {
+            my $e = caught { shop( person( cfg( service_only_allow => undef ), $f, $VIS ), 'shop.abandoned' ) };
+            is( code_of($e), 'refused/not-permitted', "$series: without service_only_allow it is refused/not-permitted" );
+            like( msg($e), qr/service_only_allow/, '... naming the key' );
+            $e = caught { shop( person( cfg( service_only_allow => 'pay.link' ), $f, $VIS ), 'shop.abandoned' ) };
+            is( code_of($e), 'refused/not-permitted', '... and when the list names other operations only' );
+            $e = caught { shop( person( cfg( act_as_conf => undef ), $f, $VIS ), 'shop.abandoned' ) };
+            is( code_of($e), 'refused/no-service-credential', "$series: without a service credential it is refused/no-service-credential" );
         }
 
         # the apply: Odoo's own action_cancel, never an unlink
@@ -174,15 +186,20 @@ for my $series ( 16, 18 ) {
         is( scalar @{ $f->object_calls('action_draft') }, 2, '... through Odoo\'s own action_draft' );
     }
     {
-        # an apply by a visitor's login is refused too, whoever made the plan
+        # the apply, revert and resume check the config again: an instance that does not allow it refuses a plan whoever holds it
         my $f = world();
         $f->insert( 'sale.order', { name => 'S9100', state => 'draft', partner_id => 70, website_id => 1, amount_total => 5, currency_id => 1, write_date => '2026-01-01 09:00:00', order_line => [] } );
         my $plan = shop( svc($f), 'shop.abandoned' );
-        my ($res) = apply( person( cfg(), $f, $VIS ), $plan );
-        ok( !$res->ok, "$series: a visitor's login that holds the plan cannot apply it" );
-        is( state( $f, 1 ) // 'x', state( $f, 1 ) // 'x', '...' ) if 0;
+        my $e = caught { apply( person( cfg( service_only_allow => undef ), $f, $VIS ), $plan ) };
+        is( code_of($e), 'refused/not-permitted', "$series: an apply under a config that does not allow it is refused/not-permitted" );
         my ($o) = grep { ( $_->{name} // '' ) eq 'S9100' } values %{ $f->{data}{'sale.order'} };
         is( $o->{state}, 'draft', '... and the order is untouched' );
+        my ( $res, $dir ) = apply( person( cfg(), $f, $VIS ), $plan );
+        ok( $res->ok, "$series: a visitor's login that holds the plan applies it, with the service credential" );
+        is( $o->{state}, 'cancel', '... and the order is cancelled' );
+        $e = caught { undo( person( cfg( service_only_allow => undef ), $f, $VIS ), $dir ) };
+        is( code_of($e), 'refused/not-permitted', "$series: a revert under a config that does not allow it is refused/not-permitted" );
+        is( $o->{state}, 'cancel', '... and nothing is undone' );
     }
 
     # ---- 2. shop.confirm with paid
@@ -392,10 +409,16 @@ for my $series ( 16, 18 ) {
             my $e = caught { shop( svc($f), 'shop.guest_match', %t, %{ $bad->[1] } ) };
             is( code_of($e), $bad->[0] eq 'an empty token' ? 'usage' : 'refused/not-yours', "$series: $bad->[0] is refused" );
         }
+        my ( $fw, $rw ) = $mk->();    # a guest's order the earlier matches have not moved
+        my %tw = ( order => $rw->{order}, access_token => $rw->{access_token}, website => 1 );
         # who may run it
         for my $who ( $VIS, $ALICE ) {
-            is( code_of( caught { shop( person( cfg(), $f, $who ), 'shop.guest_match', %t ) } ), 'refused/service-only', "$series: a request as $who is refused/service-only" );
+            my $p3 = shop( person( cfg(), $fw, $who ), 'shop.guest_match', %tw );
+            is( $p3->acts_for->{person}, 'none', "$series: a request as $who runs it with the service credential: person none" );
+            is( $p3->acts_for->{reason}, 'guest-email-confirmed', '... and the reason guest-email-confirmed' );
         }
+        is( code_of( caught { shop( person( cfg( service_only_allow => undef ), $fw, $VIS ), 'shop.guest_match', %tw ) } ), 'refused/not-permitted', "$series: without service_only_allow it is refused/not-permitted" );
+        is( code_of( caught { shop( person( cfg( act_as_conf => undef ), $fw, $VIS ), 'shop.guest_match', %tw ) } ), 'refused/no-service-credential', "$series: without a service credential it is refused/no-service-credential" );
         # the state of the order
         for my $case ( [ sent => 'matched' ], [ sale => 'matched' ], [ cancel => 'refused' ], [ done => 'refused' ] ) {
             my ( $fx, $rx, $gx ) = $mk->();

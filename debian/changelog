@@ -1,3 +1,24 @@
+libodoo-oom-perl (0.63) UNRELEASED; urgency=medium
+
+  * shop-63 piece 1: `shop.abandoned`, `shop.guest_match` and `pay.link` move onto the framework's `service_only` path, as `pay.settle` is (docs/specs/shop-63.md).
+    The service credential comes from `act_as` (oomd) or `act_as_conf` (in process) and is used for every call; the request's own credential, a portal login's
+    included, is accepted and not used; the config's `service_only_allow` must name the operation (else `refused/not-permitted` at run, apply, revert and resume);
+    the audit says `person: none` and a reason (`abandoned-basket`, `guest-email-confirmed`, `staff-pay-link`). `Shop::Common->service_only`, `Pay::Common->service_only`
+    and `refused/service-only` are removed: a caller that ran them with a service login's own credential now needs `act_as` and `service_only_allow`. Pay is 1.4.0.
+  * shop-63 piece 2: `shop.confirm_paid` (new, `service_only`, reason `payment-handoff`): the site's payment hand-off by order name and `access_token`; a draft or sent
+    order is confirmed once by Odoo's `action_confirm` and answered as `shop.confirm` with `paid`, a confirmed order (Odoo's cron got there first) is never confirmed again
+    and its reservations are read as they stand; `confirmed` or `oversold` (flagged once: a repeat makes no second activity), `notify` only for an order this call confirmed.
+  * shop-63 piece 3: `shop.guest_basket` takes an email or a phone alone (name and address optional); new `shop.guest_address` sets the address on the guest's own partner
+    while the order is a draft and has Odoo work the order out again.
+  * shop-63 piece 4: `shop.guest_basket` takes a caller-supplied `access_token` (32 to 128 of `A-Za-z0-9_-`); a repeat finds the same quotation and answers it without the token;
+    a token on another order is `refused/token-in-use`.
+  * shop-63 piece 5: `shop.basket` answers `version`, the `v1:` value `pay.payable` gives; the definition moves to the new core module `Odoo::Ops::OrderVersion`, which both
+    packs call (pay's answer is byte-identical).
+  * shop-63 piece 6: `shop.price_lines` (new, read only): rows priced as `shop.basket_from` prices them, no order made, a variant not sold a row error. The shop pack is 1.11.0.
+    - `packs/shop/t/24-shop-63.t`, `packs/shop/t/22-shop-62.t`, `packs/pay/t/13-pay-link.t` (offline); `packs/shop/t/20-shop-live.t`, `packs/pay/t/23-pay-link-live.t` (live).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 11 Dec 2026 09:00:00 +0000
+
 libodoo-oom-perl (0.62) trixie; urgency=medium
 
   * shop-62 piece 1: `shop.abandoned` (docs/specs/shop-62.md, SM1480 decision 7). The website's draft and sent quotations whose `write_date` is older than `days`

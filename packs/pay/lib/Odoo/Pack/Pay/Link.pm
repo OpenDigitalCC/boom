@@ -24,12 +24,16 @@ C<access_token> is given one when the plan is applied, as the shop pack gives a 
 C<_portal_ensure_token> makes): it is in no plan, journal or note. The C<url> and the C<access_token> are in the caller's answer only (the result's
 custom entry, never C<result.json> or the audit): the operation declares them C<secret_fields>.
 
-It runs as the service login itself, for no person; a request as a visitor's or a customer's login is C<refused/service-only>. Pay pack, Odoo
-18.0. See F<packs/pay/README.md>.
+It runs as the service credential alone, for no person (it declares C<service_only>, as C<pay.settle> does: C<act_as> or C<act_as_conf>, C<person: none>
+and the reason C<staff-pay-link> in every audit line), and the config's C<service_only_allow> must name it, else it is C<refused/not-permitted>; the
+request's own credential, a portal login's included, is accepted and not used. Pay pack, Odoo 18.0. See F<packs/pay/README.md>.
 
 =cut
 
 sub op_name ($class) { 'pay.link' }
+sub acts_for ($class) { 0 }
+sub service_only ($class) { 1 }
+sub service_reason ($class) { 'staff-pay-link' }
 sub summary ($class) { 'The link to the site\'s pay page for a payable order, with its access token (made if the order has none)' }
 sub params ($class) {
     return {
@@ -38,7 +42,7 @@ sub params ($class) {
         website => { type => 'int', help => 'the website whose domain the link is on; default the first' },
     };
 }
-sub read_scope ($class) { Odoo::Pack::Pay::Common->scope( 'res.users' => ['read'] ) }
+sub read_scope ($class) { Odoo::Pack::Pay::Common->scope }
 sub write_scope ($class) { return { 'sale.order' => ['write'] } }
 # the link and its token are secrets: in the caller's answer only, never in a file the run writes (OPS.md, "Secret report fields")
 sub secret_fields ($class) { [ 'url', 'access_token' ] }
@@ -81,12 +85,11 @@ sub _payable ( $class, $client, $name ) {
 
 sub plan ($self) {
     my $C      = 'Odoo::Pack::Pay::Common';
-    my $client = $self->client;
+    my $client = $self->service_client;
     my ( $name, $path ) = ( $self->param('order'), $self->param('path') );
     Odoo::Error->throw( kind => 'usage', message => "pay.link: parameter 'order' must not be empty", fix => 'name the quotation (S00042)' ) if !length $name;
     _check_path($path);
     $C->need( $self, $client );
-    $C->service_only( $client, $self->op_name );
     my $web  = $C->site( $client, $self->param('website') );
     my $host = host_of( $web->{domain} );
     _refuse( 'no-domain', "website $web->{name} has no domain", 'set the website\'s domain in Odoo (Website settings): the link is on it' ) if !length $host;
@@ -94,7 +97,7 @@ sub plan ($self) {
     my $plan = $self->new_plan;
     $plan->add( bucket => 'link', action => 'custom', kind => 'link', handler => $self->op_name, model => 'sale.order', id => $o->{id}, key => "order:$o->{id}",
         vals => { order => $o->{id}, name => $name, path => $path, website => $web->{id} }, before => { state => Odoo::Pack::Pay::Common::text( $o->{state} ) },
-        calls => [ [ 'sale.order', 'search_read' ], [ 'sale.order', 'write' ], [ 'sale.order', 'read' ], [ 'payment.transaction', 'search_read' ], [ 'website', 'search_read' ], [ 'res.users', 'read' ] ],
+        calls => [ [ 'sale.order', 'search_read' ], [ 'sale.order', 'write' ], [ 'sale.order', 'read' ], [ 'payment.transaction', 'search_read' ], [ 'website', 'search_read' ] ],
         line => "make the pay link for $name at $host$path" . ( length Odoo::Pack::Pay::Common::text( $o->{access_token} ) ? '' : '; the order has no access token, one is made when this is applied' ) );
     return $plan;
 }
@@ -102,7 +105,6 @@ sub plan ($self) {
 sub apply_custom ( $class, $client, $c ) {
     my $C = 'Odoo::Pack::Pay::Common';
     Odoo::Error->throw( kind => 'usage', message => "pay.link: cannot apply a change of kind '" . ( $c->{kind} // '' ) . "'" ) if ( $c->{kind} // '' ) ne 'link';
-    $C->service_only( $client, 'pay.link' );
     my $v = $c->{vals};
     _check_path( $v->{path} );
     my $web  = $C->site( $client, $v->{website} );

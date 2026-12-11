@@ -39,7 +39,7 @@ my $svc_conf = spew( "$tmp/svc.conf", "url = https://odoo.example\ndb = d\nlogin
 sub cfg (%o) {
     $n++;
     return Odoo::Ops::Config->new( url => 'https://odoo.example', db => 'd', login => 'tester', runs_dir => "$tmp/runs$n", allow_writes => 1, approval => 'none', pack_dirs => 'packs',
-        audit_log => "$tmp/audit.jsonl", audit_level => 'transaction', actor => 'caller', cache => 0, act_as_conf => $svc_conf, %o );
+        audit_log => "$tmp/audit.jsonl", audit_level => 'transaction', actor => 'caller', cache => 0, act_as_conf => $svc_conf, service_only_allow => 'pay.link', %o );
 }
 sub person ( $fake, $login ) {
     my $cfg = cfg();
@@ -70,9 +70,10 @@ sub files_under (@dirs) {
 {
     my $c = $reg->class_for('pay.link');
     my %packs = $reg->packs;
-    is( $packs{pay}{version}, '1.3.0', 'pay is 1.3.0' );
+    is( $packs{pay}{version}, '1.4.0', 'pay is 1.4.0' );
     is_deeply( [ Odoo::Ops::Pack->lint_pack('packs/pay') ], [], 'only the public contract is used' );
-    ok( $c->writes && !$c->acts_for && !$c->service_only, 'pay.link writes (the token), and runs as the service login itself: no person' );
+    ok( $c->writes && !$c->acts_for && $c->service_only, 'pay.link writes (the token), and runs as the service credential alone: service_only, no person' );
+    is( $c->service_reason, 'staff-pay-link', '... for the reason staff-pay-link' );
     is_deeply( [ sort keys %{ $c->params } ], [qw(order path website)], 'it takes order, path and website' );
     ok( $c->params->{order}{required} && $c->params->{path}{required} && !$c->params->{website}{required}, '... order and path are required' );
     is_deeply( $c->secret_fields, [ 'url', 'access_token' ], 'url and access_token are its secret fields' );
@@ -153,17 +154,26 @@ is( code_of( caught { link_plan( $svc->(), order => 'S99999', path => '/pay' ) }
     $f->record( 'sale.order', 11 )->{state} = 'sent';
 }
 
-# ---- who may run it ----------------------------------------------------------------------------------------------------------------
+# ---- who may run it: the service credential alone; the request's own credential, a portal login's included, is accepted and not used -----------------------
 for my $who ( 'alice@x.example', 'carol@y.example' ) {
-    my $e = caught { link_plan( person( $f, $who ), order => 'S00001', path => '/pay' ) };
-    is( code_of($e), 'refused/service-only', "a request as $who is refused/service-only" );
-    unlike( msg($e), qr/TOK-|S00001/, '... and the words hold neither a token nor an order' );
+    my $plan = link_plan( person( $f, $who ), order => 'S00001', path => '/pay' );
+    is( $plan->acts_for->{person}, 'none', "a request as $who runs it for no person" );
+    is( $plan->acts_for->{reason}, 'staff-pay-link', '... with the reason staff-pay-link' );
+    unlike( JSON::PP->new->canonical->encode( $plan->to_hash ), qr/TOK-/, '... and the plan holds no token' );
+    my ($res) = apply( person( $f, $who ), $plan );
+    ok( $res->ok, '... and applies with the service credential' );
+    is( ret($res)->{url}, 'https://shop.example/pay?order=S00001&access_token=TOK-ALICE-ONE', '... the same url' );
 }
 {
-    # a login that holds the plan but is a customer's cannot apply it
-    my $plan = link_plan( $svc->(), order => 'S00012', path => '/pay' );
-    my ($res) = apply( person( $f, 'alice@x.example' ), $plan );
-    ok( !$res->ok, 'a customer\'s login that holds a plan cannot apply it' );
+    my $mk = sub (%o) { my $c = cfg(%o); Odoo::Ops::Trail->reset; mkdir $c->get('runs_dir'); Odoo::Ops::Context->new( config => $c, credential => { login => 'alice@x.example', api_key => $K{'alice@x.example'} }, transport => $f, retries => [0], service_args => { transport => $f, retries => [0] } ) };
+    my $e = caught { link_plan( $mk->( service_only_allow => undef ), order => 'S00001', path => '/pay' ) };
+    is( code_of($e), 'refused/not-permitted', 'without service_only_allow it is refused/not-permitted' );
+    like( msg($e), qr/service_only_allow/, '... naming the key' );
+    is( code_of( caught { link_plan( $mk->( service_only_allow => 'shop.abandoned' ), order => 'S00001', path => '/pay' ) } ), 'refused/not-permitted', '... and when the list names other operations only' );
+    is( code_of( caught { link_plan( $mk->( act_as_conf => undef ), order => 'S00001', path => '/pay' ) } ), 'refused/no-service-credential', 'without a service credential it is refused/no-service-credential' );
+    my $plan = link_plan( $svc->(), order => 'S00001', path => '/pay' );
+    $e = caught { apply( $mk->( service_only_allow => undef ), $plan ) };
+    is( code_of($e), 'refused/not-permitted', 'an apply under a config that does not allow it is refused/not-permitted' );
 }
 
 # ---- the secret: in the caller's answer only ---------------------------------------------------------------------------------------

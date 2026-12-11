@@ -31,13 +31,17 @@ again from the new partner when the order is written.
 The order must be a draft or sent quotation, or a confirmed order, of the website. The partner must be a guest's: a partner that has a parent
 or holds a login is an account holder's, and is refused C<refused/not-a-guest>. The answer is C<outcome> (C<matched>, C<none>, C<ambiguous>),
 C<order> and, when matched, C<partner> (the customer's id). It never carries the customer's name or email, in the answer, the plan or the
-journal: a guest must not learn who holds an address. It runs as the service login itself; a request as a visitor's or a customer's login is
-C<refused/service-only>. The revert puts the order's partners and the guest partner's parent and type back as they were. See
+journal: a guest must not learn who holds an address. It runs as the service credential alone, for no person (it declares C<service_only>:
+C<act_as> or C<act_as_conf>, C<person: none> and the reason C<guest-email-confirmed> in every audit line), and the config's C<service_only_allow>
+must name it, else it is C<refused/not-permitted>; the request's own credential, a portal login's included, is accepted and not used. The revert puts the order's partners and the guest partner's parent and type back as they were. See
 F<packs/shop/README>.
 
 =cut
 
 sub op_name ($class) { 'shop.guest_match' }
+sub acts_for ($class) { 0 }
+sub service_only ($class) { 1 }
+sub service_reason ($class) { 'guest-email-confirmed' }
 sub summary ($class) { 'Move a guest\'s order to the one existing customer who holds the guest\'s email address (the site has confirmed the address)' }
 sub params ($class) {
     return {
@@ -47,7 +51,7 @@ sub params ($class) {
     };
 }
 sub read_scope ($class) {
-    return Odoo::Pack::Shop::Common->scope( { 'sale.order' => ['read'], 'res.partner' => [ 'read', 'search_read' ], 'res.users' => [ 'read', 'search', 'search_read' ] } );
+    return Odoo::Pack::Shop::Common->scope( { 'sale.order' => ['read'], 'res.partner' => [ 'read', 'search_read' ], 'res.users' => [ 'search', 'search_read' ] } );
 }
 sub write_scope ($class) { return { 'sale.order' => ['write'], 'res.partner' => ['write'] } }
 sub buckets ($class) { [ { name => 'match', meaning => 'the order moves to the one customer who holds the guest\'s email address; nothing is written when there is none or more than one' } ] }
@@ -100,9 +104,8 @@ sub _guest ($class, $client, $order) {
 
 sub plan ($self) {
     my $C      = 'Odoo::Pack::Shop::Common';
-    my $client = $self->client;
+    my $client = $self->service_client;
     $C->need( $self, $client );
-    $C->service_only( $client, $self->op_name );
     my $web = $C->site( $client, $self->param('website') );
     my $id  = $self->param('order');
     my $tok = $self->param('access_token');
@@ -121,15 +124,13 @@ sub plan ($self) {
     $plan->note("planning found: $outcome" . ( $outcome eq 'matched' ? ' (one customer holds the address)' : '; nothing will be written' ));
     $plan->add( bucket => 'match', action => 'custom', kind => 'guest-match', handler => $self->op_name, model => 'sale.order', id => $id, key => "order:$id",
         vals => { order => $id, guest => $o->{partner_id}[0] },
-        calls => [ [ 'sale.order', 'read' ], [ 'res.partner', 'read' ], [ 'res.partner', 'search_read' ], [ 'res.users', 'search' ], [ 'res.users', 'search_read' ], [ 'res.users', 'read' ], [ 'res.partner', 'write' ], [ 'sale.order', 'write' ] ],
+        calls => [ [ 'sale.order', 'read' ], [ 'res.partner', 'read' ], [ 'res.partner', 'search_read' ], [ 'res.users', 'search' ], [ 'res.users', 'search_read' ], [ 'res.partner', 'write' ], [ 'sale.order', 'write' ] ],
         line => "match the guest of order $id to the one existing customer who holds the guest's email address, if there is exactly one (the guest's address stays the delivery address; nothing is archived)" );
     return $plan;
 }
 
 sub apply_custom ($class, $client, $c) {
-    my $C    = 'Odoo::Pack::Shop::Common';
     my $kind = $c->{kind} // '';
-    $C->service_only( $client, 'shop.guest_match' );
     my $id = $c->{id};
     return $class->undo_apply( $client, $c ) if $kind eq 'unmatch-guest';
     Odoo::Error->throw( kind => 'usage', message => "shop.guest_match: cannot apply a change of kind '$kind'" ) if $kind ne 'guest-match';
@@ -167,7 +168,7 @@ sub undo_custom ($class, $entry) {
     return {
         action => 'custom', handler => $entry->{handler}, kind => 'unmatch-guest', bucket => 'undo-match', model => 'sale.order', id => $entry->{id}, key => "undo:sale.order $entry->{id}",
         vals => { order => $entry->{id}, customer => $r->{partner}, previous => $r->{previous} },
-        calls => [ [ 'sale.order', 'read' ], [ 'res.partner', 'read' ], [ 'res.partner', 'write' ], [ 'sale.order', 'write' ], [ 'res.users', 'read' ] ],
+        calls => [ [ 'sale.order', 'read' ], [ 'res.partner', 'read' ], [ 'res.partner', 'write' ], [ 'sale.order', 'write' ] ],
         line => "put the partners of sale.order $entry->{id} and the guest partner's parent and type back as they were",
         reason => "sale.order $entry->{id} goes back to the guest's partner; the guest partner is no longer an address of the customer",
     };
