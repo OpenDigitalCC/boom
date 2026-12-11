@@ -1,3 +1,22 @@
+libodoo-oom-perl (0.64) UNRELEASED; urgency=medium
+
+  * shop-64 piece 1: `shop.catalogue` rows carry `free_qty`, the first variant's free stock in the website's warehouse (context `warehouse` on 16,
+    `warehouse_id` on 18.0), read live and given whether or not the product shows its availability (docs/specs/shop-64.md).
+  * shop-64 piece 2: `shop.catalogue`, `shop.product` and `shop.categories` take `max_age`: with `data_cache = 1` the product, price and category data may
+    come from the data cache under Odoo's signal; `free_qty`, the stock part of `orderable` and `reason: out-of-stock` are read live in a read of their own;
+    a price is kept per login and pricelist only; the answer says `cached`, `age`, `checked` and `parts`. New core: `Odoo::Cache::Data->answer` and the pack
+    helpers `Odoo::Ops::Pack->keep` / `service_keep`, which keep a value made of several calls under the signals of the models it names.
+  * shop-64 piece 3 (WORKLIST B4): an oomd worker keeps one registry of operations and looks at its packs at its first request and then at most every
+    `pack_check` seconds (new daemon config key, default 60; 0 looks on every request, as before); between two looks a request builds no registry and reads
+    no pack file. A pack changed on disk is served from its new code within `pack_check` seconds; `reload` and SIGHUP take effect at once.
+  * shop-64 piece 4 (WORKLIST B5): the shop's reads make fewer calls: the unit's name from the variant's `uom_id` label and its rounding a kept settings row;
+    ribbons, tags' ribbons and category names kept by id; `shop.product` reads its variants, accessories and alternatives' variants in one search_read and
+    the templates in one. The shop pack is 1.12.0.
+  * `scripts/test-leftovers.sh` also reports the open website quotations (draft or sent) of the shop's test customers, with name and create date.
+    - `t/202-oomd-registry.t`, `packs/shop/t/26-shop-64.t`, `t/72-data-cache.t` (offline); `packs/shop/t/20-shop-live.t` (live).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Fri, 11 Dec 2026 22:00:00 +0000
+
 libodoo-oom-perl (0.63) trixie; urgency=medium
 
   * shop-63 piece 1: `shop.abandoned`, `shop.guest_match` and `pay.link` move onto the framework's `service_only` path, as `pay.settle` is (docs/specs/shop-63.md).
