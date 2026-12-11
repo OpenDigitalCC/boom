@@ -4,6 +4,11 @@ S=$1
 O=/srv/projects/odoo/boom    # the configs live in the main checkout's tmp/
 # run the checkout this script is in (a worktree's tests), not the main one
 cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." || exit 2
+# the catcher of the live cluster (aidev-ctr-1), reached over https: the tests' HTTP::Tiny verifies the
+# certificate against SSL_CERT_FILE (the cluster's CA); a caller's own values stand
+export ODOO_OOM_MAILCATCHER=${ODOO_OOM_MAILCATCHER:-https://mail.aidev-ctr-1.aidev-lan.lab.hps}
+export SSL_CERT_FILE=${SSL_CERT_FILE:-/srv/projects/odoo/hosting/tmp/ctr1-ca.pem}
+export ODOO_OOM_MAILPIT=${ODOO_OOM_MAILPIT:-$ODOO_OOM_MAILCATCHER}
 OPS="$O/tmp/ops-local$S.conf"
 LIVE="$O/tmp/live-local$S.conf"
 run() { printf "%s: " "$1"; shift; "$@" 2>&1 | grep -E "^Result|^Files|Failed test|^# " | head -6 | tr '\n' ' '; echo; }

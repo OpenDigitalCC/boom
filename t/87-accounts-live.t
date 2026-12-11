@@ -226,7 +226,7 @@ ok( scalar( grep { $_->{xmlid} } @{ $who->{groups} } ), 'core.whoami: an adminis
 
 # --- take-reset: a reset link becomes a password file and a config that the doctor proves --------------------
 {
-    my $catcher = $cfg->get('mailcatcher') // 'http://127.0.0.1:8025';
+    my $catcher = $cfg->get('mailcatcher') // $ENV{ODOO_OOM_MAILCATCHER} // 'http://127.0.0.1:8025';
     my $rt   = Odoo::Test::ResetLive::reset_user( $cfg, $odoo, $stamp, 'tr' );
     my ( undef, $mail_id ) = Odoo::Test::ResetLive::catcher_link( $catcher, $rt->{login} );
     my ( $mlink ) = Odoo::Test::ResetLive::catcher_link( $catcher, $rt->{login} );
