@@ -97,7 +97,7 @@ for my $series ( 16, 18 ) {
     # ---- the pack
     {
         my %packs = $reg->packs;
-        is( $packs{shop}{version}, '1.10.0', "$series: version 1.10.0" );
+        is( $packs{shop}{version}, '1.11.0', "$series: version 1.11.0" );
         my $pw = $reg->class_for('shop.password');
         ok( $pw->immediate && !$pw->writes, 'shop.password is applied at once' );
         is_deeply( [ sort keys %{ $pw->params } ], ['token'], '... its password is a secret of the request, not a parameter' );
@@ -206,7 +206,7 @@ for my $series ( 16, 18 ) {
         my $held = shop( $vis->(), 'shop.guest_basket', %g, lines => [ { variant => 105, quantity => 1 }, { variant => 101, quantity => 1 } ] );
         is_deeply( [ map { $_->{reason} =~ /\A([a-z-]+):/ ? $1 : () } grep { $_->{action} eq 'hold' } @{ $held->changes } ], ['out-of-stock'], '... a row that cannot be ordered is held with its reason' );
     }
-    for my $bad ( [ street => '' ], [ country => 'ZZ' ], [ email => 'x' ], [ name => '' ] ) {
+    for my $bad ( [ country => 'ZZ' ], [ email => 'x' ], [ phone => "07\x01" ], [ name => '<b>' ] ) {
         is( code_of( caught { shop( $vis->(), 'shop.guest_basket', %g, $bad->[0] => $bad->[1] ) } ), 'usage', "$series: guest_basket with $bad->[0] '$bad->[1]' is usage" );
     }
 

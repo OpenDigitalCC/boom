@@ -92,10 +92,8 @@ sub plan ($self) {
 
 my $EPS = 1e-9;
 
-sub apply_custom ($class, $client, $c) {
-    my $id = $c->{id};
-    my ($o) = @{ $client->model('sale.order')->read( [$id], [qw(state warehouse_id name partner_id user_id team_id)] ) };
-    my $wh = Odoo::Pack::Shop::Common::id_of( $o->{warehouse_id} );
+# the order's lines of products and what each could be given now: ( lines, products by id, free quantity before ), read before Odoo confirms
+sub preread ($class, $client, $id, $wh) {
     my $S = Odoo::Pack::Shop::Common->series($client);
     # 16 reads the line's own product_qty (its quantity in the product's unit); 18 has no such field on the line (MAPPER-SPEC section 9),
     # so the demand is the quantity of the moves Odoo made for the line, which is in the product's unit, and the line's own quantity when it has none
@@ -104,8 +102,12 @@ sub apply_custom ($class, $client, $c) {
     my @pids = do { my %s; grep { !$s{$_}++ } map { Odoo::Pack::Shop::Common::id_of( $_->{product_id} ) } @$lines };
     my %p = map { $_->{id} => $_ } @{ $client->model('product.product')->read( \@pids, [ 'free_qty', @{ $S->{stored} } ], context => { $S->{warehouse} => $wh } ) };
     my %free_before = map { $_ => Odoo::Pack::Shop::Common::num( $p{$_}{free_qty} ) } keys %p;
-    $client->model('sale.order')->call( 'action_confirm', [ [$id] ] );
-    # what the confirm reserved, per line, from the order's own moves
+    return ( $lines, \%p, \%free_before );
+}
+
+# what Odoo reserved for each line, from the order's own moves: ( lines detail, 1 when any line is short )
+sub reserved ($class, $client, $lines, $p, $free_before) {
+    my $S = Odoo::Pack::Shop::Common->series($client);
     my @lid = map { $_->{id} } @$lines;
     my $moves = @lid ? $client->model('stock.move')->search_read( [ [ 'sale_line_id', 'in', \@lid ], [ 'state', '!=', 'cancel' ] ], [qw(sale_line_id product_qty state)] ) : [];
     my $mls = @$moves ? $client->model('stock.move.line')->search_read( [ [ 'move_id', 'in', [ map { $_->{id} } @$moves ] ] ], [ 'move_id', $S->{move_qty}, qw(location_id lot_id) ] ) : [];
@@ -116,7 +118,7 @@ sub apply_custom ($class, $client, $c) {
     my ( @out, $short );
     for my $l (@$lines) {
         my $pid = Odoo::Pack::Shop::Common::id_of( $l->{product_id} );
-        my $tracked = Odoo::Pack::Shop::Common::tracked( $S, $p{$pid} );
+        my $tracked = Odoo::Pack::Shop::Common::tracked( $S, $p->{$pid} );
         my @mv = @{ $moves_of{ $l->{id} } // [] };
         my @ml = map { @{ $mls_of{ $_->{id} } // [] } } @mv;
         my $reserved = 0;
@@ -128,10 +130,23 @@ sub apply_custom ($class, $client, $c) {
         my %states = map { $_->{state} => 1 } @mv;
         push @out, {
             line => $l->{id}, variant => $pid, name => Odoo::Pack::Shop::Common::text( $l->{name} ), tracked => $tracked, demand => $demand,
-            free_before => $free_before{$pid}, reserved => $reserved, short => $lack ? $lack : 0, state => ( keys %states == 1 ? ( keys %states )[0] : ( %states ? 'mixed' : '' ) ),
+            free_before => $free_before->{$pid}, reserved => $reserved, short => $lack ? $lack : 0, state => ( keys %states == 1 ? ( keys %states )[0] : ( %states ? 'mixed' : '' ) ),
             lines => [ map { { location => Odoo::Pack::Shop::Common::id_of( $_->{location_id} ), lot => Odoo::Pack::Shop::Common::id_of( $_->{lot_id} ), quantity => Odoo::Pack::Shop::Common::num( $_->{ $S->{move_qty} } ) } } @ml ],
         };
     }
+    return ( \@out, $short ? 1 : 0 );
+}
+
+sub apply_custom ($class, $client, $c) {
+    my $id = $c->{id};
+    my ($o) = @{ $client->model('sale.order')->read( [$id], [qw(state warehouse_id name partner_id user_id team_id)] ) };
+    my $wh = Odoo::Pack::Shop::Common::id_of( $o->{warehouse_id} );
+    my $S = Odoo::Pack::Shop::Common->series($client);
+    my ( $lines, $p, $free_before ) = $class->preread( $client, $id, $wh );
+    $client->model('sale.order')->call( 'action_confirm', [ [$id] ] );
+    # what the confirm reserved, per line, from the order's own moves
+    my ( $out, $short ) = $class->reserved( $client, $lines, $p, $free_before );
+    my @out = @$out;
     # for an order that is not a draft Odoo's cancel opens its confirmation wizard unless the context says not to: the order stays
     # confirmed. So the state is read back, and an order that is short and not cancelled is a failure the caller must see.
     # a paid order is never cancelled: the customer has paid, the order stays confirmed and staff are told (the outcome is oversold)

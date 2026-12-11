@@ -17,7 +17,7 @@ Odoo::Pack::Shop::Basket - shop.basket: the customer's current basket
 
 The person's newest draft quotation of the shop's website for their own partner, with its lines (price, band and
 whether each can still be ordered), the addresses, the delivery method, the totals and the credit warning Odoo computes on a
-draft order (reported, never acted on). None is C<count> 0. See F<packs/shop/README>.
+draft order (reported, never acted on), and its C<version>, the value C<pay.payable> gives for the same order (L<Odoo::Ops::OrderVersion>). None is C<count> 0. See F<packs/shop/README>.
 
 =cut
 
@@ -49,7 +49,7 @@ sub view ($class, $op, $o) {
     my $n = 0;
     $n += $_->{quantity} for grep { !$_->{is_delivery} } @$lines;
     return {
-        order => $o->{id}, name => Odoo::Pack::Shop::Common::text( $o->{name} ), state => $o->{state}, quantity => $n,
+        order => $o->{id}, name => Odoo::Pack::Shop::Common::text( $o->{name} ), state => $o->{state}, quantity => $n, version => $C->version( $op, $o ),
         invoice_address => $C->address( $op, Odoo::Pack::Shop::Common::id_of( $o->{partner_invoice_id} ) ), delivery_address => $C->address( $op, Odoo::Pack::Shop::Common::id_of( $o->{partner_shipping_id} ) ),
         pricelist => Odoo::Pack::Shop::Common::name_of( $o->{pricelist_id} ), carrier => Odoo::Pack::Shop::Common::id_of( $o->{carrier_id} ) ? { id => Odoo::Pack::Shop::Common::id_of( $o->{carrier_id} ), name => Odoo::Pack::Shop::Common::name_of( $o->{carrier_id} ) } : undef,
         amount_untaxed => Odoo::Pack::Shop::Common::num( $o->{amount_untaxed} ), amount_tax => Odoo::Pack::Shop::Common::num( $o->{amount_tax} ), amount_delivery => Odoo::Pack::Shop::Common::num( $o->{amount_delivery} ), amount_total => Odoo::Pack::Shop::Common::num( $o->{amount_total} ),

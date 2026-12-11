@@ -1,3 +1,19 @@
+shop 1.11.0
+  The service operations on the service_only path, shop.confirm_paid, a guest from an email or a phone, the basket's version, shop.price_lines (docs/specs/shop-63.md).
+  shop.abandoned, shop.guest_match (and pay.link, pay 1.4.0) declare service_only and not acts_for, as pay.settle does: the service credential from act_as
+  or act_as_conf, allowed only when the config's service_only_allow names them (else refused/not-permitted at run, apply, revert and resume), the request's own
+  credential accepted and not used, person none and a reason in every audit line (abandoned-basket, guest-email-confirmed, staff-pay-link). Shop::Common->service_only
+  and refused/service-only are removed: a caller that ran them with a service login's own credential now needs act_as (or act_as_conf) and service_only_allow.
+  shop.confirm_paid (new, service_only, reason payment-handoff): order by name and access_token, for the payment hand-off that may run after Odoo's cron confirmed the
+  order. draft or sent: action_confirm once, then as shop.confirm with paid; sale: never action_confirm again, reservations read as they stand. confirmed or oversold
+  (flagged, assign_to as shop.confirm), confirmed_now, notify only when this call confirmed it, a repeat makes no second activity (already_flagged). Never refunds or cancels.
+  shop.guest_basket: only lines is required and one of email and phone; name, street, city, zip, country optional (a missing name is the email, else the phone).
+  New optional access_token (32 to 128 of A-Za-z0-9_-): the quotation carries it; a repeat finds the same guest's quotation and answers it without the token (bucket
+  existing); a token on any other order is refused/token-in-use. shop.guest_address (new): sets name, address and contact details on the guest's own partner
+  while the order is a draft quotation (not-a-guest for a partner with a parent or a login), then writes the order's invoice and delivery partner again so Odoo
+  recomputes. shop.basket answers version, the value pay.payable gives, from Odoo::Ops::OrderVersion (core; pay's answer is byte-identical). shop.price_lines (new, read only):
+  rows priced as shop.basket_from prices them, no order made; a variant not sold is a row error. Needs the 0.63 core (Odoo::Ops::OrderVersion); oom_min is raised when the release bumps the version.
+
 shop 1.10.0
   Abandoned baskets, oversold after payment, a guest matched to a customer (docs/specs/shop-62.md).
   shop.abandoned: the website's draft and sent quotations untouched for more than `days` (default 30, at least 1; `limit` default 200, at most 1000) that
