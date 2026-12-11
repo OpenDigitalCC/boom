@@ -6,6 +6,7 @@ use Test::More;
 use File::Basename ();
 use File::Spec;
 use HTTP::Tiny;
+use Odoo::Transport::HTTP;
 use JSON::PP ();
 use Time::HiRes ();
 use lib 't/lib';
@@ -93,7 +94,9 @@ my $oomd = sub {
 };
 
 # ---- the same queries as raw JSON-RPC --------------------------------------------------------------------------------
-my $http = HTTP::Tiny->new( keep_alive => 1, timeout => 60, verify_SSL => $cfg->get('ssl_verify') // 1,
+# the raw side sends as OOM sends (Odoo::Transport::HTTP: HTTP::Tiny with TCP_NODELAY), so a plain HTTP::Tiny's ~40 ms delayed-ACK stall per
+# POST is on neither side and the gap is OOM's own cost (docs/notes/ctr1-differences-2026-12-11.md)
+my $http = Odoo::Transport::HTTP->new( keep_alive => 1, timeout => 60, verify_SSL => $cfg->get('ssl_verify') // 1,
     ( $cfg->get('ssl_ca_file') ? ( SSL_options => { SSL_ca_file => $cfg->get('ssl_ca_file') } ) : () ) );
 my $url = $cfg->get('url') =~ s{/+\z}{}r;
 my $json = JSON::PP->new->utf8;

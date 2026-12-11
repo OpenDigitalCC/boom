@@ -51,6 +51,14 @@ Tests: offline, the counts above; a pack changed on disk is served from its new 
 
 For each test customer login in the shop role configs the given config names (`consumer`, `business`, `visitor`, as the live tests read them), every website quotation of that login's partner in state `draft` or `sent` is reported as a leftover with its name and create date. Report only; it deletes nothing.
 
+# 6. The live checks that failed on aidev-ctr-1 (docs/notes/ctr1-differences-2026-12-11.md)
+
+- **t/30's 40 ms check.** The cost it measures is the per-ask registry rebuilds (`Odoo::Ops::Registry->new` in `Odoo::Ops::Pack`, `Odoo::Ops::Operation` and `Odoo::Ops::Invariant`, about five pack scans per ask). All three call `Registry->new` without arguments, so piece 3 serves them the worker's kept registry; the pack look (stamps of every pack file, which stand for the pack directories' modification times and contents) runs at most every `pack_check` seconds. `t/202-oomd-registry.t` checks that those callers get the kept registry. t/30's OOM share after is reported.
+- **t/70 and t/30's raw side.** The raw JSON-RPC client becomes `Odoo::Transport::HTTP` (OOM's own HTTP::Tiny with `TCP_NODELAY`), so neither side carries a plain HTTP::Tiny's ~40 ms delayed-ACK stall per POST and the gap is OOM's own cost. The 40 ms margin stays unless the figures after piece 3 say otherwise.
+- **t/143 test 50.** The drip's sleep count is no longer asserted (it depends on how long the status reads take); the next test's chunk spacing check stays.
+- **t/74.** The revert ask (an inbound-reference walk of ~100 requests) has its own 120 s timeout.
+- **t/60.** The final sweep searches by `"$stamp $tail"` (the run's own records); before the test starts, records of an earlier run under the stamps (and public holidays of the years the test makes) are named and the test is skipped with that message. The 16 stale records on oomhr18 are the owner's to remove.
+
 # Versions
 
 Shop to 1.12.0 (`pack.yaml`, `CHANGES`, README). Core changes in the 0.64 entry of `debian/changelog`, UNRELEASED, `$VERSION` untouched. `docs/OPS.md` (data cache, oomd, shop), `docs/MAPPER-SPEC.md` section 9 and the READMEs kept true.

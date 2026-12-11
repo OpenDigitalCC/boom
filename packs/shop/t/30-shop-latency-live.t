@@ -5,6 +5,7 @@ no warnings 'experimental::signatures';
 use Test::More;
 use Cwd ();
 use HTTP::Tiny;
+use Odoo::Transport::HTTP;
 use JSON::PP ();
 use Time::HiRes ();
 use lib 't/lib';
@@ -127,7 +128,9 @@ my $change = sub {
 };
 
 # raw JSON-RPC on one kept-alive connection with the same session
-my $http = HTTP::Tiny->new( keep_alive => 1, timeout => 60, verify_SSL => $admin->get('ssl_verify') // 1,
+# the raw side sends as OOM sends (Odoo::Transport::HTTP: HTTP::Tiny with TCP_NODELAY), so a plain HTTP::Tiny's ~40 ms delayed-ACK stall per
+# POST is on neither side and the gap is OOM's own cost (docs/notes/ctr1-differences-2026-12-11.md)
+my $http = Odoo::Transport::HTTP->new( keep_alive => 1, timeout => 60, verify_SSL => $admin->get('ssl_verify') // 1,
     ( $admin->get('ssl_ca_file') ? ( SSL_options => { SSL_ca_file => $admin->get('ssl_ca_file') } ) : () ) );
 my $url = $admin->get('url') =~ s{/+\z}{}r;
 my $json = JSON::PP->new->utf8;

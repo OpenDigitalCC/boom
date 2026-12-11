@@ -73,6 +73,17 @@ sub median ($ms) { $ms->[ int( @$ms / 2 ) ] }
     note sprintf 'per request, in-process, %d packs: pack_check = 0 median %.2f ms (p90 %.2f); default median %.2f ms (p90 %.2f)',
         scalar( keys %p ), median($slow), $slow->[ int( @$slow * 0.9 ) ], median($fast), $fast->[ int( @$fast * 0.9 ) ];
     cmp_ok( median($fast), '<', median($slow), 'a request that skips the pack look is quicker than one that makes it' );
+
+    # the callers that built one per use (Odoo::Ops::Pack's composed reads, Operation's handler lookup, Invariant's packs) all ask
+    # Registry->new with no arguments: in a worker each gets the kept registry, and nothing is built
+    serve($svc);
+    my $kept = Odoo::Ops::Registry->kept;
+    ok( $kept, 'the worker holds a kept registry' );
+    my $b1 = Odoo::Ops::Registry->built;
+    is( Odoo::Ops::Registry->new, $kept, 'Registry->new with no arguments answers the kept registry' );
+    is( Odoo::Ops::Registry->new, $kept, '... every time' );
+    is( Odoo::Ops::Registry->built - $b1, 0, '... and builds none' );
+    isnt( Odoo::Ops::Registry->new( pack_dirs => [$packs] ), $kept, 'a registry asked with its own arguments is its own' );
 }
 
 # ---- a pack changed on disk is served from its new code after the next look, and not before

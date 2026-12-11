@@ -92,7 +92,9 @@ is( stamped_count(), 1, 'the record is in Odoo' );
 my $g = oomd_ask( $w, 'live', { op => 'core.get', params => { model => 'res.partner', id => $new_id, fields => 'name,email' } } );
 is( rows($g)->[0]{name}, "$stamp one", 'read back through the daemon' );
 
-my $rv = oomd_ask( $w, 'live', { phase => 'revert', journal => $res->{journal} } );
+# the revert plans the inbound-reference walk, one search_read per stored field that points at res.partner (96 on an HR instance):
+# 120 s, not the helper's 30, so a slow Odoo does not end it (docs/notes/ctr1-differences-2026-12-11.md)
+my $rv = oomd_ask( $w, 'live', { phase => 'revert', journal => $res->{journal} }, timeout => 120 );
 ok( $rv->{ok}, 'the revert is planned' ) or diag $JSON->encode($rv);
 oomd_ask( $w, 'live', { phase => 'approve', plan => $rv->{result}{path} } );
 my $rd = oomd_ask( $w, 'live', { phase => 'apply', plan => $rv->{result}{path} } );

@@ -94,13 +94,42 @@ plan skip_all => "the HR behaviour files are for Odoo 18; this server is $series
 for my $m (qw(hr_contract hr_holidays project_timesheet_time_control hr_timesheet_sheet_autodraft hr_timesheet_sheet resource_booking calendar_public_holiday hr_attendance)) {
     plan skip_all => "module $m is not installed here" if !installed($m);
 }
-ok( $ctx->client->uid, "signed in on Odoo $series" );
-
 my $stamp = 'hx2-1017';
 my $tail  = substr( time, -5 );
 my $tag   = "$stamp $tail";
 my $stamp4 = 'ac4-1017';
 my $tag4   = "$stamp4 $tail";
+
+# what a run under the stamp makes, searched by the names it gives ($n, $n4: the stamp, or the stamp and the run's own tail) and the keys it uses
+sub sweeps ( $n, $n4, $login ) {
+    return (
+        [ 'hr.employee', [ [ 'name', 'ilike', $n ] ] ], [ 'res.users', [ [ 'login', 'ilike', $login ] ] ], [ 'res.partner', [ [ 'name', 'ilike', $n ] ] ],
+        [ 'hr.contract', [ [ 'name', 'ilike', $n ] ] ], [ 'project.project', [ [ 'name', 'ilike', $n ] ] ], [ 'project.task', [ [ 'name', 'ilike', $n ] ] ],
+        [ 'account.analytic.line', [ [ 'name', 'ilike', $n ] ] ], [ 'hr_timesheet.sheet', [ [ 'employee_id.name', 'ilike', $n ] ] ],
+        [ 'resource.booking', [ [ 'name', 'ilike', $n ] ] ], [ 'resource.booking.type', [ [ 'name', 'ilike', $n ] ] ], [ 'resource.resource', [ [ 'name', 'ilike', $n ] ] ],
+        [ 'calendar.event', [ [ 'name', 'ilike', $n ] ] ], [ 'calendar.public.holiday', [ [ 'year', 'in', [ 2084, 2085, 2087, 2088 ] ] ] ],
+        [ 'hr.shift.planning', [ [ 'year', '=', 2088 ] ] ], [ 'hr.leave.type', [ [ 'name', 'ilike', $n ] ] ], [ 'hr.leave.accrual.plan', [ [ 'name', 'ilike', $n ] ] ],
+        [ 'hr.leave.allocation', [ [ 'name', 'ilike', $n ] ] ], [ 'hr.candidate', [ [ 'partner_name', 'ilike', $n ] ] ], [ 'hr.job', [ [ 'name', 'ilike', $n ] ] ],
+        [ 'survey.survey', [ [ 'title', 'ilike', $n ] ] ], [ 'dms.file', [ [ 'name', 'ilike', $n ] ] ], [ 'dms.storage', [ [ 'name', 'ilike', $n ] ] ],
+        [ 'dms.field.template', [ [ 'name', 'ilike', $n ] ] ], [ 'dms.access.group', [ [ 'name', 'ilike', $n ] ] ],
+        [ 'hr.employee', [ [ 'name', 'ilike', $n4 ] ] ], [ 'hr.attendance', [ [ 'employee_id.name', 'ilike', $n4 ] ] ], [ 'res.partner', [ [ 'name', 'ilike', $n4 ] ] ],
+        [ 'dms.field.template', [ [ 'name', 'ilike', $n4 ] ] ], [ 'dms.storage', [ [ 'name', 'ilike', $n4 ] ] ], [ 'dms.access.group', [ [ 'name', 'ilike', $n4 ] ] ],
+        [ 'dms.directory', [ [ 'res_model', '=', 'hr.employee' ], [ 'name', 'ilike', $n4 ] ] ],
+    );
+}
+sub found (@sweeps) {
+    my @rest;
+    for my $s (@sweeps) {
+        my $rows = eval { sr( $s->[0], $s->[1], 'id' ) } or next;
+        push @rest, "$s->[0] " . join( ',', map { $_->{id} } @$rows ) if @$rows;
+    }
+    return @rest;
+}
+# records of an earlier run under the stamp (or a public holiday of the years the test makes) would fail this run's checks and its final
+# sweep: they are named here and the test is skipped; removing them is the instance owner's step
+my @stale = found( sweeps( $stamp, $stamp4, $stamp ) );
+plan skip_all => 'stale records of an earlier run under ' . "$stamp/$stamp4 are on this instance (remove them first): " . join( '; ', @stale ) if @stale;
+ok( $ctx->client->uid, "signed in on Odoo $series" );
 my %made;    # model => [ids] in the order made
 my ( @left, @partners );
 sub made ( $model, $id ) { push @{ $made{$model} }, $id; return $id }
@@ -838,25 +867,8 @@ $cleanup->();
 ok( 1, 'clean-up done' );
 # what the stamp left: a search of the models the test wrote to, by the stamp or by the keys it used
 {
-    my @sweeps = (
-        [ 'hr.employee', [ [ 'name', 'ilike', $stamp ] ] ], [ 'res.users', [ [ 'login', 'ilike', $stamp ] ] ], [ 'res.partner', [ [ 'name', 'ilike', $stamp ] ] ],
-        [ 'hr.contract', [ [ 'name', 'ilike', $stamp ] ] ], [ 'project.project', [ [ 'name', 'ilike', $stamp ] ] ], [ 'project.task', [ [ 'name', 'ilike', $stamp ] ] ],
-        [ 'account.analytic.line', [ [ 'name', 'ilike', $stamp ] ] ], [ 'hr_timesheet.sheet', [ [ 'employee_id.name', 'ilike', $stamp ] ] ],
-        [ 'resource.booking', [ [ 'name', 'ilike', $stamp ] ] ], [ 'resource.booking.type', [ [ 'name', 'ilike', $stamp ] ] ], [ 'resource.resource', [ [ 'name', 'ilike', $stamp ] ] ],
-        [ 'calendar.event', [ [ 'name', 'ilike', $stamp ] ] ], [ 'calendar.public.holiday', [ [ 'year', 'in', [ 2084, 2085, 2087, 2088 ] ] ] ],
-        [ 'hr.shift.planning', [ [ 'year', '=', 2088 ] ] ], [ 'hr.leave.type', [ [ 'name', 'ilike', $stamp ] ] ], [ 'hr.leave.accrual.plan', [ [ 'name', 'ilike', $stamp ] ] ],
-        [ 'hr.leave.allocation', [ [ 'name', 'ilike', $stamp ] ] ], [ 'hr.candidate', [ [ 'partner_name', 'ilike', $stamp ] ] ], [ 'hr.job', [ [ 'name', 'ilike', $stamp ] ] ],
-        [ 'survey.survey', [ [ 'title', 'ilike', $stamp ] ] ], [ 'dms.file', [ [ 'name', 'ilike', $stamp ] ] ], [ 'dms.storage', [ [ 'name', 'ilike', $stamp ] ] ],
-        [ 'dms.field.template', [ [ 'name', 'ilike', $stamp ] ] ], [ 'dms.access.group', [ [ 'name', 'ilike', $stamp ] ] ],
-        [ 'hr.employee', [ [ 'name', 'ilike', $stamp4 ] ] ], [ 'hr.attendance', [ [ 'employee_id.name', 'ilike', $stamp4 ] ] ], [ 'res.partner', [ [ 'name', 'ilike', $stamp4 ] ] ],
-        [ 'dms.field.template', [ [ 'name', 'ilike', $stamp4 ] ] ], [ 'dms.storage', [ [ 'name', 'ilike', $stamp4 ] ] ], [ 'dms.access.group', [ [ 'name', 'ilike', $stamp4 ] ] ],
-        [ 'dms.directory', [ [ 'res_model', '=', 'hr.employee' ], [ 'name', 'ilike', $stamp4 ] ] ],
-    );
-    my @rest;
-    for my $s (@sweeps) {
-        my $rows = eval { sr( $s->[0], $s->[1], 'id' ) } or next;
-        push @rest, "$s->[0] " . join( ',', map { $_->{id} } @$rows ) if @$rows;
-    }
+    # this run's own records: the names carry the stamp and the run's tail (a stale run's are named at the start, above)
+    my @rest = found( sweeps( $tag, $tag4, "$stamp-$tail" ) );
     is( scalar @rest, 0, 'nothing the test made is left' ) or diag explain \@rest;
     push @left, @rest;
 }
