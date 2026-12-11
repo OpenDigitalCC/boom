@@ -1161,6 +1161,64 @@ mkdir "$tmp/runs-service";
         diag "LEFT website $made62{website}: $@" if $@;
         diag "shop-62 run: orders cancelled, partners archived, website removed";
     }
+# ---- shop-64: free_qty on the catalogue's rows; max_age (the data cache) with the stock always live (docs/specs/shop-64.md) ----------------------------
+{
+    set_stock( P1 => 20 );
+    my ($row) = grep { $_->{template} == $prod{P1}{tmpl} } @{ run_as( consumer => 'shop.catalogue', search => "$stamp P1" )->{rows} };
+    my $p = run_as( consumer => 'shop.product', template => $prod{P1}{tmpl} )->{rows}[0];
+    is( $row->{free_qty}, $p->{variants}[0]{free_qty}, 'shop-64: free_qty on a catalogue row equals shop.product\'s for the same variant' );
+    is( $row->{free_qty}, free_of( $prod{P1}{var} ), '... and is the free stock of the shop\'s warehouse read by hand (20)' );
+
+    # a context with the data cache on, its files in this run's directory; each read a context of its own, as a worker makes one per request
+    my $dc = "$tmp/data-cache";
+    my $cached_as = sub ( $role, $op, %p ) {
+        Odoo::Ops::Trail->reset;
+        my $c = Odoo::Ops::Config->load( $conf{$role} );
+        my $ctx = Odoo::Ops::Context->new( config => cfg_for( $role, cache => 1, cache_dir => $dc, data_cache => 1 ), credential => { login => $c->get('login'), password => $pw{$role} } );
+        return $reg->class_for($op)->new( ctx => $ctx, params => \%p )->run;
+    };
+    my $read = sub (%p) {
+        my $r = $cached_as->( consumer => 'shop.catalogue', search => "$stamp P1", %p );
+        my ($x) = grep { $_->{template} == $prod{P1}{tmpl} } @{ $r->{rows} };
+        return ( $r, $x );
+    };
+    my ( $r1, $x1 ) = $read->( max_age => 300 );
+    is( $r1->{cached}, 0, 'shop-64: a catalogue read with max_age fills the cache (cached 0)' );
+    my ( $r2, $x2 ) = $read->( max_age => 300 );
+    is( $r2->{cached}, 1, '... read twice, the second answers cached' );
+    is( $r2->{parts}{products}{cached}, 1, '... its products from the cache' );
+    is( $r2->{parts}{prices}{cached}, 1, '... and its prices' );
+    is_deeply( $r2->{parts}{stock}, { cached => 0, live => 'required' }, '... the stock part live' );
+    is( $x2->{price}, $x1->{price}, '... the same price' );
+    fact( 'shop-64 max_age', "first cached $r1->{cached}, second cached $r2->{cached} age " . ( $r2->{age} // '-' ) );
+    set_stock( P1 => 23 );
+    my ( $r3, $x3 ) = $read->( max_age => 300 );
+    is( $x3->{free_qty} - $x2->{free_qty}, 3, '... free_qty is live: the 3 added on hand since are seen at once (free_qty is net of what the run\'s orders reserve)' );
+    is( $r3->{parts}{products}{cached}, 1, '... while the products still come from the cache' );
+    is( $x3->{free_qty}, free_of( $prod{P1}{var} ), '... the figure read by hand' );
+
+    # a write to the product moves the signal: once the signal is looked at again (it is max_age old) the read is fresh
+    $odoo->model('product.template')->write( [ $prod{P1}{tmpl} ], { name => "$stamp P1 goods renamed" } );
+    sleep 4;
+    my ( $r4, $x4 ) = $read->( max_age => 3 );
+    is( $r4->{parts}{products}{cached}, 0, 'shop-64: a write to a product moves the signal: the next read of the products is fresh' );
+    is( $x4->{name}, "$stamp P1 goods renamed", '... and gives the new name' );
+    $odoo->model('product.template')->write( [ $prod{P1}{tmpl} ], { name => "$stamp P1 goods" } );
+
+    # shop.product and shop.categories with max_age: the second answers cached, the stock of the product live
+    my $pa = $cached_as->( consumer => 'shop.product', template => $prod{P1}{tmpl}, max_age => 300 );
+    my $pb = $cached_as->( consumer => 'shop.product', template => $prod{P1}{tmpl}, max_age => 300 );
+    is( $pb->{parts}{products}{cached}, 1, 'shop-64: shop.product read twice with max_age: the second from the cache' );
+    is( $pb->{rows}[0]{variants}[0]{free_qty}, free_of( $prod{P1}{var} ), '... with its free_qty live' );
+    $cached_as->( consumer => 'shop.categories', counts => 1, max_age => 300 );
+    my $cb = $cached_as->( consumer => 'shop.categories', counts => 1, max_age => 300 );
+    is( $cb->{parts}{categories}{cached}, 1, 'shop-64: shop.categories read twice with max_age: the second from the cache' );
+    # the business customer is never given the consumer's cached price
+    my ( $b1 ) = grep { $_->{template} == $prod{P1}{tmpl} } @{ $cached_as->( business => 'shop.catalogue', search => "$stamp P1", max_age => 300 )->{rows} };
+    my ( $bl ) = grep { $_->{template} == $prod{P1}{tmpl} } @{ run_as( business => 'shop.catalogue', search => "$stamp P1" )->{rows} };
+    is( $b1->{price}, $bl->{price}, 'shop-64: the business customer\'s price under max_age is his own, as the live read gives it' );
+}
+
 # ---- what the run made is cancelled and archived -----------------------------------------------------------------------------------------------
 END {
     local $@;

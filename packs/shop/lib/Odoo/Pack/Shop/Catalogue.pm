@@ -34,11 +34,12 @@ sub params ($class) {
         page_size => { type => 'int', default => 20, help => 'products to a page (1-100)' },
         quantity  => { type => 'str', default => '1', help => 'the quantity each price is for' },
         website   => { type => 'int', help => 'the website; default the first' },
+        max_age   => { type => 'int', help => 'seconds the product, price and category data may be old: with data_cache = 1 they may come from the data cache; free_qty and what depends on it are always live; 0 or absent: live' },
     };
 }
 sub read_scope ($class) {
     Odoo::Pack::Shop::Common->scope( qw(stock price ribbons),
-        { 'product.template' => [ 'search_read', 'search_count', 'read' ], 'product.public.category' => ['read'] } );
+        { 'product.template' => [ 'search_read', 'search_count', 'read', 'read_group' ], 'product.public.category' => ['read'] } );
 }
 sub fields ($class) { [ { name => 'rows', meaning => 'one row per product template' } ] }
 
@@ -57,27 +58,29 @@ sub report ($self) {
     if ( length( my $q = $self->param('search') // '' ) ) {
         push @dom, '|', '|', [ 'name', 'ilike', $q ], [ 'default_code', 'ilike', $q ], [ 'description_sale', 'ilike', $q ];
     }
+    my $ma    = $C->max_age($self);
     my $m     = $self->client->model('product.template');
     # the first page is read first: one that holds fewer rows than page_size is every row there is, so the total is its length and Odoo is not asked
     # to count. A full first page, and every later page, is counted as before (a short or empty later page does not say how many rows precede it).
+    # With max_age the rows may come from the data cache (the person's own files); the count is always live.
     my @fields = qw(name default_code description_sale website_ribbon_id product_tag_ids public_categ_ids product_variant_ids);
-    my @read   = ( \@dom, \@fields, order => 'website_sequence, id', limit => $size, offset => ( $page - 1 ) * $size );
+    my $read   = sub { $C->rows( $self, part => 'products', model => 'product.template', domain => \@dom, fields => \@fields, order => 'website_sequence, id',
+        limit => $size, offset => ( $page - 1 ) * $size, max_age => $ma, m2o => ['website_ribbon_id'] ) };
     my ( $total, $rows );
     if ( $page == 1 ) {
-        $rows  = $m->search_read(@read);
+        $rows  = $read->();
         $total = @$rows < $size ? scalar(@$rows) : $m->count( \@dom );
     }
     else {
         $total = $m->count( \@dom );
-        $rows  = $total ? $m->search_read(@read) : [];
+        $rows  = $total ? $read->() : [];
     }
     my @all = map { @{ $_->{product_variant_ids} // [] } } @$rows;
-    my $st  = $C->stock( $self, \@all );
+    my $st  = $C->stock( $self, \@all, max_age => $ma );
     my $rb  = $C->ribbons( $self, $rows );
-    my %cat = map { $_ => 1 } map { @{ $_->{public_categ_ids} // [] } } @$rows;
-    my %catname = %cat ? map { $_->{id} => $_->{name} } @{ $self->service_client->model('product.public.category')->read( [ sort { $a <=> $b } keys %cat ], ['name'] ) } : ();
+    my %catname = %{ $C->category_names( $self, [ map { @{ $_->{public_categ_ids} // [] } } @$rows ] ) };
     my @first = map { { product_id => $_->{product_variant_ids}[0], qty => $qty } } grep { @{ $_->{product_variant_ids} // [] } } @$rows;
-    my $pr = $C->price( $self, $self->person->{partner_id}, \@first );
+    my $pr = $C->price( $self, $self->person->{partner_id}, \@first, max_age => $ma );
     my @out;
     my $i = 0;
     my %rank = ( none => 0, low => 1, available => 2, good => 3 );
@@ -94,11 +97,14 @@ sub report ($self) {
             tax_included => $p ? $p->{tax_included} : undef, quantity => 0 + $qty,
             ribbon => $rb->{ $t->{id} }, band => $best ? $best->{band} : 'none', orderable => $best ? $best->{orderable} : 0,
             reason => $best && $best->{reason} ? $best->{reason} : '',
+            # the first variant's free stock in the website's warehouse, read live, whether or not the product shows it (shop-64)
+            free_qty => @v && $st->{ $v[0] } ? $st->{ $v[0] }{free} : undef,
             categories => [ map { { id => $_, name => $catname{$_} // '' } } @{ $t->{public_categ_ids} // [] } ],
         };
     }
     return { count => $total, page => 0 + $page, page_size => 0 + $size, pages => $total ? int( ( $total + $size - 1 ) / $size ) : 0,
-        rows => \@out, currency => $pr->{currency}, pricelist => $pr->{pricelist}, warehouse => { id => $web->{warehouse_id}, name => $web->{warehouse} }, live => 1 };
+        rows => \@out, currency => $pr->{currency}, pricelist => $pr->{pricelist}, warehouse => { id => $web->{warehouse_id}, name => $web->{warehouse} }, live => 1,
+        $C->cache_says($self) };
 }
 
 sub _t ($v) { Odoo::Pack::Shop::Common::text($v) }

@@ -73,7 +73,7 @@ sub orders_of ( $f, $partner ) { [ grep { ( $f->record( 'sale.order', $_ )->{par
 {
     my %packs = $reg->packs;
     ok( $packs{shop}, 'shop loads' );
-    is( $packs{shop}{version}, '1.11.0', 'version 1.11.0' );
+    is( $packs{shop}{version}, '1.12.0', 'version 1.12.0' );
     is_deeply( $packs{shop}{series}, [ 16, 18 ], 'it covers Odoo 16 and 18' );
     my @ops = grep { /^shop\./ } $reg->names;
     is_deeply( \@ops, [ map { "shop.$_" } qw(abandoned address addresses availability basket basket_from catalogue categories confirm confirm_paid delivery delivery_methods guest_address guest_basket guest_match line order orders password price_lines product signup) ], 'the twenty-two operations, named shop.<op>' );

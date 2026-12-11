@@ -127,7 +127,8 @@ The daemon's name: letters, digits, dot, dash and underscore.
 
 The daemon's config: an ops config (see L<oom-ops(1)>) with the keys C<workers>
 (default 4), C<max_requests> (a worker is replaced after this many, default 500),
-C<shutdown_deadline> (seconds, default 30), C<socket>, C<log> and C<credentials>
+C<shutdown_deadline> (seconds, default 30), C<pack_check> (seconds between a worker's looks
+at its packs, default 60; 0 looks at every request), C<socket>, C<log> and C<credentials>
 (C<label:/path/to/key-file>, comma separated). An unknown key is refused, and so is a
 key written inline: a credential is a path.
 

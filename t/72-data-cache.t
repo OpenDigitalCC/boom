@@ -516,4 +516,36 @@ my ( $fake, $dir );
     is( Odoo::Ops::Core::Doctor->_data_cache_check( cfg( data_cache => 1, cache_dir => $dir ) )->{status}, 'warn', '... warn when others can enter' );
 }
 
+# ---- answer: a value made of several calls, kept under the signals of the models it names (shop-64: a price) ----------------------------------
+{
+    my $fake = make_fake();
+    my $dir  = newdir();
+    $T = $T0 + 100;
+    my $calls = 0;
+    my $ask = sub (%o) {
+        my $c = ctx_for( $fake, $dir, %o );
+        return $c->guard->with_scope( { map { $_ => ['read_group'] } qw(product.template product.pricelist.item) }, 't', sub {
+            $c->data_cache->answer( key => [ 'price', 'tester', 2 ], models => [ 'product.template', 'product.pricelist.item' ], max_age => 30,
+                fetch => sub { $calls++; return { price => 10 + $calls } } );
+        } );
+    };
+    my $a = $ask->();
+    is_deeply( [ $a->{cached}, $a->{value}{price} ], [ 0, 11 ], 'answer: the first is fetched (cached 0)' );
+    $T += 5;
+    my $b = $ask->();
+    is_deeply( [ $b->{cached}, $b->{value}{price}, $b->{age}, $b->{checked} ], [ 1, 11, 5, 'signal' ], '... the second within max_age is kept, with its age, checked by the signal' );
+    $T += 40;
+    $fake->{clock} = $T - 10;
+    $fake->call( 'object', 'execute_kw', 'd', 2, 'k', 'product.pricelist.item', 'write', [ [1], { name => 'r1b' } ], {} );
+    my $c = $ask->();
+    is_deeply( [ $c->{cached}, $c->{value}{price} ], [ 0, 12 ], '... a write to any model it names moves its signal: fetched again' );
+    my $dctx = ctx_for( $fake, $dir );
+    my $d = $dctx->guard->with_scope( { 'product.template' => ['read_group'] }, 't', sub { $dctx->data_cache->answer( key => [ 'price', 'tester', 3 ], models => ['product.template'], max_age => 30, fetch => sub { 'other' } ) } );
+    is( $d->{value}, 'other', '... another key is another answer' );
+    my $e = ctx_for( $fake, $dir )->data_cache->answer( key => [ 'price', 'tester', 2 ], models => ['product.template'], fetch => sub { 'live' } );
+    is_deeply( [ $e->{cached}, $e->{value} ], [ 0, 'live' ], '... with no max_age it is live and nothing is kept' );
+    my $off = ctx_for( $fake, $dir, conf => { data_cache => 0 } )->data_cache->answer( key => [1], models => ['product.template'], max_age => 30, fetch => sub { 'off' } );
+    is_deeply( [ $off->{cached}, $off->{value} ], [ 0, 'off' ], '... and live with the data cache off' );
+}
+
 done_testing;

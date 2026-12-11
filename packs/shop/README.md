@@ -6,7 +6,7 @@ It is for the sites agent. Each operation lists its parameters, what its report 
 
 ```text
 packs/shop/
-  pack.yaml        name shop, version 1.10.0, series [16, 18]
+  pack.yaml        name shop, version 1.12.0, series [16, 18]
   lib/Odoo/Pack/Shop/*.pm
   t/               10-shop.t, 12-shop-3.t, 14-shop-59.t, 16-shop-60.t, 18-shop-61.t and 22-shop-62.t (offline, once for each series), 20-shop-live.t,
                    30-shop-latency-live.t and 32-shop-61-live.t
@@ -68,6 +68,10 @@ sale.order.line                   read, create, write, unlink
 res.partner                       read, create, write (a new address is a child contact)
 product.product, product.template read (free_qty is read with the website's warehouse in the context)
 uom.uom, account.tax, product.pricelist, res.currency, product.ribbon, product.tag, website, delivery.carrier   read
+product.public.category           read
+(with max_age) read_group of the models whose signal a cached answer stands on: product.template, product.product,
+  stock.warehouse.orderpoint, product.template.attribute.value, product.public.category, res.partner, product.pricelist,
+  product.pricelist.item, account.fiscal.position, account.tax
 stock.warehouse.orderpoint, stock.move, stock.move.line   read
 choose.delivery.carrier           read, create, write (Odoo's delivery wizard)
 ```
@@ -81,7 +85,7 @@ On Odoo 18.0 the login (`svc.shop18@shop.example` on shop18) holds Sales User (`
 The pack decides nothing about the shop beyond the owner's rulings; each is read from Odoo.
 
 - **The warehouse** is the website's own `warehouse_id` (the field `website_sale_stock` reads). The website is the `website` parameter, else the first by sequence. A website with no warehouse is `refused/no-warehouse`.
-- **Free stock** is `free_qty` read with that warehouse in the context (the key `warehouse` on 16, `warehouse_id` on 18.0). It is read for each question and never kept.
+- **Free stock** is `free_qty` read with that warehouse in the context (the key `warehouse` on 16, `warehouse_id` on 18.0). It is read for each question and never kept, also when a read names `max_age` (below).
 - **The bands.** `none` at or below 0; `low` above 0 and up to the product's `available_threshold`; `good` at or above the greatest `product_max_qty` of the product's reorder rules in the shop's warehouse (a product with no rule there is never `good`); else `available`. A product Odoo keeps no stock of (not `detailed_type` `product`) is `available` and `tracked` 0.
 - **What can be ordered** (`orderable`, with `reason`): a variant or template that is archived, not for sale (`sale_ok`) or not published is `no-longer-available`; a stocked product with no free stock whose `allow_out_of_stock_order` is off is `out-of-stock`. Everything else can be ordered, up to the free quantity when out-of-stock orders are off (`insufficient-stock` beyond it), in multiples of the unit of measure's rounding (`quantity`).
 - **End of line** is the product's own flags and its ribbon. A product the owner no longer sells is unpublished or not for sale; its ribbon (`website_ribbon_id`; on 16 else the ribbon of its first tag that has one, on 18.0 a tag carries none) carries a per-product message.
@@ -102,10 +106,21 @@ The pack keeps a few rows of the shop's settings in the worker's memory, so a ca
 
 - **The website** (its name, warehouse, pricelist and sales team), for each website the `website` parameter names (or the first by sequence).
 - **A pricelist** (its name and currency), **a currency** (its code, symbol, position and places) and **a tax's `price_include`**, each by its id, the rows the price needs to say what it is for.
+- **A unit of measure** (its name and rounding), **a ribbon** (its text and colours), **a tag's ribbon** (16) and **a public category's name**, each by its id (1.12.0, `docs/specs/shop-64.md`). Which ribbon, tags and categories a product carries is read with the product each time; only the rows they point at are kept. A unit's name is the label Odoo gives the variant's `uom_id`, and its rounding is read only by a call that makes or checks an order line.
 
-A row is kept for the server (its URL and database) and the service login it was read as, so two servers or two logins never share one. A refusal (no website, no warehouse) is not kept. What a person sees: a website's warehouse or pricelist, a pricelist's currency or a tax's price-include flag changed in Odoo is seen by the shop within a minute (in the worker that kept it, each worker has its own memory), and a product's price, its stock and its publishing are never kept, so they are seen at once. The price itself is asked of Odoo on every call: only the rows around it are kept.
+A row is kept for the server (its URL and database) and the service login it was read as, so two servers or two logins never share one. A refusal (no website, no warehouse) is not kept. What a person sees: a website's warehouse or pricelist, a pricelist's currency or a tax's price-include flag changed in Odoo is seen by the shop within a minute (in the worker that kept it, each worker has its own memory), and a product's price, its stock and its publishing are never kept, so they are seen at once. The price itself is asked of Odoo on every call (unless the read names `max_age`, below): only the rows around it are kept.
 
 Why memory: the nearest pattern, the sign-up's 10-minute bound, is kept in the pack's cache directory because it must be shared between workers and outlive them; these rows are cheap to ask again and a stale one is harmless for a minute, so a file would only add a read and a lock.
+
+## max_age: the data cache
+
+`shop.catalogue`, `shop.product` and `shop.categories` take `max_age` (integer, seconds; 1.12.0, `docs/specs/shop-64.md`). Absent or 0 the read is live, as before. Above 0, and with `data_cache = 1` in the config, the product, price and category data may come from OOM's data cache (`docs/OPS.md`, Data cache), as `core.read` with `max_age` does: an answer is served while Odoo's signal (the newest `write_date` and the record count) of every model it depends on is the one it was read under, the signal being looked at again once it is `max_age` old; a write to a product, a price rule, a pricelist, a tax, a fiscal position or the customer's partner moves it and the next read is fresh.
+
+- **The stock is always live**: `free_qty` is read from Odoo on every call in a read of its own, with the website's warehouse, so the band, the stock part of `orderable` and `reason: out-of-stock` are always the present figure. The reorder rules a band is measured against are product data and may be cached.
+- **A price** (the two `onchange` answers) is kept for the person's login, their partner, the pricelist and fiscal position Odoo gave and the lines: one customer is never given another's price. It is kept in the service credential's cache files, keyed by the person's login.
+- The product rows are read as the customer and kept in the customer's own cache files; the variant rows, the reorder rules and the attribute values are read as the service login and kept in its files. The `count` of `shop.catalogue` (when asked) is live.
+- Each answer read with `max_age` says what was cached, in `core.read`'s words: `cached` (1 when a part came from the cache), `age` (seconds, the oldest part) and `checked` (`signal`) when it did, and `parts`: `products`, `prices` (catalogue and product) and `categories` (categories), each `{ cached, age, checked }`, and `stock`, always `{ cached: 0, live: "required" }` (not in `shop.categories`). Without `max_age` none of these keys is in the answer.
+- Without `data_cache = 1` in the config `max_age` is accepted and every part is read live, `cached` 0.
 
 `shop.catalogue` also saves its count: a first page that holds fewer rows than `page_size` is every row there is, so `count` is its length and Odoo's `search_count` is not asked; a full first page and any later page are counted as before.
 
@@ -117,13 +132,13 @@ All reads answer `live` 1. What a read keeps of the shop's settings in the worke
 
 ## shop.catalogue
 
-Published, saleable products (templates), a page at a time. Parameters: `category` (integer, a website category and its children), `search` (text found in the name, the code or the description), `page` (integer, from 1), `page_size` (integer, 1 to 100, default 20), `quantity` (text, a positive number, default `1`), `website` (integer).
+Published, saleable products (templates), a page at a time. Parameters: `category` (integer, a website category and its children), `search` (text found in the name, the code or the description), `page` (integer, from 1), `page_size` (integer, 1 to 100, default 20), `quantity` (text, a positive number, default `1`), `website` (integer), `max_age` (integer, above).
 
-Report: `count` (all matches), `page`, `page_size`, `pages`, `currency` (`code`, `symbol`, `position`, `places`), `pricelist` (`id`, `name`), `warehouse` (`id`, `name`), `live`, and `rows`, one per template in the website's order: `template` (integer), `name`, `code`, `description` (text), `variant` (the first variant, which the price is for), `variants` (integer), `price` (the line's `price_unit`), `price_subtotal`, `price_total` (decimals, for the quantity), `tax_included` (boolean), `quantity`, `ribbon` (`id`, `text`, `bg_color`, `text_color`, `class`, `position`, or null; `class` is null on 18.0 and `position` null on 16), `band`, `orderable`, `reason`, `categories` (list of `id`, `name`). The band of a template is the best band of its variants that can be ordered.
+Report: `count` (all matches), `page`, `page_size`, `pages`, `currency` (`code`, `symbol`, `position`, `places`), `pricelist` (`id`, `name`), `warehouse` (`id`, `name`), `live`, and `rows`, one per template in the website's order: `template` (integer), `name`, `code`, `description` (text), `variant` (the first variant, which the price is for), `free_qty` (decimal: the first variant's free stock in the website's warehouse, read live, given whether or not the product shows its availability, so a page makes its own status of it; null for a template with no variant; 1.12.0), `variants` (integer), `price` (the line's `price_unit`), `price_subtotal`, `price_total` (decimals, for the quantity), `tax_included` (boolean), `quantity`, `ribbon` (`id`, `text`, `bg_color`, `text_color`, `class`, `position`, or null; `class` is null on 18.0 and `position` null on 16), `band`, `orderable`, `reason`, `categories` (list of `id`, `name`). The band of a template is the best band of its variants that can be ordered.
 
 ## shop.categories
 
-The website's public product categories (`product.public.category`) as Odoo's own shop shows them, so a page can offer them as a filter whatever products it has read. Parameters: `website` (integer), `counts` (boolean, default 0).
+The website's public product categories (`product.public.category`) as Odoo's own shop shows them, so a page can offer them as a filter whatever products it has read. Parameters: `website` (integer), `counts` (boolean, default 0), `max_age` (integer, "max_age: the data cache").
 
 Report: `count`, `website` (`id`, `name`), `live`, and `rows`, one per category, a parent before its children and siblings in Odoo's order (`sequence`, then `name`, then `id`): `id`, `name`, `parent` (the parent's id, null for a top category), `sequence` (integer), `depth` (0 for a top category) and `products`. `products` is null; with `counts` it is the number of published, saleable products of the category and of its children, found by the same domain as `shop.catalogue` with `category` (a product in two children counts once), so the number agrees with `shop.catalogue`'s `count` for that category. A category of another website is not listed, nor is one whose parent is not.
 
@@ -139,7 +154,7 @@ Report: `count`, `website`, `live`, and `rows`, the customer first, then their c
 
 ## shop.product
 
-One template. Parameters: `template` (integer, required), `quantity`, `website`. A template that is not there is `count` 0. Report: `count`, `currency`, `pricelist`, `warehouse`, `live`, `rows` of one: `template`, `name`, `code`, `description`, `orderable`, `reason`, `ribbon`, `variants`, `alternatives` and `accessories`.
+One template. Parameters: `template` (integer, required), `quantity`, `website`, `max_age` (integer, "max_age: the data cache"). A template that is not there is `count` 0. Report: `count`, `currency`, `pricelist`, `warehouse`, `live`, `rows` of one: `template`, `name`, `code`, `description`, `orderable`, `reason`, `ribbon`, `variants`, `alternatives` and `accessories`.
 
 - `variants`: `variant`, `name`, `code`, `attributes` (list of `attribute`, `value`), `price`, `price_subtotal`, `price_total`, `tax_included`, `quantity`, `band`, `orderable`, `reason`, `free_qty` (decimal, only where the product shows its availability, else null), `message` (the product's out-of-stock message), `uom`.
 - `alternatives`: `template`, `variant`, `name`, `band`, `orderable`; `accessories`: `variant`, `template`, `name`, `band`, `orderable`. Only products that are still published and for sale are listed.

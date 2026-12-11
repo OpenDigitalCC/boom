@@ -157,7 +157,9 @@ is_deeply( [ map { $_->{trace_status} } @{ $odoo->model('mailing.trace')->search
     is( scalar @{ $t->result->{chunks} }, 3, 'three chunks' );
     is_deeply( [ map { $_->{traces_made} } @{ $t->result->{chunks} } ], [ 10, 10, 5 ], '10, 10 and 5' );
     ok( $t->result->{finished}, 'finished' );
-    is( scalar @slept, 2, 'it waited twice' );
+    # how often drip sleeps depends on how long its status reads take (not at all when they take the whole interval on a slow
+    # Odoo, docs/notes/ctr1-differences-2026-12-11.md); the spacing the chunks went at, checked next, is what drip promises
+    note 'drip slept ' . scalar(@slept) . ' time(s)';
     # the chunks' own times (whole seconds, as reported) are at least the spacing apart, less the second the rounding costs
     require Odoo::Ops::Mailing::Common;
     my @at = map { Odoo::Ops::Mailing::Common::epoch( $_->{at} ) } @{ $t->result->{chunks} };

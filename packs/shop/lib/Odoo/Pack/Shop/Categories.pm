@@ -41,10 +41,11 @@ sub params ($class) {
     return {
         website => { type => 'int', help => 'the website; default the first' },
         counts  => { type => 'bool', default => 0, help => 'count the published, saleable products of each category and its children (as shop.catalogue finds them)' },
+        max_age => { type => 'int', help => 'seconds the categories and counts may be old: with data_cache = 1 they may come from the data cache; 0 or absent: live' },
     };
 }
 sub read_scope ($class) {
-    Odoo::Pack::Shop::Common->scope( { 'product.public.category' => ['search_read'], 'product.template' => ['search_read'] } );
+    Odoo::Pack::Shop::Common->scope( { 'product.public.category' => [ 'search_read', 'read_group' ], 'product.template' => [ 'search_read', 'read_group' ] } );
 }
 sub fields ($class) { [ { name => 'rows', meaning => 'one row per category, parents before their children' } ] }
 
@@ -53,8 +54,9 @@ sub report ($self) {
     $C->need($self);
     my $web = $C->website($self);
     my $cl  = $self->client;
-    my $all = $cl->model('product.public.category')->search_read( [ '|', [ 'website_id', '=', JSON::PP::false ], [ 'website_id', '=', $web->{id} ] ],
-        [qw(name parent_id sequence)], order => 'sequence, name, id' );
+    my $ma  = $C->max_age($self);
+    my $all = $C->rows( $self, part => 'categories', model => 'product.public.category', domain => [ '|', [ 'website_id', '=', JSON::PP::false ], [ 'website_id', '=', $web->{id} ] ],
+        fields => [qw(name parent_id sequence)], order => 'sequence, name, id', max_age => $ma, m2o => ['parent_id'] );
     my %kids;
     my %row = map { $_->{id} => $_ } @$all;
     for my $r (@$all) { push @{ $kids{ Odoo::Pack::Shop::Common::id_of( $r->{parent_id} ) // 0 } }, $r->{id} }
@@ -72,10 +74,7 @@ sub report ($self) {
     my %total;
     if ( $self->param('counts') ) {
         # the catalogue's own domain, less the category: one read, rolled up the tree (child_of is the category and its children)
-        my $tm = $cl->model('product.template');
-        my $rows = $tm->search_read(
-            [ $C->catalogue_domain($web) ],
-            ['public_categ_ids'] );
+        my $rows = $C->rows( $self, part => 'categories', model => 'product.template', domain => [ $C->catalogue_domain($web) ], fields => ['public_categ_ids'], max_age => $ma );
         my %in;    # category => { template => 1 }, its own products
         for my $t (@$rows) { $in{$_}{ $t->{id} } = 1 for @{ $t->{public_categ_ids} // [] } }
         # the same set, whole: every template found is in the catalogue's count with no category, and those with no category are the rest
@@ -88,7 +87,7 @@ sub report ($self) {
         };
         for my $o (@out) { $o->{products} = scalar keys %{ $below->( $o->{id} ) } }
     }
-    return { count => scalar(@out), website => { id => $web->{id}, name => $web->{name} }, rows => \@out, live => 1, %total };
+    return { count => scalar(@out), website => { id => $web->{id}, name => $web->{name} }, rows => \@out, live => 1, %total, $C->cache_says( $self, no_stock => 1 ) };
 }
 
 1;

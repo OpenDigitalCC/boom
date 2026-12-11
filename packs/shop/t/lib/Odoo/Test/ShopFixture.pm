@@ -66,6 +66,9 @@ sub world ($class = __PACKAGE__, %o) {
             'mail.activity' => { res_model => $c->(), res_id => $int->(), activity_type => $c->(), summary => $c->(), note => $c->(), user_id => $m2o->('res.users') },
             'stock.warehouse' => { name => $c->() },
             'product.pricelist' => { name => $c->(), currency_id => $m2o->('res.currency') },
+            # the models of a price's signal (shop-64: a price kept under max_age): the pricelist rules and the fiscal positions
+            'product.pricelist.item' => { pricelist_id => $m2o->('product.pricelist'), fixed_price => $num->() },
+            'account.fiscal.position' => { name => $c->() },
             'account.tax' => { name => $c->(), price_include => $bool->() },
             'uom.uom' => { name => $c->(), rounding => $num->() },
             'product.ribbon' => { html => $c->(), bg_color => $c->(), text_color => $c->(), html_class => $c->() },
@@ -404,6 +407,14 @@ sub install ($f) {
             $r->{$_} = $t->{$_} for @take;
         }
         return $rows;
+    };
+    # ---- search_read reaches the template's fields and free_qty as read does (Odoo's search_read is a search and a read): the read above
+    $f->{methods}{'product.product.search_read'} = sub ( $fk, $margs, $kw ) {
+        my %k = %$kw;
+        my $fields = delete $k{fields} // $margs->[1];
+        my $ids = $fk->call( 'object', 'execute_kw', 'd', $fk->{caller_uid}, 'k', 'product.product', 'search', [ $margs->[0] ], \%k );
+        return [] if !@$ids;
+        return $fk->call( 'object', 'execute_kw', 'd', $fk->{caller_uid}, 'k', 'product.product', 'read', [$ids], { fields => $fields // [], ( $kw->{context} ? ( context => $kw->{context} ) : () ) } );
     };
     # ---- Odoo prices a line when it is made or changed, and the order's totals follow
     for my $m (qw(create write)) {

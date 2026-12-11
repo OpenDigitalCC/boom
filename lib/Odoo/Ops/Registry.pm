@@ -9,6 +9,7 @@ use File::Basename ();
 use File::Spec;
 use JSON::PP ();
 use Odoo::JSON ();
+use Scalar::Util ();
 use Time::HiRes ();
 
 use Odoo::Cache;
@@ -100,7 +101,50 @@ environment and the installed packs.
 
 sub use_config ($class, $config) { $CONFIG = $config; return }
 
+=head2 keep($on), kept, replace_kept($registry), forget, built
+
+A resident process (a worker of oomd) keeps one registry (docs/specs/shop-64.md): with C<< keep(1) >> every
+C<< Odoo::Ops::Registry->new >> made without arguments in this process answers the same registry while the config
+C<use_config> named and the environment's C<ODOO_OPS_NAMESPACES> and C<ODOO_OOM_PACK_DIRS> are those it was built
+for, so a request builds none and scans no pack file. C<< new( fresh =E<gt> 1 ) >> builds one regardless (the
+worker's pack check), C<replace_kept> makes it the kept one (after a pack changed), C<forget> drops the kept one
+and C<< keep(0) >> turns keeping off. C<built> is how many registries this process has built (for tests and the
+bench). A process that never calls C<keep> builds one at each C<new>, as before.
+
+=cut
+
+my $KEEPING = 0;
+my $KEPT;          # { key, reg }
+my $BUILT = 0;
+
+sub keep ($class, $on = 1) { $KEEPING = $on ? 1 : 0; undef $KEPT if !$KEEPING; return $KEEPING }
+sub forget ($class) { undef $KEPT; return }
+sub built ($class) { $BUILT }
+sub kept ($class) { return $KEPT && $KEPT->{key} eq $class->_kept_key ? $KEPT->{reg} : undef }
+
+sub replace_kept ($class, $reg) {
+    $KEPT = { key => $class->_kept_key, reg => $reg } if $KEEPING;
+    return;
+}
+
+sub _kept_key ($class) {
+    my @c = $CONFIG ? ( Scalar::Util::refaddr($CONFIG), join( ',', $CONFIG->namespaces ), join( ':', $CONFIG->pack_dirs ), join( ',', $CONFIG->pack_only ) ) : ('');
+    return join "\0", @c, $ENV{ODOO_OPS_NAMESPACES} // '', $ENV{ODOO_OOM_PACK_DIRS} // '';
+}
+
 sub new ($class, %args) {
+    my $fresh = delete $args{fresh};
+    if ( $KEEPING && !%args ) {
+        return $KEPT->{reg} if !$fresh && $KEPT && $KEPT->{key} eq $class->_kept_key;
+        my $reg = $class->_build;
+        $class->replace_kept($reg) if !$fresh;
+        return $reg;
+    }
+    return $class->_build(%args);
+}
+
+sub _build ($class, %args) {
+    $BUILT++;
     my @ns = @{ $args{namespaces} // [ @DEFAULT, $class->extra_namespaces( $args{config} // $CONFIG ) ] };
     my $self = bless {
         ops    => {},

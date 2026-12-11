@@ -99,8 +99,11 @@ sub new ($class, %a) {
         http_store  => {},
         sessions    => {},
         pack_sig    => {},
+        pack_check  => $a{pack_check} // 60,
         served      => 0,
     }, $class;
+    # a worker keeps one registry for its requests; the pack check replaces it when a pack changed (docs/specs/shop-64.md)
+    Odoo::Ops::Registry->keep(1) if $self->{mode} eq 'daemon';
     return $self;
 }
 
@@ -478,17 +481,28 @@ sub warm ($self, %o) {
 
 # A pack whose version or files changed since this worker last looked is loaded again, that pack alone
 # (docs/OPS.md, oomd): its modules leave %INC and their packages are emptied, and the next request that
-# names one of its operations loads the new code.
+# names one of its operations loads the new code. The look is made at the worker's first request and then at
+# most once every pack_check seconds (0: every request); between two looks a request reads no pack file and
+# builds no registry, the worker's kept one serving it. A look that finds a change (a pack changed, added or
+# gone) makes the registry it built the kept one; a look that finds none keeps the registry there was.
 sub _refresh_packs ($self) {
-    my $reg = Odoo::Ops::Registry->new;
+    my $every = $self->{pack_check};
+    my $now   = Time::HiRes::time;
+    return if defined $self->{packs_checked} && $every > 0 && $now - $self->{packs_checked} < $every && $now >= $self->{packs_checked};
+    my $first = !defined $self->{packs_checked};
+    $self->{packs_checked} = $now;
+    my $reg = Odoo::Ops::Registry->new( fresh => 1 );
     my %p   = $reg->packs;
+    my $changed = $first || !Odoo::Ops::Registry->kept ? 1 : 0;
     for my $name ( sort keys %p ) {
         my $sig = $reg->_pack_signature( $p{$name} );
         my $was = $self->{pack_sig}{$name};
-        _unload_pack( $p{$name} ) if defined $was && $was ne $sig;
+        if ( defined $was && $was ne $sig ) { _unload_pack( $p{$name} ); $changed = 1 }
+        $changed = 1 if !defined $was;
         $self->{pack_sig}{$name} = $sig;
     }
-    for my $gone ( grep { !$p{$_} } keys %{ $self->{pack_sig} } ) { delete $self->{pack_sig}{$gone} }
+    for my $gone ( grep { !$p{$_} } keys %{ $self->{pack_sig} } ) { delete $self->{pack_sig}{$gone}; $changed = 1 }
+    Odoo::Ops::Registry->replace_kept($reg) if $changed;
     return;
 }
 

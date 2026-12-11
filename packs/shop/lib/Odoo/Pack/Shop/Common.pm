@@ -7,6 +7,7 @@ no warnings 'experimental::signatures';
 
 use JSON::PP ();
 use Odoo::Error;
+use Odoo::Ops::Pack;
 use Odoo::Ops::OrderVersion;
 use Odoo::Util ();
 
@@ -101,6 +102,109 @@ sub _kept ( $op, $what, $fetch ) {
     return $value;
 }
 
+# settings rows of one kind by id (a unit, a ribbon, a tag, a category name): those kept are used, the others are read together, by
+# $fetch->(\@ids) answering the rows, and kept. A row Odoo does not answer is not kept (and is asked again).
+sub _kept_rows ( $op, $kind, $ids, $fetch ) {
+    my %seen;
+    my @ids = grep { defined && !$seen{$_}++ } @$ids;
+    my @ask = grep { !defined _peek( $op, [ $kind, $_ ] ) } @ids;
+    if (@ask) {
+        my %r = map { $_->{id} => $_ } @{ $fetch->( [ sort { $a <=> $b } @ask ] ) // [] };
+        for my $id ( grep { $r{$_} } @ask ) { my $row = $r{$id}; _kept( $op, [ $kind, $id ], sub { $row } ) }
+    }
+    my %out;
+    for my $id (@ids) { my $v = _peek( $op, [ $kind, $id ] ); $out{$id} = {%$v} if defined $v }
+    return \%out;
+}
+
+# ---- max_age: what may come from the data cache, and what each answer says (docs/specs/shop-64.md) ----------------------------------------------
+
+=head2 max_age($op)
+
+The operation's C<max_age> (seconds), or 0. A value above 0 starts the record of what was cached, which C<cache_says> gives the report;
+a negative one is C<usage>.
+
+=cut
+
+sub max_age ($class, $op) {
+    my $ma = $op->param('max_age');
+    return 0 if !defined $ma || !$ma;
+    Odoo::Error->throw( kind => 'usage', message => $op->op_name . ": max_age must be 0 or more seconds, got '$ma'", fix => 'oom-ops describe ' . $op->op_name . ' lists the parameters' )
+        if $ma !~ /\A[0-9]+\z/;
+    $op->{shop_parts} //= {};
+    return 0 + $ma;
+}
+
+sub _note_part ( $op, $part, $got ) {
+    return if !$op->{shop_parts} || !defined $part;
+    my $p = $op->{shop_parts}{$part} //= { n => 0, c => 0 };
+    $p->{n}++;
+    if ( $got->{cached} ) {
+        $p->{c}++;
+        $p->{age} = $got->{age} if !defined $p->{age} || ( $got->{age} // 0 ) > $p->{age};
+    }
+    return;
+}
+
+=head2 cache_says($op)
+
+The keys an answer read with C<max_age> carries, in the words C<core.read> uses: C<cached> (1 when a part came from the data cache), C<age> (the
+greatest) and C<checked> (C<signal>) when it did, and C<parts>: one entry for each part the operation read (C<products>, C<prices>,
+C<categories>), each C<cached> 1 when every read of the part came from the cache, with its C<age> and C<checked>; and C<stock>, which is
+C<< { cached: 0, live: "required" } >> (free_qty and what depends on it are always read live). Nothing without C<max_age>.
+
+=cut
+
+sub cache_says ($class, $op, %o) {
+    my $p = $op->{shop_parts} or return ();
+    my %parts;
+    for my $name ( sort keys %$p ) {
+        my $x = $p->{$name};
+        next if !$x->{n};
+        my $all = $x->{c} == $x->{n} ? 1 : 0;
+        $parts{$name} = { cached => $all, ( $all ? ( age => $x->{age} // 0, checked => 'signal' ) : () ) };
+    }
+    $parts{stock} = { cached => 0, live => 'required' } if !$o{no_stock};
+    my @c = grep { $_->{cached} } values %parts;
+    my ($age) = sort { $b <=> $a } map { $_->{age} } @c;
+    return ( cached => @c ? 1 : 0, ( @c ? ( age => $age, checked => 'signal' ) : () ), parts => \%parts );
+}
+
+=head2 rows($op, %read)
+
+The rows of a read the operation may answer from the data cache: with C<max_age> above 0 it is C<core.read> through
+C<Odoo::Ops::Pack-E<gt>read> (as the person) or C<service_read> (C<service =E<gt> 1>), with the C<max_age>, and its many2one fields
+(C<m2o>) are given back as Odoo's C<[ id, name ]> so the rows have the shape of a plain C<search_read>; the part it belongs to (C<part>)
+records whether it was cached. Without it the read is the plain C<search_read> it always was. C<model>, C<domain>, C<fields>,
+C<order>, C<limit>, C<offset>, C<archived>. Never a quantity field: those are read live, apart.
+
+=cut
+
+sub rows ($class, $op, %r) {
+    my $ma = $r{max_age} // 0;
+    if ( !$ma ) {
+        my $cl = $r{service} ? $op->service_client : $op->client;
+        return $cl->model( $r{model} )->search_read( $r{domain}, $r{fields}, ( defined $r{order} ? ( order => $r{order} ) : () ),
+            ( $r{limit} ? ( limit => $r{limit} ) : () ), ( $r{offset} ? ( offset => $r{offset} ) : () ),
+            ( $r{archived} ? ( context => { active_test => JSON::PP::false } ) : () ) );
+    }
+    my %p = ( model => $r{model}, domain => $r{domain}, fields => join( ',', @{ $r{fields} } ), limit => $r{limit} || 100000, max_age => $ma,
+        ( defined $r{order} ? ( order => $r{order} ) : () ), ( $r{offset} ? ( offset => $r{offset} ) : () ), ( $r{archived} ? ( archived => 1 ) : () ) );
+    my $rep = $r{service} ? Odoo::Ops::Pack->service_read( $op, 'core.read', %p ) : Odoo::Ops::Pack->read( $op, 'core.read', %p );
+    _note_part( $op, $r{part}, $rep );
+    my @m2o = @{ $r{m2o} // [] };
+    my @out;
+    for my $row ( @{ $rep->{rows} // [] } ) {
+        my %x = %$row;
+        for my $f (@m2o) {
+            my $name = delete $x{"${f}_name"};
+            $x{$f} = defined $x{$f} ? [ $x{$f}, $name ] : JSON::PP::false if exists $x{$f};
+        }
+        push @out, \%x;
+    }
+    return \@out;
+}
+
 # What differs between the series the pack is proved on (docs/MAPPER-SPEC.md section 9, the shop18-48 rows). Everything else is the
 # same call with the same fields.
 #   stored      the fields that say a product is one Odoo keeps stock of: 16 has the template's detailed_type ('product'), 18 has type
@@ -181,8 +285,11 @@ and the maps given, merged.
 
 my %GROUP = (
     gate    => { website => ['search_read'] },
-    stock   => { 'product.product' => ['read'], 'product.template' => ['read'], 'stock.warehouse.orderpoint' => ['search_read'], 'uom.uom' => ['read'] },
-    price   => { 'sale.order' => ['onchange'], 'account.tax' => ['read'], 'product.pricelist' => ['read'], 'res.currency' => ['read'] },
+    # read_group: the data cache's signal of each model a read with max_age may answer from the cache (shop-64)
+    stock   => { 'product.product' => [ 'read', 'search_read', 'read_group' ], 'product.template' => ['read'], 'stock.warehouse.orderpoint' => [ 'search_read', 'read_group' ], 'uom.uom' => ['read'] },
+    price   => { 'sale.order' => ['onchange'], 'account.tax' => [ 'read', 'read_group' ], 'product.pricelist' => [ 'read', 'read_group' ], 'res.currency' => ['read'],
+        'res.partner' => ['read_group'], 'account.fiscal.position' => ['read_group'], 'product.pricelist.item' => ['read_group'], 'product.template' => ['read_group'],
+        'product.product' => ['read_group'] },
     ribbons => { 'product.tag' => ['read'], 'product.ribbon' => ['read'] },
     basket  => { 'sale.order' => [ 'read', 'search_read' ], 'sale.order.line' => ['search_read'] },
     # who the request is, for a guest's token (visitor): the user's share flag and the pricelist Odoo gives the person's partner
@@ -259,6 +366,12 @@ and shop.confirm answers use neither);
 =item * C<orderable> and C<reason>: C<no-longer-available> for an archived variant or template, or one not for sale
 or not published; C<out-of-stock> for a stocked product with no free stock that does not allow out-of-stock orders.
 
+=item * C<< rows =E<gt> \@rows >>: the variant rows C<variants> answered (with C<free_qty>), so a caller that read them already is not read again;
+C<< max_age =E<gt> N >>: the variant rows and the reorder rules may come from the data cache, C<free_qty> never (C<variants>);
+
+=item * C<uom> is the label Odoo gives the variant's C<uom_id>; C<uom_rounding> is read (a kept settings row) only with C<< bands =E<gt> 0 >>
+or C<< rounding =E<gt> 1 >>, the calls that make or check an order line, else 0.01.
+
 =back
 
 =cut
@@ -288,6 +401,37 @@ sub tracked ($S, $v) {
     return ( ( $v->{type} // '' ) eq 'consu' && flag( $v->{is_storable} ) ) ? 1 : 0;
 }
 
+my @STOCK_FIELDS = qw(product_tmpl_id active display_name default_code sale_ok is_published available_threshold show_availability allow_out_of_stock_order
+    out_of_stock_message uom_id);
+
+=head2 variants($op, ids =E<gt> \@ids | domain =E<gt> \@domain, extra =E<gt> \@fields, max_age =E<gt> N)
+
+The variant rows the stock read stands on, archived ones included, through the service credential, with C<free_qty> read with the website's
+warehouse in the context (C<warehouse> on 16, C<warehouse_id> on 18.0): one C<read> of C<ids>, or one C<search_read> of C<domain> (C<shop.product>
+reads its variants, its accessories and its alternatives' variants in that one call). With C<max_age> the other fields may come from the data
+cache and C<free_qty> is read live, apart, for the rows found (it is on the never-cached list).
+
+=cut
+
+sub variants ($class, $op, %o) {
+    my $web = $class->website($op);
+    my $svc = $op->service_client;
+    my $S   = $class->series($op);
+    my @f   = ( @STOCK_FIELDS, @{ $S->{stored} }, @{ $o{extra} // [] } );
+    my $ctx = { $S->{warehouse} => $web->{warehouse_id}, active_test => JSON::PP::false };
+    my $m   = $svc->model('product.product');
+    if ( !$o{max_age} ) {
+        return $o{domain} ? $m->search_read( $o{domain}, [ @f, 'free_qty' ], context => $ctx ) : $m->read( $o{ids}, [ @f, 'free_qty' ], context => $ctx );
+    }
+    my $rows = $class->rows( $op, service => 1, part => 'products', model => 'product.product', domain => $o{domain} // [ [ 'id', 'in', $o{ids} ] ], fields => \@f,
+        archived => 1, max_age => $o{max_age}, m2o => [qw(product_tmpl_id uom_id)] );
+    return $rows if !@$rows;
+    # the stock figure: never from the cache, one read of the rows found
+    my %free = map { $_->{id} => $_->{free_qty} } @{ $m->read( [ map { $_->{id} } @$rows ], ['free_qty'], context => $ctx ) };
+    $_->{free_qty} = $free{ $_->{id} } // 0 for @$rows;
+    return $rows;
+}
+
 sub stock ($class, $op, $ids, %o) {
     my @ids = do { my %s; grep { !$s{$_}++ } @$ids };
     return {} if !@ids;
@@ -297,21 +441,25 @@ sub stock ($class, $op, $ids, %o) {
     my $S   = $class->series($op);
     # one read: the variant and, through the template it inherits from, the template's own fields (Odoo's product.product reaches
     # them by _inherits, as a variant's form shows them). A template is archived with its variants, so the variant's active is both.
-    my $vars = $svc->model('product.product')->read( \@ids, [ qw(product_tmpl_id active free_qty display_name default_code
-            sale_ok is_published available_threshold show_availability allow_out_of_stock_order out_of_stock_message uom_id), @{ $S->{stored} } ],
-        context => { $S->{warehouse} => $web->{warehouse_id}, active_test => JSON::PP::false } );
+    # A caller that read the rows already (shop.product's one read) hands them in.
+    my %want = map { $_ => 1 } @ids;
+    my $vars = $o{rows} ? [ grep { $want{ $_->{id} } } @{ $o{rows} } ] : $class->variants( $op, ids => \@ids, max_age => $o{max_age} );
     my %good;
     if ( $bands && @$vars ) {
-        my $rules = $svc->model('stock.warehouse.orderpoint')->search_read( [ [ 'product_id', 'in', [ map { $_->{id} } @$vars ] ], [ 'warehouse_id', '=', $web->{warehouse_id} ] ], [qw(product_id product_max_qty)] );
+        my $rules = $class->rows( $op, service => 1, part => 'products', model => 'stock.warehouse.orderpoint', max_age => $o{max_age}, m2o => ['product_id'],
+            domain => [ [ 'product_id', 'in', [ map { $_->{id} } @$vars ] ], [ 'warehouse_id', '=', $web->{warehouse_id} ] ], fields => [qw(product_id product_max_qty)] );
         for my $r (@$rules) {
             my $p = id_of( $r->{product_id} );
             my $m = num( $r->{product_max_qty} );
             $good{$p} = $m if !defined $good{$p} || $m > $good{$p};
         }
     }
-    my %uomids = map { $_ => 1 } grep { defined } map { id_of( $_->{uom_id} ) } @$vars;
-    my $uoms = %uomids ? $svc->model('uom.uom')->read( [ sort { $a <=> $b } keys %uomids ], [qw(name rounding)] ) : [];
-    my %uom = map { $_->{id} => $_ } @$uoms;
+    # the unit's name is the variant's own uom_id label; its rounding, which only an order-making call needs (bands off), is a settings row kept by id
+    my %uom;
+    if ( !$bands || $o{rounding} ) {
+        %uom = %{ _kept_rows( $op, 'uom', [ grep { defined } map { id_of( $_->{uom_id} ) } @$vars ],
+            sub ($ask) { $svc->model('uom.uom')->read( $ask, [qw(name rounding)] ) } ) };
+    }
     my %out;
     for my $v (@$vars) {
         my $t = $v;
@@ -330,7 +478,7 @@ sub stock ($class, $op, $ids, %o) {
             variant => $v->{id}, template => id_of( $v->{product_tmpl_id} ), name => text( $v->{display_name} ), code => text( $v->{default_code} ),
             tracked => $tracked, free => $free, low => $low, good => $good, band => $band, orderable => $orderable ? 1 : 0, reason => $reason,
             allow_out_of_stock_order => $allow, out_of_stock_message => text( $t->{out_of_stock_message} ), show_availability => flag( $t->{show_availability} ),
-            uom => text( $u->{name} ), uom_rounding => num( $u->{rounding} ) || 0.01, sale_ok => flag( $t->{sale_ok} ), published => flag( $t->{is_published} ), active => $active ? 1 : 0,
+            uom => text( name_of( $t->{uom_id} ) // $u->{name} ), uom_rounding => num( $u->{rounding} ) || 0.01, sale_ok => flag( $t->{sale_ok} ), published => flag( $t->{is_published} ), active => $active ? 1 : 0,
         };
     }
     return \%out;
@@ -420,22 +568,44 @@ order line is. It is the same number as the order line's C<price_unit> (proved o
 
 =cut
 
-sub price ($class, $op, $partner, $rows) {
+my @HEAD_MODELS  = qw(res.partner product.pricelist account.fiscal.position);
+my @PRICE_MODELS = qw(product.template product.product product.pricelist product.pricelist.item account.tax);
+
+sub price_models ($class) { return ( @HEAD_MODELS, @PRICE_MODELS ) }
+
+sub price ($class, $op, $partner, $rows, %o) {
     return { lines => [] } if !@$rows;
     my $svc = $op->service_client;
     my $S   = $class->series($op);
     my $ORDER_SPEC = $class->spec( $S, $ORDER_SPEC_FLAT );
+    my $ma  = $o{max_age} // 0;
+    # with max_age the two answers are kept in the service credential's data cache for this person's login and the pricelist only
+    # (shop-64): the key names the login, the partner and, for the lines, the pricelist and fiscal position Odoo gave
+    my $login = $ma ? $op->person->{login} // '' : '';
+    my $kept = sub ( $key, $models, $fetch ) {
+        return $fetch->() if !$ma;
+        my $got = Odoo::Ops::Pack->service_keep( $op, key => $key, models => $models, max_age => $ma, fetch => $fetch );
+        _note_part( $op, 'prices', $got );
+        return $got->{value};
+    };
     # the order of this customer as Odoo opens it: its pricelist and fiscal position come from the partner, and the lines
     # are priced under them, so they are asked first (Odoo's onchange of the partner) and given with the lines
-    my $open = $svc->execute_kw( 'sale.order', 'onchange', [ [], { partner_id => $partner }, [], $ORDER_SPEC ], {} );
-    my %head = ( partner_id => $partner );
-    for my $k (qw(pricelist_id fiscal_position_id company_id)) {
-        my $x = ref $open eq 'HASH' ? id_of( $open->{value}{$k} ) : undef;
-        $head{$k} = $x if $x;
-    }
+    my $head = $kept->( [ 'shop-head', $login, $partner ], \@HEAD_MODELS, sub {
+        my $open = $svc->execute_kw( 'sale.order', 'onchange', [ [], { partner_id => $partner }, [], $ORDER_SPEC ], {} );
+        my %h = ( partner_id => $partner );
+        for my $k (qw(pricelist_id fiscal_position_id company_id)) {
+            my $x = ref $open eq 'HASH' ? id_of( $open->{value}{$k} ) : undef;
+            $h{$k} = $x if $x;
+        }
+        return \%h;
+    } );
+    my %head = %$head;
     my @cmd = map { [ 0, 0, { product_id => $_->{product_id}, product_uom_qty => $_->{qty} } ] } @$rows;
-    my $r = $svc->execute_kw( 'sale.order', 'onchange', [ [], { %head, order_line => \@cmd }, [], $ORDER_SPEC ], {} );
-    my $v = ref $r eq 'HASH' ? $r->{value} : undef;
+    my @lkey = ( 'shop-lines', $login, ( map { ( $_, $head{$_} ) } sort keys %head ), ( map { "$_->{product_id}:$_->{qty}" } @$rows ) );
+    my $v = $kept->( \@lkey, \@PRICE_MODELS, sub {
+        my $r = $svc->execute_kw( 'sale.order', 'onchange', [ [], { %head, order_line => \@cmd }, [], $ORDER_SPEC ], {} );
+        return ref $r eq 'HASH' ? $r->{value} : undef;
+    } );
     my @got = grep { ref $_ eq 'ARRAY' && $_->[0] == 0 && ref $_->[2] eq 'HASH' } @{ $v->{order_line} // [] };
     Odoo::Error->throw( kind => 'fault', message => 'Odoo priced ' . scalar(@got) . ' of ' . scalar(@$rows) . ' lines for the customer',
         fix => 'ask again; if it persists the products cannot be priced for this customer in Odoo' ) if @got != @$rows;
@@ -487,7 +657,9 @@ sub ribbons ($class, $op, $tmpls) {
     my %tagribbon;
     my $S = $class->series($op);
     if ( %tags && $S->{tag_ribbon} ) {
-        for my $g ( @{ $cl->model('product.tag')->read( [ sort { $a <=> $b } keys %tags ], [qw(ribbon_id)] ) } ) { $tagribbon{ $g->{id} } = id_of( $g->{ribbon_id} ) }
+        # a tag's ribbon is a setting of the shop: kept by id (shop-64)
+        my $kept = _kept_rows( $op, 'tag', [ keys %tags ], sub ($ask) { [ map { +{ id => $_->{id}, ribbon => id_of( $_->{ribbon_id} ) // 0 } } @{ $cl->model('product.tag')->read( $ask, [qw(ribbon_id)] ) } ] } );
+        $tagribbon{$_} = $kept->{$_}{ribbon} || undef for keys %$kept;
     }
     my %pick;
     for my $t (@$tmpls) {
@@ -501,13 +673,26 @@ sub ribbons ($class, $op, $tmpls) {
     # 18.0 gives product.ribbon read to internal users only (website_sale's access csv; 16 gave it to everyone), so a portal customer is refused
     # it: the ribbon, which is shop text and no one's data, is read through the service credential
     my $rcl = $S->{ribbon_service} ? $op->service_client : $cl;
-    my %rb = map { $_->{id} => $_ } @{ $rcl->model('product.ribbon')->read( [ sort { $a <=> $b } keys %want ], $S->{ribbon_fields} ) };
+    # a ribbon's text and colours are shop text: kept by id (shop-64); which ribbon a product carries is read with the product
+    my %rb = %{ _kept_rows( $op, 'ribbon', [ keys %want ], sub ($ask) { $rcl->model('product.ribbon')->read( $ask, $S->{ribbon_fields} ) } ) };
     # 16: the text is html and the CSS class html_class, there is no position; 18: the text is name, there is no class, the position (left or
     # right) is what Odoo's shop derives its class from. What a series cannot give is null, never made up.
     my $sixteen = $S->{tag_ribbon};
     return { map { $_ => do { my $r = $rb{ $pick{$_} };
         $r ? { id => $r->{id}, text => text( $sixteen ? $r->{html} : $r->{name} ), bg_color => text( $r->{bg_color} ), text_color => text( $r->{text_color} ),
             class => $sixteen ? text( $r->{html_class} ) : undef, position => $sixteen ? undef : text( $r->{position} ) } : () } } keys %pick };
+}
+
+=head2 category_names($op, \@ids)
+
+The names of the public categories C<@ids>, C<< { id => name } >>, read through the service credential; a category's name is a setting of the
+shop, kept by id for C<$KEEP> seconds like the ribbons (shop-64).
+
+=cut
+
+sub category_names ($class, $op, $ids) {
+    my $kept = _kept_rows( $op, 'category', $ids, sub ($ask) { $op->service_client->model('product.public.category')->read( $ask, ['name'] ) } );
+    return { map { $_ => $kept->{$_}{name} } keys %$kept };
 }
 
 =head2 basket($op)
