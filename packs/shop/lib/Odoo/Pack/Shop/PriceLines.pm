@@ -18,9 +18,8 @@ Odoo::Pack::Shop::PriceLines - shop.price_lines: what rows of variant and quanti
 
 Prices the rows as C<shop.basket_from> prices them for the person the request is for (the visitor login's partner: the same pricelist, fiscal position and
 taxes), by Odoo's own C<onchange> of a new order, in memory: no order, partner or line is made and nothing is written. Each priced row answers C<variant>,
-C<quantity>, C<unit_price>, C<subtotal> (untaxed), C<tax>, C<total>, and the totals are summed beside them. A variant the shop does not sell (archived,
-not for sale, not published, or not in the catalogue) is a row with an C<error> (C<code> C<no-longer-available>, C<message>) and no price, and the other rows
-are priced. Stock does not stop a price: C<orderable> and C<reason> say what C<shop.basket_from> would hold the row for. See F<packs/shop/README>.
+C<quantity>, C<unit_price>, C<subtotal> (untaxed), C<tax>, C<total>, and the totals are summed beside them. A row C<shop.basket_from> would hold (a variant not sold, out of stock, a quantity
+the unit does not allow) is a row with an C<error> (C<code>, C<message>, the words of the hold) and no price and is left out of the totals; the other rows are priced. See F<packs/shop/README>.
 
 =cut
 
@@ -51,12 +50,11 @@ sub report ($self) {
     for my $r (@$rows) {
         my $s = $st->{ $r->{variant} };
         my $row = { variant => $r->{variant}, quantity => $r->{quantity} };
-        if ( !$s || ( $s->{reason} // '' ) eq 'no-longer-available' ) {
-            $row->{error} = { code => 'no-longer-available', message => ( $s ? $s->{name} : "variant $r->{variant}" ) . ' is not sold on the website' };
-        }
+        # a row shop.basket_from would hold comes back as a row error in its own words (the same reason_of), and is not priced
+        my $why = !$s ? { code => 'no-longer-available', message => "variant $r->{variant} is not in the catalogue" } : $C->reason_of( $self, $s, $r->{quantity}, $r->{quantity} );
+        if ($why) { $row->{error} = $why }
         else {
-            my $why = $C->reason_of( $self, $s, $r->{quantity}, $r->{quantity} );
-            @$row{qw(name orderable reason)} = ( $s->{name}, $why ? 0 : 1, $why ? $why->{code} : undef );
+            @$row{qw(name orderable reason)} = ( $s->{name}, 1, undef );
             push @priced, $row;
         }
         push @out, $row;

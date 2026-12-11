@@ -73,6 +73,7 @@ sub files_with ( $needle, @roots ) {
 sub ret ($res) { $res->custom->[0]{returned} }
 my ( $ALICE, $VIS, $BEN ) = ( 'alice@x.example', 'visitor@shop.example', 'ben@bramble.example' );
 our $SER = 16;
+sub _sum (@n) { my $t = 0; $t += $_ for @n; return 0 + sprintf( '%.2f', $t ) }
 sub world () { Odoo::Test::ShopFixture->world( series => $SER ) }
 
 # the version is the one the pay pack gave before it moved to the shared module: this value was made by that code (pay 1.3.0) for these rows
@@ -395,10 +396,18 @@ for my $series ( 16, 18 ) {
         is_deeply( [ map { $_->{error} ? $_->{error}{code} : 'priced' } @{ $pr->{rows} } ], [ 'priced', ('no-longer-available') x 4 ], "$series: an unpublished, not-for-sale, missing and archived variant are row errors" );
         ok( !exists $pr->{rows}[1]{unit_price}, '... with no price' );
         is( $pr->{totals}{total}, $pr->{rows}[0]{total}, '... and the totals are of the priced rows' );
-        # out of stock still has a price, and says so
-        my $os = shop( $ctx, 'shop.price_lines', lines => '[{"variant":105,"quantity":1}]' );
-        is_deeply( [ @{ $os->{rows}[0] }{qw(orderable reason)} ], [ 0, 'out-of-stock' ], "$series: an out-of-stock variant is priced and says why it cannot be ordered" );
-        ok( defined $os->{rows}[0]{unit_price}, '... with its price' );
+        # a row basket_from would hold is a row error in the same words, and is not in the totals
+        my $mixed = '[{"variant":101,"quantity":1},{"variant":105,"quantity":1},{"variant":102,"quantity":1.5},{"variant":9999,"quantity":1}]';
+        my $mp    = shop( $ctx, 'shop.price_lines', lines => $mixed );
+        my $bp    = shop( $ctx, 'shop.basket_from', lines => $mixed );
+        my %held  = map { $_->{key} => $_->{reason} } grep { $_->{bucket} eq 'unavailable' } @{ $bp->changes };
+        my %perr  = map { ( "variant:$_->{variant}" => "$_->{error}{code}: $_->{error}{message}" ) } grep { $_->{error} } @{ $mp->{rows} };
+        ok( scalar( keys %held ) >= 2, "$series: basket_from holds the out-of-stock variant and the missing one" );
+        is_deeply( \%perr, \%held, '... price_lines gives exactly those rows as row errors, with basket_from\'s reason words' );
+        like( $held{'variant:105'}, qr/\Aout-of-stock: /, '... the out-of-stock one says out-of-stock' );
+        my @priced = grep { !$_->{error} } @{ $mp->{rows} };
+        is_deeply( [ map { $_->{variant} } @priced ], [ map { $_->{variant} } grep { !$held{"variant:$_->{variant}"} } @{ $mp->{rows} } ], '... and the other rows are priced' );
+        is( $mp->{totals}{total}, _sum( map { $_->{total} } @priced ), '... the totals are of the priced rows only' );
         is( code_of( caught { shop( $ctx, 'shop.price_lines', lines => '[]' ) } ), 'usage', '... no rows is usage' );
         is( code_of( caught { shop( $ctx, 'shop.price_lines', lines => '[{"variant":101,"quantity":"x"}]' ) } ), 'usage', '... a quantity that is not a number is usage' );
     }

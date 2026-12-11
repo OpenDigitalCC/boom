@@ -1125,12 +1125,18 @@ mkdir "$tmp/runs-service";
         my $o0 = $odoo->model('sale.order')->search_count( [] );
         my $pr = run_as( $role, 'shop.price_lines', lines => $rows );
         is( $odoo->model('sale.order')->search_count( [] ), $o0, "shop-63: price_lines as $role makes no order" );
-        my ( undef, $bf ) = go_as( $role, 'shop.basket_from', lines => $rows );
+        my ( $bfp, $bf ) = go_as( $role, 'shop.basket_from', lines => $rows );
         ok( $bf->ok, '... basket_from applies' );
+        # a row basket_from holds is a row error in its own words and is not priced; the rest are priced as the basket's lines are
+        my %held = map { $_->{key} => $_->{reason} } grep { $_->{bucket} eq 'unavailable' } @{ $bfp->changes };
+        my %perr = map { ( "variant:$_->{variant}" => "$_->{error}{code}: $_->{error}{message}" ) } grep { $_->{error} } @{ $pr->{rows} };
+        is_deeply( \%perr, \%held, "... $role: the rows basket_from holds are exactly price_lines' row errors, in the same words" );
         my $b = run_as( $role, 'shop.basket' )->{rows}[0];
         push @{ $made62{orders} }, $b->{order};
         my %bl = map { $_->{variant} => $_ } @{ $b->{lines} };
-        is_deeply( [ map { [ @$_{qw(unit_price subtotal total)} ] } @{ $pr->{rows} } ], [ map { [ @{ $bl{ $_->{variant} } }{qw(price_unit price_subtotal price_total)} ] } @{ $pr->{rows} } ], "... $role: each row is priced as the basket's line" );
+        my @priced = grep { !$_->{error} } @{ $pr->{rows} };
+        is_deeply( [ sort { $a <=> $b } map { $_->{variant} } @priced ], [ sort { $a <=> $b } keys %bl ], "... $role: the priced rows are the basket's lines" );
+        is_deeply( [ map { [ @$_{qw(unit_price subtotal total)} ] } @priced ], [ map { [ @{ $bl{ $_->{variant} } }{qw(price_unit price_subtotal price_total)} ] } @priced ], "... $role: each priced row is priced as the basket's line" );
         is_deeply( [ @{ $pr->{totals} }{qw(untaxed tax total)} ], [ @$b{qw(amount_untaxed amount_tax amount_total)} ], "... $role: the totals are the basket's" );
         admin_go( 'sale.cancel', order => $b->{order} );
     }
