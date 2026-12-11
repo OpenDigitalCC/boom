@@ -618,7 +618,7 @@ C<SUPER::_x>).
 
 =cut
 
-my @ALLOWED = qw(Odoo::Ops::Operation Odoo::Ops::Plan Odoo::Error Odoo::Ops Odoo::Ops::Pack Odoo::Util);
+my @ALLOWED = qw(Odoo::Ops::Operation Odoo::Ops::Plan Odoo::Error Odoo::Ops Odoo::Ops::Pack Odoo::Ops::OrderVersion Odoo::Util);
 
 sub lint_pack ($class, $dir) {
     my $m   = $class->manifest($dir);

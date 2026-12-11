@@ -154,7 +154,7 @@ sub apply ($class, $ctx, $plan, %opts) {
     }
 
     # a plan made for a person is applied with the service credential, by that person only (Odoo::Ops::Acting)
-    return Odoo::Ops::Acting->as_service( $ctx, $plan->acts_for, sub ($svc) { $class->apply( $svc, $plan, %opts, acting => 1 ) }, op => $plan->op )
+    return Odoo::Ops::Acting->as_service( $ctx, $plan->acts_for, sub ($svc) { $class->apply( $svc, $plan, %opts, acting => 1 ) }, op => ( $plan->op eq 'revert' ? ( $plan->{params}{of_op} // 'revert' ) : $plan->op ) )   # a revert plan is judged as the operation it undoes
         if $plan->acts_for && !$opts{acting};
 
     my $dir = $opts{dir}
