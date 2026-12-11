@@ -9,7 +9,7 @@ use HTTP::Tiny;
 use Odoo::Transport::HTTP;
 use Scalar::Util ();
 
-our $VERSION = '0.62';
+our $VERSION = '0.63';
 
 use Odoo::Error;
 

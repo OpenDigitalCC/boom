@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.63) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.63) trixie; urgency=medium
 
   * shop-63 piece 1: `shop.abandoned`, `shop.guest_match` and `pay.link` move onto the framework's `service_only` path, as `pay.settle` is (docs/specs/shop-63.md).
     The service credential comes from `act_as` (oomd) or `act_as_conf` (in process) and is used for every call; the request's own credential, a portal login's

@@ -54,7 +54,8 @@ sub apply ( $ctx, $plan ) {
     my $dir = sprintf '%s/run%04d', $tmp, ++$m;
     mkdir $dir;
     $plan->save("$dir/plan.json");
-    Odoo::Ops::Runs->index_plan( $dir, $plan, now => time, by => 'test' );
+    # the plan is made at the test's fixed $NOW and applied at the real time: its life covers the gap, so it never expires here
+    Odoo::Ops::Runs->index_plan( $dir, $plan, now => time, ttl => time - $NOW + 86400, by => 'test' );
     my $r = Odoo::Ops::Runner->apply( $ctx, $plan, dir => $dir );
     $r->save("$dir/result.json");
     return ( $r, $dir );

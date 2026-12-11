@@ -26,7 +26,7 @@ use Odoo::Ops::Registry;
 use Odoo::Ops::Runner;
 use Odoo::Ops::Runs;
 
-our $VERSION = '0.62';
+our $VERSION = '0.63';
 
 =head1 NAME
 
