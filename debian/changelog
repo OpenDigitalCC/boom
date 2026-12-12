@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.64) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.64) trixie; urgency=medium
 
   * shop-64 piece 1: `shop.catalogue` rows carry `free_qty`, the first variant's free stock in the website's warehouse (context `warehouse` on 16,
     `warehouse_id` on 18.0), read live and given whether or not the product shows its availability (docs/specs/shop-64.md).

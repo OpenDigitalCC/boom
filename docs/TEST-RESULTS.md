@@ -3386,3 +3386,9 @@ Offline: the whole suite, 240 files, 17,547 tests, PASS. Live on aidev-ctr-1 aft
 Offline B4 (`t/202-oomd-registry.t`, in-process, the repository's 5 packs, 150 requests each): median per request 14.9 ms with the pack look on every request (`pack_check = 0`, the 0.63 behaviour) against 0.70 ms with the default; no registry built between two looks. The micro-benchmark of 200 `core.read` requests: median 23.35 ms on 0.63, 0.72 ms after.
 
 Offline B5 (Odoo calls of a person's second read, the two identity calls included): catalogue 11 to 7, product 12 to 8 (16 and 18); cold catalogue 15 to 14 (16), 14 to 13 (18). With `max_age` and a warm cache a catalogue read makes 1 Odoo call beside the signal reads (the live `free_qty`).
+
+## 0.64 release proof (12/12/2026)
+
+`scripts/release-proof.sh` on the test cluster aidev-ctr-1, 11/12 about 23:00 UTC to 12/12 03:12 UTC: **release-proof: PASS**, every step, the first whole pass on ctr-1. Offline 240 files, 17,547 tests. Series 16 and 18 PASS. Proof 16: 70 files, 2,879 tests; proof 18: 70 files, 2,922 tests; oomhr18: 69 files, 3,006 tests. Credit 159 tests on each series, recon 103 (16) and 99 (18). shop16 395 tests and shop18 398 tests, `30-shop-latency-live.t` included: OOM's share of a change is now within its 40 ms. pay18 145 tests.
+
+The five checks 0.63 was released with all pass: t/30 and t/70 after B4 and the raw client as `Odoo::Transport::HTTP`, t/143 and t/74 after their test fixes (docs/notes/ctr1-differences-2026-12-11.md). t/60 as administrator skips at its start, naming the stale records of one earlier run under hx2-1017/ac4-1017 (tail 56953) on oomhr18: they are still in place, for the owner to decide.
