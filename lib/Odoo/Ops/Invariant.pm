@@ -33,20 +33,45 @@ A behaviour file (L<Odoo::Ops::Behaviour>) may declare invariants:
         expect: 0                       # a number, or "unchanged"
 
       - name: lot-totals-internal
-        text: the total of each product and lot over internal locations is unchanged
+        text: the total of each product and lot over internal locations changes only by what crossed in or out
         check: sum
         model: stock.quant
         domain: [["location_id.usage","=","internal"]]
         field: quantity
         group_by: [product_id, lot_id]
-        expect: unchanged
+        expect: crossings
+        crossings:
+          model: stock.move.line        # the rows that carry quantity across the boundary
+          of: stock.picking             # the records of the apply whose rows count
+          by: picking_id                # the row's field naming that record
+          done: [["state","=","done"]]  # which rows have moved stock
+          quantity: qty_done            # the row's quantity (17 and later: quantity)
+          from: location_id
+          to: location_dest_id
+          places: stock.location        # the model of from and to
+          inside: [["usage","=","internal"]]   # the places the sum counts
+          labels: [receipts, deliveries]       # how the report names in and out
 
 A C<count> is the number of records the domain finds; C<expect> is a
 number the count must equal after the apply, or C<unchanged> (the
 count after equals the count before). A C<sum> is the total of
-C<field> per C<group_by> value; it can only be C<unchanged>, because
-the point of it is the before/after comparison (a stock move shifts a
-quantity from one place to another and must change no lot's total).
+C<field> per C<group_by> value; it is C<unchanged> (a stock move
+shifts a quantity from one place to another and must change no lot's
+total) or C<crossings>.
+
+C<crossings> expects each group's total to change by exactly what the
+apply carried across the boundary of the sum: plus the quantity of
+each done row from a place outside C<inside> to one inside it, minus
+each from inside to outside; a row between two inside places, or two
+outside ones, counts for nothing. The rows are those of the records
+of model C<of> the apply wrote or made (a receipt or a delivery it
+validated), read before and after the apply, so a row that was done
+before counts for nothing. The rows are grouped by the sum's
+C<group_by> fields, which the row model must carry under the same
+names. An apply that touched no such record expects every total
+unchanged, as C<unchanged> does. A failing row carries C<expected>
+(the change, and the quantity carried in and out, over every group)
+and each changed group its expected change.
 
 Domains are plain Odoo domains with one extension: a right-hand value
 C<< {"field": "other"} >> compares two fields of the record. Odoo's
@@ -104,7 +129,19 @@ sub check_definition ($class, $path, $i) {
     }
     else {
         $bad->('needs field') if !$i->{field};
-        $bad->("has expect '$i->{expect}'; a sum can only be unchanged") if $i->{expect} ne 'unchanged';
+        $bad->("has expect '$i->{expect}'; a sum is unchanged or crossings") if $i->{expect} ne 'unchanged' && $i->{expect} ne 'crossings';
+        if ( $i->{expect} eq 'crossings' ) {
+            my $x = $i->{crossings};
+            $bad->('expects crossings and needs a crossings block') if ref $x ne 'HASH';
+            for my $k (qw(model of by quantity from to places)) {
+                $bad->("has crossings without $k") if !defined $x->{$k} || ref $x->{$k} || $x->{$k} eq '';
+            }
+            for my $k (qw(done inside)) {
+                $bad->("has crossings whose $k is not a list") if exists $x->{$k} && ref $x->{$k} ne 'ARRAY';
+            }
+            $bad->('has crossings whose labels are not two names') if exists $x->{labels} && ( ref $x->{labels} ne 'ARRAY' || @{ $x->{labels} } != 2 );
+        }
+        elsif ( exists $i->{crossings} ) { $bad->('has a crossings block but does not expect crossings') }
     }
     if ( !eval { $class->split_domain( $i->{domain} // [] ); 1 } ) {
         my $err = $@;
@@ -200,12 +237,56 @@ Adds C<search_read> on each invariant's model to a physical scope
 =cut
 
 sub add_scope ($class, $scope, @inv) {
-    for my $i (@inv) {
-        my %have = map { $_ => 1 } @{ $scope->{ $i->{model} } // [] };
+    for my $m ( map { $class->models_read($_) } @inv ) {
+        my %have = map { $_ => 1 } @{ $scope->{$m} // [] };
         $have{search_read} = 1;
-        $scope->{ $i->{model} } = [ sort keys %have ];
+        $scope->{$m} = [ sort keys %have ];
     }
     return $scope;
+}
+
+=head2 models_read(\%invariant)
+
+The models the invariant reads with C<search_read>: its own, and for
+C<crossings> the row and place models.
+
+=cut
+
+sub models_read ($class, $i) {
+    my $x = ( $i->{expect} // '' ) eq 'crossings' ? $i->{crossings} : undef;
+    return ( $i->{model}, ( $x ? ( $x->{model}, $x->{places} ) : () ) );
+}
+
+=head2 crossed($client, \%invariant, \%touched)
+
+For a C<crossings> invariant: C<< { group => { in => n, out => n } } >>,
+the quantity the done rows of the touched records (C<< { model => [ids] } >>)
+carried into and out of the inside places, per group. Empty for any other
+invariant, or when no record of the C<of> model was touched.
+
+=cut
+
+sub crossed ($class, $client, $i, $touched) {
+    return {} if ( $i->{expect} // '' ) ne 'crossings';
+    my $x   = $i->{crossings};
+    my @ids = sort { $a <=> $b } grep { /^\d+\z/ } @{ $touched->{ $x->{of} } // [] };
+    return {} if !@ids;
+    my @by   = ref $i->{group_by} eq 'ARRAY' ? @{ $i->{group_by} } : defined $i->{group_by} ? ( $i->{group_by} ) : ();
+    my $rows = $client->model( $x->{model} )->search_read( [ [ $x->{by}, 'in', \@ids ], @{ $x->{done} // [] } ],
+        [ 'id', @by, $x->{quantity}, $x->{from}, $x->{to} ] );
+    return {} if !@$rows;
+    my %loc = map { defined $_ ? ( $_ => 1 ) : () } map { ( _plain( $_->{ $x->{from} } ), _plain( $_->{ $x->{to} } ) ) } @$rows;
+    my %inside = map { $_->{id} => 1 } @{ $client->model( $x->{places} )->search_read(
+        [ [ 'id', 'in', [ sort { $a <=> $b } keys %loc ] ], @{ $x->{inside} // [] } ], ['id'] ) };
+    my %out;
+    for my $r (@$rows) {
+        my ( $from, $to ) = map { my $l = _plain( $r->{ $x->{$_} } ); defined $l && $inside{$l} ? 1 : 0 } qw(from to);
+        next if $from == $to;
+        my $key = join '/', map { _plain( $r->{$_} ) // '' } @by;
+        $out{$key}{ $to ? 'in' : 'out' } += $r->{ $x->{quantity} } // 0;
+    }
+    for my $g ( values %out ) { $g->{$_} = 0 + sprintf( '%.6f', $g->{$_} // 0 ) for qw(in out) }
+    return \%out;
 }
 
 =head2 measure($client, \%invariant)
@@ -249,14 +330,20 @@ sub _plain ($v) {
     return $v;
 }
 
-=head2 measure_all($client, \@invariants)
+=head2 measure_all($client, \@invariants, touched => \%touched)
 
-C<< { "model\0name" => value } >>.
+C<< { "model\0name" => value } >>. With C<touched> (C<< { model => [ids] } >>,
+the records the apply names or made), a C<crossings> invariant also has
+C<< "model\0name\0crossed" >>, see L</crossed>.
 
 =cut
 
-sub measure_all ($class, $client, $inv) {
-    return { map { _key($_) => $class->measure( $client, $_ ) } @$inv };
+sub measure_all ($class, $client, $inv, %o) {
+    my %m = map { _key($_) => $class->measure( $client, $_ ) } @$inv;
+    for my $i ( grep { ( $_->{expect} // '' ) eq 'crossings' } @$inv ) {
+        $m{ _key($i) . "\0crossed" } = $class->crossed( $client, $i, $o{touched} // {} );
+    }
+    return \%m;
 }
 
 sub _key ($i) { "$i->{model}\0$i->{name}" }
@@ -265,7 +352,10 @@ sub _key ($i) { "$i->{model}\0$i->{name}" }
 
 One row per invariant: C<< { name, model, text, before, after, ok } >>.
 For a C<sum>, C<before> and C<after> are C<< { groups, total } >> and a
-failing row adds C<changed> (the groups that moved, at most 50).
+failing row adds C<changed> (the groups that moved other than expected,
+at most 50). A C<crossings> row adds C<expected>:
+C<< { change, in, out, in_label, out_label } >>, the change of the total
+the crossings explain, and each changed group its C<expected> change.
 C<preexisting> is true when the invariant was already broken before
 the apply and the apply left the value as it was: the row stays not
 C<ok>, but it is not the apply's doing, so it does not fail the run.
@@ -279,12 +369,29 @@ sub judge ($class, $inv, $before, $after) {
         my ( $ok, %extra );
         my $sum = ( $i->{check} // 'count' ) eq 'sum';
         if ($sum) {
+            # crossings: what the apply carried across the boundary, each group's change expected (zero elsewhere)
+            my $cross = $i->{expect} eq 'crossings';
+            my %exp;
+            my ( $in, $out ) = ( 0, 0 );
+            if ($cross) {
+                my ( $cb, $ca ) = map { $_->{ _key($i) . "\0crossed" } // {} } $before, $after;
+                for my $k ( keys %{ { %$cb, %$ca } } ) {
+                    my ( $di, $do ) = map { ( $ca->{$k}{$_} // 0 ) - ( $cb->{$k}{$_} // 0 ) } qw(in out);
+                    $exp{$k} = $di - $do;
+                    ( $in, $out ) = ( $in + $di, $out + $do );
+                }
+            }
             my %moved;
-            for my $k ( keys %{ { %$b, %$a } } ) {
-                my ( $x, $y ) = ( $b->{$k} // 0, $a->{$k} // 0 );
-                $moved{$k} = { before => $x, after => $y } if abs( $x - $y ) >= 0.0005;
+            for my $k ( keys %{ { %$b, %$a, %exp } } ) {
+                my ( $x, $y, $e ) = ( $b->{$k} // 0, $a->{$k} // 0, $exp{$k} // 0 );
+                $moved{$k} = { before => $x, after => $y, ( $cross ? ( expected => 0 + sprintf( '%.6f', $e ) ) : () ) } if abs( $y - $x - $e ) >= 0.0005;
             }
             $ok = !%moved;
+            if ($cross) {
+                my @l = @{ $i->{crossings}{labels} // [qw(in out)] };
+                my $n = sub ($v) { 0 + sprintf( '%.6f', $v ) };
+                $extra{expected} = { change => $n->( $in - $out ), in => $n->($in), out => $n->($out), in_label => $l[0], out_label => $l[1] };
+            }
             if ( !$ok ) {
                 my @k = sort keys %moved;
                 splice @k, 50 if @k > 50;

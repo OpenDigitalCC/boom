@@ -8,6 +8,14 @@ libodoo-oom-perl (0.65) UNRELEASED; urgency=medium
     a plan change may carry `follows` (the runner makes it only when the change it names ended done, and `resume` keeps it), and a `verify`
     may name a `$ref`. FakeOdoo answers `message_post` as the 16.0 to 19.0 sources do.
     - `t/203-core-note66.t` (offline); `t/204-core-note66-live.t` (live, `ODOO_OOM_LIVE_NOTE=1`, set by `scripts/live-proof.sh`).
+  * stock-65: the `lot-totals-internal` invariant on stock.quant no longer reports a receipt or a delivery as a violation. A sum invariant may expect
+    `crossings`: each group's total changes by exactly what the done move lines of the pickings the plan names or the apply made carried across the
+    boundary of the sum (plus into internal from elsewhere, minus out of internal); a move between internal locations counts for nothing, so an internal
+    transfer still expects unchanged, and anything else is still a violation. The four series' behaviour files read the same way (the move line's done
+    quantity is `qty_done` on 16, `quantity` from 17). The result row carries `expected` (change, in, out) and each changed group its expected change;
+    the stderr line says `expected +24.00 (receipts 24.00, deliveries 0.00)` beside before and after. A plan's scope gains `search_read` on
+    stock.move.line and stock.location; a plan saved without them is applied with the invariant marked skipped.
+    - `t/205-stock-65.t` (offline); `t/206-stock-65-live.t` (live, `ODOO_OOM_LIVE_STOCK65=1`); `t/25-invariants.t` updated.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 14 Dec 2026 20:20:56 +0000
 

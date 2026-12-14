@@ -1,16 +1,28 @@
-# stock.quant, Odoo 18. The lot-total invariant of the 16 file, unchanged:
-# it is version-neutral, because stock.quant keeps quantity, product_id,
-# lot_id and location_id on every series (the stock profiles map them).
+# stock.quant, Odoo 18. The lot-total invariant of the 16 file: stock.quant
+# keeps quantity, product_id, lot_id and location_id on every series (the
+# stock profiles map them); the move line's done quantity, which the
+# crossings read, is quantity from 17 on (qty_done on 16).
 model: stock.quant
 series: 18
 effects: []
 probes: []
 invariants:
   - name: lot-totals-internal
-    text: the total of each product and lot over internal locations is unchanged by an apply (a move shifts stock between places; it creates and destroys none)
+    text: the total of each product and lot over internal locations changes by exactly what the apply's done moves carried across the internal boundary (plus each line into internal from elsewhere, minus each out of internal); a move between internal locations changes none
     check: sum
     model: stock.quant
     domain: [["location_id.usage", "=", "internal"]]
     field: quantity
     group_by: [product_id, lot_id]
-    expect: unchanged
+    expect: crossings
+    crossings:
+      model: stock.move.line
+      of: stock.picking
+      by: picking_id
+      done: [["state", "=", "done"]]
+      quantity: quantity
+      from: location_id
+      to: location_dest_id
+      places: stock.location
+      inside: [["usage", "=", "internal"]]
+      labels: [receipts, deliveries]
