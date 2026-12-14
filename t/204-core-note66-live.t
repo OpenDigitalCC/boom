@@ -18,6 +18,7 @@ my $conf_path = $ENV{ODOO_OOM_OPS_CONF} // '';
 plan skip_all => 'set ODOO_OOM_OPS_CONF to an ops config for a disposable Odoo' if !-r $conf_path;
 plan skip_all => 'set ODOO_OOM_LIVE_NOTE=1 to run the live note tests' if ( $ENV{ODOO_OOM_LIVE_NOTE} // '' ) ne '1';
 
+use Odoo::Client;
 use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Journal;
@@ -29,7 +30,12 @@ my $cfg = Odoo::Ops::Config->load($conf_path);
 plan skip_all => 'config does not set allow_writes = 1' if !$cfg->allow_writes;
 my $runs = $cfg->get('runs_dir') or plan skip_all => 'config has no runs_dir';
 my $ctx  = Odoo::Ops::Context->new( config => $cfg );
-my $odoo = $ctx->client;
+# the test's own reads and setup go through a client of their own, outside the operations' guard
+my %http = map { $_ => $cfg->get($_) } grep { defined $cfg->get($_) } qw(url ssl_ca_file);
+my $odoo = defined $cfg->get('api_key_file')
+    ? Odoo::Client->new( %http, db => $cfg->get('db'), login => $cfg->get('login'), api_key_file => $cfg->get('api_key_file'),
+        transport => $cfg->get('transport') // 'jsonrpc', retries => [0] )
+    : Odoo::Client->new( %http, db => $cfg->get('db'), transport => $ctx->guard->{inner}, retries => [0] );
 my $series = eval { $odoo->uid; $odoo->server_series };
 plan skip_all => 'the instance is not usable: ' . ( $@ ? ( split /\n/, "$@" )[0] : 'no answer' ) if !$series;
 plan skip_all => 'stock is not installed' if !eval { $odoo->model('stock.picking')->fields };
