@@ -12,6 +12,7 @@ use MIME::Base64 qw(decode_base64);
 use Odoo::Error;
 use Odoo::Ops::Modules;
 use Odoo::Ops::Runner;
+use Odoo::Ops::Chatter;
 use Odoo::Ops::Core::Import;
 use Odoo::Ops::Core::OneRecord;
 use Odoo::Ops::File;
@@ -86,6 +87,14 @@ when no recorded effect applies it says so, and the shared context is sent all
 the same. The context rides on the planned write only; a revert is planned
 without it.
 
+C<note> (a text) posts an internal note on the record after its write, in the
+same plan: a C<call> of the record's C<message_post> with the subtype Note (no
+follower notified, no mail; L<Odoo::Ops::Chatter>), a support change in bucket
+C<note> that the runner makes only when the write was done. A record skipped
+C<unchanged> or held gets no note. A model without a chatter is refused
+C<refused/no-chatter> unless C<note_optional> is on: then the plan says so and
+the write goes ahead without a note.
+
 Odoo's own rules (a required field, a constraint) are Odoo's to refuse.
 
 =cut
@@ -96,6 +105,8 @@ sub pack    ($class) { undef }
 sub params ($class) {
     {   model         => { type => 'str', required => 1, help => 'physical model, e.g. crm.lead' },
         id            => { type => 'int', required => 1, help => 'the record id' },
+        note          => { type => 'str', help => 'an internal note posted on the record after its write, in the same plan (no mail); a skipped or held record gets none' },
+        note_optional => { type => 'bool', default => 0, help => 'a model without a chatter: write without the note (the plan says so) instead of refusing' },
         quiet         => { type => 'bool', default => 0, help => 'send the quiet context (no tracking, no chatter, no assignment mail) and whatever the behaviour file records as silencing this write (an assignee: mail_auto_subscribe_no_notify); the plan names the keys and the effect, or says no recorded effect applies' },
         'set.<field>' => { type => 'str', help => 'one per field to write: --set set.stage_id=3 --set set.priority=2 (the value is typed from fields_get; a many2many takes ids or names, [] clears it); a binary field takes a file: --file set.image_1920=PATH' },
     };
@@ -110,6 +121,7 @@ sub check_params ($class, $raw) {
 sub buckets ($class) {
     [   { name => 'set',       meaning => 'the record is written with the fields that differ' },
         { name => 'unchanged', meaning => 'every field already holds the value' },
+        { name => 'note',      meaning => 'the internal note posted after the write (note=; a support change, made only when the write was done)' },
     ];
 }
 sub holds ($class) {
@@ -124,8 +136,15 @@ sub writes      ($class) { 1 }
 sub scope_for ($self, $phase) {
     my $m = $self->param('model');
     return {} if !defined $m;
-    return { $m => $phase eq 'apply' ? [qw(read search_read write)] : [qw(read search_read)] };    # read: tells a refusal from a missing record
+    my $s = { $m => $phase eq 'apply' ? [qw(read search_read write)] : [qw(read search_read)] };    # read: tells a refusal from a missing record
+    if ( $phase eq 'apply' && _wants_note( $self->param('note') ) ) {
+        my %n = Odoo::Ops::Chatter::scope($m);
+        $s->{$_} = [ sort keys %{ { map { $_ => 1 } @{ $s->{$_} // [] }, @{ $n{$_} } } } ] for keys %n;
+    }
+    return $s;
 }
+
+sub _wants_note ($note) { return defined $note && !ref $note && $note =~ /\S/ ? 1 : 0 }
 
 # a name in a many2many value is looked up as core.import looks it up, in the related model
 sub _resolver ($self) {
@@ -150,8 +169,11 @@ sub plan ($self) {
     my $m = $self->client->model($model);
     my $f = eval { $m->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, 'core.set', $model, $@ );
     my $vals = Odoo::Ops::Core::OneRecord->typed_values( 'core.set', $model, $f, $set, resolver => $self->_resolver );
+    my $note = $self->_note_for( $model, $f );
 
     my $plan = $self->new_plan( input_count => 1 );
+    $plan->note( 'note: ' . Odoo::Ops::Chatter::no_chatter_words($model) . '; the write goes ahead without it (note_optional)' )
+        if _wants_note( $self->param('note') ) && !defined $note;
     my $key  = "$model:$id";
     if ( my $why = Odoo::Ops::Core::OneRecord->state_hold( $self->ctx, $model, $vals ) ) {
         $plan->add( bucket => 'state-field', action => 'hold', key => $key, model => $model, id => $id, reason => $why );
@@ -161,7 +183,7 @@ sub plan ($self) {
     my @file_names = sort grep { Odoo::Ops::File->is_value( $vals->{$_} ) } keys %$vals;
     my %is_file = map { $_ => 1 } @file_names;
     my @names = sort grep { !$is_file{$_} } keys %$vals;
-    my ($row) = @{ $m->search_read( [ [ 'id', '=', $id ] ], [ 'id', @names ], limit => 1, context => { active_test => JSON::PP::false } ) };
+    my ($row) = @{ $m->search_read( [ [ 'id', '=', $id ] ], [ 'id', @names, ( defined $note ? 'display_name' : () ) ], limit => 1, context => { active_test => JSON::PP::false } ) };
     if ( !$row ) {
         Odoo::Ops::Core::OneRecord->refused_or_missing( 'core.set', $m, $model, $id );
         $plan->add( bucket => 'unknown-record', action => 'hold', key => $key, model => $model, id => $id, reason => "core.set: $model has no record with id $id" );
@@ -187,7 +209,8 @@ sub plan ($self) {
     }
     # quiet: the shared context and the behaviour file's silencing context for the fields written (Odoo::Ops::Quiet)
     my $q = $self->param('quiet') ? Odoo::Ops::Quiet::quiet_for( $self->ctx->behaviour($model), 'write', [ sort( keys %new ), @file_names ] ) : undef;
-    $plan->add(
+    my $last;    # the last change of the record, which its note follows
+    $last = $plan->add(
         bucket => 'set', action => 'write', key => $key, model => $model, id => $id, vals => \%new, before => \%before,
         ( $q ? ( context => $q->{context} ) : () ),
         line   => "$model $id: " . join( '; ', @line ) . ( $q ? "; $q->{words}" : '' ), reason => "$model $id: " . join( ', ', sort keys %new ) . ( $q ? ', quiet' : '' ),
@@ -195,7 +218,7 @@ sub plan ($self) {
     my $first = %new ? 0 : 1;    # the plan counts the record once: the changes after the first are support
     for my $n (@file_names) {
         my $s = Odoo::Ops::File->slim( $vals->{$n} );
-        $plan->add(
+        $last = $plan->add(
             ( $first-- > 0 ? () : ( support => 1 ) ),
             bucket => 'set', action => 'custom', handler => 'core.set', kind => 'set-binary', key => $key, model => $model, id => $id + 0,
             calls => [ [ $model, 'write' ], [ $model, 'read' ] ],
@@ -206,8 +229,22 @@ sub plan ($self) {
             reason => "$model $id: $n, held once in the run folder (blobs/) and checked by digest at apply",
         );
     }
+    my $name = defined $row->{display_name} && !ref $row->{display_name} ? $row->{display_name} : undef;
+    $plan->add( Odoo::Ops::Chatter::note_change( $self, model => $model, id => $id, name => $name, body => $note, key => "note:$key",
+        follows => $last, support => 1 ) ) if defined $note;
     return $plan;
 }
+
+# the note's HTML when one is asked for and the model has a chatter; a model without one is refused unless note_optional
+sub _note_for ($self, $model, $f) {
+    my $text = $self->param('note');
+    return undef if !_wants_note($text);
+    return Odoo::Ops::Chatter::body_html($text) if Odoo::Ops::Chatter::has_chatter($f);
+    return undef if $self->param('note_optional');
+    Odoo::Error->throw( kind => 'refused', code => 'no-chatter', message => $self->op_name . ': ' . Odoo::Ops::Chatter::no_chatter_words($model),
+        fix => 'leave note out, or pass --set note_optional=1 to write without the note' );
+}
+
 
 =head2 apply_custom($class, $client, $change)
 

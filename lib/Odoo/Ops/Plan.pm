@@ -99,7 +99,13 @@ their vals (a many2one value, or inside an x2many command) and the
 runner substitutes the new id. A later C<write>, C<call> or C<custom> change
 may instead carry C<< id_ref => 'name' >> in place of C<id>: it then acts on
 the record that change made, and its journal entry carries the id. A name no
-earlier change makes is refused when the change is added. It then seals the plan with a fingerprint over
+earlier change makes is refused when the change is added. A C<verify> may hold
+C<< { '$ref' => 'name' } >> too (the id is put in before the read-back).
+
+A change may carry C<< follows => SEQ >> (or a list of them), the number of an
+earlier change it is about (a note posted after its write): the runner makes it
+only when each such change ended C<done>, and otherwise journals it C<skipped> with the reason, so a write
+that failed, was held or found its record made already leaves no note. It then seals the plan with a fingerprint over
 its instance, op, params and changes; C<load> refuses a plan whose
 fingerprint no longer matches, so an edited plan must be re-planned,
 not applied.
@@ -291,6 +297,16 @@ sub add ($self, %c) {
     my %known = map { defined $_->{ref} ? ( $_->{ref} => 1 ) : () } @{ $self->{changes} };
     Odoo::Error->throw( kind => 'usage', message => "id_ref '$c{id_ref}' is not created by an earlier change" )
         if defined $c{id_ref} && !$known{ $c{id_ref} };
+    # follows: the change this one is about (a note after its write); the runner makes it only when that one was done
+    if ( exists $c{follows} ) {
+        my @f = ref $c{follows} eq 'ARRAY' ? @{ $c{follows} } : ( $c{follows} );
+        for (@f) {
+            Odoo::Error->throw( kind => 'usage', message => "follows '" . ( $_ // '' ) . "' is not the number of an earlier change" )
+                if !defined $_ || ref $_ || !/\A[1-9][0-9]*\z/ || $_ > @{ $self->{changes} } || !@f;
+        }
+        Odoo::Error->throw( kind => 'usage', message => 'follows names no change' ) if !@f;
+        $c{follows} = ref $c{follows} eq 'ARRAY' ? [ map { 0 + $_ } @f ] : 0 + $f[0];
+    }
     for my $r ( _refs_in( $c{vals} ) ) {
         Odoo::Error->throw( kind => 'usage', message => "\$ref '$r' is not created by an earlier change" )
             if !$known{$r};
