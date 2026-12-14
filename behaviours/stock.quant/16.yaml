@@ -1,16 +1,27 @@
 # stock.quant, Odoo 16. Holds the invariant the stock pack's tests used
 # to assert in the test file only (filing 2026-10-13, SE3). The
-# invariant is version-neutral and the later files carry it unchanged.
+# later files carry it with the move line's done quantity of their series.
 model: stock.quant
 series: 16
 effects: []
 probes: []
 invariants:
   - name: lot-totals-internal
-    text: the total of each product and lot over internal locations is unchanged by an apply (a move shifts stock between places; it creates and destroys none)
+    text: the total of each product and lot over internal locations changes by exactly what the apply's done moves carried across the internal boundary (plus each line into internal from elsewhere, minus each out of internal); a move between internal locations changes none
     check: sum
     model: stock.quant
     domain: [["location_id.usage", "=", "internal"]]
     field: quantity
     group_by: [product_id, lot_id]
-    expect: unchanged
+    expect: crossings
+    crossings:
+      model: stock.move.line
+      of: stock.picking
+      by: picking_id
+      done: [["state", "=", "done"]]
+      quantity: qty_done
+      from: location_id
+      to: location_dest_id
+      places: stock.location
+      inside: [["usage", "=", "internal"]]
+      labels: [receipts, deliveries]

@@ -887,10 +887,17 @@ sub print_applied ($res, $opt) {
         my $a = ref $i->{after}  ? "$i->{after}{total}"  : $i->{after}  // '-';
         say STDERR $i->{skipped}
             ? "INVARIANT NOT CHECKED $i->{name} ($i->{model}): $i->{skipped}"
-            : "INVARIANT " . ( $i->{preexisting} ? 'ALREADY BROKEN' : 'VIOLATED' ) . " $i->{name} ($i->{model}): before $b, after $a - $i->{text}";
+            : "INVARIANT " . ( $i->{preexisting} ? 'ALREADY BROKEN' : 'VIOLATED' ) . " $i->{name} ($i->{model}): before $b, after $a" . expected_text($i) . " - $i->{text}";
     }
     say STDERR $note if !$opt->json;
     return $result->ok ? 0 : 3;
+}
+
+# the change an invariant expected, beside before and after, so a reader sees which part is wrong
+sub expected_text ($i) {
+    my $e = $i->{expected};
+    return '' if ref $e ne 'HASH';
+    return sprintf( ', expected %+.2f (%s %.2f, %s %.2f)', $e->{change} // 0, $e->{in_label} // 'in', $e->{in} // 0, $e->{out_label} // 'out', $e->{out} // 0 );
 }
 
 # A run planned with nothing to apply is closed (state nothing): approve and apply

@@ -3328,8 +3328,9 @@ quantity is never written. The quant is read back and the change is verified
 when it holds the count; the change's `returned` says `on_hand`, `counted`,
 `quantity` and the total of the product and lot over the internal locations
 before and after (`lot_total_before`, `lot_total_after`). A count changes a
-lot's total by its difference, so the invariant `lot-totals-internal` (a move
-leaves each total as it was) is not applied to it; the plan says so.
+lot's total by its difference, so the invariant `lot-totals-internal` (each
+total changes only by what a picking carried across the internal boundary) is
+not applied to it; the plan says so.
 
 A revert is a counter-adjustment: a change of kind `adjust` (bucket
 `undo-adjust`) counting the quantity that was on hand before, planned from the
@@ -3467,13 +3468,44 @@ invariants:
     domain: [["active","=",true],["probability","=",{"field":"automated_probability"}]]
     expect: 0                  # a number, or unchanged
   - name: lot-totals-internal
-    check: sum                 # per group_by value; can only be unchanged
+    check: sum                 # per group_by value; unchanged or crossings
     model: stock.quant
     domain: [["location_id.usage","=","internal"]]
     field: quantity
     group_by: [product_id, lot_id]
-    expect: unchanged
+    expect: crossings
+    crossings:
+      model: stock.move.line   # the rows that carry stock across the boundary
+      of: stock.picking        # of the records the apply names or makes
+      by: picking_id
+      done: [["state","=","done"]]
+      quantity: qty_done       # quantity from 17 on
+      from: location_id
+      to: location_dest_id
+      places: stock.location
+      inside: [["usage","=","internal"]]
+      labels: [receipts, deliveries]
 ```
+
+A sum with `expect: unchanged` expects every group's total as it was.
+With `expect: crossings` each group's total must change by exactly
+what the apply carried across the boundary of the sum: plus each done
+row of the pickings the plan names or the apply made that goes from a
+place outside `inside` to one inside it, minus each that goes the other
+way; a row between two internal locations counts for nothing, so an
+internal transfer still expects every total unchanged, and an apply
+that touches no picking expects the same. A receipt of 24 of a lot
+expects that lot's internal total 24 higher; a delivery of 10 expects
+it 10 lower; anything else is a violation (a receipt of 24 that leaves
+the total 48 higher, a delivery that moves a lot it did not carry).
+The rows are read before and after the apply, so a row done before
+counts for nothing. The plan's scope gains `search_read` on the row
+and place models; a plan saved without it is applied and the invariant
+is marked `skipped`. A crossings row of the result carries `expected`
+(`change`, `in`, `out` and the two labels) and each changed group its
+`expected` change; the stderr line names it beside before and after:
+`INVARIANT VIOLATED lot-totals-internal (stock.quant): before 552628.43,
+after 552700.43, expected +24.00 (receipts 24.00, deliveries 0.00)`.
 
 `{"field": "other"}` on the right of a domain term compares two fields
 of the record (Odoo's domains cannot); it is evaluated here, on the

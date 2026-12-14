@@ -36,7 +36,7 @@ own screen).
 Planned, approved and applied like any stock operation. The apply reads the quant back and the change is
 verified when it holds the counted quantity; the result also says the total of the product and lot over the
 internal locations before and after (C<returned.lot_total_before>, C<returned.lot_total_after>), which a count
-changes by its difference: the C<lot-totals-internal> invariant, which says a move leaves each total as it was,
+changes by its difference: the C<lot-totals-internal> invariant, which expects only what a picking carried across the internal boundary,
 does not judge a count and is not applied to it.
 
 A revert is a counter-adjustment: a change of the same kind counting the quantity that was on hand before, planned
@@ -84,7 +84,7 @@ sub read_scope ($class) {
 sub write_scope ($class) { { quant => [qw(create action_apply_inventory)] } }
 
 # a count changes the total of a lot over the internal locations by its difference, which the lot-totals-internal
-# invariant (a move leaves it as it was) cannot judge; the apply reads the totals and says them
+# invariant (only what a picking carried across the boundary) cannot judge; the apply reads the totals and says them
 sub models_touched ($class, $c) { () }
 
 my $EPS = 0.0005;

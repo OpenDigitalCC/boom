@@ -1,3 +1,16 @@
+libodoo-oom-perl (0.65) UNRELEASED; urgency=medium
+
+  * stock-65: the `lot-totals-internal` invariant on stock.quant no longer reports a receipt or a delivery as a violation. A sum invariant may expect
+    `crossings`: each group's total changes by exactly what the done move lines of the pickings the plan names or the apply made carried across the
+    boundary of the sum (plus into internal from elsewhere, minus out of internal); a move between internal locations counts for nothing, so an internal
+    transfer still expects unchanged, and anything else is still a violation. The four series' behaviour files read the same way (the move line's done
+    quantity is `qty_done` on 16, `quantity` from 17). The result row carries `expected` (change, in, out) and each changed group its expected change;
+    the stderr line says `expected +24.00 (receipts 24.00, deliveries 0.00)` beside before and after. A plan's scope gains `search_read` on
+    stock.move.line and stock.location; a plan saved without them is applied with the invariant marked skipped.
+    - `t/203-stock-65.t` (offline); `t/25-invariants.t` updated.
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 14 Dec 2026 20:00:00 +0000
+
 libodoo-oom-perl (0.64) trixie; urgency=medium
 
   * shop-64 piece 1: `shop.catalogue` rows carry `free_qty`, the first variant's free stock in the website's warehouse (context `warehouse` on 16,

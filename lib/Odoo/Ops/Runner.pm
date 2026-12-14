@@ -227,14 +227,24 @@ sub apply ($class, $ctx, $plan, %opts) {
 
         # what must hold around the apply: read now, and again after the last change
         my @invariants = Odoo::Ops::Invariant->for_plan( $ctx, $plan );
-        my @skipped    = grep { !_scope_reads( $plan, $_->{model} ) } @invariants;
-        @invariants = grep { _scope_reads( $plan, $_->{model} ) } @invariants;
-        my $inv_before = Odoo::Ops::Invariant->measure_all( $client, \@invariants );
+        my $reads_all  = sub ($i) { !grep { !_scope_reads( $plan, $_ ) } Odoo::Ops::Invariant->models_read($i) };
+        my @skipped    = grep { !$reads_all->($_) } @invariants;
+        @invariants = grep { $reads_all->($_) } @invariants;
+        # the records the plan names, and after the apply also those it made: what an invariant's crossings read
+        my %touched;
+        my $touch = sub ($model, @ids) { $touched{$model}{$_} = 1 for grep { defined && /^\d+\z/ } @ids };
+        for my $c ( @{ $plan->changes } ) {
+            next if !$c->{model} || $c->{action} eq 'skip' || $c->{action} eq 'hold';
+            $touch->( $c->{model}, $c->{id}, ref $c->{ids} eq 'ARRAY' ? @{ $c->{ids} } : () );
+        }
+        my $touched_ids = sub () { +{ map { $_ => [ sort { $a <=> $b } keys %{ $touched{$_} } ] } keys %touched } };
+        my $inv_before = Odoo::Ops::Invariant->measure_all( $client, \@invariants, touched => $touched_ids->() );
 
         my ( %counts, %by_bucket, %refs, $verified, $not_verified, $stopped );
         my ( %created, %written, %unlinked, @custom, @failed, @unknown, @held );    # what the result reports back
         my $record = sub ( $c, $entry, $outcome ) {
             my $secret = delete $entry->{secret};
+            $touch->( $c->{model}, $entry->{id} ) if $c->{model} && !ref $entry->{id};
             $refs{ $c->{ref} } = $entry->{id} if $outcome eq 'done' && defined $c->{ref};
             if ( $outcome eq 'done' ) {
                 my %made = ( create => \%created, write => \%written, unlink => \%unlinked );
@@ -363,9 +373,9 @@ sub apply ($class, $ctx, $plan, %opts) {
             }
         }
 
-        my @inv_rows = Odoo::Ops::Invariant->judge( \@invariants, $inv_before, Odoo::Ops::Invariant->measure_all( $client, \@invariants ) );
+        my @inv_rows = Odoo::Ops::Invariant->judge( \@invariants, $inv_before, Odoo::Ops::Invariant->measure_all( $client, \@invariants, touched => $touched_ids->() ) );
         # a plan saved before its scope named the read cannot be checked: say so, never pass it silently
-        push @inv_rows, map { { name => $_->{name}, model => $_->{model}, text => $_->{text}, ok => 1, skipped => "plan scope lacks search_read on $_->{model}" } } @skipped;
+        push @inv_rows, map { { name => $_->{name}, model => $_->{model}, text => $_->{text}, ok => 1, skipped => 'plan scope lacks search_read on ' . join( ', ', Odoo::Ops::Invariant->models_read($_) ) } } @skipped;
         my $inv_failed = grep { !$_->{ok} && !$_->{preexisting} && !$_->{skipped} } @inv_rows;
 
         my $finished = $ctx->now;

@@ -29,7 +29,7 @@ my %bad = (
     'needs expect'         => "  - name: n\n    model: x.model\n",
     'use count or sum'     => "  - name: n\n    model: x.model\n    check: median\n    expect: 0\n",
     'a number or unchanged' => "  - name: n\n    model: x.model\n    expect: lots\n",
-    'a sum can only be unchanged' => "  - name: n\n    model: x.model\n    check: sum\n    field: q\n    expect: 0\n",
+    'a sum is unchanged or crossings' => "  - name: n\n    model: x.model\n    check: sum\n    field: q\n    expect: 0\n",
     'needs field'          => "  - name: n\n    model: x.model\n    check: sum\n    expect: unchanged\n",
     'field comparison cannot sit under' => "  - name: n\n    model: x.model\n    domain: [\"|\", [\"a\",\"=\",1], [\"b\",\"=\",{field: c}]]\n    expect: 0\n",
     'not supported'        => "  - name: n\n    model: x.model\n    domain: [[\"a\",\"like\",{field: c}]]\n    expect: 0\n",
@@ -46,7 +46,7 @@ is( $prob->{name}, 'probability-manual', 'crm.lead declares the probability inva
 is( $prob->{expect}, 0, 'expecting none' );
 is_deeply( $prob->{domain}[1][2], { field => 'automated_probability' }, 'a field comparison in the domain' );
 my ($se3) = @{ Odoo::Ops::Behaviour->load( model => 'stock.quant', series => 16 )->invariants };
-is_deeply( [ @{$se3}{qw(check expect field)} ], [ 'sum', 'unchanged', 'quantity' ], 'stock.quant declares the lot totals' );
+is_deeply( [ @{$se3}{qw(check expect field)} ], [ 'sum', 'crossings', 'quantity' ], 'stock.quant declares the lot totals, expecting the crossings (stock-65)' );
 
 # --- apply around a plan --------------------------------------------------------------------
 spew( "$tmp/beh/res.partner/16.yaml", <<'YAML' );
