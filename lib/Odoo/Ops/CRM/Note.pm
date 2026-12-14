@@ -9,6 +9,7 @@ use JSON::PP ();
 
 use Odoo::Error;
 use Odoo::Ops;
+use Odoo::Ops::Chatter;
 
 use parent 'Odoo::Ops::Operation';
 
@@ -26,7 +27,9 @@ Each becomes an internal note (subtype "Note") in the lead's chatter,
 authored by the configured user, notifying no one. The note is written
 as a C<mail.message> directly: C<message_post> refuses a note from a
 user without an email address, and the internal log path is not
-reachable over RPC. The body is prefixed with the C<title> in bold; a
+reachable over RPC. A behaviour whose C<log_note> route names
+C<message_post> posts through the lead's own C<message_post> instead, the
+posting C<core.note> uses (L<Odoo::Ops::Chatter>). The body is prefixed with the C<title> in bold; a
 lead whose chatter already holds a note with that title is
 C<unchanged>, so re-runs add nothing. Leads carrying C<block_tag>
 (default "OCA - do not canvass") are held.
@@ -107,14 +110,12 @@ sub plan ($self) {
         if (@$dup) { $plan->add( bucket => 'unchanged', action => 'skip', id => $r->{id}, key => $key, reason => 'note already logged' ); next }
         my $body = '<p><strong>' . _esc( $r->{title} ) . '</strong></p>' . $r->{body};
         if ( $via eq 'message_post' ) {
-            # the lead's own message_post as an internal note (subtype Note),
-            # read back as a comment on this lead; Odoo returns the message id
-            $plan->add(
-                bucket => 'note', action => 'call', model => $model, id => 0 + $r->{id}, ids => [ 0 + $r->{id} ],
-                method => 'message_post', key => $key,
-                kwargs => { body => $body, message_type => 'comment', subtype_xmlid => 'mail.mt_note' },
-                verify => { model => 'mail.message', fields => { model => $model, res_id => 0 + $r->{id}, message_type => 'comment' } },
-            );
+            # the lead's own message_post as an internal note (subtype Note), the posting core.note
+            # shares (Odoo::Ops::Chatter), read back as a comment on this lead; Odoo returns the message id.
+            # The plan names the row by its key, as it always did.
+            my %c = Odoo::Ops::Chatter::note_change( $self, model => $model, id => $r->{id}, body => $body, key => $key );
+            delete @c{qw(line reason)};
+            $plan->add( %c, ids => [ 0 + $r->{id} ] );
             next;
         }
         $plan->add(

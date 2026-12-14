@@ -1,3 +1,16 @@
+libodoo-oom-perl (0.65) UNRELEASED; urgency=medium
+
+  * core-66: `core.note` (new): an internal note on records of any model with a chatter, through the model's own `message_post` with the subtype
+    `mail.mt_note` (no follower notified, no mail), planned then applied, read back, reverted by emptying it; a model without a chatter is
+    `refused/no-chatter` (docs/specs/core-66.md). `core.set` and `core.import` take `note` (and `note_optional`): one note per written record,
+    straight after its write in the same plan, posted only when that write was done, so a skipped, held, failed or since-made record gets none.
+    New core: `Odoo::Ops::Chatter` (the posting, shared with `crm.note`'s `message_post` route, which now sends `body_is_html` on 17 and later);
+    a plan change may carry `follows` (the runner makes it only when the change it names ended done, and `resume` keeps it), and a `verify`
+    may name a `$ref`. FakeOdoo answers `message_post` as the 16.0 to 19.0 sources do.
+    - `t/203-core-note66.t` (offline); `t/204-core-note66-live.t` (live, `ODOO_OOM_LIVE_NOTE=1`, set by `scripts/live-proof.sh`).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 14 Dec 2026 20:20:56 +0000
+
 libodoo-oom-perl (0.64) trixie; urgency=medium
 
   * shop-64 piece 1: `shop.catalogue` rows carry `free_qty`, the first variant's free stock in the website's warehouse (context `warehouse` on 16,

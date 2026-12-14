@@ -231,9 +231,10 @@ sub apply ($class, $ctx, $plan, %opts) {
         @invariants = grep { _scope_reads( $plan, $_->{model} ) } @invariants;
         my $inv_before = Odoo::Ops::Invariant->measure_all( $client, \@invariants );
 
-        my ( %counts, %by_bucket, %refs, $verified, $not_verified, $stopped );
+        my ( %counts, %by_bucket, %refs, %ended, $verified, $not_verified, $stopped );
         my ( %created, %written, %unlinked, @custom, @failed, @unknown, @held );    # what the result reports back
         my $record = sub ( $c, $entry, $outcome ) {
+            $ended{ $c->{seq} } = $outcome;
             my $secret = delete $entry->{secret};
             $refs{ $c->{ref} } = $entry->{id} if $outcome eq 'done' && defined $c->{ref};
             if ( $outcome eq 'done' ) {
@@ -324,6 +325,11 @@ sub apply ($class, $ctx, $plan, %opts) {
                 if ( $c->{action} eq 'skip' || $c->{action} eq 'hold' ) {
                     $outcome = $c->{action} eq 'skip' ? 'skipped' : 'held';
                 }
+                elsif ( defined $c->{follows} && ( my ($not) = grep { ( $ended{$_} // '' ) ne 'done' } ref $c->{follows} ? @{ $c->{follows} } : $c->{follows} ) ) {
+                    # a change about another (a note after its write) is made only when that one was done
+                    $outcome = 'skipped';
+                    $entry{reason} = "change $not, which this one follows, ended " . ( $ended{$not} // 'not attempted' ) . '; nothing was sent';
+                }
                 elsif ( $c->{action} eq 'create' && $c->{unique_by}
                     && defined( my $have = $class->_existing( $client, $c ) ) )
                 {
@@ -338,7 +344,8 @@ sub apply ($class, $ctx, $plan, %opts) {
                         $ctx->audit->ready;
                         # id_ref: a write, call or custom change on a record an earlier change makes; its id is known now
                         my $resolved = { %$c, vals => _resolve_refs( $c->{vals}, \%refs ),
-                            ( defined $c->{id_ref} ? ( id => _resolve_refs( { '$ref' => $c->{id_ref} }, \%refs ) ) : () ) };
+                            ( defined $c->{id_ref} ? ( id => _resolve_refs( { '$ref' => $c->{id_ref} }, \%refs ) ) : () ),
+                            ( ref $c->{verify} eq 'HASH' ? ( verify => _resolve_refs( $c->{verify}, \%refs ) ) : () ) };
                         # the journal names the record an id_ref change acted on (a call has no later place to learn it)
                         $entry{id} //= $resolved->{id} if defined $c->{id_ref};
                         $entry{vals} = $orig{ $c->{seq} } ? _resolve_refs( $orig{ $c->{seq} }{vals}, \%refs ) : $resolved->{vals} if exists $c->{vals};
@@ -1697,9 +1704,10 @@ sub resume_plan ($class, $ctx, $journal_path, %o) {
     my @stale = $ctx->guard->with_scope( $scope, 'resume', sub { $class->_stale_changes( $ctx->client, \@carry, $ctx ) } );
     my %stale = map { $_ => 1 } @stale;
 
+    my %now;    # the number a carried change has in this plan
     for my $c (@carry) {
         if ( $stale{ $c->{seq} } ) {
-            $plan->add(
+            $now{ $c->{seq} } = $plan->add(
                 bucket => 'stale', action => 'hold', model => $c->{model}, id => $c->{id}, key => $c->{key},
                 reason => "$c->{model} $c->{id} changed since the plan was made; re-plan this row",
                 resumes => $c->{seq},
@@ -1709,8 +1717,28 @@ sub resume_plan ($class, $ctx, $journal_path, %o) {
         my %copy = %$c;
         delete $copy{$_} for qw(seq effects);
         $copy{vals}    = _subst_refs( $c->{vals}, \%made ) if exists $c->{vals};
+        $copy{verify}  = _subst_refs( $c->{verify}, \%made ) if ref $c->{verify} eq 'HASH';
+        # the record an id_ref names was made by the earlier run: its id now
+        if ( defined $c->{id_ref} && exists $made{ $c->{id_ref} } ) { $copy{id} = $made{ $c->{id_ref} }; delete $copy{id_ref} }
+        # follows: done in the earlier run, the condition holds; carried, it names its new number
+        if ( defined $c->{follows} ) {
+            my ( @still, $lost );
+            for my $s ( ref $c->{follows} ? @{ $c->{follows} } : $c->{follows} ) {
+                my $e = $outcome{$s};
+                next if $e && $e->{outcome} eq 'done';
+                if ( $now{$s} ) { push @still, $now{$s}; next }
+                $lost = "change $s, which this one follows, ended " . ( $e ? $e->{outcome} : 'not attempted' ) . ' in the earlier run and is not carried';
+                last;
+            }
+            if ($lost) {
+                $now{ $c->{seq} } = $plan->add( bucket => $c->{bucket}, action => 'skip', model => $c->{model}, key => $c->{key}, resumes => $c->{seq},
+                    ( $c->{support} ? ( support => 1 ) : () ), reason => $lost );
+                next;
+            }
+            if (@still) { $copy{follows} = @still == 1 ? $still[0] : \@still } else { delete $copy{follows} }
+        }
         $copy{resumes} = $c->{seq};
-        $plan->add(%copy);
+        $now{ $c->{seq} } = $plan->add(%copy);
     }
     $plan->note( "this run was applied by $other; you resume it as an administrator (" . $ctx->instance->{login} . ')' ) if defined $other;
     $plan->note($_) for @unknown_notes;

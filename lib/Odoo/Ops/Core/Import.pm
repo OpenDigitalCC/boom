@@ -10,6 +10,7 @@ use JSON::PP ();
 use Odoo::JSON ();
 
 use Odoo::Error;
+use Odoo::Ops::Chatter;
 use Odoo::Ops::Modules;
 use Odoo::Ops::Quiet qw(quiet_context);
 use Odoo::Ops;
@@ -123,6 +124,17 @@ C<mail_auto_subscribe_no_notify> (C<quiet>, default on; the set is
 L<Odoo::Ops::Quiet>), so a load leaves no chatter and sends no mail,
 the "You have been assigned to" mail of a task included.
 
+C<note> (a text) posts an internal note on each record the plan creates or
+updates, after that record's last change and in the same plan: a C<call> of
+the record's C<message_post> with the subtype Note (no follower notified, no
+mail; L<Odoo::Ops::Chatter>), a support change in bucket C<note>. A created
+record's note names it by the create's C<ref>. The runner posts a note only
+when the change it follows was done, so a row that was skipped, held, failed
+or whose record was found made since planning (C<unique_by>) gets none. A
+model without a chatter is refused C<refused/no-chatter> unless
+C<note_optional> is on: then the plan says so and the rows are written
+without a note.
+
 =cut
 
 sub op_name ($class) { 'core.import' }
@@ -136,6 +148,7 @@ sub buckets ($class) {
         { name => 'update', meaning => 'one record matched and a value differs' },
         { name => 'unchanged', meaning => 'one record matched and nothing differs' },
         { name => 'new-<model>', meaning => 'a related record named by rows that is absent is made first (model in create_missing; a support row)' },
+        { name => 'note', meaning => 'the internal note posted on a created or updated record after its write (note=; a support change, made only when the write was done)' },
     ];
 }
 sub holds ($class) {
@@ -166,6 +179,8 @@ sub params ($class) {
         archived => { type => 'str', default => 'hold', help => 'a key matching an archived record: hold (default) or update' },
         quiet   => { type => 'bool', default => 1, help => 'no chatter, no mail during the load' },
         limit   => { type => 'int', help => 'plan only the first N rows (a trial)' },
+        note    => { type => 'str', help => 'an internal note posted on each created or updated record after its write, in the same plan (no mail); skipped and held rows get none' },
+        note_optional => { type => 'bool', default => 0, help => 'a model without a chatter: write the rows without the note (the plan says so) instead of refusing' },
     };
 }
 sub read_scope  ($class) { {} }    # built per run from the model and its relations
@@ -182,6 +197,11 @@ sub scope_for ($self, $phase) {
     if ( $phase eq 'apply' ) {
         $s{$m}{$_} = 1 for qw(create write read);
         $s{$_}{create} = 1, $s{$_}{read} = 1 for keys %{ $self->{create_ok} // {} };
+        my $note = $self->param('note');
+        if ( defined $note && !ref $note && $note =~ /\S/ ) {
+            my %n = Odoo::Ops::Chatter::scope($m);
+            for my $nm ( keys %n ) { $s{$nm}{$_} = 1 for @{ $n{$nm} } }
+        }
     }
     return { map { $_ => [ sort keys %{ $s{$_} } ] } keys %s };
 }
@@ -211,6 +231,7 @@ sub plan ($self) {
     my $model = $self->_model_name;
     my $m     = $self->model($model);
     my $f     = eval { $m->fields } || Odoo::Ops::Modules->absent_model( $self->ctx, 'core.import', $model, $@ );
+    $self->_note_for( $model, $f );
     $self->{create_ok} = { map { $_ => 1 } @{ $self->param('create_missing') } };
     my $on_match = $self->param('on_match');
     Odoo::Error->throw( kind => 'usage', message => "core.import: on_match must be fill or overwrite, got '$on_match'" )
@@ -324,6 +345,7 @@ sub _plan_rows ($self, $model, $f, $keys, $rows, $on_match, $archived) {
 
     my $plan = $self->new_plan( input_count => scalar @$rows );
     $plan->note( "$model: " . scalar(@$rows) . ' rows, keyed by ' . join( '+', @$keys ) . "; on match: $on_match" );
+    $plan->note( 'note: ' . Odoo::Ops::Chatter::no_chatter_words($model) . '; the rows are written without it (note_optional)' ) if $self->{note_dropped};
     $plan->note( 'existing records considered: ' . scalar(@$existing) . ( $f->{active} ? ' (archived included)' : '' )
             . ( defined $scoped ? " (those of the $k1 values the rows name)" : '' ) );
     for my $ref ( sort keys %needed ) {
@@ -334,17 +356,31 @@ sub _plan_rows ($self, $model, $f, $keys, $rows, $on_match, $archived) {
     for my $d (@decisions) {
         $d->{context} = $ctx if $ctx && ( $d->{action} eq 'create' || $d->{action} eq 'write' );
         my $after = delete $d->{after_create};
-        $plan->add(%$d);
-        next if !$after;
+        my @row_changes = ( $plan->add(%$d) );
         # the clear, as its own change on the record just made, named in the plan
-        $plan->add(
+        push @row_changes, $plan->add(
             bucket => $d->{bucket}, action => 'write', model => $model, id_ref => $d->{ref}, key => $d->{key}, support => 1,
             vals => $after, ( $ctx ? ( context => $ctx ) : () ),
             line => "$model $d->{key}: after the create, clears " . join( ', ', sort keys %$after ) . ' (the row says empty; Odoo may have defaulted it)',
             reason => 'clears ' . join( ', ', sort keys %$after ) . ' on the record just made',
-        );
+        ) if $after;
+        # the note, after the record's last change, posted only when each change of the row was done
+        next if !defined $self->{note_html} || $d->{action} !~ /\A(?:create|write)\z/;
+        $plan->add( Odoo::Ops::Chatter::note_change( $self, model => $model, body => $self->{note_html}, key => "note:$d->{key}", support => 1,
+            follows => ( @row_changes == 1 ? $row_changes[0] : \@row_changes ),
+            ( $d->{action} eq 'create' ? ( id_ref => $d->{ref}, name => "made from $d->{key}" ) : ( id => $d->{id} ) ) ) );
     }
     return $plan;
+}
+
+# note=: its HTML when the model has a chatter; a model without one is refused unless note_optional
+sub _note_for ($self, $model, $f) {
+    my $text = $self->param('note');
+    return if !defined $text || ref $text || $text !~ /\S/;
+    return $self->{note_html} = Odoo::Ops::Chatter::body_html($text) if Odoo::Ops::Chatter::has_chatter($f);
+    return $self->{note_dropped} = 1 if $self->param('note_optional');
+    Odoo::Error->throw( kind => 'refused', code => 'no-chatter', message => 'core.import: ' . Odoo::Ops::Chatter::no_chatter_words($model),
+        fix => 'leave note out, or pass --set note_optional=1 to write the rows without the note' );
 }
 
 # a row's composite key. A many2one part is resolved to the id Odoo's own
@@ -477,7 +513,8 @@ sub _decide ($self, $model, $f, $keys, $row, $index, $by_id, $seen, $on_match, $
         return {
             bucket => 'create', action => 'create', model => $model, key => "src:$row->{key}", vals => \%phys,
             ( defined $uniq ? ( unique_by => $uniq ) : () ),
-            ( %after ? ( ref => "made:$row->{key}", after_create => \%after ) : () ),
+            ( %after || defined $self->{note_html} ? ( ref => "made:$row->{key}" ) : () ),
+            ( %after ? ( after_create => \%after ) : () ),
         };
     }
 
