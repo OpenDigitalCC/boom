@@ -72,8 +72,8 @@ One JSON object per line, one response per request.
     {"id":..., "ok":true,  "result":{...}}
     {"id":..., "ok":false, "error":{"kind","code","message","fix"}}
 
-C<phase> is C<run>, C<check>, C<apply>, C<revert>, C<resume> or C<approve>
-(L<Odoo::Ops::Service>). A key is never sent: a request names a C<label> of the
+C<phase> is C<run>, C<check>, C<apply>, C<revert>, C<resume>, C<approve> or
+C<run-apply> (L<Odoo::Ops::Service>); the health verb's C<phases> lists them. A key is never sent: a request names a C<label> of the
 C<credentials> the daemon's config lists, and a session id is used for that
 request only.
 
@@ -1075,6 +1075,8 @@ sub _health ($self) {
         packs     => $packs,
         packs_refused => $refused,
         credentials => [ 'conn', sort grep { $_ ne 'conn' } keys %{ $self->{conf}{credentials} } ],
+        # what a request may ask for, so a caller can tell whether this daemon offers run-apply
+        phases    => [ Odoo::Ops::Service->phases ],
     };
 }
 

@@ -46,7 +46,8 @@ Odoo::Ops::Service - the requests oom-ops and oomd both answer, in one place
 
 Everything a request does that is not printing: plan a write or read a report
 (C<run>, C<check>), apply an approved plan (C<apply>), record an approval
-(C<approve>), plan an undo (C<revert>) or the rest of a run (C<resume>).
+(C<approve>), plan an undo (C<revert>) or the rest of a run (C<resume>), or plan,
+approve and apply one write in one request (C<run-apply>).
 C<oom-ops> calls it in its own process and prints what comes back;
 L<oomd|Odoo::Ops::Daemon> calls it in a worker and sends what comes back over
 its socket as one JSON line. The same code answers both, so the guard, the
@@ -54,10 +55,10 @@ plans, the journals, the audit and the refusals are the same whichever way a
 request came.
 
 A request is a hash: C<op>, C<phase> (C<run>, C<check>, C<apply>, C<revert>,
-C<resume>, C<approve>), C<params>, C<credential> (C<< { label => 'conn' } >> or
+C<resume>, C<approve>, C<run-apply>), C<params>, C<credential> (C<< { label => 'conn' } >> or
 C<< { session => $id } >>, daemon mode), C<actor>, C<plan> or C<journal> (a
 path, or a run id for a plan), C<check> (on revert and resume), C<options>
-(apply: C<continue_on_error batch stop_after only>), C<note> (approve),
+(apply and run-apply: C<continue_on_error batch stop_after only>), C<note> (approve and run-apply),
 C<secrets> (an operation applied at once, C<core.credential>), C<instance>
 (C<< { url, db } >> the caller means), C<idem> and C<id> (the caller's request id).
 
@@ -69,6 +70,20 @@ it was applied (nothing is sent to Odoo again). The same key with another
 operation or other parameters is refused C<refused/idem-mismatch>, naming the
 run; a key from another login never answers this one; a key is free again when
 its run is closed, withdrawn or removed. See L<Odoo::Ops::Runs>, C<idem_claim>.
+
+C<run-apply> is the three requests of a caller that approves its own plan at once
+(C<run>, C<approve>, C<apply>) in one: the fields of a C<run> plus C<note>,
+C<options> and C<idem>, which it requires (C<usage> without it). It plans as
+C<run> does (the plan in its run folder), approves as C<approve> does (the same
+record, actor and note, and instance check) and applies as C<apply> does
+(C<result.json>), and answers C<apply>'s answer with C<run_id>, C<fingerprint>
+and C<approval> (the record's C<id>, C<state>, C<approval>, C<expires>) beside
+it; a plan with nothing to do answers C<kind: nothing> and is not approved. A
+config without C<runs_dir> or C<allow_writes = 1>, a read and an operation
+applied at once are refused before anything is planned. The key binds the
+whole request: a repeat is the first answer (C<repeat: 1>), whichever step the
+first reached, and nothing is sent to Odoo again; a key bound by a C<run>,
+C<approve> or C<apply> is C<refused/idem-phase>, naming that phase.
 
 C<execute> answers a hash whose C<kind> says what it is (C<plan>, C<report>,
 C<now>, C<needs-secrets>, C<result>, C<approved>, C<nothing>) and dies with an
@@ -232,7 +247,17 @@ sub from_wire ($class, $res) { return Odoo::Ops::Wire->from_wire($res) }
 
 # ---- one request -----------------------------------------------------------------------------
 
-my %PHASE = map { $_ => 1 } qw(run check apply revert resume approve);
+my @PHASES = qw(run check apply revert resume approve run-apply);
+my %PHASE  = map { $_ => 1 } @PHASES;
+
+=head2 phases
+
+The phases a request may name, in the order the protocol lists them. The daemon's health answer carries them
+(C<phases>), so a caller can tell whether this OOM offers C<run-apply>.
+
+=cut
+
+sub phases ($class) { return @PHASES }
 
 sub execute ($self, $req) {
     local $self->{live_session};
@@ -249,14 +274,14 @@ sub _execute ($self, $req) {
     Odoo::Error->throw( kind => 'usage', message => "request version $req->{v} is not understood; this daemon speaks v1", fix => 'send "v":1' )
         if defined $req->{v} && $req->{v} ne '1';
     my $phase = $req->{phase} // 'run';
-    Odoo::Error->throw( kind => 'usage', message => "unknown phase '$phase'", fix => 'phase is one of run, check, apply, revert, resume, approve' )
+    Odoo::Error->throw( kind => 'usage', message => "unknown phase '$phase'", fix => 'phase is one of ' . join( ', ', @PHASES ) )
         if !$PHASE{$phase};
     my $idem = $req->{idem};
     if ( defined $idem ) {
         Odoo::Error->throw( kind => 'usage', message => 'idem: the key is up to 128 printable characters',
             fix => 'give a key you made for the request, such as a UUID' ) if ref $idem || $idem !~ /\A[\x20-\x7e]{1,128}\z/;
-        Odoo::Error->throw( kind => 'usage', message => "idem is for run, apply and approve; a $phase has no repeat to guard",
-            fix => 'send the key with the run, apply or approve of the request' ) if $phase !~ /\A(?:run|apply|approve)\z/;
+        Odoo::Error->throw( kind => 'usage', message => "idem is for run, apply and approve (and run-apply); a $phase has no repeat to guard",
+            fix => 'send the key with the run, apply, approve or run-apply of the request' ) if $phase !~ /\A(?:run|apply|approve|run-apply)\z/;
         Odoo::Ops::Trail->note( idem => $idem );
     }
     $self->_instance_ok($req) if $self->{mode} ne 'local';
@@ -268,6 +293,7 @@ sub _execute ($self, $req) {
     return $self->_apply($req)   if $phase eq 'apply';
     return $self->_approve($req) if $phase eq 'approve';
     return $self->_revert($req)  if $phase eq 'revert';
+    return $self->_run_apply($req) if $phase eq 'run-apply';
     return $self->_resume($req);
 }
 
@@ -571,7 +597,7 @@ sub _run ($self, $req, %o) {
 
     if ( blessed($out) && $out->isa('Odoo::Ops::Plan') ) {
         my $res = $self->_emit_plan( $out, $ctx, $check, $dir, ( $idem ? ( idem => $idem ) : () ) );
-        $claim->bind( $res->{run_id}, $idem->{request} ) if $claim && defined $res->{run_id};
+        $claim->bind( $res->{run_id}, $idem->{request}, 'run' ) if $claim && defined $res->{run_id};
         return $res;
     }
 
@@ -661,7 +687,7 @@ sub _idem_bind ($self, $req, $ctx, $dir) {
         message => "run $id was made with another idem key; '$key' is not its key",
         fix => 'send the key the run was made with, or none' )
         if $has && $has->{key} ne $key;
-    $claim->bind( $id, $has ? $has->{request} : undef );
+    $claim->bind( $id, ( $has ? $has->{request} : undef ), $req->{phase} );
     Odoo::Ops::Runs->set_idem( $dir, { key => $key, owner => $claim->owner, request => ( $has ? $has->{request} : undef ) } ) if !$has;
     return $claim;
 }
@@ -800,6 +826,71 @@ sub _resume ($self, $req) {
     my $check = $req->{check} ? 1 : 0;
     my $dir = $check ? undef : $ctx->run_dir( $plan->op );
     return $self->_emit_plan( $plan, $ctx, $check, $dir );
+}
+
+# ---- run-apply: plan, approve and apply in one request (docs/specs/core-67.md) ----------------------------
+
+# The three requests of an immediate write, made by their own code in one request: the plan is written to its run
+# folder as run writes it, approved as approve approves (the same record, actor and note, and instance check),
+# applied as apply applies (the same options, result.json). One key, required, binds the whole: the claim is held
+# from before the plan to the end, so a repeat (also one sent while the first runs) waits and gets the first answer.
+sub _run_apply ($self, $req) {
+    my $key = $req->{idem};
+    Odoo::Error->throw( kind => 'usage', message => 'run-apply needs idem: one key binds the plan, the approval and the apply',
+        fix => 'give a key you made for the request, such as a UUID' ) if !defined $key;
+    my $name = $req->{op};
+    Odoo::Error->throw( kind => 'usage', message => 'run-apply needs an operation name', fix => 'oom-ops list names the operations' )
+        if !defined $name || ref $name || !length $name;
+    my $class = Odoo::Ops::Registry->new->class_for($name);
+    Odoo::Error->throw( kind => 'usage', message => "run-apply: $name " . ( $class->immediate ? 'is applied at once' : 'is a read' ) . ' and makes no plan to approve',
+        fix => 'send it with phase run' ) if $class->immediate || !$class->writes;
+    # what approve and apply refuse whatever the plan says is refused before anything is planned or written
+    my $root = $self->_runs_root;
+    Odoo::Error->throw( kind => 'refused', code => 'read-only', message => 'this config does not allow writes (allow_writes = 1 is required)',
+        fix => 'add allow_writes = 1 to the config you apply with, if this instance may be written' ) if !$self->{config}->allow_writes;
+    my $ctx = $self->context($req);
+    my $params = ref $req->{params} eq 'HASH' ? Odoo::Ops::File->from_wire( { %{ $req->{params} } } ) : {};
+    my $digest = Odoo::Ops::Runs->request_digest( 'run-apply',
+        { op => $name, params => $params, note => $req->{note}, options => ( ref $req->{options} eq 'HASH' ? $req->{options} : {} ) } );
+    my $claim = Odoo::Ops::Runs->idem_claim( $root, instance => $ctx->instance, owner => $self->_owner( $req, $ctx ), key => $key );
+    if ( my $run = $claim->run ) {
+        my $was = $claim->phase // '';
+        Odoo::Error->throw( kind => 'refused', code => 'idem-phase',
+            message => "idem '$key' was bound by " . ( length $was ? "a $was request" : 'a run, approve or apply request' ) . " (run $run->{id}); run-apply takes a key of its own",
+            fix => 'a key belongs to one way of writing: give run-apply a new key, or carry on the three requests with this one' )
+            if $was ne 'run-apply';
+        Odoo::Error->throw( kind => 'refused', code => 'idem-mismatch',
+            message => "idem '$key' belongs to run $run->{id} ($run->{op}), which was a different request",
+            fix => 'a key means one request: give this request a key of its own, or repeat the first one exactly' )
+            if ( $claim->request // '' ) ne $digest;
+        return $self->_run_apply_answer( $ctx, $run, $key );
+    }
+    my $planned = $self->_run( { %$req, phase => 'run', idem => undef }, check => 0 );
+    my $dir = dirname( $planned->{path} );
+    my $id  = $planned->{run_id};
+    # the key is the run's from here: a repeat after any later step answers from this run
+    Odoo::Ops::Runs->set_idem( $dir, { key => $key, owner => $claim->owner, request => $digest } );
+    $claim->bind( $id, $digest, 'run-apply' );
+    Odoo::Ops::Trail->note( run => $id );
+    my $fp = $planned->{plan}->fingerprint;
+    return { kind => 'nothing', dir => $dir, run_id => $id, fingerprint => $fp, idem => $key } if _is_nothing($dir);
+    my $ap  = $self->_approve( { plan => $planned->{path}, note => $req->{note} } );
+    my $res = $self->_apply( { %$req, phase => 'apply', plan => $planned->{path}, idem => undef } );
+    return { %$res, run_id => $id, fingerprint => $fp, approval => $ap->{record}, idem => $key };
+}
+
+# The first answer again, from the run the key made; nothing is planned, approved or applied
+sub _run_apply_answer ($self, $ctx, $run, $key) {
+    my $dir = File::Spec->catdir( $self->_runs_root, $run->{id} );
+    if ( ( $run->{state} // '' ) eq 'nothing' ) {
+        Odoo::Ops::Trail->note( repeat => 1, run => $run->{id} );
+        return { kind => 'nothing', dir => $dir, run_id => $run->{id}, fingerprint => $run->{fingerprint}, idem => $key, repeat => 1 };
+    }
+    Odoo::Ops::Trail->note( run => $run->{id} );
+    my $res = $self->_idem_answer( $ctx, $run, $key );
+    # the approval as the first answer gave it: approve_plan leaves a run it approves approved
+    my $ap = $run->{approval} ? { id => $run->{id}, state => 'approved', approval => $run->{approval}, expires => $run->{expires} } : undef;
+    return { %$res, fingerprint => $run->{fingerprint}, approval => $ap };
 }
 
 

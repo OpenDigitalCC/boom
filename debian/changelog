@@ -1,3 +1,16 @@
+libodoo-oom-perl (0.65) UNRELEASED; urgency=medium
+
+  * core-67: a daemon request with phase `run-apply` plans, approves and applies one write in one request, for a caller that approves its own plan at once
+    (lazysite's `apply: immediate`; docs/specs/core-67.md). The fields of a `run` plus `note`, `options` and `idem`, which is required. It runs the code of
+    `run`, `approve` and `apply`: the plan in its run folder, the same approval record (actor, note, fingerprint, instance check), the same options and
+    `result.json`; the answer is apply's with `run_id`, `fingerprint` and `approval`; a plan with nothing to do answers `kind: nothing` and is not approved.
+    A read, an operation applied at once, and a config without `runs_dir` or `allow_writes = 1` are refused before anything is planned. The key binds the
+    whole request (a repeat is the first answer); a key bound by a `run`, `approve` or `apply` is `refused/idem-phase`, and the `.idem` registry records the
+    phase that bound a key. The trail has one `command: run-apply` line. The daemon's health answer lists `phases`. `run`, `approve` and `apply` are unchanged.
+    - `t/207-core-67.t` (offline).
+
+ -- Stuart Mackintosh <sjm@opendigital.cc>  Mon, 14 Dec 2026 21:00:00 +0000
+
 libodoo-oom-perl (0.64) trixie; urgency=medium
 
   * shop-64 piece 1: `shop.catalogue` rows carry `free_qty`, the first variant's free stock in the website's warehouse (context `warehouse` on 16,

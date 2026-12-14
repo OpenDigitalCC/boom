@@ -440,6 +440,7 @@ refused/not-a-plan  the file is a result, not a plan                give the pla
 refused/changed-since-plan  an attached file changed after planning  plan again
 refused/blob        a large value the plan holds by reference (blobs/ in its run folder) is missing or changed  plan again
 refused/idem-mismatch  the idem key belongs to a run made by another request (other operation, parameters or run)  give this request a key of its own
+refused/idem-phase     the idem key of a run-apply was bound by a run, approve or apply (the three-request way)  give run-apply a key of its own
 refused/scope       an operation reached outside its declared scope a defect: report it, do not work around it
 refused/backorder-choice  stock: a validation opened the backorder wizard and no backorder was chosen; apply holds the change and names the moves short  validate again with backorder=create or backorder=cancel
 refused/expiry-choice  stock.validate: a validation opened the expiry wizard and allow_expired was not given; apply holds the change and the staged quantities are put back  validate again with allow_expired=1 if the expired lot may go

@@ -14,8 +14,8 @@ my $guide = 'docs/AGENT-GUIDE.md';
 ok( -f $guide, 'docs/AGENT-GUIDE.md exists' ) or BAIL_OUT('no guide');
 my $text = do { open my $fh, '<:encoding(UTF-8)', $guide or die $!; local $/; <$fh> };
 my @lines = split /\n/, $text, -1;
-# The guide keeps to 992 lines (docs/specs/guide-11.md; 990 until shop-59 tabled two codes): it states OOM as it stands and holds no record of how it got here.
-cmp_ok( scalar(@lines), '<', 992, 'under 992 lines' );
+# The guide keeps to 993 lines (docs/specs/guide-11.md; 990 until shop-59 tabled two codes, 992 until core-67 tabled idem-phase): it states OOM as it stands and holds no record of how it got here.
+cmp_ok( scalar(@lines), '<', 993, 'under 993 lines' );
 like( $text, qr/\A---\ntitle: ".+"\nsubtitle: ".+"\nbrand: plain\n---\n/, 'the house front matter' );
 unlike( $text, qr/\x{2014}/, 'no em-dashes' );
 

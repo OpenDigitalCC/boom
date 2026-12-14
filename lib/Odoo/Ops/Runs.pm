@@ -236,7 +236,9 @@ holds the lock until it is dropped, so two requests with one key are answered
 one after the other. C<< $claim->run >> is the record of the run the key
 belongs to, or undef when the key is free (never used, its run removed, or its
 run closed or withdrawn); C<< $claim->request >> is the digest of the request
-that made it. C<< $claim->bind($run_id, $request) >> writes the key against a run.
+that made it, and C<< $claim->phase >> the phase of the request that bound it (C<run>, C<approve>, C<apply> or
+C<run-apply>; undef for a key bound before 0.65). C<< $claim->bind($run_id, $request, $phase) >> writes the key
+against a run.
 
 =cut
 
@@ -266,7 +268,7 @@ sub idem_claim ($class, $root, %o) {
         $run = $idx if $idx && ( $idx->{state} // '' ) !~ /\A(?:closed|withdrawn)\z/;
     }
     return bless { fh => $fh, path => $path, key => $o{key}, owner => $o{owner}, run => $run,
-        request => ( $run ? $rec->{request} : undef ), dir => $root }, 'Odoo::Ops::Runs::Claim';
+        request => ( $run ? $rec->{request} : undef ), phase => ( $run ? $rec->{phase} : undef ), dir => $root }, 'Odoo::Ops::Runs::Claim';
 }
 
 =head2 Odoo::Ops::Runs->set_idem($dir, \%idem)
@@ -779,12 +781,13 @@ sub run     ($self) { $self->{run} }
 sub request ($self) { $self->{request} }
 sub key     ($self) { $self->{key} }
 sub owner   ($self) { $self->{owner} }
+sub phase   ($self) { $self->{phase} }
 
-sub bind ($self, $run_id, $request) {
+sub bind ($self, $run_id, $request, $phase = undef) {
     my $fh = $self->{fh};
     seek $fh, 0, 0;
     truncate $fh, 0;
-    print {$fh} Odoo::Ops::json()->encode( { run => $run_id, request => $request, key => $self->{key} } ), "\n";
+    print {$fh} Odoo::Ops::json()->encode( { run => $run_id, request => $request, key => $self->{key}, ( defined $phase ? ( phase => $phase ) : () ) } ), "\n";
     $fh->flush;
     return $self;
 }
