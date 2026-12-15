@@ -3409,7 +3409,9 @@ irreversible: a validated picking is undone by a return, a separate
 write. From Odoo 18 the delivery of a two-step warehouse does not
 exist until the pick is validated (a push rule makes it); an order with
 one open pick and no delivery plans through the pick and apply finds the
-delivery it made.
+delivery it made. The invariant `lot-totals-internal` judges a dispatch:
+the change names one picking, and the apply reports both it validated,
+so the stock the delivery takes out of internal locations is expected.
 
 `stock.link_stranded` repairs what staff leave behind when they add a
 line to a pick that is already done (SA3): a done move into output with
@@ -3502,7 +3504,14 @@ expects that lot's internal total 24 higher; a delivery of 10 expects
 it 10 lower; anything else is a violation (a receipt of 24 that leaves
 the total 48 higher, a delivery that moves a lot it did not carry).
 The rows are read before and after the apply, so a row done before
-counts for nothing. The plan's scope gains `search_read` on the row
+counts for nothing; a picking the apply made (a delivery made by
+validating its pick, a backorder) has no rows before, and every done
+row of it counts. A `custom` change names one record; its handler
+reports the other pickings it validated or Odoo made as `touched`
+(`[ { model, id, name } ]`, kept in the journal entry) or `created`,
+and the runner reads their rows too: `stock.dispatch` reports the pick
+and the delivery it validated and any backorder, `stock.validate` the
+backorder it made. The plan's scope gains `search_read` on the row
 and place models; a plan saved without it is applied and the invariant
 is marked `skipped`. A crossings row of the result carries `expected`
 (`change`, `in`, `out` and the two labels) and each changed group its

@@ -72,11 +72,19 @@ pickings and each sale line's C<qty_delivered> (SC1: the delta is the
 paper quantity). A dispatch is irreversible: a validated picking is
 undone by a return, a separate write.
 
+The change names one picking (the delivery, or the pick when the
+delivery is made by validating it). The apply reports every picking it
+validated, and a backorder of one if Odoo made it, as C<touched>
+(C<< [ { model, id, name } ] >>), so the invariant C<lot-totals-internal>
+counts what each carried across the internal boundary.
+
 =cut
 
 sub op_name ($class) { 'stock.dispatch' }
 sub summary ($class) { 'Plan the recording of dispatches that left without being recorded: stage, validate, backdate, note' }
 sub pack    ($class) { 'stock' }
+# a dispatch moves quants: the stock.quant invariants judge it
+sub models_touched ($class, $c) { ( $c->{model}, qw(stock.move stock.move.line stock.quant) ) }
 # What a plan of this operation sorts rows into (oom-ops describe prints them;
 # t/99-declared-buckets.t checks them against what the tests plan).
 sub buckets ($class) {
@@ -138,7 +146,7 @@ my $EPS = 0.001;
 sub _apply_calls ($self, $expired) {
     my $m = sub ($l) { $self->physical_model($l) };
     return (
-        ( map { [ $m->('picking'), $_ ] } qw(read write action_assign button_validate message_post) ),
+        ( map { [ $m->('picking'), $_ ] } qw(read search_read write action_assign button_validate message_post) ),
         ( map { [ $m->('move'), $_ ] } qw(read search write) ),
         ( map { [ $m->('move_line'), $_ ] } qw(search search_read create write unlink) ),
         [ $m->('sale_line'), 'read' ],
@@ -702,7 +710,11 @@ sub _apply ($class, $client, $p, $v, $did) {
     }
     $after{reservations_released} = $v->{reservations_released};
     $after{wizards} = { map { $names{$_} => $wizards{$_} } keys %wizards };
-    return { id => $did_, after => ( $ok ? \%after : undef ), returned => join( ', ', map { $names{$_} } @validated ) };
+    # every picking validated, and any backorder Odoo made of one: the change names only one of them
+    my $pm = $p->model_name('picking');
+    my $bos = $picking->search_read( [ [ $f->( picking => 'backorder' ), 'in', [@validated] ] ], [ 'id', $f->( picking => 'name' ) ], order => 'id' );
+    my @touched = ( ( map { +{ model => $pm, id => 0 + $_, name => $names{$_} } } @validated ), ( map { +{ model => $pm, id => $_->{id}, name => $_->{ $f->( picking => 'name' ) } } } @$bos ) );
+    return { id => $did_, after => ( $ok ? \%after : undef ), returned => join( ', ', map { $names{$_} } @validated ), touched => \@touched };
 }
 
 # Replace the move's open lines with the plan's lines, each with its done quantity.

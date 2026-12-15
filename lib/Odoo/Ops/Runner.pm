@@ -246,6 +246,8 @@ sub apply ($class, $ctx, $plan, %opts) {
             $ended{ $c->{seq} } = $outcome;
             my $secret = delete $entry->{secret};
             $touch->( $c->{model}, $entry->{id} ) if $c->{model} && !ref $entry->{id};
+            # a custom change names one record; the others it validated or Odoo made (a dispatch's pick and delivery, a backorder) count as well
+            $touch->( $_->{model}, $_->{id} ) for grep { ref $_ eq 'HASH' && $_->{model} && !ref $_->{id} } map { ref $_ eq 'ARRAY' ? @$_ : () } $entry->{created}, $entry->{touched};
             $refs{ $c->{ref} } = $entry->{id} if $outcome eq 'done' && defined $c->{ref};
             if ( $outcome eq 'done' ) {
                 my %made = ( create => \%created, write => \%written, unlink => \%unlinked );
@@ -766,6 +768,8 @@ sub _do_change ($class, $client, $c, $entry, $ctx = undef) {
         $entry->{reported} = $out->{reported} if defined $out->{reported};
         # what Odoo made as a side effect of the method (core.action, core.wizard): [ { model, id, name, state } ]
         $entry->{created} = $out->{created} if ref $out->{created} eq 'ARRAY' && @{ $out->{created} };
+        # the records the change validated besides the one it names: [ { model, id, name } ], read by the invariants' crossings
+        $entry->{touched} = $out->{touched} if ref $out->{touched} eq 'ARRAY' && @{ $out->{touched} };
         return $out->{after};
     }
     if ( $action eq 'call' ) {

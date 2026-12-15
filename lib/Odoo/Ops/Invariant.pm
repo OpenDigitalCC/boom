@@ -66,7 +66,11 @@ each from inside to outside; a row between two inside places, or two
 outside ones, counts for nothing. The rows are those of the records
 of model C<of> the apply wrote or made (a receipt or a delivery it
 validated), read before and after the apply, so a row that was done
-before counts for nothing. The rows are grouped by the sum's
+before counts for nothing; a record the apply made has no rows before,
+so each of its done rows counts. A custom change names one record; the
+runner adds the others its handler reports (C<touched> and C<created>,
+rows of C<< { model, id } >>), so a dispatch's pick and delivery are
+both read. The rows are grouped by the sum's
 C<group_by> fields, which the row model must carry under the same
 names. An apply that touched no such record expects every total
 unchanged, as C<unchanged> does. A failing row carries C<expected>

@@ -54,6 +54,8 @@ The last two are read from the picking as it stands; if Odoo asks at apply
 what the plan did not expect, the change is held then (the staged quantities
 are put back), never answered for the caller. The answer, per picking, is the
 state after, the backorder it made (id and name) and the wizards answered.
+The backorder is also reported as C<touched>, so the invariant
+C<lot-totals-internal> reads its lines with the picking's.
 
 A validated picking is undone by a return, which is a separate operation: the
 revert of this one is refused, saying so.
@@ -232,7 +234,10 @@ sub apply_custom ($class, $client, $c) {
     my @bo = map { { id => $_->{id}, name => $_->{ $f->( picking => 'name' ) } } } @$bos;
     my $ok = $after && $after->{state} eq 'done';
     my %answer = ( picking => $pid, name => $now->{name}, state => $after ? $after->{state} : undef, backorders => \@bo, wizards => $wizards );
-    return { id => $pid, after => $ok ? { name => $after->{name}, state => $after->{state}, backorders => \@bo, wizards => $wizards } : undef, returned => \%answer };
+    # the backorders are pickings this apply brought into being: the invariants' crossings read them with the one it names
+    my $pm = $p->model_name('picking');
+    return { id => $pid, after => $ok ? { name => $after->{name}, state => $after->{state}, backorders => \@bo, wizards => $wizards } : undef, returned => \%answer,
+        ( @bo ? ( touched => [ map { +{ model => $pm, id => $_->{id}, name => $_->{name} } } @bo ] ) : () ) };
 }
 
 =head2 undo_custom($journal_entry)
