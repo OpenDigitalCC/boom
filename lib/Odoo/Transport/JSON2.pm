@@ -12,7 +12,7 @@ use Odoo::JSON ();
 use Odoo::Error;
 use Odoo::Transport;
 
-our $VERSION = '0.64';
+our $VERSION = '0.65';
 
 =head1 NAME
 

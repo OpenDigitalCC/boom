@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.65) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.65) trixie; urgency=medium
 
   * core-66: `core.note` (new): an internal note on records of any model with a chatter, through the model's own `message_post` with the subtype
     `mail.mt_note` (no follower notified, no mail), planned then applied, read back, reverted by emptying it; a model without a chatter is
