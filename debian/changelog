@@ -8,6 +8,10 @@ libodoo-oom-perl (0.66) UNRELEASED; urgency=medium
     the apply counts each of its done lines. Checked and unchanged: `stock.transfer`, `stock.relocate` and `stock.net` (one picking, made and
     named by the apply), `stock.link_stranded` and `stock.cancel` (validate nothing), `stock.adjust` (no picking).
     - `t/209-stock-68.t` (offline); `t/210-stock-68-live.t` (live, `ODOO_OOM_LIVE_STOCK68=1`, set by `scripts/live-proof.sh`).
+  * `t/88-stock-dispatch-live.t` cleans up after itself, as `t/210` does: its six orders cancelled (`action_cancel` with `disable_cancel_warning`,
+    which cancels their open pickings and the draft down-payment invoice), the stock left counted back to zero with `stock.adjust`,
+    `delivery_steps` and the acting user's email put back, the product and customer archived, and checks that no order, picking or move line
+    of the run is left open; in END on a run that stops early too. Before, every run left its orders confirmed and their stock reserved.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 15 Dec 2026 08:42:32 +0000
 

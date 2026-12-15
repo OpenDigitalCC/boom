@@ -3429,3 +3429,18 @@ The shop18 step rerun alone with the proof's environment (`packs/shop/t/20-shop-
 ## stock-68 dispatch crossings (15/12/2026)
 
 Branch `stock68`, on the test cluster aidev-ctr-1 through `scripts/live-proof.sh`, 15/12 about 08:40 UTC: `t/210-stock-68-live.t` (gated by `ODOO_OOM_LIVE_STOCK68=1`, set by `scripts/live-proof.sh`) 17/17 on 16 (demo16) and 17/17 on 19 (demo19). The stock-6 chain seeded under a stamp (warehouse set to `pick_ship`, a lot-tracked product with 100 in stock, a confirmed sale order of 60) and dispatched with `stock.dispatch` (paper 60 of the lot): on 16 the change names the delivery, on 19 the pick (the delivery is made by validating it). Both applied ok; `lot-totals-internal` judged the dispatch and held, expecting -60 (in 0, out 60), and the internal total fell by 60 (16: 11788 to 11728; 19: 4367.5 to 4307.5); the journal entry's `touched` names both pickings of the order, both `done`. Cleanup: the 40 left counted back to zero with `stock.adjust`, the order cancelled (`action_cancel` with `disable_cancel_warning`, read back `cancel`), no move line of the product left open, `delivery_steps` put back, the product archived. Not run: `t/88-stock-dispatch-live.t` (it leaves confirmed orders it does not cancel); 17 and 18 (the spec names 16 and 19).
+
+## t/88 cleans up after itself (15/12/2026)
+
+`t/88-stock-dispatch-live.t` left its six confirmed orders a run (and their reserved stock) on the instance, the drift that starved the shop18 test in the 0.65 proof. It now cleans up as `t/210-stock-68-live.t` does, at the end and in END on a run that stops early: every order cancelled (`action_cancel` with `disable_cancel_warning`, which cancels their open pickings and the draft down-payment invoice), the stock left counted back to zero with `stock.adjust`, `delivery_steps` and the acting user's email put back, the product and the customer archived, and checks that every order is `cancel`, the invoice `cancel`, no picking of the run open, nothing reserved and no stock left in an internal location.
+
+On the test cluster aidev-ctr-1, `ODOO_OOM_LIVE_STOCK=1 ./scripts/live-proof.sh <series> t/88-stock-dispatch-live.t`, 15/12 17:48 to 17:52 UTC, one series at a time: 53/53 on 16 (demo16, stamp OOMD56927) and 53/53 on 19 (demo19, stamp OOMD57012), PASS. Read back after each run (`tmp/t88-leftovers.pl`, read only): the run's six orders `cancel`, its invoice `cancel`, its pickings done or cancelled (16: 6 done, 6 cancel; 19: 6 done, 3 cancel), its product archived with 0 in internal locations. The counts of what earlier t/88 runs left (orders with an `OOMD` customer reference, pickings of an `OOMD` customer), before and after:
+
+```datatable
+columns: Series | confirmed orders before | after | open pickings before | after
+---
+16 | 283 | 283 | 296 | 296
+19 | 108 | 108 | 64 | 64
+```
+
+Those 283 and 108 orders (and their 220 and 41 open move lines) are from runs before this change; the test cleans only what it makes, and they are left as they are. Offline suite: 248 files, 17,785 tests, PASS.

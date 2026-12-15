@@ -13,7 +13,13 @@ use JSON::PP ();
 # and the delivery), then a paper row whose lots differ from what Odoo
 # reserved. It dispatches, asserts, then reproduces SA3 by adding a line to the
 # done pick by hand and links it. Gated like t/94: an ops config with
-# allow_writes = 1 and ODOO_OOM_LIVE_STOCK=1.
+# allow_writes = 1 and ODOO_OOM_LIVE_STOCK=1. Cleanup, at the end and in END
+# on a run that stops early, as t/210 does: every order cancelled (action_cancel
+# with disable_cancel_warning, which also cancels their open pickings and the
+# draft invoice), the stock left counted back to zero with stock.adjust,
+# delivery_steps and the acting user's email put back, the product and the
+# customer archived; a final check that no order, picking or move line of the
+# run is left open.
 
 my $conf_path = $ENV{ODOO_OOM_OPS_CONF} // '';
 plan skip_all => 'set ODOO_OOM_OPS_CONF to an ops config for a disposable Odoo' if !-r $conf_path;
@@ -48,15 +54,22 @@ plan skip_all => 'stock, sale_stock and product_expiry are not all installed' if
 # --- seed ------------------------------------------------------------------------------
 my $stamp = 'OOMD' . substr( time, -5 );
 my $t0 = time;
+my $T = JSON::PP::true;
+# what the run made, for the cleanup (declared before END, which closes over them)
+my ( $uid, $had_email, $wh, $was_steps, $p1, $cust, @orders, $cleaned );
+END {
+    # a run that stopped early: what it made is put back the same way
+    cleanup() if $odoo && $wh && !$cleaned;
+}
 # SA1: the acting user needs an email address for a validation that posts
-my $uid = $odoo->uid;
+$uid = $odoo->uid;
 my $me = $odoo->model('res.users')->read_one( $uid, [ 'email', 'partner_id' ] );
-my $had_email = $me->{email} ? 1 : 0;
+$had_email = $me->{email} ? 1 : 0;
 $odoo->model('res.users')->write( $uid, { email => "oom-$stamp\@example.invalid" } ) if !$had_email;
 diag( $had_email ? 'the acting user has an email address' : 'the acting user had NO email address; one was written for the run' );
 
-my ($wh) = @{ $odoo->model('stock.warehouse')->search_read( [], [ 'lot_stock_id', 'wh_output_stock_loc_id', 'delivery_steps' ] ) };
-my $was_steps = $wh->{delivery_steps};
+($wh) = @{ $odoo->model('stock.warehouse')->search_read( [], [ 'lot_stock_id', 'wh_output_stock_loc_id', 'delivery_steps' ] ) };
+$was_steps = $wh->{delivery_steps};
 $odoo->model('stock.warehouse')->write( $wh->{id}, { delivery_steps => 'pick_ship' } );
 $odoo->model('stock.location')->write( $wh->{wh_output_stock_loc_id}[0], { active => JSON::PP::true } );
 my $stock  = $wh->{lot_stock_id}[0];
@@ -66,7 +79,7 @@ diag("warehouse delivery_steps was '$was_steps', set to pick_ship");
 my $pf = $odoo->model('product.product')->fields;
 my %kind = $pf->{detailed_type} ? ( detailed_type => 'product' ) : ( type => 'consu', is_storable => JSON::PP::true );
 my %exp = $pf->{use_expiration_date} ? ( use_expiration_date => JSON::PP::true, expiration_time => 0 ) : ();
-my $p1 = $odoo->model('product.product')->create( { name => "$stamp Compost 40L", default_code => "$stamp-C40", %kind, tracking => 'lot', %exp, list_price => 10 } );
+$p1 = $odoo->model('product.product')->create( { name => "$stamp Compost 40L", default_code => "$stamp-C40", %kind, tracking => 'lot', %exp, list_price => 10 } );
 my %co = $odoo->model('stock.lot')->fields->{company_id}{required} ? ( company_id => 1 ) : ();
 my ( $la, $lb, $lx, $ln ) = map { $odoo->model('stock.lot')->create( { name => "$stamp-$_", product_id => $p1, %co } ) } qw(LA LB LX LN);
 my $lots = $odoo->model('stock.lot')->read( [ $la, $lb, $lx, $ln ], [ 'expiration_date', 'create_date' ] );
@@ -85,11 +98,12 @@ put( $p1, $la, $stock, 100 );
 put( $p1, $lb, $stock, 100 );
 put( $p1, $lx, $stock, 40 );
 put( $p1, $ln, $stock, 40 );
-my $cust = $odoo->model('res.partner')->create( { name => "$stamp Customer" } );
+$cust = $odoo->model('res.partner')->create( { name => "$stamp Customer" } );
 pass("seeded $stamp");
 
 sub order ($name_suffix, $qty) {
     my $so = $odoo->model('sale.order')->create( { partner_id => $cust, client_order_ref => "$stamp-$name_suffix", order_line => [ [ 0, 0, { product_id => $p1, product_uom_qty => $qty } ] ] } );
+    push @orders, $so;
     $odoo->model('sale.order')->call( 'action_confirm', [ [$so] ] );
     my $r = $odoo->model('sale.order')->read_one( $so, [ 'name', 'picking_ids', 'order_line' ] );
     # a person presses Check Availability: Odoo 19 left the pick 'confirmed' on some orders until then (live)
@@ -228,9 +242,64 @@ is( substr( $linked->{date}, 0, 10 ), '2026-09-07', 'dated to the delivery' );
 is( scalar @{ $odoo->model('stock.move')->read_one( $smove->{id}, ['move_dest_ids'] )->{move_dest_ids} }, 1, 'and the stranded move has its onward move' );
 is_deeply( run_op( 'stock.link_stranded', orders => $o1->{name} )->buckets, { 'no-stranded' => 1 }, 're-plan: nothing stranded' );
 
-# restore what the test changed on shared settings
-# put the setting back when Odoo allows it (it refuses while the output location holds stock)
-my $back = eval { $odoo->model('stock.warehouse')->write( $wh->{id}, { delivery_steps => $was_steps } ); 1 };
-diag( $back ? "delivery_steps put back to '$was_steps'" : "delivery_steps left at pick_ship: $@" );
+cleanup();
 diag( sprintf( 'ran %d s', time - $t0 ) );
 done_testing;
+
+# --- clean up: the orders cancelled, the stock counted back to zero, the settings put back, nothing of the run left open ----
+# Each step is tried on its own so one that fails does not leave the rest; what stays is named LEFT.
+sub cleanup {
+    $cleaned = 1;
+    local $@;
+    my $so = $odoo->model('sale.order');
+    # cancelling first frees what the open orders reserve, so the count below sees no reservation; the context stops
+    # Odoo's confirmation wizard, which a confirmed order would answer and stay confirmed (as in the pay pack)
+    for my $id (@orders) {
+        my $o = eval { $so->read_one( $id, [ 'name', 'state' ] ) } or next;
+        next if $o->{state} eq 'cancel';
+        eval { $so->call( 'action_cancel', [ [$id] ], context => { disable_cancel_warning => $T } ); 1 } or diag "LEFT sale.order $o->{name}: $@";
+    }
+    if (@orders) {
+        my $st = eval { $so->read( [@orders], [ 'name', 'state', 'invoice_ids', 'picking_ids' ] ) } // [];
+        my @left = grep { $_->{state} ne 'cancel' } @$st;
+        is( scalar @left, 0, 'every order of the run is cancelled (' . scalar(@orders) . ')' ) or diag explain [ map { "$_->{name} $_->{state}" } @left ];
+        my @inv = map { @{ $_->{invoice_ids} } } @$st;
+        if (@inv) {
+            my $iv = eval { $odoo->model('account.move')->read( [@inv], [ 'name', 'state' ] ) } // [];
+            is_deeply( [ map { $_->{state} } @$iv ], [ ('cancel') x @inv ], 'and its draft invoice with it' ) or diag explain $iv;
+        }
+        my @pk = map { @{ $_->{picking_ids} } } @$st;
+        my $open = @pk ? eval { $odoo->model('stock.picking')->search_read( [ [ 'id', 'in', [@pk] ], [ 'state', 'not in', [ 'done', 'cancel' ] ] ], ['name'] ) } // [] : [];
+        is( scalar @$open, 0, 'no picking of the run is left open (' . scalar(@pk) . ' done or cancelled)' ) or diag explain $open;
+    }
+    if ($p1) {
+        # the stock left, counted back to zero (one row per location and lot: stock.adjust refuses a quant counted twice)
+        my ( @rows, %seen );
+        my $qs = eval { $odoo->model('stock.quant')->search_read( [ [ 'product_id', '=', $p1 ], [ 'location_id.usage', '=', 'internal' ], [ 'quantity', '!=', 0 ] ], [ 'location_id', 'lot_id' ] ) } // [];
+        for my $q (@$qs) {
+            next if $seen{ $q->{location_id}[0] }{ $q->{lot_id} ? $q->{lot_id}[0] : 0 }++;
+            my $loc = $odoo->model('stock.location')->read_one( $q->{location_id}[0], ['complete_name'] )->{complete_name};
+            my $lot = $q->{lot_id} ? $odoo->model('stock.lot')->read_one( $q->{lot_id}[0], ['name'] )->{name} : undef;
+            push @rows, { product => "$stamp-C40", location => $loc, ( defined $lot ? ( lot => $lot ) : () ), quantity => '0' };
+        }
+        if (@rows) {
+            my $adj = eval { apply( run_op( 'stock.adjust', reason => "$stamp: stock counted back to zero", rows => \@rows ) ) };
+            ok( $adj && $adj->ok, 'stock.adjust counted ' . scalar(@rows) . ' quant(s) back to zero' ) or diag( $adj ? why($adj) : $@ );
+        }
+        my $left = 0;
+        $left += $_->{quantity} for @{ $odoo->model('stock.quant')->search_read( [ [ 'product_id', '=', $p1 ], [ 'location_id.usage', '=', 'internal' ] ], ['quantity'] ) };
+        is( 0 + sprintf( '%.3f', $left ), 0, 'no stock of the run is left in an internal location' );
+        my $ml = $odoo->model('stock.move.line')->search_read( [ [ 'product_id', '=', $p1 ], [ 'state', 'not in', [ 'done', 'cancel' ] ] ], ['id'] );
+        is( scalar @$ml, 0, 'nothing of the run is reserved' );
+    }
+    # put the setting back when Odoo allows it (it refuses while the output location holds stock)
+    my $back = eval { $odoo->model('stock.warehouse')->write( $wh->{id}, { delivery_steps => $was_steps } ); 1 };
+    ok( $back, "delivery_steps put back to '$was_steps'" ) or diag $@;
+    if ( defined $had_email && !$had_email ) {
+        eval { $odoo->model('res.users')->write( $uid, { email => JSON::PP::false } ); 1 } or diag "LEFT the email written on the acting user: $@";
+    }
+    eval { $odoo->model('product.product')->write( [$p1], { active => JSON::PP::false } ); 1 } or diag "LEFT product $stamp-C40 active: $@" if $p1;
+    eval { $odoo->model('res.partner')->write( [$cust], { active => JSON::PP::false } ); 1 } or diag "LEFT partner $stamp Customer active: $@" if $cust;
+    diag("stamp $stamp: cleaned up");
+    return;
+}
