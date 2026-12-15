@@ -353,8 +353,11 @@ END {
     for my $k ( sort keys %so ) {
         my $o = eval { $svc->model('sale.order')->read_one( $so{$k}, ['state'] ) } or next;
         next if $o->{state} eq 'cancel';
-        eval { $svc->model('sale.order')->call( 'action_cancel', [ [ $so{$k} ] ] ) };
+        # with the context that stops Odoo's confirmation wizard: without it a confirmed order (F) answers the wizard and stays confirmed
+        eval { $svc->model('sale.order')->call( 'action_cancel', [ [ $so{$k} ] ], context => { disable_cancel_warning => $T } ) };
         diag "LEFT sale.order $so{$k} ($k): $@" if $@;
+        my $s = eval { $svc->model('sale.order')->read_one( $so{$k}, ['state'] )->{state} } // '?';
+        diag "LEFT sale.order $so{$k} ($k): state $s" if $s ne 'cancel';
     }
     diag "stamp $stamp: quotations cancelled";
 }

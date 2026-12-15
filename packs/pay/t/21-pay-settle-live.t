@@ -14,6 +14,8 @@ use JSON::PP ();
 # token was regenerated, and posted by Odoo's own cron (THE HARNESS runs it once, as Odoo's administrator, in place of the ten minutes
 # Odoo waits; OOM never does). The transaction is Odoo's, created by the service login; the audit says person none and provider-confirmed.
 # Stripe is never called: the provider is in test state with placeholder keys and every PaymentIntent id is made up (pi_MADEUP_...).
+# The order is cancelled at the end as the service login (action_cancel with disable_cancel_warning, as the shop pack cancels), and in
+# END when the run stops early, so no confirmed order is left holding stock.
 #
 #   ODOO_OOM_LIVE_PAY=1 ODOO_OOM_OPS_CONF=<administrator ops config> ODOO_OOM_SHOP_NAME=lab18 ODOO_OOM_SHOP_DIR=<dir with
 #   ops-lab18-consumer.conf, ops-lab18-visitor.conf and ops-lab18-service.conf> prove -l packs/pay/t/21-pay-settle-live.t
@@ -248,10 +250,24 @@ sub txs () { $odoo->model('payment.transaction')->search_read( [ [ 'provider_ref
     is_deeply( \@hits, [], 'no password, key or access token is in any plan, journal, run folder or audit line' );
 }
 
+# ---- clean up: the order is cancelled, so it holds no stock (it is paid; the transaction and the payment stay as Odoo made them) ---------
+my $cancelled;
+sub cancel_ours () {
+    return if $cancelled || !$svc || !$oid;
+    $cancelled = 1;
+    my $o = eval { $svc->model('sale.order')->read_one( $oid, ['state'] ) } or return;
+    return $o->{state} if $o->{state} eq 'cancel';
+    eval { $svc->model('sale.order')->call( 'action_cancel', [ [$oid] ], context => { disable_cancel_warning => $T } ) };
+    diag "LEFT sale.order $oid ($oname): $@" if $@;
+    return eval { $svc->model('sale.order')->read_one( $oid, ['state'] )->{state} } // '?';
+}
+is( cancel_ours(), 'cancel', "the order $oname is cancelled at the end (no confirmed test order is left)" );
+
 END {
     local $@;
     return if !$odoo || !$oid;
-    diag "stamp $stamp: $oname is paid and confirmed (a lab quotation, left as it is)";
+    my $state = cancel_ours();
+    diag "stamp $stamp: $oname cancelled at the end of a run that stopped early: " . ( $state // '?' ) if defined $state;
 }
 
 done_testing;
