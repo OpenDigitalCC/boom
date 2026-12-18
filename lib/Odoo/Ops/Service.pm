@@ -21,6 +21,7 @@ use Odoo::Ops::Config;
 use Odoo::Ops::Context;
 use Odoo::Ops::Credential;
 use Odoo::Ops::Plan;
+use Odoo::Ops::Result;    # a keyed repeat answers a stored Result in a worker that may never have loaded Runner
 use Odoo::Ops::File;
 use Odoo::Ops::Wire;
 use Odoo::Ops::Calls;

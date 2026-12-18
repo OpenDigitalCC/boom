@@ -12,6 +12,12 @@ libodoo-oom-perl (0.66) UNRELEASED; urgency=medium
     which cancels their open pickings and the draft down-payment invoice), the stock left counted back to zero with `stock.adjust`,
     `delivery_steps` and the acting user's email put back, the product and customer archived, and checks that no order, picking or move line
     of the run is left open; in END on a run that stops early too. Before, every run left its orders confirmed and their stock reserved.
+  * core-69: a keyed repeat (the same `idem` again) answered by an oomd worker that had not applied anything died before it answered:
+    `_idem_answer` returns the stored result blessed as `Odoo::Ops::Result`, which only `Odoo::Ops::Runner` loaded, so `->ok` failed
+    and the daemon answered "the worker could not answer" (nothing was written to Odoo). `Odoo::Ops::Service` now loads
+    `Odoo::Ops::Result` itself. Found by BOOM Lab's SM1581 check on lazysite 0.17.16 (a repeat of an `apply: immediate` write that
+    reached another worker); the same applied to a keyed repeat of the three-request apply.
+    - `t/211-idem-repeat-fresh-worker.t` (offline): a fresh perl with only Service loaded can call `->ok` on a Result.
 
  -- Stuart Mackintosh <sjm@opendigital.cc>  Tue, 15 Dec 2026 08:42:32 +0000
 
