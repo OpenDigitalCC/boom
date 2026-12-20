@@ -3444,3 +3444,20 @@ columns: Series | confirmed orders before | after | open pickings before | after
 ```
 
 Those 283 and 108 orders (and their 220 and 41 open move lines) are from runs before this change; the test cleans only what it makes, and they are left as they are. Offline suite: 248 files, 17,785 tests, PASS.
+
+## 0.66 release proof (20/12/2026)
+
+`scripts/release-proof.sh` on the test cluster aidev-ctr-1 (odoo-cluster 93de94a since 09:17 UTC), 20/12 10:03 to 15:00 UTC, in three runs:
+
+- **Offline:** 249 files, 17,787 tests, PASS. The full suite under `ODOO_OOM_JSON=pp` before `release.sh` gave the same count, PASS.
+- **Series 16 and 18:** PASS.
+- **Proof 16:** 74 files, 3,011 tests. **Proof 18:** 74 files, 2,967 tests. Credit and recon on 16 and 18: PASS.
+- **oomhr18:** 73 files, 3,294 tests; t/60 as administrator, 201 tests. Both PASS.
+- **shop18:** 2 files, 398 tests. **pay18:** 2 files, 146 tests. Both PASS.
+- **shop16:** 2 files, 395 tests, one check failing (below).
+
+Twice the run stopped without a verdict, at the start of proof 18 (11:36) and in shop16 (13:43). Neither was a test failure, and the kernel shows no out-of-memory kill; the cause is not established. Each was rerun from the step it stopped at.
+
+The stop at 13:43 left a draft basket (S00764) for shop16's business test customer. Each later run's `shop.basket_from` added to that basket and made no quotation, so `20-shop-live.t` read an undefined order id after test 86 ("a record id must be a positive integer, got undef"). S00764 was cancelled through `action_cancel` (checked first: still a draft of that customer). The rerun passes.
+
+**The failing check:** `packs/shop/t/30-shop-latency-live.t` 'OOM adds at most 40 ms to the requests of a change', shop16: 41 ms in the proof and 42 ms rerun alone, at a load average of 4 to 5. **0.65's code (be9f840) measured 41 ms on the same test a minute later**, so this is the host, not 0.66. The proof's request-count check passed: 0.66 adds no request to a change. The 0.65 proof measured 24 ms at night. As on 08/12 for 0.60 and 0.61, this check is host-sensitive.

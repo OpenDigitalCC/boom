@@ -1,4 +1,4 @@
-libodoo-oom-perl (0.66) UNRELEASED; urgency=medium
+libodoo-oom-perl (0.66) trixie; urgency=medium
 
   * stock-68: every picking a custom handler validates or makes during an apply is read by `lot-totals-internal` (docs/specs/stock-68.md).
     A custom handler may return `touched` (`[ { model, id, name } ]`, kept in the journal entry); the runner adds those records and the
